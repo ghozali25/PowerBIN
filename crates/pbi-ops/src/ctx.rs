@@ -16,10 +16,10 @@ use crate::registry::Registry;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum CallerKind {
-    /// `dashcraft run` (a person or a script on the command line).
+    /// `powerbin run` (a person or a script on the command line).
     #[default]
     Cli,
-    /// The JSON-lines RPC server (`dashcraft serve`).
+    /// The JSON-lines RPC server (`powerbin serve`).
     Rpc,
     /// The desktop app.
     App,
@@ -50,7 +50,7 @@ pub type ProgressSink = Arc<dyn Fn(ProgressEvent) + Send + Sync>;
 /// A committed change of an open document (ADR-0012): an edit, undo or
 /// redo that published a new revision, a save that cleared the dirty
 /// flag or moved the document, or a reload. Failed and no-op edits report none.
-/// `dashcraft serve` sends it as a `doc/changed` notification.
+/// `powerbin serve` sends it as a `doc/changed` notification.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DocChangedEvent {

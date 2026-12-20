@@ -1,4 +1,4 @@
-//! `dashcraft measures`: refreshes a document and prints every measure's
+//! `powerbin measures`: refreshes a document and prints every measure's
 //! value, formatted with its format string, optionally under a report's
 //! filters.
 

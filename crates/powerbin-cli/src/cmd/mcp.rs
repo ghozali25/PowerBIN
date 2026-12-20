@@ -1,4 +1,4 @@
-//! `dashcraft mcp`: a Model Context Protocol server on stdin/stdout exposing
+//! `powerbin mcp`: a Model Context Protocol server on stdin/stdout exposing
 //! the agent-safe commands as tools, confined to read/write roots. The
 //! adapter lives in `pbi_ops::mcp`; client setup is in docs/MCP.md.
 

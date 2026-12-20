@@ -1,4 +1,4 @@
-//! `dashcraft export`: a table's data as CSV or Parquet (after a refresh), or
+//! `powerbin export`: a table's data as CSV or Parquet (after a refresh), or
 //! the model documentation as JSON (model doc, `schemaVersion` 1) or a
 //! Markdown data dictionary.
 

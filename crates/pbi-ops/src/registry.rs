@@ -48,7 +48,7 @@ pub struct ExampleInfo {
 }
 
 /// Serializable description of a command (`commands.list`,
-/// `commands.describe`, `dashcraft commands --json`).
+/// `commands.describe`, `powerbin commands --json`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CommandInfo {

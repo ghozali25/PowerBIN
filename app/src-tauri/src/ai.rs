@@ -1,7 +1,7 @@
 //! The opt-in AI layer (`pbi-ai`, ADR-0008) in the app. The registry is `pbi_ai::catalog()` (the
 //! core commands plus `ai.*`, see [`crate::state::app_registry`]); this module installs the AI
 //! host at startup: settings in `ai.json` in the app's configuration folder, API keys in the OS
-//! keychain (shared with `dashcraft ai login`), the built-in provider adapters. AI stays off until
+//! keychain (shared with `powerbin ai login`), the built-in provider adapters. AI stays off until
 //! a person enables it in File → Options and settings → Options → AI, and nothing is sent without
 //! a consent recorded there or in the consent dialog.
 //!

@@ -1,5 +1,5 @@
-//! `dashcraft commands`: the command catalog of `pbi-ops` (the commands
-//! `dashcraft run` and `dashcraft serve` execute).
+//! `powerbin commands`: the command catalog of `pbi-ops` (the commands
+//! `powerbin run` and `powerbin serve` execute).
 
 use anyhow::anyhow;
 use pbi_ops::markdown::{catalog_markdown, command_markdown};

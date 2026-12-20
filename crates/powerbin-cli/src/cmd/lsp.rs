@@ -1,4 +1,4 @@
-//! `dashcraft lsp`: a Language Server Protocol server for `.dax`, `.m` and `.tmdl` files on
+//! `powerbin lsp`: a Language Server Protocol server for `.dax`, `.m` and `.tmdl` files on
 //! stdin/stdout, over the registry's language commands. The server lives in `crate::lsp`;
 //! editor setup is in docs/CLI.md.
 

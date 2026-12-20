@@ -1,4 +1,4 @@
-//! `dashcraft inspect`: the model, reports and diagnostics of an input, as a
+//! `powerbin inspect`: the model, reports and diagnostics of an input, as a
 //! human-readable tree or as the stable JSON schema of
 //! [`inspect_model`](crate::inspect_model); the `doc.open` and `doc.inspect`
 //! commands.

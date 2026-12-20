@@ -1,4 +1,4 @@
-//! `dashcraft lint`: the broken-reference linter (rules in
+//! `powerbin lint`: the broken-reference linter (rules in
 //! `crates/pbi-core/src/lint/RULES.md`); the `doc.open` and `doc.lint`
 //! commands.
 

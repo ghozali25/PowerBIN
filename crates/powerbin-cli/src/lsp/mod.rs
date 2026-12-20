@@ -1,4 +1,4 @@
-//! `dashcraft lsp`: a Language Server Protocol server for `.dax`, `.m` and `.tmdl` files in
+//! `powerbin lsp`: a Language Server Protocol server for `.dax`, `.m` and `.tmdl` files in
 //! external editors, over the language commands of the registry (`dax.*`, `m.*`, `tmdl.*`;
 //! ADR-0007). It speaks LSP 3.17 on stdin/stdout with `Content-Length` framing; positions are
 //! UTF-16, as LSP's default.
@@ -36,7 +36,7 @@ use self::files::DiskFiles;
 use self::text::{Language, LineIndex, Position, Range};
 use self::transport::Frame;
 
-/// What `dashcraft lsp` was started with.
+/// What `powerbin lsp` was started with.
 #[derive(Debug, Default)]
 pub struct Options {
     /// The model DAX and M names resolve against.

@@ -1,4 +1,4 @@
-//! `dashcraft serve`: a persistent workspace answering JSON-lines RPC
+//! `powerbin serve`: a persistent workspace answering JSON-lines RPC
 //! (JSON-RPC 2.0, one message per line) on stdin/stdout. The protocol is
 //! documented in `pbi_ops::rpc` and docs/COMMANDS.md.
 

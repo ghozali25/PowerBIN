@@ -4,7 +4,7 @@
 //! The app is a thin front end over the command registry (`pbi-ops`, ADR-0007): documents live
 //! in a `pbi_ops::Workspace` and every domain operation (open, refresh, grid pages, statistics,
 //! DAX, measures, the interactive canvas, exports) runs through [`ops::ops_execute`] →
-//! `Registry::execute`, the same code path as `dashcraft run`, `dashcraft serve` and agents. Its
+//! `Registry::execute`, the same code path as `powerbin run`, `powerbin serve` and agents. Its
 //! typed TypeScript client (`app/src/lib/ops.gen.ts`) is generated from the registry's JSON
 //! Schemas (`npm run gen:ops`).
 //!

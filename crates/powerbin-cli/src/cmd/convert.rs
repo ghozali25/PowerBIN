@@ -1,4 +1,4 @@
-//! `dashcraft convert`: writes an input as a PBIP project (TMDL + PBIR) or a
+//! `powerbin convert`: writes an input as a PBIP project (TMDL + PBIR) or a
 //! PBIT template.
 
 use std::fs;

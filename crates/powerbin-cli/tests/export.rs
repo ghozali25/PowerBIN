@@ -1,4 +1,4 @@
-//! End-to-end tests of `dashcraft refresh`, `measures` and `export` over the
+//! End-to-end tests of `powerbin refresh`, `measures` and `export` over the
 //! synthetic Acme Outfitters example, against its `expected.json`.
 //!
 //! Like `tests/cli.rs`, the binary runs with the fixture root as its working

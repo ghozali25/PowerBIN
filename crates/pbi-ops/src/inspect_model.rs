@@ -1,4 +1,4 @@
-//! Stable JSON schema of `dashcraft inspect --json` and the `doc.inspect`
+//! Stable JSON schema of `powerbin inspect --json` and the `doc.inspect`
 //! command (`schemaVersion: 1`).
 //!
 //! These types are a public contract for CI, scripts and agents (moved here

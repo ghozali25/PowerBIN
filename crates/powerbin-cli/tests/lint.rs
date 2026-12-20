@@ -1,4 +1,4 @@
-//! End-to-end tests of `dashcraft lint` over the synthetic Acme Outfitters
+//! End-to-end tests of `powerbin lint` over the synthetic Acme Outfitters
 //! example, a copy with one stale `queryRef` and a deliberately broken copy.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]

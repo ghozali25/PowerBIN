@@ -126,7 +126,7 @@ pub fn open_error(path: &Path, e: CoreError) -> anyhow::Error {
     }
 }
 
-/// Runs `f` against a buffered stdout. A closed pipe (`dashcraft … | head`)
+/// Runs `f` against a buffered stdout. A closed pipe (`powerbin … | head`)
 /// is not an error.
 pub fn with_stdout(f: impl FnOnce(&mut dyn Write) -> io::Result<()>) -> anyhow::Result<()> {
     let stdout = io::stdout();

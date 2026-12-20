@@ -1,4 +1,4 @@
-//! `dashcraft render`: refreshes a document and renders report pages
+//! `powerbin render`: refreshes a document and renders report pages
 //! headlessly to PNG (through resvg, with the bundled fonts only), SVG,
 //! or deterministic vector PDF.
 //!

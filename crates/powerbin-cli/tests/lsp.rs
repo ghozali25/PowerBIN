@@ -1,4 +1,4 @@
-//! `dashcraft lsp` end to end: a scripted Language Server Protocol client drives the binary
+//! `powerbin lsp` end to end: a scripted Language Server Protocol client drives the binary
 //! over pipes (`Content-Length` framing): the lifecycle, protocol errors, DAX, M and TMDL
 //! features, a model from `--model` or the `model` initialization option, and a TMDL
 //! `definition` folder read from disk.

@@ -42,7 +42,7 @@ impl Command for DocInspect {
         CommandMeta {
             id: "doc.inspect",
             title: "Inspect a document",
-            summary: "The full model, reports and reader diagnostics: the `dashcraft inspect --json` schema (schemaVersion 1).",
+            summary: "The full model, reports and reader diagnostics: the `powerbin inspect --json` schema (schemaVersion 1).",
             category: Category::Inspect,
             examples: &[
                 ("Everything", r#"{"docId": "d1"}"#),

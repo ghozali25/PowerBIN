@@ -1,5 +1,5 @@
 //! A Model Context Protocol (MCP) server over the command registry
-//! (`dashcraft mcp`): a thin adapter, with no per-tool code.
+//! (`powerbin mcp`): a thin adapter, with no per-tool code.
 //!
 //! - **Tools** are the agent-safe commands
 //!   ([`Registry::agent_catalog`](crate::Registry::agent_catalog)), minus

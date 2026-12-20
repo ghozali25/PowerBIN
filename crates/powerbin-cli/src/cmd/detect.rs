@@ -1,4 +1,4 @@
-//! `dashcraft detect`: content-based format detection only (the input is not
+//! `powerbin detect`: content-based format detection only (the input is not
 //! fully read); the `doc.detect` command.
 
 use std::io::Write;

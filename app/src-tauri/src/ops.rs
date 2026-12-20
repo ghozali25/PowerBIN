@@ -1,6 +1,6 @@
 //! The bridge to the command registry: `ops_execute` runs any `pbi-ops` command by id with
-//! JSON parameters (`pbi_ops::Registry::execute`, the same code path as `dashcraft run`,
-//! `dashcraft serve` and agents), forwards its progress as `ops://progress` events and can be
+//! JSON parameters (`pbi_ops::Registry::execute`, the same code path as `powerbin run`,
+//! `powerbin serve` and agents), forwards its progress as `ops://progress` events and can be
 //! cancelled with `ops_cancel`. The parameter and result types of every command are generated
 //! from the registry's JSON Schemas into `app/src/lib/ops.gen.ts`.
 

@@ -1,4 +1,4 @@
-//! `dashcraft mcp` end to end: the binary speaks MCP over pipes (initialize,
+//! `powerbin mcp` end to end: the binary speaks MCP over pipes (initialize,
 //! tools/list), keeps stdout to protocol messages and confines agents to
 //! the current folder without `--read-root`.
 

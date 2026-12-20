@@ -1,4 +1,4 @@
-//! `dashcraft render` end to end on a synthetic PBIP (written to a temporary
+//! `powerbin render` end to end on a synthetic PBIP (written to a temporary
 //! folder; inline M data, no fixture files needed).
 //!
 //! The project: a `Sales` table (`#table` M partition: East 10, West 20,

@@ -2,7 +2,7 @@
 //! (report, page) of an open document, page renders on a blocking worker,
 //! and the click / scroll / tooltip logic behind the `canvas.*` commands.
 //!
-//! The desktop app, the CLI (`dashcraft run`/`serve`) and agents all use it
+//! The desktop app, the CLI (`powerbin run`/`serve`) and agents all use it
 //! (ADR-0006, ADR-0007):
 //!
 //! - **State.** Per page: an `InteractionState` (slicer selections,

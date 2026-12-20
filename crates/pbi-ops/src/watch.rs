@@ -1,4 +1,4 @@
-//! Pushed external changes (M8.2) for `dashcraft serve` and `dashcraft mcp`:
+//! Pushed external changes (M8.2) for `powerbin serve` and `powerbin mcp`:
 //! every interval, each open document's project files are scanned as
 //! `doc.externalChanges` does (sizes and timestamps; PBIP projects only),
 //! and a change of the set of files changed on disk is announced as an

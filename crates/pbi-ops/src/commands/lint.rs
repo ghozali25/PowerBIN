@@ -52,7 +52,7 @@ pub struct DocLintParams {
     #[serde(default)]
     pub layout: Option<bool>,
     /// `ok` is `false` for findings at or above this severity (default
-    /// `error`), as `dashcraft lint --deny`.
+    /// `error`), as `powerbin lint --deny`.
     #[serde(default)]
     pub deny: Option<SeverityParam>,
 }

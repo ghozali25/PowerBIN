@@ -4,7 +4,7 @@
 
 # Command catalog
 
-Every DashCraft capability is a **command**: a stable dotted id, typed parameters and a typed result, both described by JSON Schema (draft 2020-12). The CLI (`dashcraft run`, `dashcraft serve`, `dashcraft mcp`), the desktop app and AI agents (MCP) all run the same commands through one registry (`pbi-ops`, [ADR-0007](adr/0007-command-registry.md)).
+Every DashCraft capability is a **command**: a stable dotted id, typed parameters and a typed result, both described by JSON Schema (draft 2020-12). The CLI (`powerbin run`, `powerbin serve`, `powerbin mcp`), the desktop app and AI agents (MCP) all run the same commands through one registry (`pbi-ops`, [ADR-0007](adr/0007-command-registry.md)).
 
 ## Running commands
 
@@ -21,11 +21,11 @@ dashcraft mcp                                        # MCP server for AI agents 
 
 - Parameters are camelCase JSON objects; unknown fields are rejected (`invalidParams`).
 - Documents are opened with `doc.open`, which returns a `docId` (`d1`, `d2`, …) for the other commands. Data commands (`data.page`, `dax.query`, `dax.evaluateMeasure`, `measures.values`, `render.*`, `canvas.*`, `export.table`) load the data on first use unless the document was opened with `"autoRefresh": false`; `data.refresh` reloads it.
-- `dashcraft run` prints the result as JSON. Exit codes: 0 success; 1 fatal or usage error; 2 the input was read but data or expressions have errors (`query` errors, or a result with `"ok": false` — failed tables, ⚠ measures, failed visuals, lint findings).
+- `powerbin run` prints the result as JSON. Exit codes: 0 success; 1 fatal or usage error; 2 the input was read but data or expressions have errors (`query` errors, or a result with `"ok": false` — failed tables, ⚠ measures, failed visuals, lint findings).
 
 ### Batches
 
-`dashcraft run --batch FILE` (or `-` for stdin) and `commands.batch` run ordered steps on one workspace:
+`powerbin run --batch FILE` (or `-` for stdin) and `commands.batch` run ordered steps on one workspace:
 
 ```json
 [
@@ -37,7 +37,7 @@ dashcraft mcp                                        # MCP server for AI agents 
 
 A string that is exactly `${name.path}` is replaced by the referenced value of the step named `name` (any JSON type); inside a longer string the value's text is spliced in; `$${` is a literal `${`. Paths are dotted, array items by index (`${p.pages.0.name}`). Batches stop at the first error unless `"stopOnError": false` (`--stop-on-error false`); they are not atomic. The output is an array of `{ index, id, as?, ok, result?, error? }`.
 
-### JSON-lines RPC (`dashcraft serve`)
+### JSON-lines RPC (`powerbin serve`)
 
 One JSON-RPC 2.0 message per line on stdin/stdout (logs go to stderr):
 
@@ -77,7 +77,7 @@ One JSON-RPC 2.0 message per line on stdin/stdout (logs go to stderr):
 
 ### Agents (MCP)
 
-Commands marked **agent-safe** are offered to AI agents by `dashcraft mcp`, a thin adapter over this registry: `tools/list` = the agent-safe commands (`id` → tool name, `summary` → description, `paramsSchema` → `inputSchema`, `outputSchema` → `outputSchema`), `tools/call` = `Registry::execute` with an `Agent` caller and a restricted path policy; progress and cancellation map to MCP `notifications/progress` and `notifications/cancelled`. Setup, client configuration, roots and tool filters: [MCP.md](MCP.md).
+Commands marked **agent-safe** are offered to AI agents by `powerbin mcp`, a thin adapter over this registry: `tools/list` = the agent-safe commands (`id` → tool name, `summary` → description, `paramsSchema` → `inputSchema`, `outputSchema` → `outputSchema`), `tools/call` = `Registry::execute` with an `Agent` caller and a restricted path policy; progress and cancellation map to MCP `notifications/progress` and `notifications/cancelled`. Setup, client configuration, roots and tool filters: [MCP.md](MCP.md).
 
 ## Catalog
 
@@ -99,7 +99,7 @@ Flags: **M** mutates an open document (ordered per document) · **L** long-runni
 | [`doc.recovery.list`](#docrecoverylist) | The recovery journals of unsaved edits left by documents that were not saved or closed (e.g. after a crash). |  |
 | [`doc.recovery.restore`](#docrecoveryrestore) | Reopens the document of a recovery journal and replays its unsaved edits; the result is unsaved until doc.save. |  |
 | [`doc.recovery.discard`](#docrecoverydiscard) | Deletes a recovery journal and the unsaved edits it holds. | W |
-| [`doc.inspect`](#docinspect) | The full model, reports and reader diagnostics: the `dashcraft inspect --json` schema (schemaVersion 1). | A |
+| [`doc.inspect`](#docinspect) | The full model, reports and reader diagnostics: the `powerbin inspect --json` schema (schemaVersion 1). | A |
 | [`model.tables`](#modeltables) | Every model table with its columns, measure names, partitions, hierarchies and loaded row count. | A |
 | [`model.measures`](#modelmeasures) | Every measure with its table, DAX, format string, description and display folder. | A |
 | [`model.relationships`](#modelrelationships) | Every relationship: id, from/to columns, cardinalities, cross-filter direction, active flag. | A |
@@ -670,7 +670,7 @@ Examples:
 
 ### `doc.inspect`
 
-**Inspect a document.** The full model, reports and reader diagnostics: the `dashcraft inspect --json` schema (schemaVersion 1).
+**Inspect a document.** The full model, reports and reader diagnostics: the `powerbin inspect --json` schema (schemaVersion 1).
 
 _agent-safe; since 0.3.0._
 
@@ -1454,7 +1454,7 @@ Parameters:
 | `minSeverity` (optional) | `"error"` \| `"warning"` \| `"info"` \| null | Leave out findings below this severity (default `info`: all). |
 | `disable` (optional) | string[] | Rules to skip, e.g. `["LINT016"]`. |
 | `layout` (optional) | boolean \| null | Run the layout rules LINT015/LINT016 (default `true`). |
-| `deny` (optional) | `"error"` \| `"warning"` \| `"info"` \| null | `ok` is `false` for findings at or above this severity (default `error`), as `dashcraft lint --deny`. |
+| `deny` (optional) | `"error"` \| `"warning"` \| `"info"` \| null | `ok` is `false` for findings at or above this severity (default `error`), as `powerbin lint --deny`. |
 
 Result:
 

@@ -1,4 +1,4 @@
-//! `dashcraft refresh`: loads a document's data headlessly (M partitions,
+//! `powerbin refresh`: loads a document's data headlessly (M partitions,
 //! embedded PBIX data, calculated columns and tables) and prints the result
 //! per table.
 

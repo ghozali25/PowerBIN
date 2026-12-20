@@ -1,4 +1,4 @@
-//! `dashcraft run`: runs one registry command (or a batch of them) and prints
+//! `powerbin run`: runs one registry command (or a batch of them) and prints
 //! its JSON result.
 //!
 //! Exit codes follow the other subcommands: 0 success; 1 fatal or usage
@@ -25,7 +25,7 @@ use crate::ops::path_param;
 
 #[derive(Debug, clap::Args)]
 pub struct RunArgs {
-    /// Command id, e.g. `report.pages` (list them with `dashcraft commands`).
+    /// Command id, e.g. `report.pages` (list them with `powerbin commands`).
     #[arg(
         value_name = "COMMAND",
         required_unless_present = "batch",

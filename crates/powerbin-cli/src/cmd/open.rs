@@ -1,4 +1,4 @@
-//! `dashcraft open`: launches the desktop app (`powerbin-app`) on a file
+//! `powerbin open`: launches the desktop app (`powerbin-app`) on a file
 //! or folder.
 //!
 //! The app is looked up, in order: `$DASHCRAFT_APP`; next to this executable;
