@@ -1,20 +1,20 @@
 [package]
-name = "dashcraft-cli"
+name = "powerbin-cli"
 description = "DashCraft command-line interface (`dashcraft`)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
-default-run = "dashcraft"
+default-run = "powerbin"
 
 [lib]
-name = "dashcraft_cli"
+name = "powerbin_cli"
 path = "src/lib.rs"
 
 [[bin]]
-name = "dashcraft"
-path = "src/bin/dashcraft.rs"
+name = "powerbin"
+path = "src/bin/powerbin.rs"
 
 [lints]
 workspace = true

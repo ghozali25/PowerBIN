@@ -4,7 +4,7 @@
 // question on File → Close.
 //
 //   (cd app && npx tauri build --debug --no-bundle)
-//   node scripts/app-checks/editing-smoke.mjs [path/to/dashcraft-app.exe]
+//   node scripts/app-checks/editing-smoke.mjs [path/to/powerbin-app.exe]
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { CTRL, js, launch, openFileMenu, openProperties, reporter, selectTotalSales, sleep, title } from './cdp.mjs'

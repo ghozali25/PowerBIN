@@ -3266,7 +3266,7 @@
               <button onclick={() => pickAndOpen('folder')} disabled={!backend.hasBackend} title="Ctrl+Shift+O"><Icon name="folder" size={28} /><span>Open folder</span></button>
               <button onclick={() => openBackstage('home')}><Icon name="recent" size={28} /><span>Recent files</span></button>
             </div>
-            <p class="muted small">Or drop a file on the window, or start with <code>dashcraft-app &lt;path&gt;</code>.</p>
+            <p class="muted small">Or drop a file on the window, or start with <code>powerbin-app &lt;path&gt;</code>.</p>
           </div>
         </div>
       {:else}

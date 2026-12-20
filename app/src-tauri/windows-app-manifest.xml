@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<!-- Windows application manifest of dashcraft-app and its test binaries (build.rs): Common
+<!-- Windows application manifest of powerbin-app and its test binaries (build.rs): Common
      Controls v6, the same as tauri-build's default manifest. -->
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <dependency>

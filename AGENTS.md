@@ -31,9 +31,9 @@ reimplementation of Power BI Desktop ([ADR-0004](docs/adr/0004-desktop-ready-arc
   [docs/ROADMAP.md](docs/ROADMAP.md), [CHANGELOG.md](CHANGELOG.md), [docs/GAPS.md](docs/GAPS.md).
 - Product name: **DashCraft** (§10, [ADR-0009](docs/adr/0009-naming-dashcraft.md),
   [ADR-0010](docs/adr/0010-dashcraft-everywhere.md)). The CLI binary is `dashcraft`, the app
-  binary `dashcraft-app` (identifier `io.github.jxck-s.dashcraft`), environment variables
+  binary `powerbin-app` (identifier `io.github.jxck-s.dashcraft`), environment variables
   `DASHCRAFT_*` (including the developer and test ones: `DASHCRAFT_REFERENCE`, `DASHCRAFT_BLESS`,
-  `DASHCRAFT_TEST_RECORD`). Front-end crates are `dashcraft-cli` and `dashcraft-app`; library
+  `DASHCRAFT_TEST_RECORD`). Front-end crates are `powerbin-cli` and `powerbin-app`; library
   crates are `pbi-*`.
 
 ### Five-minute orientation
@@ -53,12 +53,12 @@ reimplementation of Power BI Desktop ([ADR-0004](docs/adr/0004-desktop-ready-arc
 Dependencies point **down** only. `cargo xtask layers` (`xtask/src/layers.rs`) enforces it in CI:
 no upward edge, no unlisted same-layer edge, every crate in a layer, `pbi-model` and `pbi-locale` free
 of workspace dependencies, UI-toolkit crates (`tauri*`, `wry`, `tao`, `specta*`, `egui*`, …) only
-in `dashcraft-app`, HTTP/TLS and keychain crates (`ureq`, `rustls`, `keyring`, …) only in `pbi-ai`
-and the crates that depend on it (`dashcraft-cli`, `dashcraft-app`).
+in `powerbin-app`, HTTP/TLS and keychain crates (`ureq`, `rustls`, `keyring`, …) only in `pbi-ai`
+and the crates that depend on it (`powerbin-cli`, `powerbin-app`).
 
 | Layer | Crates | Owns |
 |---|---|---|
-| L6 front ends | `dashcraft-cli` (binary `dashcraft`: `inspect`, `detect`, `open`, `convert`, `lint`, `refresh`, `measures`, `export`, `render`, `commands`, `run`, `serve`, `mcp`, `lsp`, `ai`), `dashcraft-app` (`app/src-tauri`, binary `dashcraft-app`; workspace member, not a default member) | Adapters only: argument parsing, IPC (`ops_execute` → the registry, app-only views), UI |
+| L6 front ends | `powerbin-cli` (binary `dashcraft`: `inspect`, `detect`, `open`, `convert`, `lint`, `refresh`, `measures`, `export`, `render`, `commands`, `run`, `serve`, `mcp`, `lsp`, `ai`), `powerbin-app` (`app/src-tauri`, binary `powerbin-app`; workspace member, not a default member) | Adapters only: argument parsing, IPC (`ops_execute` → the registry, app-only views), UI |
 | L5 operations | `pbi-ops` (command registry, MCP server; ADR-0007), `pbi-ai` (opt-in AI layer, `ai.*` commands; ADR-0008) | Every capability as a typed command; workspace of open documents; path policy; JSON-lines RPC; MCP |
 | L4 render | `pbi-render` | Theme, layout, text, semantic query → DataView, visuals → scene graph → SVG/PNG, golden-image comparison |
 | L3 session | `pbi-session` | Open → refresh (M / VertiPaq / `.pbi/cache.abf` → calculated columns → calculated tables → derived columns), CSV loading, query façade, exports. Breaks the dax ↔ engine cycle |
@@ -120,7 +120,7 @@ intended, change `xtask/src/layers.rs` and the graph in `docs/ARCHITECTURE.md` t
    [ADR-0007](docs/adr/0007-command-registry.md)). The CLI subcommands, `dashcraft run`/`serve`, MCP
    (`dashcraft mcp`, [docs/MCP.md](docs/MCP.md)) and the app are thin adapters over
    `Registry::execute`.
-9. **Respect the layers** (§2). UI-toolkit crates only in `dashcraft-app`; network and keychain crates
+9. **Respect the layers** (§2). UI-toolkit crates only in `powerbin-app`; network and keychain crates
    (`ureq`, `keyring`) only in `pbi-ai` and the front ends that depend on it (`cargo xtask layers`
    checks both rules).
 10. **Don't touch the root `Cargo.toml` `[workspace.dependencies]`** unless you are the orchestrator or
@@ -272,16 +272,16 @@ cargo test -p pbi-render                           # incl. the 39 card values of
 # Golden images (SSIM only where reference/golden/<example>/<report>/<page>.png exists, else SKIP;
 # outputs in target/tmp/golden/)
 cargo test -p pbi-render --test golden -- --nocapture
-cargo run -p dashcraft-cli -q -- render reference/examples/acme-outfitters/AcmeOutfitters.pbip \
+cargo run -p powerbin-cli -q -- render reference/examples/acme-outfitters/AcmeOutfitters.pbip \
   --blob-map reference/examples/acme-outfitters/blob-map.json --report Overview \
   --png target/tmp/overview.png --force
 
-# Snapshot tests (insta: dashcraft-cli `inspect --json`, pbi-session exports, pbi-render page renders)
-cargo test -p dashcraft-cli --test cli       # a mismatch writes *.snap.new (gitignored)
+# Snapshot tests (insta: powerbin-cli `inspect --json`, pbi-session exports, pbi-render page renders)
+cargo test -p powerbin-cli --test cli       # a mismatch writes *.snap.new (gitignored)
 cargo insta review                         # accept after reading the diff (cargo install cargo-insta)
 
 # Command catalog (pbi-ops test `commands_md_is_up_to_date` fails when stale)
-cargo run -q -p dashcraft-cli --bin dashcraft -- commands --markdown > docs/COMMANDS.md
+cargo run -q -p powerbin-cli --bin dashcraft -- commands --markdown > docs/COMMANDS.md
 
 # Power BI Desktop ground truth (ADR-0011; recording is Windows-only, reference/groundtruth/README.md)
 cargo test -p pbi-session --test groundtruth -- --nocapture   # compare with the recordings (any OS)
@@ -291,8 +291,8 @@ pwsh scripts/groundtruth/Record-GroundTruth.ps1 -Refresh      # Windows + Deskto
 
 # App (CI `app` job; Linux needs the webkit2gtk-4.1 dev packages)
 (cd app && npm ci && npm run check && npm run build)   # build produces app/dist, embedded by Tauri
-cargo clippy -p dashcraft-app --all-targets -- -D warnings
-cargo test -p dashcraft-app                  # mock runtime, no window; also regenerates bindings.ts
+cargo clippy -p powerbin-app --all-targets -- -D warnings
+cargo test -p powerbin-app                  # mock runtime, no window; also regenerates bindings.ts
 (cd app && npm run bindings)               # after changing an IPC command or DTO; commit bindings.ts
 (cd app && npx tauri build --debug --no-bundle)        # debug app binary without installers
 
@@ -363,7 +363,7 @@ missing), docs and a CHANGELOG `[Unreleased]` line.
 - [ ] Affected perf scenarios run with no new `FAIL` or regression; expected-value asserts pass,
       render snapshot changes are intended and reviewed, and goldens pass where the optional golden
       images exist (say so in the report when they don't).
-- [ ] App changes: `npm run check`, `npm run build`, `cargo clippy -p dashcraft-app`, bindings
+- [ ] App changes: `npm run check`, `npm run build`, `cargo clippy -p powerbin-app`, bindings
       regenerated if IPC changed.
 - [ ] Docs updated where relevant: `FORMATS.md`, `docs/VISUALS.md`, `FUNCTIONS.md`, `docs/CLI.md`,
       `docs/ARCHITECTURE.md`, `docs/ROADMAP.md` (tick items), the `docs/GAPS.md` row (status,
@@ -394,7 +394,7 @@ hash once known and anything left open. Keep entries short; details go in the co
   product named "DashCraft"; the root [`NOTICE`](NOTICE) says so (linked from the README, shown
   in the app's About page and installed with it). Don't style the project like ArtCraft.
 - Names ([ADR-0009](docs/adr/0009-naming-dashcraft.md), [ADR-0010](docs/adr/0010-dashcraft-everywhere.md)):
-  binary `dashcraft`, app `dashcraft-app`, front-end crates `dashcraft-cli` / `dashcraft-app`,
+  binary `dashcraft`, app `powerbin-app`, front-end crates `powerbin-cli` / `powerbin-app`,
   library crates `pbi-*`, environment variables `DASHCRAFT_*`, export metadata keys and model
   annotations `dashcraft.*`, MCP server `dashcraft`. No aliases under a former name. The name is
   reversible: ADR-0009 lists what a rename touches.

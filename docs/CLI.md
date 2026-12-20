@@ -1,9 +1,9 @@
 # `dashcraft` CLI reference
 
-The `dashcraft` binary (crate `dashcraft-cli`) works offline: no network access (except the opt-in `ai.*` commands, [AI.md](AI.md)), no telemetry, and embedded scripts, custom visuals and connectors are never run. Inputs are detected by content, so any of these work: a `.pbip` file or project folder, a `*.SemanticModel` or `*.Report` folder, a `.pbix` (or an unzipped PBIX folder), a `.pbit`, a `model.bim`, a TMDL folder, and the other formats in [FORMATS.md](../FORMATS.md).
+The `dashcraft` binary (crate `powerbin-cli`) works offline: no network access (except the opt-in `ai.*` commands, [AI.md](AI.md)), no telemetry, and embedded scripts, custom visuals and connectors are never run. Inputs are detected by content, so any of these work: a `.pbip` file or project folder, a `*.SemanticModel` or `*.Report` folder, a `.pbix` (or an unzipped PBIX folder), a `.pbit`, a `model.bim`, a TMDL folder, and the other formats in [FORMATS.md](../FORMATS.md).
 
 ```sh
-cargo build --release -p dashcraft-cli      # target/release/dashcraft
+cargo build --release -p powerbin-cli      # target/release/dashcraft
 dashcraft --help                          # and dashcraft <command> --help
 ```
 
@@ -15,7 +15,7 @@ For task-oriented recipes (CI checks, golden comparisons, exports), see the [use
 |---|---|
 | `dashcraft inspect <path> [--json] [--pretty] [--no-expressions]` | Model, reports and reader diagnostics, as a tree or as JSON with a stable schema |
 | `dashcraft detect <path> [--json] [--pretty]` | Format detection only (signals and the items found) |
-| `dashcraft open <path>` | Opens the file in the desktop app (`dashcraft-app`) |
+| `dashcraft open <path>` | Opens the file in the desktop app (`powerbin-app`) |
 | `dashcraft convert <path> --to pbip --out <dir> [--force]` | Writes a PBIP project (TMDL + PBIR) |
 | `dashcraft convert <path> --to pbit --out <file> [--report <name>] [--force]` | Writes a PBIT template (model schema and one report, no data) |
 | `dashcraft lint <path> [--json] [--pretty] [--deny errors\|warnings\|infos] [--disable <RULE>]… [--no-layout]` | Broken-reference linter: visual fields, `queryRef`s, filters, sorts, interactions, DAX/M references, relationships, query groups, layout ([rules](../crates/pbi-core/src/lint/RULES.md)) |

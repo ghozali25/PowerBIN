@@ -6,7 +6,7 @@
 // is one undo step, and Ctrl+S writes the hierarchy and folders to TMDL.
 //
 //   (cd app && npx tauri build --debug --no-bundle)
-//   node scripts/app-checks/hierarchies.mjs [path/to/dashcraft-app.exe]
+//   node scripts/app-checks/hierarchies.mjs [path/to/powerbin-app.exe]
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { CTRL, js, launch, reporter, sleep, title } from './cdp.mjs'

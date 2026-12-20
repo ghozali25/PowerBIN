@@ -6,7 +6,7 @@
 //
 //   (cd app && npx tauri build --debug --no-bundle)
 //   npm install --prefix target/tmp/a11y --no-save accessibility-checker-engine   # optional
-//   node scripts/app-checks/bookmarks.mjs [path/to/dashcraft-app.exe]
+//   node scripts/app-checks/bookmarks.mjs [path/to/powerbin-app.exe]
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { aceJs, installChecker } from './a11y.mjs'

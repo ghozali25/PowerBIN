@@ -7,7 +7,7 @@
 // and the app started again on the saved project evaluates it on Refresh.
 //
 //   (cd app && npx tauri build --debug --no-bundle)
-//   node scripts/app-checks/enter-data.mjs [path/to/dashcraft-app.exe]
+//   node scripts/app-checks/enter-data.mjs [path/to/powerbin-app.exe]
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { CTRL, js, launch, reporter, sleep, title } from './cdp.mjs'

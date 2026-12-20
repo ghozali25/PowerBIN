@@ -30,7 +30,7 @@ fn has(rel: &str) -> bool {
 }
 
 fn dashcraft_cmd(args: &[&str]) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_dashcraft"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_powerbin"));
     cmd.args(args)
         .current_dir(reference_root())
         .env_remove("RUST_LOG");

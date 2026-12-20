@@ -520,7 +520,7 @@ def sample_model(file: str) -> dict:
     """The sample's model as DashCraft reads it (`dashcraft inspect --json`): the corpus lists its
     tables, columns and measures; Desktop's own metadata is checked by the metadata cases."""
     out = subprocess.run(
-        ["cargo", "run", "-q", "-p", "dashcraft-cli", "--bin", "dashcraft", "--", "inspect",
+        ["cargo", "run", "-q", "-p", "powerbin-cli", "--bin", "dashcraft", "--", "inspect",
          str(ROOT / "reference" / "samples" / "microsoft" / file), "--json"],
         cwd=ROOT, check=True, capture_output=True,
     )

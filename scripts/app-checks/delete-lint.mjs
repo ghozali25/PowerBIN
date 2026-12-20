@@ -6,7 +6,7 @@
 // status bar and the diagnostics panel's Problems tab, and Undo clears them.
 //
 //   (cd app && npx tauri build --debug --no-bundle)
-//   node scripts/app-checks/delete-lint.mjs [path/to/dashcraft-app.exe]
+//   node scripts/app-checks/delete-lint.mjs [path/to/powerbin-app.exe]
 import { js, launch, reporter, sleep, title } from './cdp.mjs'
 
 const { check, finish } = reporter()

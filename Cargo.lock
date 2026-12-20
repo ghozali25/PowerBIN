@@ -1343,57 +1343,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "dashcraft-app"
-version = "0.6.0"
-dependencies = [
- "pbi-ai",
- "pbi-core",
- "pbi-m",
- "pbi-model",
- "pbi-ops",
- "pbi-session",
- "pbi-tmdl",
- "serde",
- "serde_json",
- "specta",
- "specta-typescript",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tauri-specta",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "dashcraft-cli"
-version = "0.6.0"
-dependencies = [
- "anyhow",
- "arrow",
- "chrono",
- "clap",
- "csv",
- "insta",
- "parquet",
- "pbi-ai",
- "pbi-core",
- "pbi-model",
- "pbi-ops",
- "pbi-render",
- "pbi-session",
- "pretty_assertions",
- "rpassword",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "tokio-util",
- "tracing",
- "tracing-subscriber",
- "zip",
-]
-
-[[package]]
 name = "dashmap"
 version = "6.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5011,6 +4960,57 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d83eb9bc6d8e5cf568e7a1101d60ee05e81ed50ea106026f3d18deeb046d7661"
 dependencies = [
  "zerovec",
+]
+
+[[package]]
+name = "powerbin-app"
+version = "0.6.0"
+dependencies = [
+ "pbi-ai",
+ "pbi-core",
+ "pbi-m",
+ "pbi-model",
+ "pbi-ops",
+ "pbi-session",
+ "pbi-tmdl",
+ "serde",
+ "serde_json",
+ "specta",
+ "specta-typescript",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tauri-specta",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "powerbin-cli"
+version = "0.6.0"
+dependencies = [
+ "anyhow",
+ "arrow",
+ "chrono",
+ "clap",
+ "csv",
+ "insta",
+ "parquet",
+ "pbi-ai",
+ "pbi-core",
+ "pbi-model",
+ "pbi-ops",
+ "pbi-render",
+ "pbi-session",
+ "pretty_assertions",
+ "rpassword",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
+ "zip",
 ]
 
 [[package]]

@@ -7,7 +7,7 @@
 // Ctrl+Z brings it back.
 //
 //   (cd app && npx tauri build --debug --no-bundle)
-//   node scripts/app-checks/translations.mjs [path/to/dashcraft-app.exe]
+//   node scripts/app-checks/translations.mjs [path/to/powerbin-app.exe]
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { CTRL, js, launch, reporter, sleep, title } from './cdp.mjs'

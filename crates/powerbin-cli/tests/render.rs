@@ -16,7 +16,7 @@ use std::process::{Command, Output};
 use serde_json::{Value, json};
 
 fn dashcraft(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_dashcraft"))
+    Command::new(env!("CARGO_BIN_EXE_powerbin"))
         .args(args)
         .env_remove("RUST_LOG")
         .output()

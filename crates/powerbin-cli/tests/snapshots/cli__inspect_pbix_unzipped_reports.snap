@@ -1,5 +1,5 @@
 ---
-source: crates/dashcraft-cli/tests/cli.rs
+source: crates/powerbin-cli/tests/cli.rs
 expression: "pretty(&v[\"reports\"])"
 ---
 [

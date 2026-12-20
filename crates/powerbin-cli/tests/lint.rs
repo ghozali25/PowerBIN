@@ -13,7 +13,7 @@ use common::{ACME, KPI_CARD, acme_with_stale_query_ref, copy_dir, fixture_root};
 use serde_json::Value;
 
 fn dashcraft_in(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_dashcraft"))
+    Command::new(env!("CARGO_BIN_EXE_powerbin"))
         .args(args)
         .current_dir(dir)
         .env_remove("RUST_LOG")
@@ -53,7 +53,7 @@ fn have_example() -> bool {
 
 fn tmp_dir() -> tempfile::TempDir {
     tempfile::Builder::new()
-        .prefix("dashcraft-cli-lint-")
+        .prefix("powerbin-cli-lint-")
         .tempdir_in(env!("CARGO_TARGET_TMPDIR"))
         .unwrap()
 }

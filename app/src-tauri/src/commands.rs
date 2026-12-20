@@ -46,7 +46,7 @@ pub fn ai_demo_mode() -> bool {
     crate::ai::demo_active()
 }
 
-/// Path given on the command line (`dashcraft-app <path>`), if any. The UI calls this once
+/// Path given on the command line (`powerbin-app <path>`), if any. The UI calls this once
 /// on startup and opens the path; it is not consumed so a webview reload reopens it.
 #[tauri::command]
 #[specta::specta]

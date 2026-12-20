@@ -8,7 +8,7 @@
 //
 //   (cd app && npx tauri build --debug --no-bundle)
 //   npm install --prefix target/tmp/a11y --no-save accessibility-checker-engine
-//   node scripts/app-checks/format-pane-a11y.mjs [path/to/dashcraft-app.exe]
+//   node scripts/app-checks/format-pane-a11y.mjs [path/to/powerbin-app.exe]
 import { installChecker, requireChecker } from './a11y.mjs'
 import { CTRL, js, launch, reporter, sleep, title } from './cdp.mjs'
 

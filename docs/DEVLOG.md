@@ -370,7 +370,7 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
   finding (a date column retyped away from date kept its auto date/time table) is fixed by #175
   before the release.
 - **Numbers**: 149 `pbi-ops` commands (130 in v0.5.0) plus 9 `ai.*` commands; `cargo test --locked
-  --no-fail-fast` 1,977 passed, 0 failed, 2 ignored (Windows); `cargo test -p dashcraft-app` 32
+  --no-fail-fast` 1,977 passed, 0 failed, 2 ignored (Windows); `cargo test -p powerbin-app` 32
   passed; `cargo xtask perf --quick`: 14 ok, 2 over target (P05 353 ms, P18 420 ms; known misses),
   0 over max, P23 an error before the fix (full run after it: 2.13 ms, target 100); P09 42.6 ms
   and P25 211 ms, both within target.
@@ -526,7 +526,7 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
   relationship or table went missing instead of adding a second variation. Tests: `pbi-model` 4
   and `pbi-ops` `deleting_a_date_column_or_table_deletes_its_local_date_tables` (each fails
   without the fixes); `pbi-ops` 211, `pbi-model` 131, `pbi-session` 141, `pbi-core` 191,
-  `dashcraft-app` 32, app unit tests 160; `auto-date-time.mjs` 36/36, `delete-lint.mjs` 43/43,
+  `powerbin-app` 32, app unit tests 160; `auto-date-time.mjs` 36/36, `delete-lint.mjs` 43/43,
   `date-table.mjs` 40/40.
 - **Review fixes, second round** (#171): `model.table.update` and `model.enterData.update`
   (`SetTableDefinition`) delete a removed date column's local date tables in the same undo step
@@ -541,7 +541,7 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
   once auto date/time was on. Tests (each fails without its fix): `pbi-model` 2, `pbi-dax` 1,
   `pbi-ops` `table_updates_take_local_date_tables_along_and_look_alikes_stay`; `pbi-model` 136,
   `pbi-dax` 214, `pbi-core` 201, `pbi-session` 141 (groundtruth 13), `pbi-ops` 221,
-  `dashcraft-app` 32, app unit tests 170; `auto-date-time.mjs` 36/36, `delete-lint.mjs` 43/43,
+  `powerbin-app` 32, app unit tests 170; `auto-date-time.mjs` 36/36, `delete-lint.mjs` 43/43,
   `date-table.mjs` 40/40. Open: a date column's type change keeps its local date table; turning
   off leaves variations whose table is already missing and orphaned local date tables with only
   the annotation.
@@ -646,7 +646,7 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 - **Why**: DESKTOP-PLAN M10.7 and the GAPS `diagramLayout.json` and Model view rows.
 - **Numbers**: 13 new Rust tests (7 `pbi-model`, 3 `pbi-core`, 3 `pbi-ops` through
   `Registry::execute`; `pbi-model`, `pbi-core`, `pbi-ops` 507 passed), 9 app unit tests
-  (`diagram.test.ts`; 151 in all), `dashcraft-app` 32; `scripts/app-checks/model-view.mjs` 42/42,
+  (`diagram.test.ts`; 151 in all), `powerbin-app` 32; `scripts/app-checks/model-view.mjs` 42/42,
   `relationships.mjs` 31/31.
 - **Open**: table colours, pin key fields, explorer actions (new role, perspective), dragging a
   table from the Data pane onto a layout.
@@ -677,7 +677,7 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
   tests rewritten (8, with whole numbers beyond 2^53 to text); the `pbi-ops` e2e checks the
   Discount rounding against `data.refresh`. After the rebase onto M10.5, M10.6 and M10.2
   (Enter data): `pbi-m` 197, `pbi-model` 110, `pbi-engine` 64, `pbi-session` 138, `pbi-ops`
-  200, `pbi-ai` registry 18 and `dashcraft-app` 33 pass, app unit tests 142, 137 registry
+  200, `pbi-ai` registry 18 and `powerbin-app` 33 pass, app unit tests 142, 137 registry
   commands (the `model.column.update` `dataType` description now states the refresh's
   semantics); `table-view-edit.mjs` 44 of 44, `enter-data.mjs` 35 of 35, `relationships.mjs`
   31 of 31, `hierarchies.mjs` 54 of 54, `new-measure-table.mjs` 37 of 37 and `new-column.mjs`
@@ -713,7 +713,7 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
   `date-table.mjs` 40 of 40 still pass; 8 new Rust tests (`pbi-model` 1, `pbi-session` 6,
   `pbi-ops` e2e 1, plus filtered statistics in `expected_values_through_the_registry`);
   `pbi-model` 103, `pbi-engine` 64, `pbi-session` 124 and `pbi-ops` 191 tests pass,
-  `dashcraft-app` 33, `pbi-ai` registry 18.
+  `powerbin-app` 33, `pbi-ai` registry 18.
   Open: the conversion cache is not counted by undo memory eviction; Data groups; Clear filter
   clears the grid's single SQL filter when it names the column; Copy table is capped at 100,000
   rows.
@@ -794,7 +794,7 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
   re-detected), `pbi-model` 97 (+1), `pbi-ops` 196 (e2e 37 with the new
   `relationship_autodetect_through_the_registry`, which also saves the detected relationships to
   TMDL; recovery 5 with `autodetected_relationships_replay_as_created`; save 25, GT-6 green), Desktop ground truth 13
-  green, `dashcraft-app` 33, app unit tests 107 (+3); `relationships.mjs` 31/31,
+  green, `powerbin-app` 33, app unit tests 107 (+3); `relationships.mjs` 31/31,
   `modeling-a11y.mjs` 51/51. 134 registry commands.
 - **Open**: the option "Autodetect new relationships after data is loaded" (needs a new
   backend-stored app setting); Desktop's exact autodetect thresholds and its default
@@ -1064,7 +1064,7 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 - **What:** Added calculated-column type selection, format presets alongside custom strings, and
   hidden state via existing undoable column edits. Unsupported source types remain read-only.
 - **Why:** Complete the bounded M10.3 Properties pane slice without changing engine semantics.
-- **Numbers:** Six type choices and ten format choices; app unit tests 83 pass, `dashcraft-app`
+- **Numbers:** Six type choices and ten format choices; app unit tests 83 pass, `powerbin-app`
   tests 33 pass, `scripts/app-checks/modeling-a11y.mjs` 51 passed, 0 failed (Windows, WebView2).
   Source-column conversion and richer formatting controls remain open.
 
@@ -1099,7 +1099,7 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 
 ## 2026-12-10
 
-### PR #143: CI hardening, `dashcraft-app` tests, fuzz pre-check, CI gate
+### PR #143: CI hardening, `powerbin-app` tests, fuzz pre-check, CI gate
 
 - **What:** `.github/workflows/{ci,fuzz,release,screen-reader}.yml` pin every action to a commit
   SHA with its exact release tag as comment (each SHA checked against its tag; Dependabot's
@@ -1108,10 +1108,10 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
   all workflows; no `paths` filter,
   `.github/scripts/ci_scope.py` skips the build jobs for docs and release/fuzz/Dependabot
   configuration; `app` runs `npm audit --audit-level=high` (non-blocking) and, on Linux for Rust
-  changes, `cargo test -p dashcraft-app` plus a `bindings.ts` drift check; new `fuzz-check`
+  changes, `cargo test -p powerbin-app` plus a `bindings.ts` drift check; new `fuzz-check`
   (`cargo check --manifest-path fuzz/Cargo.toml --locked --all-targets`) and `ci-gate` (`CI gate`)
   jobs; `cancel-in-progress` only for pull requests. `docs/ci.md` updated.
-- **Why:** the app tests ran nowhere in CI (`dashcraft-app` is not a default member), stale
+- **Why:** the app tests ran nowhere in CI (`powerbin-app` is not a default member), stale
   bindings and fuzz-target breakage surfaced late, `release.yml`/`fuzz.yml` were never linted, and
   a ruleset needs one check that always reports (a path-filtered workflow never does); `dev`
   prepares a cheaper integration branch (none exists yet).
@@ -1141,7 +1141,7 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 - **Why:** M10.3 and M10.6 ([DESKTOP-PLAN](DESKTOP-PLAN.md#m10-modeling-core)), issue #115.
 - **Numbers:** registry 136 commands (127 core). `P23` validation over 1M rows 0.53 ms median,
   0.82 ms first call (budget 500 ms). App node tests 81 (11 new in `modeling.test.ts`),
-  `dashcraft-app` tests 33, `modeling-a11y.mjs` 48 of 48 on Windows / WebView2. Commits 68d6faf
+  `powerbin-app` tests 33, `modeling-a11y.mjs` 48 of 48 on Windows / WebView2. Commits 68d6faf
   (registry), 47eefb1 (perf, ground truth), 2e8c0e5 (app).
 - **Open:** the security-filter option and Autodetect in the dialog, data type and format presets
   in the Properties pane, recording the `tmdl-modeling` cases on Windows (GT-4, GT-6).
@@ -1168,7 +1168,7 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 - **Why:** Dependabot group update; without the Rust side `tauri build` (release, screen-reader
   workflow) fails the version check.
 - **Numbers:** `npm run check` (svelte-check 0 errors, 70 node tests), `npm run build`,
-  `cargo clippy -p dashcraft-app`, `cargo test -p dashcraft-app` (32 passed, bindings unchanged),
+  `cargo clippy -p powerbin-app`, `cargo test -p powerbin-app` (32 passed, bindings unchanged),
   `tauri build --debug --no-bundle` and `cargo deny check` pass on Windows.
 
 ### Report canvas authoring and visual field wells
@@ -1256,7 +1256,7 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 - **Numbers**: new tests (`memory_and_memo` 2, `pbi-dax/memory_cap` 2, `pbi-session/memory_cap` 2,
   `query_visuals::page_query_matches_individual_visuals_with_shared_page_filter_base` 1, plus
   `memory::tests` and `budget::tests` unit tests) and full suites (`pbi-model`, `pbi-engine`,
-  `pbi-dax`, `pbi-session`, `pbi-render`, `pbi-ops`, `pbi-ai`, `xtask`, `dashcraft-cli --test ops`)
+  `pbi-dax`, `pbi-session`, `pbi-render`, `pbi-ops`, `pbi-ai`, `xtask`, `powerbin-cli --test ops`)
   pass offline `--locked` with zero warnings under `clippy --all-targets -- -D warnings`,
   `xtask layers`, and `cargo deny`. Quick release perf (`xtask perf --quick --scenario P04 --scenario P18`
   on Linux x86-64 Ryzen 5 7535HS): `P04` 51.0 ms median (target 100), `P18` 471 ms median (target 200, max 1000;
@@ -1332,9 +1332,9 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 
 ### Vector PDF export (`pbi-render::pdf`, `export.pdf`, `dashcraft render --pdf`)
 
-- **What**: Added clean-room vector PDF 1.7 generation in `pbi-render::pdf` (`mod.rs`, `emit.rs`, `ttf_subset.rs`), registered the `export.pdf` command in `pbi-ops` (`commands/pdf.rs`, syncing `docs/COMMANDS.md` and `app/src/lib/ops.gen.ts`), and added `--pdf <FILE>` plus `--out-dir --format pdf|all` to `dashcraft render` (`crates/dashcraft-cli/src/cmd/render.rs`). Documented in `docs/CLI.md`, `docs/ARCHITECTURE.md`, `docs/GAPS.md`, and `CHANGELOG.md`.
+- **What**: Added clean-room vector PDF 1.7 generation in `pbi-render::pdf` (`mod.rs`, `emit.rs`, `ttf_subset.rs`), registered the `export.pdf` command in `pbi-ops` (`commands/pdf.rs`, syncing `docs/COMMANDS.md` and `app/src/lib/ops.gen.ts`), and added `--pdf <FILE>` plus `--out-dir --format pdf|all` to `dashcraft render` (`crates/powerbin-cli/src/cmd/render.rs`). Documented in `docs/CLI.md`, `docs/ARCHITECTURE.md`, `docs/GAPS.md`, and `CHANGELOG.md`.
 - **Why**: Close the deterministic, text-selectable vector PDF export item (`M24.9`).
-- **Numbers**: `cargo fmt --all -- --check`, `cargo xtask layers`, `cargo deny --offline check bans licenses sources`, `cargo clippy -p pbi-render -p pbi-ops --all-targets --locked -- -D warnings`, and 611 tests across `pbi-render`, `pbi-ops`, `pbi-ai`, and `dashcraft-cli` passed (`0` failed; includes 6 new PDF tests covering all 9 bundled fonts, xref/stream/ToUnicode/FontFile2 structure, multi-page determinism, registry `export.pdf`, and CLI flags).
+- **Numbers**: `cargo fmt --all -- --check`, `cargo xtask layers`, `cargo deny --offline check bans licenses sources`, `cargo clippy -p pbi-render -p pbi-ops --all-targets --locked -- -D warnings`, and 611 tests across `pbi-render`, `pbi-ops`, `pbi-ai`, and `powerbin-cli` passed (`0` failed; includes 6 new PDF tests covering all 9 bundled fonts, xref/stream/ToUnicode/FontFile2 structure, multi-page determinism, registry `export.pdf`, and CLI flags).
 
 ## 2026-12-01
 
@@ -1797,7 +1797,7 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 - **Why:** the last headless part of M8.2; clients no longer have to poll `doc.externalChanges`.
 - **Numbers:** two new tests (`rpc.rs`: pushed once per set, empty after `doc.reload`; `mcp.rs`:
   held back below `notice`, sent after `logging/setLevel`), each under a second; `pbi-ops` and
-  `dashcraft-cli` suites pass; `docs/COMMANDS.md` regenerated.
+  `powerbin-cli` suites pass; `docs/COMMANDS.md` regenerated.
 
 ### M8.3: File → Compare with another file or folder
 
@@ -1857,7 +1857,7 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
   Windows (it died at load with `STATUS_ENTRYPOINT_NOT_FOUND`, tauri-apps/tauri#13419); the
   shipped binary's manifest is unchanged. The app checks use a fresh `DASHCRAFT_DATA_DIR`.
 - **Why:** M8.1 (ROADMAP "Next"); the headless part had no host turning it on.
-- **Numbers:** `cargo test -p dashcraft-app` 31 → 32, now passing on Windows too;
+- **Numbers:** `cargo test -p powerbin-app` 31 → 32, now passing on Windows too;
   `scripts/app-checks/recovery.mjs` 16 of 16 (edit, crash, restore with undo, crash, discard);
   `editing-smoke.mjs` 23 of 23.
 - **Open:** a per-file Auto recovery switch (Current file) and an "open saved" choice beyond
@@ -1946,7 +1946,7 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 
 ### A6: screen readers in CI
 
-- **What:** `.github/workflows/screen-reader.yml` builds `dashcraft-app` on hosted runners and
+- **What:** `.github/workflows/screen-reader.yml` builds `powerbin-app` on hosted runners and
   runs `scripts/app-checks/screen-reader.mjs` through Guidepup with NVDA (Windows), VoiceOver
   (macOS) and Orca (Linux, Xvfb). The script walks the M6 editing journey and
   the M7 formula bar journey (S6 and S12–S22), records what the reader says at each step, and uploads the
@@ -1989,7 +1989,7 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 ### M7.6 `dashcraft lsp`
 
 - **What:** a Language Server Protocol 3.17 server, `dashcraft lsp [--stdio] [--model PATH]`
-  (`crates/dashcraft-cli/src/cmd/lsp.rs`, `src/lsp/`): `transport.rs` (`Content-Length`
+  (`crates/powerbin-cli/src/cmd/lsp.rs`, `src/lsp/`): `transport.rs` (`Content-Length`
   framing, 64 MiB cap), `text.rs` (UTF-16 positions, incremental changes, language by id or
   extension, `file:` URIs), `files.rs` (a TMDL file's `definition` folder, read from disk with a
   size and mtime cache, capped at 10,000 files and 256 MiB), `mod.rs` (lifecycle, document sync,
@@ -2013,7 +2013,7 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
   `-32002`, `-32600`, `-32601`, `-32700`, `-32800`; DAX, M and TMDL features with exact ranges;
   a TMDL folder on disk with a cross-file definition and diagnostics; names from a model opened by
   `initializationOptions` and again on save; Acme from `--model`; exit codes), 13 unit tests;
-  dashcraft-cli lib tests 7 → 20. About 2,450 lines of Rust (including 706 of tests). The 7
+  powerbin-cli lib tests 7 → 20. About 2,450 lines of Rust (including 706 of tests). The 7
   protocol tests take 0.1 s in a debug build.
 - **Open:** A6 for M7 (a person); DAX-only navigation and tokens (M has no references or tokens
   service yet); no VS Code extension is shipped.
@@ -2766,7 +2766,7 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 ### M6 CLI as registry wrappers (M6.10)
 
 - **What:** `dashcraft detect`, `inspect` and `lint` run `doc.detect`, `doc.open` + `doc.inspect`
-  and `doc.lint` through a small registry (`crates/dashcraft-cli/src/ops.rs`, current-thread
+  and `doc.lint` through a small registry (`crates/powerbin-cli/src/ops.rs`, current-thread
   runtime) and only print the result; the text writers deserialize the command outputs.
   `dashcraft run --save` saves the `--doc` project after a successful command or batch.
   `pbi-ops`: `open_error` names a missing input once, `doc.lint` findings carry `object` (the
@@ -3330,7 +3330,7 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
   (`1.0 + rate == 1.0`) match the zero-rate limits instead of failing or returning 0. Licence: `MIT OR
   Apache-2.0` (`LICENSE` → `LICENSE-MIT`, new `LICENSE-APACHE`, workspace and fuzz manifests, NOTICE,
   README, About page); the app bundles both files under `licenses/` (`tauri.conf.json` still pointed
-  at the removed `LICENSE`, which broke the `dashcraft-app` build script).
+  at the removed `LICENSE`, which broke the `powerbin-app` build script).
 - **Why:** GAPS "Function library breadth" (financial functions missing).
 - **Numbers:** 294 → 298 DAX functions (275 supported, 23 partial); `financial_functions` covers
   mortgage, savings, annuity due, zero and tiny (±1e-20, 1e-12) rates and invalid arguments; the
@@ -3340,14 +3340,14 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 
 ### App: load data on open as Power BI Desktop does
 
-- **What:** `dashcraft-app` `DocumentSummary.onOpen` (`none` / `embedded` / `cache` / `query`,
+- **What:** `powerbin-app` `DocumentSummary.onOpen` (`none` / `embedded` / `cache` / `query`,
   computed in `document_views`); `App.svelte` starts `data.refresh` from it: PBIX/ABF/Power Pivot
   embedded data (source `cache`, quiet, no cache banner), PBIP `.pbi/cache.abf` (unchanged), PBIT
   refresh from the source with a banner about the saved parameter values. PBIP without a cache,
   `.bim`, TMDL folders and remote models stay empty until Refresh. Test
   `on_open_loads_what_desktop_loads` (PBIX, PBIT, semantic model with and without a cache).
 - **Why:** a PBIX opened empty until Refresh, unlike Desktop, which shows the data saved in it.
-- **Numbers:** `dashcraft-app` tests 29 → 30; Revenue Opportunities.pbix loads 8 tables on open.
+- **Numbers:** `powerbin-app` tests 29 → 30; Revenue Opportunities.pbix loads 8 tables on open.
   Open: Desktop's "Enter parameters" prompt for templates (no parameter-editing command yet).
 - **CI:** `cargo deny check advisories` failed on main for RUSTSEC-2026-0391, -0398 and -0403
   (zstd 0.13.3 / zstd-safe 7.3.0 via arrow-ipc and parquet 59.3; fixes only in zstd 0.14.3 /
@@ -3364,7 +3364,7 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
   copy) and the `PBIVIEW_APP`, `PBIVIEW_BLOB_MAP`, `PBIVIEW_CONFIG_DIR` and `PBIVIEW_AI_API_KEY`
   fallbacks (CLI `open`, app blob map and AI settings, `pbi-ai` settings and key lookup), plus the
   legacy `pbiview-app` / `pbiview.app` lookup in `dashcraft open`. Renamed `crates/pbiview-cli` →
-  `crates/dashcraft-cli` (`dashcraft_cli`), `pbiview-app` → `dashcraft-app` (`dashcraft_app_lib`),
+  `crates/powerbin-cli` (`powerbin_cli`), `pbiview-app` → `powerbin-app` (`powerbin_app_lib`),
   `pbiview-fuzz` → `dashcraft-fuzz`; `PBIVIEW_REFERENCE`/`BLESS`/`TEST_RECORD`/`ATTEST` →
   `DASHCRAFT_*`; `pbiview.*` export metadata keys and annotations → `dashcraft.*`; test helpers,
   temp-folder prefixes and the release heredoc marker. Current docs, `NOTICE`, AGENTS.md and the
@@ -3591,7 +3591,7 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 - **What:** product name **DashCraft** ([ADR-0009](adr/0009-naming-dashcraft.md), root
   [`NOTICE`](../NOTICE)). `pbiview-cli` is now a library (`run_main`) plus two binaries,
   `dashcraft` and the alias `pbiview` (usage, `--version` and messages use the invoked name). The
-  app is `DashCraft` / `dashcraft-app` with identifier `io.github.jxck-s.dashcraft`.
+  app is `DashCraft` / `powerbin-app` with identifier `io.github.jxck-s.dashcraft`.
   `DASHCRAFT_APP` / `DASHCRAFT_BLOB_MAP` with the `PBIVIEW_*` names as aliases; MCP
   `serverInfo.name` and `_meta` prefix `dashcraft`; Linux MIME types, packaging files, release
   artifact names and the license-inventory titles renamed. `CommandMeta::invokes_other_commands`

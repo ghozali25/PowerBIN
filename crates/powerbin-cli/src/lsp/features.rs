@@ -87,7 +87,7 @@ fn diagnostic(
         "range": range,
         "severity": severity(severity_name),
         "code": code,
-        "source": "dashcraft",
+        "source": "powerbin",
         "message": message,
     });
     if let (Some(r), Some(obj)) = (replacement, d.as_object_mut()) {
@@ -884,7 +884,7 @@ fn code_actions(params: &Value) -> Value {
     let mut seen = HashSet::new();
     let mut actions = Vec::new();
     for d in diagnostics {
-        if d.get("source").and_then(Value::as_str) != Some("dashcraft") {
+        if d.get("source").and_then(Value::as_str) != Some("powerbin") {
             continue;
         }
         let (Some(replacement), Some(range)) = (
@@ -999,7 +999,7 @@ mod tests {
     #[test]
     fn quick_fixes_respect_the_requested_kinds() {
         let diag = json!({"range": {"start": {"line": 0, "character": 0},
-            "end": {"line": 0, "character": 3}}, "source": "dashcraft",
+            "end": {"line": 0, "character": 3}}, "source": "powerbin",
             "data": {"replacement": "Text.Upper"}});
         let params = |only: Value| {
             json!({"textDocument": {"uri": "file:///q.m"},

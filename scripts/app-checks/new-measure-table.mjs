@@ -6,7 +6,7 @@
 // measure into the other table's TMDL file.
 //
 //   (cd app && npx tauri build --debug --no-bundle)
-//   node scripts/app-checks/new-measure-table.mjs [path/to/dashcraft-app.exe]
+//   node scripts/app-checks/new-measure-table.mjs [path/to/powerbin-app.exe]
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { CTRL, js, launch, reporter, sleep, title } from './cdp.mjs'

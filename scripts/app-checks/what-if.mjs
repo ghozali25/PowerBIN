@@ -6,7 +6,7 @@
 // GENERATESERIES table and the slicer visual while Orders.tmdl stays as it was.
 //
 //   (cd app && npx tauri build --debug --no-bundle)
-//   node scripts/app-checks/what-if.mjs [path/to/dashcraft-app.exe]
+//   node scripts/app-checks/what-if.mjs [path/to/powerbin-app.exe]
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { CTRL, js, launch, reporter, root, sleep, title } from './cdp.mjs'

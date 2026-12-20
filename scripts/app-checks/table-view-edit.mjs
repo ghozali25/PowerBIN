@@ -5,7 +5,7 @@
 // undone), while a value that does not convert refuses the change (M10.3).
 //
 //   (cd app && npx tauri build --debug --no-bundle)
-//   node scripts/app-checks/table-view-edit.mjs [path/to/dashcraft-app.exe]
+//   node scripts/app-checks/table-view-edit.mjs [path/to/powerbin-app.exe]
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { CTRL, js, launch, reporter, sleep, title } from './cdp.mjs'

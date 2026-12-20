@@ -81,7 +81,7 @@ struct Client {
 
 impl Client {
     fn start(args: &[&str], dir: &Path) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_dashcraft"))
+        let mut child = Command::new(env!("CARGO_BIN_EXE_powerbin"))
             .arg("lsp")
             .args(args)
             .current_dir(dir)
@@ -259,7 +259,7 @@ fn lsp_serves_dax_without_a_model() {
     let mut c = Client::start(&["--stdio"], dir.path());
     let init = c.initialize(json!({"processId": null, "rootUri": null, "capabilities": {}}));
     let caps = &init["capabilities"];
-    assert_eq!(init["serverInfo"]["name"], "dashcraft", "{init}");
+    assert_eq!(init["serverInfo"]["name"], "powerbin", "{init}");
     assert_eq!(caps["positionEncoding"], "utf-16");
     assert_eq!(caps["textDocumentSync"]["change"], 2);
     assert!(
@@ -283,7 +283,7 @@ fn lsp_serves_dax_without_a_model() {
         .unwrap_or_else(|| panic!("{diags:?}"));
     assert_eq!(summ["range"], range(1, 7, 1, 11));
     assert_eq!(summ["severity"], 2);
-    assert_eq!(summ["source"], "dashcraft");
+    assert_eq!(summ["source"], "powerbin");
     assert!(
         summ["message"].as_str().unwrap().contains("`SUM`"),
         "{summ}"
@@ -690,7 +690,7 @@ fn lsp_exits_with_an_error_without_shutdown() {
     let (status, _) = c.finish();
     assert_eq!(status.code(), Some(1));
 
-    let o = Command::new(env!("CARGO_BIN_EXE_dashcraft"))
+    let o = Command::new(env!("CARGO_BIN_EXE_powerbin"))
         .args(["lsp", "--model", "no-such-model.pbip"])
         .current_dir(dir.path())
         .stdin(Stdio::null())

@@ -6,7 +6,7 @@
 // model's objects. Only diagramLayout.json is written.
 //
 //   (cd app && npx tauri build --debug --no-bundle)
-//   node scripts/app-checks/model-view.mjs [path/to/dashcraft-app.exe]
+//   node scripts/app-checks/model-view.mjs [path/to/powerbin-app.exe]
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { CTRL, js, launch, reporter, root, sleep, title } from './cdp.mjs'

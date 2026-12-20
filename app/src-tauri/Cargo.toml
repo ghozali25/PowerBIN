@@ -1,24 +1,24 @@
 [package]
-name = "dashcraft-app"
-description = "DashCraft desktop app (`dashcraft-app`): Tauri 2 shell around the pbi-* crates"
+name = "powerbin-app"
+description = "DashCraft desktop app (`powerbin-app`): Tauri 2 shell around the pbi-* crates"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 repository.workspace = true
-default-run = "dashcraft-app"
+default-run = "powerbin-app"
 
 [lib]
 # `_lib` suffix avoids a name clash with the bin target on Windows (Tauri 2 template convention).
-name = "dashcraft_app_lib"
+name = "powerbin_app_lib"
 # Desktop only. Mobile targets would additionally need "staticlib" and "cdylib".
 crate-type = ["rlib"]
 
-# The binary is `dashcraft-app` (tauri.conf.json `mainBinaryName`); the package keeps its
-# internal `dashcraft-app` name (ADR-0009).
+# The binary is `powerbin-app` (tauri.conf.json `mainBinaryName`); the package keeps its
+# internal `powerbin-app` name (ADR-0009).
 [[bin]]
-name = "dashcraft-app"
+name = "powerbin-app"
 path = "src/main.rs"
 
 [build-dependencies]

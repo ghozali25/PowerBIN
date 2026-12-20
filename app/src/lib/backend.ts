@@ -173,7 +173,7 @@ export async function appVersion(): Promise<string> {
   return hasBackend ? commands.appVersion() : 'dev'
 }
 
-/** Path passed on the command line (`dashcraft-app <path>`), if any. */
+/** Path passed on the command line (`powerbin-app <path>`), if any. */
 export async function startupPath(): Promise<string | null> {
   return hasBackend ? commands.startupPath() : null
 }

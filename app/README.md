@@ -1,7 +1,7 @@
 # DashCraft desktop app
 
-Tauri 2 + Svelte 5 + TypeScript + Vite. The Rust side is the `dashcraft-app` crate (binary
-`dashcraft-app`; the crate keeps its internal name, [ADR-0009](../docs/adr/0009-naming-dashcraft.md)) in
+Tauri 2 + Svelte 5 + TypeScript + Vite. The Rust side is the `powerbin-app` crate (binary
+`powerbin-app`; the crate keeps its internal name, [ADR-0009](../docs/adr/0009-naming-dashcraft.md)) in
 [`src-tauri/`](src-tauri/), a member of the root Cargo workspace. It is **not** in
 `default-members`, so a plain `cargo build`/`cargo test` at the repo root skips it, and
 headless CI does not need webview libraries.
@@ -56,7 +56,7 @@ app/
   scripts/gen-ops.mjs  runs the ops.gen.ts generator (a pbi-ai test) with or without --write
   tests/markdown.test.ts  the Markdown renderer's escaping tests (`node --test`, part of `npm run check`)
   tests/editing.test.ts   the editing helpers' tests (same runner)
-  src-tauri/           Rust crate `dashcraft-app` (lib `dashcraft_app_lib` + bin `dashcraft-app`)
+  src-tauri/           Rust crate `powerbin-app` (lib `powerbin_app_lib` + bin `powerbin-app`)
     src/ops.rs         `ops_execute` / `ops_cancel` / `ops_catalog`: the bridge to `pbi_ops::Registry`
     src/ai.rs          installs the AI host (`<app config dir>/ai.json`, OS keychain); ai/demo.rs: the
                        debug-only demo provider (`DASHCRAFT_AI_MOCK=1`, `cfg(debug_assertions)`)
@@ -150,7 +150,7 @@ content-based detection, safe containers) into the workspace; the webview only d
 results and DTOs. Locations below refer to the Desktop shell above.
 
 - **Open** a file or folder with File → Open / the start page (Ctrl/⌘+O, Ctrl/⌘+Shift+O), File →
-  Recent, drag and drop, or `dashcraft-app <path>`. Parsing runs on a blocking worker; a spinner
+  Recent, drag and drop, or `powerbin-app <path>`. Parsing runs on a blocking worker; a spinner
   covers the panes and failures show as error toasts. After a webview reload the backend's
   document is shown again without reparsing (`doc.list` + `document_views`).
 - **Data pane**: model tree. Tables (icons for regular / calculated / remote tables) expand to
@@ -315,7 +315,7 @@ results and DTOs. Locations below refer to the Desktop shell above.
     included, against its files on disk, another Power BI file or a PBIP / TMDL folder
     (`doc.diff` with `againstPath`); the other side is labelled with its name, and Reload / Keep
     mine appear only when another program changed the files.
-  - Checks: `cargo test -p dashcraft-app` (`edits_save_and_close_through_the_registry`),
+  - Checks: `cargo test -p powerbin-app` (`edits_save_and_close_through_the_registry`),
     `npm run check` (`tests/editing.test.ts`, `tests/daxEditor.test.ts`), and on Windows the UI
     smoke, IntelliSense (`formula-intellisense.mjs`), editor keys (`formula-keys.mjs`), Auto
     recovery (`recovery.mjs`: edit, crash, restore, crash, discard), external changes
@@ -485,9 +485,9 @@ npm run tauri dev -- -- path.pbix  # open a file on startup (args after the 2nd 
 Rust checks for the crate (from the repo root):
 
 ```sh
-cargo build -p dashcraft-app
-cargo clippy -p dashcraft-app --all-targets -- -D warnings
-cargo test -p dashcraft-app          # also regenerates bindings.ts
+cargo build -p powerbin-app
+cargo clippy -p powerbin-app --all-targets -- -D warnings
+cargo test -p powerbin-app          # also regenerates bindings.ts
 ```
 
 A plain `cargo build` runs in Tauri "dev" mode, which loads `devUrl` (http://localhost:1420).
@@ -499,7 +499,7 @@ Only `tauri build` embeds `dist/`.
   Ctrl/⌘+Shift+O use `@tauri-apps/plugin-dialog`; **File → Recent** reopens a recent path.
 - **Drag and drop** anywhere on the window. This uses the Tauri webview `onDragDropEvent`, which
   delivers real filesystem paths (HTML5 drop events do not).
-- **Command line**: `dashcraft-app <path>`. The first non-flag argument is made absolute and stored
+- **Command line**: `powerbin-app <path>`. The first non-flag argument is made absolute and stored
   in state. The UI fetches it on startup with the `startup_path` command.
 
 All four (with macOS Finder's open requests, `open-file-requested`) end up in `doc.open`
@@ -578,7 +578,7 @@ Each app command carries `#[tauri::command] #[specta::specta]` and is listed in
 `src/lib/bindings.ts` from that list. No window is launched.
 
 ```sh
-npm run bindings   # = cargo test -p dashcraft-app --lib export_bindings
+npm run bindings   # = cargo test -p powerbin-app --lib export_bindings
 ```
 
 Run it after changing any command signature or IPC type, and commit the regenerated file.
@@ -590,7 +590,7 @@ Run it after changing any command signature or IPC type, and commit the regenera
 | `ops_catalog()` | `OpsCommandDto[]` | ids, titles, summaries, categories and flags of every command |
 | `app_version()` | `string` | |
 | `ai_demo_mode()` | `boolean` | the debug-only AI demo provider is active (`DASHCRAFT_AI_MOCK=1`); always `false` in release builds |
-| `startup_path()` | `string \| null` | a document macOS asked to open (handed out once), else the `dashcraft-app <path>` argument |
+| `startup_path()` | `string \| null` | a document macOS asked to open (handed out once), else the `powerbin-app <path>` argument |
 | `document_views(docId)` | `DocumentViewsDto` | `{ summary, tree, reports, diagnostics, detection }` of an open document: `summary` (`docId`, path, file name, entry kind, size, format, model status, counts, diagnostics by severity, `cache { entry, sizeBytes, modified }` of a PBIP local data cache); `tree` (tables → columns / measures / partitions / hierarchies, relationships, named expressions; empty with `status.availability = remote \| missing`); `reports` (pages → visuals with type, position, title, fields, filters with a DAX-like summary, `theme`); reader `diagnostics`; `detection` (format, confidence, signals, items, parts) |
 | `object_details(docId, id)` | `ObjectDetailsDto` | property sheet + code blocks + annotations + `extra` + origin for any object ID |
 | `tmdl_view(docId)` | `TmdlViewDto` | `source: files` (the opened `.tmdl` files verbatim, paths relative to `definition/`) or `generated` (`pbi_tmdl::write_model` for TMSL / PBIX models); `files[{path, text, table}]` in Desktop folder order; `unsupported` without a local model |
@@ -643,7 +643,7 @@ message and the error kind or code. Specta forbids implicit 64-bit integers: siz
 TS `number` (`#[specta(type = Option<f64>)]`), and page sizes / positions as plain `number`
 (non-finite values are mapped to 0, so JSON never carries `null`).
 
-Tests (`cargo test -p dashcraft-app`) call the commands through Tauri's mock runtime, without a
+Tests (`cargo test -p powerbin-app`) call the commands through Tauri's mock runtime, without a
 window: the wire contract and error shapes of `ops_execute` / `ops_cancel` / `ops_catalog` and the
 app commands, request tracking and cancellation, the Acme Outfitters example
 (`reference/examples/acme-outfitters/AcmeOutfitters.pbip`) through `doc.open` + `document_views`
@@ -737,7 +737,7 @@ shared with `dashcraft ai login`). AI is **off by default**; the UI ([docs/AI.md
 
 ## Linux packages
 
-The `.deb` package is named **`dash-craft`** (the binary is `dashcraft-app`): Tauri 2.13 derives
+The `.deb` package is named **`dash-craft`** (the binary is `powerbin-app`): Tauri 2.13 derives
 it from `productName` by kebab-casing it and has no package-name option. Install it with
 `sudo apt install ./DashCraft_<version>_amd64.deb` and remove it with `sudo apt remove dash-craft`.
 The name is kept on purpose (a Linux-only `productName` override would also lowercase the app

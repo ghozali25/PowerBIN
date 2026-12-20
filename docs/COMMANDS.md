@@ -1,5 +1,5 @@
 <!-- Generated from the command registry (crates/pbi-ops). Do not edit by hand:
-     cargo run -q -p dashcraft-cli --bin dashcraft -- commands --markdown > docs/COMMANDS.md
+     cargo run -q -p powerbin-cli --bin dashcraft -- commands --markdown > docs/COMMANDS.md
      (the pbi-ops test `commands_md_is_up_to_date` fails when this file is stale). -->
 
 # Command catalog

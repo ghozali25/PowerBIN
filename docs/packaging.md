@@ -42,16 +42,16 @@ Everything is in [`app/src-tauri/tauri.conf.json`](../app/src-tauri/tauri.conf.j
 | Setting | Value | Why |
 |---|---|---|
 | `productName` | `DashCraft` | App name, window title, `.app`/installer/menu names |
-| `mainBinaryName` | `dashcraft-app` | The GUI executable (`DashCraft.app/Contents/MacOS/dashcraft-app`, `dashcraft-app.exe`, `/usr/bin/dashcraft-app`); also the Cargo `[[bin]]` of the `dashcraft-app` crate. Keeps `dashcraft` free for the CLI, so both can be on `PATH`. |
+| `mainBinaryName` | `powerbin-app` | The GUI executable (`DashCraft.app/Contents/MacOS/powerbin-app`, `powerbin-app.exe`, `/usr/bin/powerbin-app`); also the Cargo `[[bin]]` of the `powerbin-app` crate. Keeps `dashcraft` free for the CLI, so both can be on `PATH`. |
 | `identifier` | `io.github.jxck-s.dashcraft` | Bundle ID (macOS), also used for the app config and data folders ([ADR-0009](adr/0009-naming-dashcraft.md)). Set before the first public release; changing it later moves File → Recent and `ai.json` to new folders, so it then needs a settings migration. |
-| `version` | *(not set)* | Taken from the `dashcraft-app` crate, i.e. `[workspace.package] version` in the root `Cargo.toml`. The release workflow fails if the tag, `Cargo.toml` and `app/package.json` disagree. |
+| `version` | *(not set)* | Taken from the `powerbin-app` crate, i.e. `[workspace.package] version` in the root `Cargo.toml`. The release workflow fails if the tag, `Cargo.toml` and `app/package.json` disagree. |
 | `bundle.targets` | `app`, `dmg`, `msi`, `nsis`, `appimage`, `deb` | Tauri builds the subset that applies to the host OS |
 | `bundle.icon` | `icons/*` | Generated from `icons/app-icon.svg` (see [Icons](#icons)) |
 | `bundle.resources` | `licenses/…` | `LICENSE-MIT` and `LICENSE-APACHE` (DashCraft's own licenses), `NOTICE` (trademark and non-affiliation notice), `THIRD_PARTY_NOTICES.md`, the Selawik `OFL.txt` (as `Selawik-OFL.txt`) and the Fluent UI System Icons MIT `LICENSE` (as `FluentUI-System-Icons-LICENSE.txt`). Release builds add `THIRD_PARTY_LICENSES.txt`. |
 | `bundle.fileAssociations` | `.pbix`, `.pbit`, `.pbip`, `.bim`, `.vpax` | Role *Viewer*, rank *Alternate* (see [File associations](#file-associations)) |
 | `bundle.windows.wix.upgradeCode` | `070cde76-…-f64f8824fa32` | Pinned, so a later product rename can't break MSI upgrades |
 | `bundle.windows.nsis.installMode` | `currentUser` | NSIS installs per user without admin rights; use the MSI for machine-wide installs |
-| `bundle.linux.deb`, `bundle.linux.appimage` | `desktopTemplate`, `files` | `.desktop` file (`DashCraft.desktop`) with `Exec=dashcraft-app %F` (the AppImage reuses the deb's), and the shared-mime-info XML at `/usr/share/mime/packages/dashcraft.xml` (both in [`scripts/packaging/linux/`](../scripts/packaging/linux/)) |
+| `bundle.linux.deb`, `bundle.linux.appimage` | `desktopTemplate`, `files` | `.desktop` file (`DashCraft.desktop`) with `Exec=powerbin-app %F` (the AppImage reuses the deb's), and the shared-mime-info XML at `/usr/share/mime/packages/dashcraft.xml` (both in [`scripts/packaging/linux/`](../scripts/packaging/linux/)) |
 
 Where the license resources end up:
 
@@ -70,7 +70,7 @@ paths is a front-end follow-up.
 ### Linux package name: `dash-craft` (decided)
 
 The Debian package is **`dash-craft`**: `sudo apt install ./DashCraft_<ver>_amd64.deb`,
-`sudo apt remove dash-craft`, `dpkg -s dash-craft`. The binary stays `dashcraft-app` and the
+`sudo apt remove dash-craft`, `dpkg -s dash-craft`. The binary stays `powerbin-app` and the
 menu entry "DashCraft". This is kept deliberately:
 
 - Tauri 2.13 derives the package name from `productName` by kebab-casing it (`DashCraft` →
@@ -104,7 +104,7 @@ The CLI ships as separate per-platform archives, not inside the app bundle
 - **Independent use.** CI, servers and WSL users want the CLI without a webview runtime.
 
 Revisit this if the app ever needs to run the CLI itself. If the app later puts a launcher on
-`PATH`, use the name `dashcraft` for the CLI; that is why the GUI binary is `dashcraft-app`.
+`PATH`, use the name `dashcraft` for the CLI; that is why the GUI binary is `powerbin-app`.
 
 ## File associations
 
@@ -128,10 +128,10 @@ one (Power BI Desktop, Tabular Editor) owns the type:
   Finder lists DashCraft under *Open With*, and uses it for double-clicks only when no other
   app claims the type.
 - **Windows (MSI and NSIS):** Tauri's installers register a `ProgId` per extension with an
-  *open* verb that runs `dashcraft-app.exe "%1"`. Windows 10/11 keep any default the user
+  *open* verb that runs `powerbin-app.exe "%1"`. Windows 10/11 keep any default the user
   chose (`UserChoice`). When DashCraft is installed next to Power BI Desktop, Explorer offers
   both under *Open with*. Uninstalling removes the registration.
-- **Linux (deb):** the `.desktop` file lists the MIME types and runs `dashcraft-app %F`. The
+- **Linux (deb):** the `.desktop` file lists the MIME types and runs `powerbin-app %F`. The
   package installs `/usr/share/mime/packages/dashcraft.xml`, and the shared-mime-info dpkg
   trigger runs `update-mime-database`.
 - **Linux (AppImage):** no system integration by itself. Tools such as AppImageLauncher or
@@ -199,8 +199,8 @@ binaries need at least the build host's glibc.
 ### CLI
 
 ```sh
-cargo build --release --locked -p dashcraft-cli         # target/release/dashcraft
-cargo build --release --locked -p dashcraft-cli --target x86_64-apple-darwin
+cargo build --release --locked -p powerbin-cli         # target/release/dashcraft
+cargo build --release --locked -p powerbin-cli --target x86_64-apple-darwin
 ```
 
 ### Release-identical local build
@@ -227,7 +227,7 @@ app=target/release/bundle/macos/DashCraft.app
 codesign --verify --deep --strict --verbose=2 "$app"   # valid on disk, satisfies its DR
 codesign -dv "$app"                                    # Signature=adhoc, or Authority=Developer ID…
 spctl -a -vv -t exec "$app"                            # "rejected" unless signed + notarized
-lipo -archs "$app/Contents/MacOS/dashcraft-app"        # arm64 or x86_64
+lipo -archs "$app/Contents/MacOS/powerbin-app"        # arm64 or x86_64
 plutil -p "$app/Contents/Info.plist"                   # CFBundleDocumentTypes: 5 entries
 ls "$app/Contents/Resources/licenses"                  # NOTICE, THIRD_PARTY_NOTICES.md, …
 dmg=$(ls target/release/bundle/dmg/*.dmg)
@@ -242,7 +242,7 @@ xcrun stapler validate "$app"                          # notarized builds only
 ```powershell
 Get-AuthenticodeSignature .\DashCraft_*_x64-setup.exe   # Valid when signed, NotSigned otherwise
 msiexec /i DashCraft_<ver>_x64_en-US.msi /qn /l*v install.log   # silent install (admin)
-# Then: %ProgramFiles%\DashCraft\dashcraft-app.exe, licenses\, and Explorer "Open with" for .pbix
+# Then: %ProgramFiles%\DashCraft\powerbin-app.exe, licenses\, and Explorer "Open with" for .pbix
 ```
 
 **Linux**
@@ -298,7 +298,7 @@ Jobs:
 | `prepare` | ubuntu-latest | Resolves the version: a pushed tag must match `Cargo.toml` and `app/package.json`; a manual run takes `Cargo.toml` or the `version` input. Extracts the release notes (a stable tag needs a CHANGELOG section; pre-releases fall back to `[Unreleased]`). Regenerates the license inventory and `THIRD_PARTY_LICENSES.txt`. Builds the SBOM zip. |
 | `create-release` | ubuntu-latest | On a manual run, creates the tag. Creates or updates the draft (refuses if the tag's release is already published). Uploads notices, licenses and the SBOM zip. |
 | `bundle` ×6 | macos-15 (arm64, x64), windows-latest (x64), windows-11-arm (arm64), ubuntu-22.04 (x64), ubuntu-22.04-arm (arm64) | `tauri build --ci --target … --bundles …` with the release resources config, optional signing, *Verify bundles*, `.sha256` files, upload |
-| `cli` ×6 | same | `cargo build --release -p dashcraft-cli` (`dashcraft`), smoke test (`--version`, `inspect` on the committed Acme Outfitters example PBIP), archive + `.sha256`, upload |
+| `cli` ×6 | same | `cargo build --release -p powerbin-cli` (`dashcraft`), smoke test (`--version`, `inspect` on the committed Acme Outfitters example PBIP), archive + `.sha256`, upload |
 | `finalize` | ubuntu-latest | `SHA256SUMS.txt` of all assets, optional build-provenance attestation |
 
 Pre-release versions: WiX only accepts a numeric pre-release (`1.2.0-1`). For any other
@@ -379,7 +379,7 @@ it needs `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` se
 library only) regenerates two marked blocks in
 [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md):
 
-- **Rust:** `cargo tree -e normal --locked` from `dashcraft-cli` and `dashcraft-app` for the four
+- **Rust:** `cargo tree -e normal --locked` from `powerbin-cli` and `powerbin-app` for the four
   release targets. That is every crate compiled into a shipped binary, including
   proc-macros; build-only and dev-only dependencies are excluded. Each row has crate,
   versions, SPDX expression and repository, and a summary counts crates per license.
@@ -408,11 +408,11 @@ Local builds ship only the notices.
 
 **SBOMs** (`dashcraft-<tag>-sbom.zip`, CycloneDX 1.5 JSON):
 
-- `dashcraft_bin_<target>.cdx.json`, `dashcraft_bin_<target>.cdx.json` (the alias) and `dashcraft-app_bin_<target>.cdx.json`: one per binary
+- `dashcraft_bin_<target>.cdx.json`, `dashcraft_bin_<target>.cdx.json` (the alias) and `powerbin-app_bin_<target>.cdx.json`: one per binary
   and target. Made with [`cargo-cyclonedx`](https://github.com/CycloneDX/cyclonedx-rust-cargo)
   (Apache-2.0, maintained by the CycloneDX project), `--describe binaries --no-build-deps`,
   with timestamps pinned to the commit (`SOURCE_DATE_EPOCH`).
-- `dashcraft-app_npm.cdx.json`: `npm sbom --sbom-format cyclonedx` of `app/package-lock.json`.
+- `powerbin-app_npm.cdx.json`: `npm sbom --sbom-format cyclonedx` of `app/package-lock.json`.
   Build-only packages are flagged `cdx:npm:package:development=true`.
 
 Locally: `cargo install cargo-cyclonedx --locked`, then run the commands of the *SBOMs*

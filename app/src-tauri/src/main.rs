@@ -4,10 +4,10 @@
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
-    match dashcraft_app_lib::run() {
+    match powerbin_app_lib::run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
-            eprintln!("dashcraft-app: failed to start the application: {err}");
+            eprintln!("powerbin-app: failed to start the application: {err}");
             ExitCode::FAILURE
         }
     }

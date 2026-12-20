@@ -15,7 +15,7 @@ Install Rust with [rustup](https://rustup.rs), then open a new terminal (or run 
 
 ```sh
 # CLI
-cargo build --release -p dashcraft-cli              # target/release/dashcraft
+cargo build --release -p powerbin-cli              # target/release/dashcraft
 target/release/dashcraft inspect path/to/report.pbip
 target/release/dashcraft render path/to/report.pbix --png target/tmp/page.png
 
@@ -48,8 +48,8 @@ cargo xtask perf --quick --no-fail                   # performance budgets (docs
 cargo deny check                                     # licenses, bans, advisories, sources
 cargo test -p pbi-render --test golden -- --nocapture   # SSIM only where local golden images exist
 (cd app && npm ci && npm run check && npm run build)    # app front end
-cargo clippy -p dashcraft-app --all-targets -- -D warnings
-cargo test -p dashcraft-app
+cargo clippy -p powerbin-app --all-targets -- -D warnings
+cargo test -p powerbin-app
 ```
 
 The app crate is not a default member (it needs the built front end and, on Linux, the WebKitGTK development packages). CI runs these on macOS arm64, Windows x64 and Ubuntu ([ci.md](ci.md)). Every gate, snapshot workflow (`cargo insta review`) and fuzzing command is in [AGENTS.md §7](../AGENTS.md#7-build-test-validate).

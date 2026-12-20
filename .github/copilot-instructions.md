@@ -8,7 +8,7 @@ notes; if the two disagree, `AGENTS.md` wins (and fix the disagreement).
 
 ## Quick commands
 
-Run these from the repository root. `dashcraft-app` is a workspace member but is not a default
+Run these from the repository root. `powerbin-app` is a workspace member but is not a default
 member, so app checks are explicit.
 
 ```sh
@@ -34,8 +34,8 @@ For workspace-specific gates, fixtures, snapshots, performance checks and genera
 [AGENTS.md §7](../AGENTS.md#7-build-test-validate).
 
 The app crate is outside the default Cargo members. Run its checks explicitly with
-`cargo clippy -p dashcraft-app --all-targets -- -D warnings` and
-`cargo test -p dashcraft-app`; do not require it for every default-member iteration.
+`cargo clippy -p powerbin-app --all-targets -- -D warnings` and
+`cargo test -p powerbin-app`; do not require it for every default-member iteration.
 
 ## Architecture and extension points
 

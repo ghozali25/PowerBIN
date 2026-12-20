@@ -6,7 +6,7 @@
 // removes a KPI; the save writes them into Orders.tmdl and leaves the other files byte-identical.
 //
 //   (cd app && npx tauri build --debug --no-bundle)
-//   node scripts/app-checks/measure-props.mjs [path/to/dashcraft-app.exe]
+//   node scripts/app-checks/measure-props.mjs [path/to/powerbin-app.exe]
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { CTRL, js, launch, openProperties, reporter, root, selectTotalSales, sleep, title } from './cdp.mjs'

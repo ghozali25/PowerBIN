@@ -1,4 +1,4 @@
-//! `dashcraft open`: launches the desktop app (`dashcraft-app`) on a file
+//! `dashcraft open`: launches the desktop app (`powerbin-app`) on a file
 //! or folder.
 //!
 //! The app is looked up, in order: `$DASHCRAFT_APP`; next to this executable;
@@ -18,7 +18,7 @@ use crate::common::{Context, Status, prog};
 /// Environment variable overriding the app executable.
 const APP_ENV: &str = "DASHCRAFT_APP";
 /// File name (without extension) of the desktop app executable.
-const APP_BIN: &str = "dashcraft-app";
+const APP_BIN: &str = "powerbin-app";
 /// macOS bundle name.
 const BUNDLE: &str = "DashCraft.app";
 
@@ -139,15 +139,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn dashcraft_app_overrides_the_lookup_unless_empty() {
-        let set = |n: &str| (n == "DASHCRAFT_APP").then(|| OsString::from("/opt/dashcraft-app"));
-        assert_eq!(app_override(set), Some(PathBuf::from("/opt/dashcraft-app")));
+    fn powerbin_app_overrides_the_lookup_unless_empty() {
+        let set = |n: &str| (n == "DASHCRAFT_APP").then(|| OsString::from("/opt/powerbin-app"));
+        assert_eq!(app_override(set), Some(PathBuf::from("/opt/powerbin-app")));
         assert_eq!(app_override(|_| Some(OsString::new())), None);
         assert_eq!(app_override(|_| None), None);
     }
 
     #[test]
-    fn candidates_look_for_the_dashcraft_app_executable() {
+    fn candidates_look_for_the_powerbin_app_executable() {
         let found = candidates();
         assert!(!found.is_empty());
         assert!(

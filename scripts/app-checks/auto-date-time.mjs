@@ -7,7 +7,7 @@
 // datePartOnly relationships; turning it off and saving gives back the example's files.
 //
 //   (cd app && npx tauri build --debug --no-bundle)
-//   node scripts/app-checks/auto-date-time.mjs [path/to/dashcraft-app.exe]
+//   node scripts/app-checks/auto-date-time.mjs [path/to/powerbin-app.exe]
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { CTRL, js, launch, openFileMenu, reporter, root, sleep, title } from './cdp.mjs'

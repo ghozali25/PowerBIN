@@ -5,7 +5,7 @@
 // TMDL), the ribbon offers the next free name and Esc drops it, and a calculation group refuses it.
 //
 //   (cd app && npx tauri build --debug --no-bundle)
-//   node scripts/app-checks/new-column.mjs [path/to/dashcraft-app.exe]
+//   node scripts/app-checks/new-column.mjs [path/to/powerbin-app.exe]
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { CTRL, js, launch, reporter, sleep, title } from './cdp.mjs'

@@ -8,7 +8,7 @@
 // files stay as they were.
 //
 //   (cd app && npx tauri build --debug --no-bundle)
-//   node scripts/app-checks/roles.mjs [path/to/dashcraft-app.exe]
+//   node scripts/app-checks/roles.mjs [path/to/powerbin-app.exe]
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { CTRL, js, launch, reporter, root, sleep, title } from './cdp.mjs'

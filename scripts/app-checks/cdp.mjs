@@ -20,7 +20,7 @@ export const js = (value) => JSON.stringify(value).replace(/[<>\/\u2028\u2029]/g
  * Copies Acme, starts the app on it with DevTools on `port` and connects to the page. `keep`
  * starts again on the copy and data folder of the previous launch (a restart after a crash).
  */
-export async function launch(port, exe = process.argv[2] ?? join(root, 'target', 'debug', 'dashcraft-app.exe'), { keep = false } = {}) {
+export async function launch(port, exe = process.argv[2] ?? join(root, 'target', 'debug', 'powerbin-app.exe'), { keep = false } = {}) {
   if (process.platform !== 'win32') throw new Error('the app checks drive WebView2 and run on Windows only')
   if (!existsSync(exe)) throw new Error(`${exe} missing: build it with (cd app && npx tauri build --debug --no-bundle)`)
   const copy = join(root, 'target', 'tmp', 'app-checks', 'acme-outfitters')

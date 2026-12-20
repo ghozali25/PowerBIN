@@ -5,7 +5,7 @@
 // the end (nothing is committed).
 //
 //   (cd app && npx tauri build --debug --no-bundle)
-//   node scripts/app-checks/formula-intellisense.mjs [path/to/dashcraft-app.exe]
+//   node scripts/app-checks/formula-intellisense.mjs [path/to/powerbin-app.exe]
 import { ALT, CTRL, launch, reporter, selectTotalSales, sleep } from './cdp.mjs'
 
 const SHIFT = 8

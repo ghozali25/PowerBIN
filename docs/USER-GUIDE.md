@@ -25,7 +25,7 @@ Open a file or folder with any of:
 - **File → Open** (Browse this device, or Open a folder), the start page, Ctrl/⌘+O (file) or Ctrl/⌘+Shift+O (folder);
 - **File → Recent**;
 - drag and drop onto the window;
-- the command line: `dashcraft open <path>` (from the CLI) or `dashcraft-app <path>`.
+- the command line: `dashcraft open <path>` (from the CLI) or `powerbin-app <path>`.
 
 What you can open: a `.pbip` file or project folder, a `*.SemanticModel` or `*.Report` folder, a `.pbix` or unzipped PBIX folder, a `.pbit`, `model.bim`, a TMDL folder, `.abf`, `.vpax`, an Excel workbook with a Power Pivot model, `.pq`/`.pqt`, dataflow definitions, `.rdl`, `.pbids`, `.pbiviz`, `.mez`/`.pqx`. DashCraft recognises the format from the content, not the extension.
 
@@ -252,7 +252,7 @@ The app reads the files you open, the blob map and the CSVs you pick. It writes 
 
 ## CLI recipes
 
-The `dashcraft` CLI runs the same readers, engines and renderer headlessly. Build it with `cargo build --release -p dashcraft-cli`. Exit codes: 0 success, 1 fatal error, 2 the input has errors (see [CLI.md](CLI.md#exit-codes)), which makes most commands usable as CI gates as they are.
+The `dashcraft` CLI runs the same readers, engines and renderer headlessly. Build it with `cargo build --release -p powerbin-cli`. Exit codes: 0 success, 1 fatal error, 2 the input has errors (see [CLI.md](CLI.md#exit-codes)), which makes most commands usable as CI gates as they are.
 
 ### Inspect in CI
 

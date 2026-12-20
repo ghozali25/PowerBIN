@@ -5,7 +5,7 @@
 // again by Autodetect (one undo step: undo and redo follow); the save writes relationships.tmdl.
 //
 //   (cd app && npx tauri build --debug --no-bundle)
-//   node scripts/app-checks/relationships.mjs [path/to/dashcraft-app.exe]
+//   node scripts/app-checks/relationships.mjs [path/to/powerbin-app.exe]
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { CTRL, js, launch, reporter, sleep, title } from './cdp.mjs'

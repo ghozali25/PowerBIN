@@ -9,7 +9,7 @@
 //
 //   (cd app && npx tauri build --debug --no-bundle)
 //   npm install --prefix target/tmp/a11y --no-save accessibility-checker-engine   # optional
-//   node scripts/app-checks/external-changes.mjs [path/to/dashcraft-app.exe]
+//   node scripts/app-checks/external-changes.mjs [path/to/powerbin-app.exe]
 import { spawnSync } from 'node:child_process'
 import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'

@@ -13,7 +13,7 @@ use serde::Serialize;
 
 /// The program's name, used in usage, help, `--version` and every message on stderr.
 pub const fn prog() -> &'static str {
-    "dashcraft"
+    "powerbin"
 }
 
 /// Global flags, available to every subcommand.

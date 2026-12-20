@@ -32,7 +32,7 @@ export const commands = {
 	 */
 	aiDemoMode: () => __TAURI_INVOKE<boolean>("ai_demo_mode"),
 	/**
-	 *  Path given on the command line (`dashcraft-app <path>`), if any. The UI calls this once
+	 *  Path given on the command line (`powerbin-app <path>`), if any. The UI calls this once
 	 *  on startup and opens the path; it is not consumed so a webview reload reopens it.
 	 */
 	startupPath: () => __TAURI_INVOKE<string | null>("startup_path"),

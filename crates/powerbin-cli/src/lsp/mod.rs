@@ -381,7 +381,7 @@ impl Server {
         }
         json!({
             "capabilities": features::capabilities(),
-            "serverInfo": {"name": "dashcraft", "version": env!("CARGO_PKG_VERSION")},
+            "serverInfo": {"name": "powerbin", "version": env!("CARGO_PKG_VERSION")},
         })
     }
 

@@ -26,8 +26,8 @@ Use only the DashCraft name in code, configuration and current documentation:
 1. **No aliases.** The `pbiview` binary is removed. `PBIVIEW_APP`, `PBIVIEW_BLOB_MAP`,
    `PBIVIEW_CONFIG_DIR` and `PBIVIEW_AI_API_KEY` are no longer read; only the `DASHCRAFT_*` names
    are. `dashcraft open` no longer looks for `pbiview-app` or `pbiview.app`.
-2. **Front-end crates:** `pbiview-cli` → `dashcraft-cli` (folder `crates/dashcraft-cli`, library
-   `dashcraft_cli`), `pbiview-app` → `dashcraft-app` (library `dashcraft_app_lib`), the fuzz crate
+2. **Front-end crates:** `pbiview-cli` → `powerbin-cli` (folder `crates/powerbin-cli`, library
+   `powerbin_cli`), `pbiview-app` → `powerbin-app` (library `powerbin_app_lib`), the fuzz crate
    `pbiview-fuzz` → `dashcraft-fuzz`. The library crates keep the `pbi-*` prefix, which names the
    file format, not the product.
 3. **Developer and test variables:** `DASHCRAFT_REFERENCE`, `DASHCRAFT_BLESS`,
@@ -48,7 +48,7 @@ Use only the DashCraft name in code, configuration and current documentation:
 
 ## Consequences
 
-- One name everywhere: `cargo build -p dashcraft-cli`, `cargo test -p dashcraft-app`, `DASHCRAFT_*`.
+- One name everywhere: `cargo build -p powerbin-cli`, `cargo test -p powerbin-app`, `DASHCRAFT_*`.
 - Anyone who built from source before 2026-10-25 and set a `PBIVIEW_*` variable must rename it,
   and the repository variable `PBIVIEW_ATTEST` (if set) becomes `DASHCRAFT_ATTEST`.
 - The decision stays reversible as ADR-0009 describes; a future rename repeats this change set.

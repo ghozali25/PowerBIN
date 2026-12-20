@@ -216,7 +216,7 @@ A changed value is a Desktop behaviour change: note it in `docs/DEVLOG.md`.
 ## Writer checks (GT-6): Desktop opens DashCraft's output
 
 ```powershell
-cargo build -p dashcraft-cli
+cargo build -p powerbin-cli
 target/debug/dashcraft convert target/groundtruth/acme-desktop/AcmeOutfitters.pbip --to pbip --out target/groundtruth/s9/pbip
 target/debug/dashcraft convert target/groundtruth/acme-desktop/AcmeOutfitters.pbip --to pbit --out target/groundtruth/s9/AcmeOutfitters.pbit
 ```

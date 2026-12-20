@@ -194,7 +194,7 @@ fn commands_md_is_up_to_date() {
     let committed = std::fs::read_to_string(&path).unwrap_or_default();
     assert!(
         committed == generated,
-        "docs/COMMANDS.md is stale: run `cargo run -q -p dashcraft-cli --bin dashcraft -- commands --markdown > docs/COMMANDS.md` \
+        "docs/COMMANDS.md is stale: run `cargo run -q -p powerbin-cli --bin dashcraft -- commands --markdown > docs/COMMANDS.md` \
          (or DASHCRAFT_BLESS=1 cargo test -p pbi-ops --test registry)"
     );
 }

@@ -1,4 +1,4 @@
-//! DashCraft desktop app (`dashcraft-app`): Tauri 2 shell (Rust backend for the Svelte UI in
+//! DashCraft desktop app (`powerbin-app`): Tauri 2 shell (Rust backend for the Svelte UI in
 //! `app/src`).
 //!
 //! The app is a thin front end over the command registry (`pbi-ops`, ADR-0007): documents live
@@ -40,7 +40,7 @@ use tauri_specta::Event;
 pub use error::AppError;
 pub use state::AppState;
 
-/// Path passed on the command line (`dashcraft-app <path>`), captured once at startup.
+/// Path passed on the command line (`powerbin-app <path>`), captured once at startup.
 #[derive(Debug, Default, Clone)]
 pub struct StartupPath(Option<PathBuf>);
 
@@ -213,7 +213,7 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     /// Regenerates `app/src/lib/bindings.ts` from the registered commands and types.
-    /// Run via `npm run bindings` (or `cargo test -p dashcraft-app export_bindings`) after
+    /// Run via `npm run bindings` (or `cargo test -p powerbin-app export_bindings`) after
     /// changing any command signature; commit the result.
     #[test]
     fn export_bindings() {
@@ -912,7 +912,7 @@ mod tests {
             return;
         };
         let root =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/dashcraft-app-tests/edit");
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/powerbin-app-tests/edit");
         let _ = std::fs::remove_dir_all(&root);
         let project = root.join("acme");
         copy_dir(&source, &project);
@@ -1319,7 +1319,7 @@ mod tests {
             return;
         };
         let folder = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target/dashcraft-app-tests/remote/Remote.Report");
+            .join("../../target/powerbin-app-tests/remote/Remote.Report");
         let _ = std::fs::remove_dir_all(&folder);
         copy_dir(&source, &folder);
         std::fs::write(
@@ -1372,7 +1372,7 @@ mod tests {
             return;
         };
         let folder = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target/dashcraft-app-tests/cache/AcmeOutfitters.SemanticModel");
+            .join("../../target/powerbin-app-tests/cache/AcmeOutfitters.SemanticModel");
         let _ = std::fs::remove_dir_all(&folder);
         copy_dir(&model, &folder);
         assert_eq!(open(&webview, &folder)["summary"]["onOpen"], "none");

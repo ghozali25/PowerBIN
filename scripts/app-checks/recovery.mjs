@@ -4,7 +4,7 @@
 // edit for the next start, where Discard deletes it for good.
 //
 //   (cd app && npx tauri build --debug --no-bundle)
-//   node scripts/app-checks/recovery.mjs [path/to/dashcraft-app.exe]
+//   node scripts/app-checks/recovery.mjs [path/to/powerbin-app.exe]
 import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { aceJs, installChecker } from './a11y.mjs'

@@ -34,7 +34,7 @@ use crate::common::{Context, EXIT_FATAL, prog};
 /// DashCraft opens Power BI files offline (PBIP, PBIX, PBIT, TMDL, TMSL,
 /// PBIR): inspect, lint, refresh, export, render, and the command registry.
 #[derive(Debug, Parser)]
-#[command(name = "dashcraft", version, propagate_version = true)]
+#[command(name = "powerbin", version, propagate_version = true)]
 struct Cli {
     /// Log progress on stderr (-v info, -vv debug, -vvv trace).
     #[arg(short, long, action = ArgAction::Count, global = true)]

@@ -8,7 +8,7 @@
 //
 //   (cd app && npx tauri build --debug --no-bundle)
 //   npm install --prefix target/tmp/a11y --no-save accessibility-checker-engine
-//   node scripts/app-checks/formula-keys.mjs [path/to/dashcraft-app.exe]
+//   node scripts/app-checks/formula-keys.mjs [path/to/powerbin-app.exe]
 import { installChecker, requireChecker } from './a11y.mjs'
 import { ALT, CTRL, js, launch, reporter, selectTotalSales, sleep } from './cdp.mjs'
 

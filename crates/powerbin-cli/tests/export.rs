@@ -40,7 +40,7 @@ fn reference_root() -> PathBuf {
 }
 
 fn dashcraft(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_dashcraft"))
+    Command::new(env!("CARGO_BIN_EXE_powerbin"))
         .args(args)
         .current_dir(reference_root())
         .env_remove("RUST_LOG")
@@ -98,7 +98,7 @@ struct TmpDir(PathBuf);
 impl TmpDir {
     fn new(name: &str) -> Self {
         let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("dashcraft-cli-{name}-{}", std::process::id()));
+            .join(format!("powerbin-cli-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         TmpDir(dir)

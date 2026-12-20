@@ -19,7 +19,7 @@ fn tmp_dir() -> tempfile::TempDir {
 #[test]
 fn mcp_initializes_and_lists_tools_over_stdio() {
     let dir = tmp_dir();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_dashcraft"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_powerbin"))
         .args(["mcp", "--tool-names", "underscore"])
         .current_dir(dir.path())
         .env_remove("RUST_LOG")
@@ -101,7 +101,7 @@ fn mcp_initializes_and_lists_tools_over_stdio() {
 #[test]
 fn mcp_rejects_unknown_filters_and_a_filesystem_root_default() {
     let dir = tmp_dir();
-    let o = Command::new(env!("CARGO_BIN_EXE_dashcraft"))
+    let o = Command::new(env!("CARGO_BIN_EXE_powerbin"))
         .args(["mcp", "--read-root", ".", "--allow", "rendr"])
         .current_dir(dir.path())
         .stdin(Stdio::null())
@@ -112,7 +112,7 @@ fn mcp_rejects_unknown_filters_and_a_filesystem_root_default() {
     assert!(String::from_utf8_lossy(&o.stderr).contains("--allow rendr"));
 
     let root = dir.path().ancestors().last().unwrap();
-    let o = Command::new(env!("CARGO_BIN_EXE_dashcraft"))
+    let o = Command::new(env!("CARGO_BIN_EXE_powerbin"))
         .arg("mcp")
         .current_dir(root)
         .stdin(Stdio::null())

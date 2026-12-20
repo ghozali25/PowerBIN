@@ -25,8 +25,8 @@ Node 20.19+ or 22.12+ for the app.
 ```sh
 git clone https://github.com/ghozali25/PowerBIN
 cd PowerBIN
-cargo build --release -p dashcraft-cli   # the CLI (rename pending)
-target/release/dashcraft inspect path/to/report.pbix
+cargo build --release -p powerbin-cli
+target/release/powerbin inspect path/to/report.pbix
 ```
 
 ## Status

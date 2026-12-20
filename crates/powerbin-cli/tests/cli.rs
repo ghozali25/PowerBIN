@@ -47,7 +47,7 @@ fn reference_root() -> PathBuf {
 }
 
 fn dashcraft_cmd(args: &[&str]) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_dashcraft"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_powerbin"));
     cmd.args(args)
         .current_dir(reference_root())
         .env_remove("RUST_LOG")
@@ -102,7 +102,7 @@ fn optional_fixture(rel: &str) -> Option<PathBuf> {
 /// A fresh folder under `target/tmp`, removed when dropped.
 fn tmp_dir() -> tempfile::TempDir {
     tempfile::Builder::new()
-        .prefix("dashcraft-cli-")
+        .prefix("powerbin-cli-")
         .tempdir_in(env!("CARGO_TARGET_TMPDIR"))
         .unwrap()
 }
@@ -893,7 +893,7 @@ fn convert_to_pbip_writes_an_equivalent_project() {
 #[test]
 fn open_reports_a_missing_app_or_input() {
     let o = dashcraft_cmd(&["open", PBIP])
-        .env("DASHCRAFT_APP", "/nonexistent/dashcraft-app")
+        .env("DASHCRAFT_APP", "/nonexistent/powerbin-app")
         .output()
         .unwrap();
     assert_exit(&o, 1);

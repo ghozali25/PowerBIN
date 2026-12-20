@@ -9,7 +9,7 @@
 // saved project reads them back as groups and computes them on Refresh.
 //
 //   (cd app && npx tauri build --debug --no-bundle)
-//   node scripts/app-checks/groups.mjs [path/to/dashcraft-app.exe]
+//   node scripts/app-checks/groups.mjs [path/to/powerbin-app.exe]
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { CTRL, js, launch, reporter, sleep, title } from './cdp.mjs'

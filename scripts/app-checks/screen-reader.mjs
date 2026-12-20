@@ -5,7 +5,7 @@
 // Guidepup and configures the runner (`npx @guidepup/setup`); it takes over the keyboard and the
 // speech of the machine it runs on, so don't run it on your desktop while you work.
 //
-//   node scripts/app-checks/screen-reader.mjs [path/to/dashcraft-app]
+//   node scripts/app-checks/screen-reader.mjs [path/to/powerbin-app]
 //
 // GUIDEPUP_DIR is the folder whose node_modules has @guidepup/guidepup (default
 // target/tmp/screen-reader/tools). Works on a copy of Acme Outfitters under
@@ -21,7 +21,7 @@ import { root, sleep } from './cdp.mjs'
 const platform = process.platform
 const mac = platform === 'darwin'
 const win = platform === 'win32'
-const exe = process.argv[2] ?? join(root, 'target', 'debug', win ? 'dashcraft-app.exe' : 'dashcraft-app')
+const exe = process.argv[2] ?? join(root, 'target', 'debug', win ? 'powerbin-app.exe' : 'powerbin-app')
 const tools = process.env.GUIDEPUP_DIR ?? join(root, 'target', 'tmp', 'screen-reader', 'tools')
 const out = join(root, 'target', 'tmp', 'screen-reader', 'run')
 
