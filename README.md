@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/images/powerbin-mark.png" width="160" alt="PowerBIN logo"></p>
+
 # PowerBIN
 
 **Open Power BI files anywhere, offline, in a native app and CLI written in Rust.**
