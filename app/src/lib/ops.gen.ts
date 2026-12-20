@@ -1164,7 +1164,7 @@ export interface ColumnUpdateOut {
 
 /**
  * Serializable description of a command (`commands.list`,
- * `commands.describe`, `dashcraft commands --json`).
+ * `commands.describe`, `powerbin commands --json`).
  */
 export interface CommandInfo {
   /** Stable dotted id (`doc.open`); the JSON-RPC method name. */
@@ -2833,7 +2833,7 @@ export interface DocLintParams {
   layout?: boolean | null
   /**
    * `ok` is `false` for findings at or above this severity (default
-   * `error`), as `dashcraft lint --deny`.
+   * `error`), as `powerbin lint --deny`.
    */
   deny?: SeverityParam | null
 }
@@ -8347,7 +8347,7 @@ export interface OpsCommands {
   'doc.recovery.restore': { params: RecoveryIdParams; output: RecoveryRestoreOut }
   /** Deletes a recovery journal and the unsaved edits it holds. */
   'doc.recovery.discard': { params: RecoveryIdParams; output: RecoveryDiscardOut }
-  /** The full model, reports and reader diagnostics: the `dashcraft inspect --json` schema (schemaVersion 1). */
+  /** The full model, reports and reader diagnostics: the `powerbin inspect --json` schema (schemaVersion 1). */
   'doc.inspect': { params: DocInspectParams; output: Inspect }
   /** Every model table with its columns, measure names, partitions, hierarchies and loaded row count. */
   'model.tables': { params: ModelParams; output: ModelTablesOut }
@@ -8699,7 +8699,7 @@ export interface OpsCommands {
   'ai.consent.revoke': { params: ConsentRevokeParams; output: ConsentRevokeOut }
   /** Changes the AI settings (enable, providers, default provider, limits, sample rows); never holds keys. Not available to agents. */
   'ai.settings.set': { params: SettingsSetParams; output: SettingsSetOut }
-  /** Stores a provider's API key in the OS keychain. Desktop app only (the key travels in the parameters); use `dashcraft ai login` on the command line. */
+  /** Stores a provider's API key in the OS keychain. Desktop app only (the key travels in the parameters); use `powerbin ai login` on the command line. */
   'ai.apiKey.set': { params: ApiKeySetParams; output: ApiKeyOut }
   /** Deletes a provider's API key from the OS keychain (DASHCRAFT_AI_API_KEY is not affected). Not available to agents. */
   'ai.apiKey.clear': { params: ApiKeyClearParams; output: ApiKeyOut }
@@ -8942,7 +8942,7 @@ export function makeOps<O = undefined>(run: OpsRunner<O>) {
     docRecoveryRestore: (params: RecoveryIdParams, options?: O) => run('doc.recovery.restore', params, options),
     /** Deletes a recovery journal and the unsaved edits it holds. */
     docRecoveryDiscard: (params: RecoveryIdParams, options?: O) => run('doc.recovery.discard', params, options),
-    /** The full model, reports and reader diagnostics: the `dashcraft inspect --json` schema (schemaVersion 1). */
+    /** The full model, reports and reader diagnostics: the `powerbin inspect --json` schema (schemaVersion 1). */
     docInspect: (params: DocInspectParams, options?: O) => run('doc.inspect', params, options),
     /** Every model table with its columns, measure names, partitions, hierarchies and loaded row count. */
     modelTables: (params: ModelParams, options?: O) => run('model.tables', params, options),
@@ -9294,7 +9294,7 @@ export function makeOps<O = undefined>(run: OpsRunner<O>) {
     aiConsentRevoke: (params: ConsentRevokeParams, options?: O) => run('ai.consent.revoke', params, options),
     /** Changes the AI settings (enable, providers, default provider, limits, sample rows); never holds keys. Not available to agents. */
     aiSettingsSet: (params: SettingsSetParams = {}, options?: O) => run('ai.settings.set', params, options),
-    /** Stores a provider's API key in the OS keychain. Desktop app only (the key travels in the parameters); use `dashcraft ai login` on the command line. */
+    /** Stores a provider's API key in the OS keychain. Desktop app only (the key travels in the parameters); use `powerbin ai login` on the command line. */
     aiApiKeySet: (params: ApiKeySetParams, options?: O) => run('ai.apiKey.set', params, options),
     /** Deletes a provider's API key from the OS keychain (DASHCRAFT_AI_API_KEY is not affected). Not available to agents. */
     aiApiKeyClear: (params: ApiKeyClearParams, options?: O) => run('ai.apiKey.clear', params, options),

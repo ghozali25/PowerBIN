@@ -396,7 +396,7 @@ impl AiSettings {
         if let Some(field) = secret_field(&value) {
             return Err(AiError::InvalidSettings(format!(
                 "the AI settings may not contain secrets (found a '{field}' field): API keys go \
-                 in the OS keychain (`dashcraft ai login`, the app) or DASHCRAFT_AI_API_KEY"
+                 in the OS keychain (`powerbin ai login`, the app) or DASHCRAFT_AI_API_KEY"
             )));
         }
         let settings: AiSettings = serde_json::from_value(value)

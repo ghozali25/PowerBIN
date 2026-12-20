@@ -29,7 +29,7 @@ pub enum AiError {
     /// AI features are off (the default).
     #[error(
         "AI features are disabled (the default); a person can enable them with \
-         `dashcraft run ai.settings.set` or in the app (see docs/AI.md)"
+         `powerbin run ai.settings.set` or in the app (see docs/AI.md)"
     )]
     Disabled,
     /// No settings location could be determined.
@@ -52,7 +52,7 @@ pub enum AiError {
     ConsentRequired(Box<ConsentScope>),
     /// The provider needs an API key and none is available.
     #[error(
-        "no API key for AI provider '{provider}': store one in the OS keychain (`dashcraft ai \
+        "no API key for AI provider '{provider}': store one in the OS keychain (`powerbin ai \
          login`, the app, or pbi_ai::store_api_key) or set DASHCRAFT_AI_API_KEY{}",
         detail.as_deref().map(|d| format!(" ({d})")).unwrap_or_default()
     )]
@@ -129,7 +129,7 @@ fn consent_message(scope: &ConsentScope) -> String {
     };
     format!(
         "consent required: sending {} for {} to AI provider '{}' at {} ({place}) has not been \
-         granted. A person must grant it, e.g. `dashcraft run ai.consent.grant -p provider={} -p \
+         granted. A person must grant it, e.g. `powerbin run ai.consent.grant -p provider={} -p \
          capability={}{}` or in the app; preview the exact request with ai.preview",
         scope.exposure.description(),
         scope.capability,

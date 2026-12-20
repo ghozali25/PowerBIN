@@ -432,7 +432,7 @@ async fn api_keys_are_only_taken_from_the_app_and_never_written_to_settings() {
             .await
             .unwrap_err();
         assert_eq!(reason(&e), "forbidden", "{caller:?}");
-        assert!(e.message.contains("dashcraft ai login") && !e.message.contains("sk-from-cli"));
+        assert!(e.message.contains("powerbin ai login") && !e.message.contains("sk-from-cli"));
     }
     let out = r
         .try_as(
@@ -452,7 +452,7 @@ async fn api_keys_are_only_taken_from_the_app_and_never_written_to_settings() {
             .map(|k| k.expose().to_owned()),
         Some("sk-from-app-123".into())
     );
-    // The library function used by `dashcraft ai login`.
+    // The library function used by `powerbin ai login`.
     host.clone()
         .scope(async { pbi_ai::store_api_key("lan", "sk-lib-key").unwrap() })
         .await;

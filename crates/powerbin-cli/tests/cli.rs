@@ -332,7 +332,7 @@ fn inspect_json_semantic_model_folder() {
     assert_eq!((count(&v, "errors"), count(&v, "warnings")), (0, 0));
 }
 
-/// `dashcraft <args>` run in `dir` (relative paths stay machine-independent).
+/// `powerbin <args>` run in `dir` (relative paths stay machine-independent).
 fn dashcraft_in(dir: &Path, args: &[&str]) -> Output {
     dashcraft_cmd(args)
         .current_dir(dir)
@@ -670,7 +670,7 @@ fn missing_path_is_a_fatal_error() {
     assert!(o.stdout.is_empty());
     let err = stderr(&o);
     assert!(
-        err.starts_with("dashcraft: error: cannot open examples/does-not-exist.pbix"),
+        err.starts_with("powerbin: error: cannot open examples/does-not-exist.pbix"),
         "{err}"
     );
     assert!(err.contains("no such file or directory"), "{err}");
@@ -692,7 +692,7 @@ fn zip_slip_archive_is_refused() {
     assert_exit(&o, 1);
     assert!(o.stdout.is_empty());
     let err = stderr(&o);
-    assert!(err.starts_with("dashcraft: error: cannot open"), "{err}");
+    assert!(err.starts_with("powerbin: error: cannot open"), "{err}");
     assert!(err.contains("refused"), "{err}");
     assert!(!dir.path().parent().unwrap().join("evil.txt").exists());
 }
@@ -746,7 +746,7 @@ fn usage_errors_are_fatal_and_help_succeeds() {
     }
     let o = dashcraft(&["--version"]);
     assert_exit(&o, 0);
-    assert!(stdout(&o).starts_with("dashcraft "));
+    assert!(stdout(&o).starts_with("powerbin "));
 }
 
 // ---------------------------------------------------------------------------
@@ -898,7 +898,7 @@ fn open_reports_a_missing_app_or_input() {
         .unwrap();
     assert_exit(&o, 1);
     let err = stderr(&o);
-    assert!(err.starts_with("dashcraft: error: DASHCRAFT_APP"), "{err}");
+    assert!(err.starts_with("powerbin: error: DASHCRAFT_APP"), "{err}");
 
     let o = dashcraft(&["open", "examples/does-not-exist.pbix"]);
     assert_exit(&o, 1);

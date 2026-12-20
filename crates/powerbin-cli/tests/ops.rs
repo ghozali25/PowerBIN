@@ -1,4 +1,4 @@
-//! `dashcraft commands`, `run` (single commands and batches) and `serve`
+//! `powerbin commands`, `run` (single commands and batches) and `serve`
 //! (JSON-lines RPC) end to end on the synthetic Acme Outfitters example,
 //! against its `expected.json`.
 
@@ -314,7 +314,7 @@ fn run_save_writes_only_the_edited_file() {
     assert_eq!(json_out(&o)["changed"], true);
     let err = stderr(&o);
     assert!(
-        err.contains("dashcraft: saved ") && err.contains("wrote ") && err.contains("Orders.tmdl"),
+        err.contains("powerbin: saved ") && err.contains("wrote ") && err.contains("Orders.tmdl"),
         "{err}"
     );
     let after = files(&acme);
@@ -341,7 +341,7 @@ fn run_save_writes_only_the_edited_file() {
     let o = dashcraft(&["run", "doc.list", "--save"]);
     assert_exit(&o, 1);
 }
-/// A running `dashcraft serve`.
+/// A running `powerbin serve`.
 struct Server {
     child: std::process::Child,
     out: BufReader<std::process::ChildStdout>,

@@ -1,8 +1,8 @@
-//! `dashcraft ai login|logout`: store or delete an AI provider's API key in
+//! `powerbin ai login|logout`: store or delete an AI provider's API key in
 //! the OS keychain. The key is read without echo from the terminal (or from
 //! stdin with `--stdin`), never from arguments, so it stays out of shell
 //! history and process listings. Everything else about AI goes through the
-//! `ai.*` registry commands (`dashcraft run ai.status`, …); see docs/AI.md.
+//! `ai.*` registry commands (`powerbin run ai.status`, …); see docs/AI.md.
 
 use std::io::{BufRead as _, IsTerminal as _};
 

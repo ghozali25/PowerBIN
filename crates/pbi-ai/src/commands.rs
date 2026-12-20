@@ -1392,7 +1392,7 @@ impl Command for AiApiKeySet {
         CommandMeta {
             id: "ai.apiKey.set",
             title: "Store an AI API key",
-            summary: "Stores a provider's API key in the OS keychain. Desktop app only (the key travels in the parameters); use `dashcraft ai login` on the command line.",
+            summary: "Stores a provider's API key in the OS keychain. Desktop app only (the key travels in the parameters); use `powerbin ai login` on the command line.",
             examples: &[(
                 "From the app's settings page",
                 r#"{"provider": "openai", "key": "<key typed by the user>"}"#,
@@ -1405,7 +1405,7 @@ impl Command for AiApiKeySet {
         if ctx.caller() != CallerKind::App {
             return Err(AiError::Forbidden(
                 "ai.apiKey.set only accepts keys from the desktop app; on the command line use \
-                 `dashcraft ai login` (reads the key without echo) or DASHCRAFT_AI_API_KEY. If you \
+                 `powerbin ai login` (reads the key without echo) or DASHCRAFT_AI_API_KEY. If you \
                  typed a real key on a command line, it may be in your shell history: rotate it"
                     .into(),
             )

@@ -86,7 +86,7 @@ Per-capability `limits`: `maxTokens` (default 2000), `temperature` (0.2), `timeo
 
 Keys are stored only in the OS keychain (macOS Keychain, Windows Credential Manager, Secret Service on Linux) under service `dashcraft`, account `ai:<provider id>`:
 
-- on the command line: `dashcraft ai login` (prompts without echo);
+- on the command line: `powerbin ai login` (prompts without echo);
 - in the app: File → Options and settings → Options → **AI** → **Set key…** next to the provider (a password field; the key goes to the keychain through `ai.apiKey.set` and is never shown again; **Clear key** runs `ai.apiKey.clear`);
 - for CI or headless machines without a keychain: the environment variable `DASHCRAFT_AI_API_KEY`, used when the keychain has no key for the provider.
 
@@ -413,7 +413,7 @@ Examples:
 
 ### `ai.apiKey.set`
 
-**Store an AI API key.** Stores a provider's API key in the OS keychain. Desktop app only (the key travels in the parameters); use `dashcraft ai login` on the command line.
+**Store an AI API key.** Stores a provider's API key in the OS keychain. Desktop app only (the key travels in the parameters); use `powerbin ai login` on the command line.
 
 _not offered to agents, writes files; since 0.3.0._
 
