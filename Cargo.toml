@@ -1,0 +1,112 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "xtask", "app/src-tauri"]
+# app/src-tauri (package and binary `dashcraft-app`) is added to members once scaffolded; kept out of
+# default-members so `cargo test` does not require webview system libraries.
+default-members = ["crates/*", "xtask"]
+
+[workspace.package]
+version = "0.6.0"
+edition = "2024"
+rust-version = "1.94"
+license = "MIT OR Apache-2.0"
+publish = false
+repository = "https://github.com/ghozali25/PowerBIN"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+dbg_macro = "warn"
+todo = "warn"
+
+[workspace.dependencies]
+# internal
+pbi-locale = { path = "crates/pbi-locale" }
+pbi-model = { path = "crates/pbi-model" }
+pbi-tmdl = { path = "crates/pbi-tmdl" }
+pbi-tmsl = { path = "crates/pbi-tmsl" }
+pbi-pbir = { path = "crates/pbi-pbir" }
+pbi-core = { path = "crates/pbi-core" }
+pbi-m = { path = "crates/pbi-m" }
+pbi-engine = { path = "crates/pbi-engine" }
+pbi-dax = { path = "crates/pbi-dax" }
+pbi-vertipaq = { path = "crates/pbi-vertipaq" }
+pbi-session = { path = "crates/pbi-session" }
+pbi-render = { path = "crates/pbi-render" }
+pbi-ops = { path = "crates/pbi-ops" }
+pbi-ai = { path = "crates/pbi-ai" }
+# serialization / utils
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", features = ["preserve_order", "float_roundtrip", "arbitrary_precision"] }
+indexmap = { version = "2.14", features = ["serde"] }
+thiserror = "2.0.21"
+anyhow = "1.0.104"
+encoding_rs = "0.8.42"
+regex = "1.13"
+chrono = { version = "0.4.45", default-features = false, features = ["std", "clock", "serde"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+walkdir = "3.1"
+# capability-based filesystem handles (`PathPolicy` TOCTOU confinement in `pbi-ops`)
+cap-std = "4.0"
+# random lineage tags of new model objects (ADR-0014); already in the tree through DataFusion
+uuid = { version = "1.26", default-features = false, features = ["std", "v4"] }
+# read-only XML DOM (RDL, ABF backup header/log; no DTDs, node limit)
+roxmltree = "0.21.1"
+# streaming XML reader for XLSX worksheets (pbi-m; no DTD or custom entity expansion)
+quick-xml = "0.42.0"
+sha2 = "0.11.1"
+# containers / formats
+zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
+flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
+read-fonts = "0.46"
+csv = "1.4"
+rusqlite = { version = "0.43.0", features = ["bundled"] }
+# data
+arrow = { version = "59.2", default-features = false, features = ["prettyprint", "csv", "json"] }
+parquet = { version = "59.2", default-features = false, features = ["arrow", "snap", "zstd"] }
+# in-memory ChunkReader buffers for Parquet decoding; already in the tree via arrow/parquet/tokio
+bytes = "1.12"
+datafusion = { version = "55.2", default-features = false, features = ["sql", "nested_expressions", "unicode_expressions", "regex_expressions", "datetime_expressions", "string_expressions"] }
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "sync", "time"] }
+tokio-util = "0.7.20"
+# rendering
+resvg = { version = "0.51.0", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }
+usvg = { version = "0.51.0", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
+tiny-skia = "0.12"
+cosmic-text = "0.19"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "bmp"] }
+# cli
+clap = { version = "4.6.7", features = ["derive"] }
+# command registry / automation
+schemars = { version = "1.2.3", features = ["preserve_order"] }
+base64 = "0.23"
+# opt-in AI layer (pbi-ai): HTTP client (rustls, no OpenSSL) and OS keychain for provider secrets
+ureq = { version = "3.5", default-features = false, features = ["rustls", "gzip", "json"] }
+keyring = "4.2"
+# no-echo key prompt for `dashcraft ai login`
+rpassword = "7.5"
+
+# tooling (xtask)
+toml = "1.1.8"
+
+# dev
+insta = { version = "1.49", features = ["json", "yaml"] }
+pretty_assertions = "1.4.1"
+tempfile = "3.27"
+
+# Keep target/ small: workspace crates get line tables only, dependencies no debuginfo.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
