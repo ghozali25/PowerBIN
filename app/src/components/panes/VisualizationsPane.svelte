@@ -9,7 +9,7 @@
   import { ops, type OpsOutcome, type VisualWellOut } from '../../lib/ops'
   import { NOT_AVAILABLE } from '../../lib/shell'
   import { GALLERY, galleryEntry, visualKind } from '../../lib/visuals'
-  import { ANIMATED_CHARTS, ANIMATED_EFFECTS, FIDELITY, GAUGE_VARIANTS, getStyle, onStyleChange, setStyle } from '../../lib/animated'
+  import { ANIMATED_CHARTS, ANIMATED_EFFECTS, ANIMATED_THEMES, FIDELITY, GAUGE_VARIANTS, animatedFor, designsFor, getStyle, onStyleChange, setStyle } from '../../lib/animated'
 
   const wellCache = new Map<string, VisualWellOut[]>()
 
@@ -68,7 +68,7 @@
     return visual && page && reportName ? getStyle(reportName, page.name, visual.name) : null
   })
 
-  function applyAnimated(patch: Partial<{ chart: string | null; effect: string | null; gaugeVariant: string | null }>) {
+  function applyAnimated(patch: Partial<{ chart: string | null; effect: string | null; gaugeVariant: string | null; design: string | null; theme: string | null }>) {
     if (!visual || !page || !reportName) return
     const current = getStyle(reportName, page.name, visual.name)
     setStyle(reportName, page.name, visual.name, { ...current, ...patch, mode: 'animated' })
@@ -348,6 +348,31 @@
           </button>
         {/each}
       </div>
+      {#if visual && page}
+        {@const currentChart = visualStyle?.chart ?? animatedFor(visual.visualType)}
+        {#if currentChart}
+          <label class="gauge-variant">
+            Design
+            <select
+              disabled={!visual || !page || !reportName}
+              value={visualStyle?.design ?? designsFor(currentChart)[0]}
+              onchange={(e) => applyAnimated({ chart: currentChart, design: (e.currentTarget as HTMLSelectElement).value })}
+            >
+              {#each designsFor(currentChart) as v (v)}<option value={v}>{v}</option>{/each}
+            </select>
+          </label>
+          <label class="gauge-variant">
+            Theme
+            <select
+              disabled={!visual || !page || !reportName}
+              value={visualStyle?.theme ?? 'Default'}
+              onchange={(e) => applyAnimated({ chart: currentChart, theme: (e.currentTarget as HTMLSelectElement).value })}
+            >
+              {#each Object.keys(ANIMATED_THEMES) as v (v)}<option value={v}>{v}</option>{/each}
+            </select>
+          </label>
+        {/if}
+      {/if}
       {#if visualStyle?.chart === 'gauge' || visual?.visualType === 'gauge'}
         <label class="gauge-variant">
           Gauge design

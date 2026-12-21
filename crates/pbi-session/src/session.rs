@@ -7,13 +7,15 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use arrow::record_batch::RecordBatch;
+use pbi_core::container::{Container, ContainerError, ContainerKind, EntryInfo};
+use pbi_core::detect::{Confidence, DetectedFormat, DetectedParts, Detection};
 use pbi_core::{FileChange, ModelSource, OpenedDocument, ProjectFingerprint};
 use pbi_engine::{Engine, EngineSnapshot};
 use pbi_m::{BlobResolver, Clock, MapBlobResolver, NoBlobResolver, SystemClock};
 use pbi_model::names::name_key;
 use pbi_model::{
     ColumnKind, Command, CommandError, DataType, Diagnostic, Document, History, HistoryResult,
-    Model, ObjectId, TableKind,
+    Model, ModelStatus, ObjectId, Page, Report, SourceFormat, SourceInfo, TableKind,
 };
 use serde::{Deserialize, Serialize};
 
@@ -294,6 +296,28 @@ pub struct SaveAsReport {
     pub revision: u64,
 }
 
+/// Empty in-memory container for a blank (File > New) document.
+#[derive(Debug)]
+struct EmptyContainer;
+
+impl Container for EmptyContainer {
+    fn kind(&self) -> ContainerKind {
+        ContainerKind::Memory
+    }
+    fn root_label(&self) -> &str {
+        "Untitled"
+    }
+    fn entries(&self) -> &[EntryInfo] {
+        &[]
+    }
+    fn read(&self, path: &str) -> Result<Vec<u8>, ContainerError> {
+        Err(ContainerError::NotFound(path.to_owned()))
+    }
+    fn as_dyn(&self) -> &dyn Container {
+        self
+    }
+}
+
 impl Session {
     /// Opens a file or folder (PBIP, PBIX, PBIT, `.bim`, TMDL, ABF, …) with
     /// [`pbi_core::open_path`]. No data is loaded until
@@ -306,6 +330,62 @@ impl Session {
     pub fn open(path: impl AsRef<Path>, options: SessionOptions) -> Result<Session, SessionError> {
         let opened = pbi_core::open_path(path.as_ref(), &options.open)?;
         Self::from_opened(opened, options)
+    }
+
+    /// A new blank document (File > New): empty local model and one report
+    /// with one empty page, ready for Get data / adding visuals. Save As
+    /// writes it as a PBIP project.
+    ///
+    /// # Errors
+    /// [`SessionError::BlobMap`] if `options.blob_map` cannot be read.
+    pub fn blank(name: &str, options: SessionOptions) -> Result<Session, SessionError> {
+        let name = if name.trim().is_empty() {
+            "Untitled"
+        } else {
+            name.trim()
+        };
+        let mut document = Document {
+            source: SourceInfo {
+                format: SourceFormat::Pbip,
+                path: name.to_owned(),
+                entries: Vec::new(),
+            },
+            model: Some(Model {
+                name: name.to_owned(),
+                ..Model::default()
+            }),
+            model_status: ModelStatus::Local,
+            reports: vec![Report {
+                name: name.to_owned(),
+                pages: vec![Page {
+                    name: "page1".to_owned(),
+                    display_name: "Page 1".to_owned(),
+                    ..Page::default()
+                }],
+                active_page: Some("page1".to_owned()),
+                ..Report::default()
+            }],
+            ..Document::default()
+        };
+        document.assign_ids();
+        Self::from_opened(
+            OpenedDocument {
+                document,
+                detection: Detection {
+                    format: DetectedFormat::Pbip,
+                    confidence: Confidence::Certain,
+                    signals: vec!["blank document (File > New)".to_owned()],
+                    parts: DetectedParts::default(),
+                },
+                container: Arc::new(EmptyContainer),
+                model_source: None,
+                extra_models: Vec::new(),
+                report_sources: Vec::new(),
+                parts: Vec::new(),
+                outline: None,
+            },
+            options,
+        )
     }
 
     /// Wraps an already opened document.

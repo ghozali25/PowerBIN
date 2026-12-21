@@ -223,6 +223,18 @@ export async function openDocument(path: string): Promise<Outcome<LoadedDocument
   return views
 }
 
+/** File > New: a blank document (empty model, one empty page). */
+export async function newDocument(name = 'Untitled'): Promise<Outcome<LoadedDocument>> {
+  const opened = await ops.docNew({ name })
+  if (!opened.ok) return opened
+  const views = await loadViews(opened.value.docId)
+  if (!views.ok) {
+    void ops.docClose({ docId: opened.value.docId })
+    return views
+  }
+  return views
+}
+
 /** The newest document the backend already holds (survives a webview reload). */
 export async function currentDocument(): Promise<LoadedDocument | null> {
   const listed = await ops.docList({})

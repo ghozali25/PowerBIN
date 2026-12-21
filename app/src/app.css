@@ -107,8 +107,14 @@
   --color-border-strong: #d1d1d1;
   /* Bottom border of text inputs: at least 3:1 against the pane (WCAG 1.4.11), as in Fluent 2. */
   --color-border-accessible: #616161;
-  --color-chrome: #edf1f7; /* navy-tinted chrome: title bar, ribbon tabs */ /* title bar, ribbon tabs, view rail, status bar */
-  --color-ribbon: #fbfcfe;
+  --color-chrome: #edf1f7; /* view rail, status bar */
+  --color-ribbon: #16213a; /* PowerBIN navy ribbon (logo) */
+  --color-ribbon-deep: #101a30;
+  --color-ribbon-text: #f4f7fc;
+  --color-ribbon-muted: #a9bcd6;
+  --color-ribbon-hover: #24365c;
+  --color-ribbon-selected: #2c4470;
+  --color-ribbon-border: #2a3c61;
   --color-pane: #ffffff;
   --color-pane-strip: #f7f9fa; /* collapsed panes */
   --color-canvas: #eaeaea; /* around report pages and the model diagram */

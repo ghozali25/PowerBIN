@@ -2842,6 +2842,11 @@ export interface DocListOut {
   documents: DocSummary[]
 }
 
+export interface DocNewParams {
+  /** Document/report name (default "Untitled"). */
+  name?: string | null
+}
+
 export interface DocOpenParams {
   /**
    * File or folder: `.pbip`, `.pbix`, `.pbit`, `*.SemanticModel`,
@@ -4291,6 +4296,15 @@ export interface GroupParam {
    * dates and true/false for true/false columns.
    */
   values: JsonValue[]
+}
+
+export interface GroupVisualsParams {
+  docId: string
+  report?: string | null
+  page?: string | null
+  /** Names of at least two visuals to group. */
+  visuals: string[]
+  displayName?: string | null
 }
 
 /** One header of a preview. */
@@ -8329,6 +8343,8 @@ export interface OpsCommands {
   'doc.detect': { params: PathParams; output: DetectOut }
   /** Opens a Power BI file or folder into the workspace (no data loaded yet) and returns its docId and summary. */
   'doc.open': { params: DocOpenParams; output: DocSummary }
+  /** Creates a blank document (empty model, one report page) in the workspace; Save As writes it as a PBIP project. */
+  'doc.new': { params: DocNewParams; output: DocSummary }
   /** Closes an open document and frees its data; unsaved edits require explicit discardChanges. */
   'doc.close': { params: DocCloseParams; output: DocCloseOut }
   /** The open documents of the workspace with their summaries. */
@@ -8521,6 +8537,10 @@ export interface OpsCommands {
   'report.visual.add': { params: AddVisualParams; output: VisualEditOut }
   /** Removes a visual from a report page as one undoable edit. */
   'report.visual.delete': { params: DeleteVisualParams; output: DocumentEditOut }
+  /** Removes a visual group container; its visuals become individually selectable at their page positions, as one undoable edit. */
+  'report.visual.ungroup': { params: DeleteVisualParams; output: DocumentEditOut }
+  /** Groups two or more visuals into a new visual group container as one undoable edit. */
+  'report.visual.group': { params: GroupVisualsParams; output: DocumentEditOut }
   /** Switches a visual's visualType and prunes incompatible wells as one undoable edit. */
   'report.visual.changeType': { params: ChangeVisualTypeParams; output: VisualEditOut }
   /** Adds a model column or measure to a visual's data well as one undoable edit. */
@@ -8716,6 +8736,7 @@ export const OPS_META = {
   'commands.batch': { category: 'meta', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
   'doc.detect': { category: 'workspace', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
   'doc.open': { category: 'workspace', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
+  'doc.new': { category: 'workspace', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'doc.close': { category: 'workspace', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'doc.list': { category: 'workspace', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
   'doc.status': { category: 'workspace', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
@@ -8812,6 +8833,8 @@ export const OPS_META = {
   'report.visual.wells': { category: 'inspect', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
   'report.visual.add': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'report.visual.delete': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.visual.ungroup': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.visual.group': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'report.visual.changeType': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'report.visual.addField': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'report.visual.removeField': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
@@ -8924,6 +8947,8 @@ export function makeOps<O = undefined>(run: OpsRunner<O>) {
     docDetect: (params: PathParams, options?: O) => run('doc.detect', params, options),
     /** Opens a Power BI file or folder into the workspace (no data loaded yet) and returns its docId and summary. */
     docOpen: (params: DocOpenParams, options?: O) => run('doc.open', params, options),
+    /** Creates a blank document (empty model, one report page) in the workspace; Save As writes it as a PBIP project. */
+    docNew: (params: DocNewParams = {}, options?: O) => run('doc.new', params, options),
     /** Closes an open document and frees its data; unsaved edits require explicit discardChanges. */
     docClose: (params: DocCloseParams, options?: O) => run('doc.close', params, options),
     /** The open documents of the workspace with their summaries. */
@@ -9116,6 +9141,10 @@ export function makeOps<O = undefined>(run: OpsRunner<O>) {
     reportVisualAdd: (params: AddVisualParams, options?: O) => run('report.visual.add', params, options),
     /** Removes a visual from a report page as one undoable edit. */
     reportVisualDelete: (params: DeleteVisualParams, options?: O) => run('report.visual.delete', params, options),
+    /** Removes a visual group container; its visuals become individually selectable at their page positions, as one undoable edit. */
+    reportVisualUngroup: (params: DeleteVisualParams, options?: O) => run('report.visual.ungroup', params, options),
+    /** Groups two or more visuals into a new visual group container as one undoable edit. */
+    reportVisualGroup: (params: GroupVisualsParams, options?: O) => run('report.visual.group', params, options),
     /** Switches a visual's visualType and prunes incompatible wells as one undoable edit. */
     reportVisualChangeType: (params: ChangeVisualTypeParams, options?: O) => run('report.visual.changeType', params, options),
     /** Adds a model column or measure to a visual's data well as one undoable edit. */

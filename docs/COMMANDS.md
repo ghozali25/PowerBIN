@@ -90,6 +90,7 @@ Flags: **M** mutates an open document (ordered per document) · **L** long-runni
 | [`commands.batch`](#commandsbatch) | Runs ordered steps on the shared workspace; strings like "${d.docId}" reference earlier results named with "as". | A |
 | [`doc.detect`](#docdetect) | Content-based format detection of a file or folder (signals, models, reports) without reading it fully. | A |
 | [`doc.open`](#docopen) | Opens a Power BI file or folder into the workspace (no data loaded yet) and returns its docId and summary. | A |
+| [`doc.new`](#docnew) | Creates a blank document (empty model, one report page) in the workspace; Save As writes it as a PBIP project. | M A |
 | [`doc.close`](#docclose) | Closes an open document and frees its data; unsaved edits require explicit discardChanges. | M A |
 | [`doc.list`](#doclist) | The open documents of the workspace with their summaries. | A |
 | [`doc.status`](#docstatus) | Revision, unsaved edits, undo/redo, whether doc.save can save in place, and the project files changed on disk by other programs since the open or last save. | A |
@@ -186,6 +187,8 @@ Flags: **M** mutates an open document (ordered per document) · **L** long-runni
 | [`report.visual.wells`](#reportvisualwells) | Returns the data roles, limits and measure support of a visual type. | A |
 | [`report.visual.add`](#reportvisualadd) | Adds a new visual container to a report page as one undoable edit. | M A |
 | [`report.visual.delete`](#reportvisualdelete) | Removes a visual from a report page as one undoable edit. | M A |
+| [`report.visual.ungroup`](#reportvisualungroup) | Removes a visual group container; its visuals become individually selectable at their page positions, as one undoable edit. | M A |
+| [`report.visual.group`](#reportvisualgroup) | Groups two or more visuals into a new visual group container as one undoable edit. | M A |
 | [`report.visual.changeType`](#reportvisualchangetype) | Switches a visual's visualType and prunes incompatible wells as one undoable edit. | M A |
 | [`report.visual.addField`](#reportvisualaddfield) | Adds a model column or measure to a visual's data well as one undoable edit. | M A |
 | [`report.visual.removeField`](#reportvisualremovefield) | Unbinds a field from a visual's data well as one undoable edit. | M A |
@@ -427,6 +430,45 @@ Examples:
 
 - A PBIP project: `{"path":"examples/acme-outfitters/AcmeOutfitters.pbip"}`
 - With a blob map and a pinned clock: `{"path":"examples/acme-outfitters/AcmeOutfitters.pbip","blobMap":"examples/acme-outfitters/blob-map.json","now":"2026-10-21T21:35:00Z"}`
+
+### `doc.new`
+
+**New blank document.** Creates a blank document (empty model, one report page) in the workspace; Save As writes it as a PBIP project.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `name` (optional) | string \| null | Document/report name (default "Untitled"). |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string | The id to pass to other commands. |
+| `path` | string | The path as given. |
+| `format` | string | Source format (`pbip`, `pbix`, `pbit`, `bim`, `tmdl`, …). |
+| `formatLabel` | string | Detected format, for people. |
+| `hasModel` | boolean |  |
+| `modelName`? | string \| null |  |
+| `embeddedData` | boolean | Data comes from embedded VertiPaq storage (PBIX, ABF). |
+| `hasCache` | boolean | A PBIP local data cache (`.pbi/cache.abf`) is available. |
+| `blobMap` | boolean | A blob map is configured. |
+| `source` | string | Default refresh source: `auto`, `query` or `cache`. |
+| `autoRefresh` | boolean |  |
+| `loaded` | boolean | Data was loaded. |
+| `generation` | integer | Data generation (changes after every data change). |
+| `tables` | integer |  |
+| `measures` | integer |  |
+| `relationships` | integer |  |
+| `reports` | ReportBrief[] |  |
+| `diagnostics` | DiagnosticCounts | Reader diagnostics. |
+
+Examples:
+
+- Blank report: `{"name":"Untitled"}`
 
 ### `doc.close`
 
@@ -5808,6 +5850,67 @@ Result:
 Examples:
 
 - Delete a visual: `{"docId":"d1","page":"1","visual":"f7a9c9413fef68532313"}`
+
+### `report.visual.ungroup`
+
+**Ungroup a visual group.** Removes a visual group container; its visuals become individually selectable at their page positions, as one undoable edit.
+
+_mutates the document, agent-safe; since 0.4.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `report` (optional) | string \| null |  |
+| `page` (optional) | string \| null |  |
+| `visual` | string |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+
+Examples:
+
+- Ungroup KPI cards: `{"docId":"d1","page":"1","visual":"kpiGroup"}`
+
+### `report.visual.group`
+
+**Group visuals.** Groups two or more visuals into a new visual group container as one undoable edit.
+
+_mutates the document, agent-safe; since 0.4.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `report` (optional) | string \| null |  |
+| `page` (optional) | string \| null |  |
+| `visuals` | string[] | Names of at least two visuals to group. |
+| `displayName` (optional) | string \| null |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+
+Examples:
+
+- Group KPI cards: `{"docId":"d1","page":"1","visuals":["card1","card2"],"displayName":"KPI cards"}`
 
 ### `report.visual.changeType`
 

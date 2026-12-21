@@ -156,7 +156,8 @@
     gap: 16px;
     height: var(--titlebar-height);
     padding: 0 8px;
-    background: var(--color-chrome);
+    background: var(--color-ribbon-deep);
+    color: var(--color-ribbon-text);
   }
 
   .left {
@@ -166,10 +167,11 @@
   }
 
   .mark {
-    width: 18px;
-    height: 18px;
+    width: 22px;
+    height: 22px;
     margin-left: 4px;
-    background: url('/favicon.svg') center / contain no-repeat;
+    border-radius: 5px;
+    background: #fff url('/favicon.svg') center / 82% no-repeat;
   }
 
   .qat {
@@ -189,11 +191,11 @@
   }
 
   .qat button:hover:not(:disabled) {
-    background: var(--color-hover);
+    background: var(--color-ribbon-hover);
   }
 
   .qat button:disabled {
-    color: var(--color-text-disabled);
+    color: #7286a6;
     cursor: default;
   }
 
@@ -231,7 +233,7 @@
     border: none;
     outline: none;
     background: transparent;
-    color: var(--color-text);
+    color: var(--color-ribbon-text);
     font-size: 13px;
   }
 
@@ -251,7 +253,7 @@
 
   .section {
     padding: 6px 12px 2px;
-    color: var(--color-text-muted);
+    color: var(--color-ribbon-muted);
     font-size: 11px;
     font-weight: 600;
   }
@@ -270,11 +272,11 @@
 
   .results button.active,
   .results button:hover:not(:disabled) {
-    background: var(--color-hover);
+    background: var(--color-ribbon-hover);
   }
 
   .results button:disabled {
-    color: var(--color-text-disabled);
+    color: #7286a6;
     cursor: default;
   }
 
@@ -287,7 +289,7 @@
   .detail {
     margin-left: auto;
     overflow: hidden;
-    color: var(--color-text-subtle);
+    color: var(--color-ribbon-muted);
     font-size: 11px;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -295,7 +297,7 @@
 
   .none {
     padding: 8px 12px;
-    color: var(--color-text-subtle);
+    color: var(--color-ribbon-muted);
     font-style: italic;
   }
 </style>

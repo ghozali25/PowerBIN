@@ -3,8 +3,8 @@
 use pbi_model::{
     AddPage, AddVisual, AddVisualField, ChangeVisualType, DeletePage, DeleteVisual, FieldExpr,
     HistoryResult, MoveVisualField, ObjectId, Page, Position, RemoveVisualField, RenamePage,
-    Report, Visual, has_series_y_exclusion, names_eq, well_summarizes_columns,
-    wells_for_visual_type,
+    Report, SetPageVisuals, Visual, VisualKind, has_series_y_exclusion, names_eq,
+    well_summarizes_columns, wells_for_visual_type,
 };
 use pbi_session::Session;
 use schemars::JsonSchema;
@@ -468,6 +468,116 @@ impl Command for ReportVisualDelete {
             .id;
         let result = session
             .execute_document_command(DeleteVisual { visual: id })
+            .await?;
+        Ok(DocumentEditOut::committed(ctx, &entry, &result))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// report.visual.ungroup & report.visual.group
+// ---------------------------------------------------------------------------
+
+/// `report.visual.ungroup`.
+#[derive(Debug)]
+pub struct ReportVisualUngroup;
+
+impl Command for ReportVisualUngroup {
+    type Params = DeleteVisualParams;
+    type Output = DocumentEditOut;
+
+    fn meta() -> CommandMeta {
+        CommandMeta {
+            id: "report.visual.ungroup",
+            title: "Ungroup a visual group",
+            summary: "Removes a visual group container; its visuals become individually selectable at their page positions, as one undoable edit.",
+            category: Category::Edit,
+            mutates_document: true,
+            examples: &[(
+                "Ungroup KPI cards",
+                r#"{"docId": "d1", "page": "1", "visual": "kpiGroup"}"#,
+            )],
+            since: SINCE_0_4_0,
+            ..BASE
+        }
+    }
+
+    async fn run(ws: &Workspace, p: Self::Params, ctx: &Ctx) -> Result<Self::Output, OpError> {
+        let entry = doc(ws, &p.doc_id)?;
+        let session = entry.session();
+        let (_, _, pg) = page_target(session, p.report.as_deref(), p.page.as_deref())?;
+        let visuals = pg
+            .ungrouped_visuals(&p.visual)
+            .ok_or_else(|| OpError::not_found(format!("no visual group '{}'", p.visual)))?;
+        let result = session
+            .execute_document_command(SetPageVisuals {
+                page: pg.id,
+                visuals,
+                label: format!("Ungroup '{}'", p.visual),
+            })
+            .await?;
+        Ok(DocumentEditOut::committed(ctx, &entry, &result))
+    }
+}
+
+/// `report.visual.group`.
+#[derive(Debug)]
+pub struct ReportVisualGroup;
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GroupVisualsParams {
+    pub doc_id: String,
+    #[serde(default)]
+    pub report: Option<String>,
+    #[serde(default)]
+    pub page: Option<String>,
+    /// Names of at least two visuals to group.
+    pub visuals: Vec<String>,
+    #[serde(default)]
+    pub display_name: Option<String>,
+}
+
+impl Command for ReportVisualGroup {
+    type Params = GroupVisualsParams;
+    type Output = DocumentEditOut;
+
+    fn meta() -> CommandMeta {
+        CommandMeta {
+            id: "report.visual.group",
+            title: "Group visuals",
+            summary: "Groups two or more visuals into a new visual group container as one undoable edit.",
+            category: Category::Edit,
+            mutates_document: true,
+            examples: &[(
+                "Group KPI cards",
+                r#"{"docId": "d1", "page": "1", "visuals": ["card1", "card2"], "displayName": "KPI cards"}"#,
+            )],
+            since: SINCE_0_4_0,
+            ..BASE
+        }
+    }
+
+    async fn run(ws: &Workspace, p: Self::Params, ctx: &Ctx) -> Result<Self::Output, OpError> {
+        let entry = doc(ws, &p.doc_id)?;
+        let session = entry.session();
+        let (_, _, pg) = page_target(session, p.report.as_deref(), p.page.as_deref())?;
+        let name = session.new_pbir_id(|id| pg.visual(id).is_some());
+        let mut visuals = pg
+            .grouped_visuals(
+                &p.visuals,
+                &name,
+                p.display_name.as_deref().unwrap_or("Group"),
+            )
+            .ok_or_else(|| OpError::invalid_params("group needs at least two existing visuals"))?;
+        if let Some(g) = visuals.first_mut() {
+            g.kind = VisualKind::Group;
+        }
+        let result = session
+            .execute_document_command(SetPageVisuals {
+                page: pg.id,
+                visuals,
+                label: "Group visuals".to_owned(),
+            })
             .await?;
         Ok(DocumentEditOut::committed(ctx, &entry, &result))
     }

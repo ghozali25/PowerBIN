@@ -36,6 +36,7 @@
     onmovevisual,
     onresizevisual,
     ondeletevisual,
+    onungroupvisual,
   }: {
     report: ReportDto | null
     page: PageDto | null
@@ -67,6 +68,7 @@
     onmovevisual?: (visualId: number, x: number, y: number) => void
     onresizevisual?: (visualId: number, x: number, y: number, width: number, height: number) => void
     ondeletevisual?: (visualId: number) => void
+    onungroupvisual?: (visualName: string) => void
   } = $props()
 
   const PAD = 24
@@ -139,6 +141,7 @@
           {onmovevisual}
           {onresizevisual}
           {ondeletevisual}
+          {onungroupvisual}
         />
       </div>
     </div>

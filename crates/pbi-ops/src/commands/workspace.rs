@@ -317,6 +317,47 @@ impl Command for DocOpen {
 
 // ---------------------------------------------------------------------------
 
+/// `doc.new` (File > New): a blank document, empty model, one empty page.
+#[derive(Debug)]
+pub struct DocNew;
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DocNewParams {
+    /// Document/report name (default "Untitled").
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+impl Command for DocNew {
+    type Params = DocNewParams;
+    type Output = DocSummary;
+
+    fn meta() -> CommandMeta {
+        CommandMeta {
+            id: "doc.new",
+            title: "New blank document",
+            summary: "Creates a blank document (empty model, one report page) in the workspace; Save As writes it as a PBIP project.",
+            category: Category::Workspace,
+            mutates_document: true,
+            examples: &[("Blank report", r#"{"name": "Untitled"}"#)],
+            ..BASE
+        }
+    }
+
+    async fn run(ws: &Workspace, p: Self::Params, _ctx: &Ctx) -> Result<Self::Output, OpError> {
+        let name = p.name.as_deref().unwrap_or("Untitled");
+        let session = Session::blank(name, SessionOptions::default())?;
+        let entry = ws.insert(
+            session,
+            PathBuf::from(name),
+            name.to_owned(),
+            DocOptions::default(),
+        )?;
+        Ok(summary(&entry).await)
+    }
+}
+
 /// `doc.close`.
 #[derive(Debug)]
 pub struct DocClose;

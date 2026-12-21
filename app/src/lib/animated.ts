@@ -15,7 +15,8 @@ export interface AnimatedChart {
   note?: string
 }
 
-/** All 25 PowerBA catalog charts (bklit-catalog TYPES), in catalog order. */
+/** Full PowerBA catalog: bklit TYPES (25) + visuals.html cards (42) union +
+ * Power BI standard card/table/matrix/decomposition. 48 entries. */
 export const ANIMATED_CHARTS: AnimatedChart[] = [
   { id: 'area', label: 'Area Chart', fidelity: ['areaChart', 'stackedAreaChart'], isNew: false },
   { id: 'bar', label: 'Bar Chart', fidelity: ['barChart', 'columnChart', 'clusteredBarChart', 'clusteredColumnChart'], isNew: false },
@@ -40,9 +41,82 @@ export const ANIMATED_CHARTS: AnimatedChart[] = [
   { id: 'sankey', label: 'Sankey Chart', fidelity: [], isNew: true, note: 'Two-stage flow: total -> categories (visual data has one category level).' },
   { id: 'scatter', label: 'Scatter Chart', fidelity: ['scatterChart'], isNew: false },
   { id: 'sparkline', label: 'Sparkline', fidelity: [], isNew: true },
-  { id: 'sunburst', label: 'Sunburst Chart', fidelity: ['treemap'], isNew: false, note: 'Single ring from one category level; inner ring is the total.' },
+  { id: 'sunburst', label: 'Sunburst Chart', fidelity: [], isNew: false, note: 'Single ring from one category level; inner ring is the total.' },
   { id: 'waterfall', label: 'Waterfall Chart', fidelity: ['waterfallChart'], isNew: false },
+  // visuals.html cards not in bklit TYPES (ported from ali's PowerBA code)
+  { id: 'chord', label: 'Chord', fidelity: [], isNew: true, note: 'Circular flow between categories (one category level: total hub).' },
+  { id: 'treemap', label: 'Treemap', fidelity: ['treemap'], isNew: false },
+  { id: 'bullet', label: 'Bullet', fidelity: [], isNew: true, note: 'Value vs target (second measure or max).' },
+  { id: 'calendar', label: 'Calendar Heatmap', fidelity: [], isNew: true, note: 'Values laid out as calendar cells in order.' },
+  { id: 'wordcloud', label: 'Word Cloud', fidelity: [], isNew: true },
+  { id: 'network', label: 'Network Graph', fidelity: [], isNew: true },
+  { id: 'parallel', label: 'Parallel Coordinates', fidelity: [], isNew: true, note: 'One axis per numeric column.' },
+  { id: 'stream', label: 'Streamgraph', fidelity: ['ribbonChart'], isNew: false },
+  { id: 'activity', label: 'Activity Gauge', fidelity: [], isNew: true, note: 'Concentric progress rings, designs Full/270°/Semi/Pattern fill.' },
+  { id: 'horizon', label: 'Horizon Chart', fidelity: [], isNew: true },
+  { id: 'ridge', label: 'Ridgeline Plot', fidelity: [], isNew: true },
+  { id: 'lollipop', label: 'Lollipop Chart', fidelity: [], isNew: true },
+  { id: 'rose', label: 'Rose Donut', fidelity: [], isNew: true },
+  { id: 'linear', label: 'Linear Gauge', fidelity: [], isNew: true, note: 'Designs: Linear, Bar in Bar, Cylinder, Thermometer, vertical variants.' },
+  { id: 'datepicker', label: 'Date Picker Slicer', fidelity: ['slicer'], isNew: false, note: 'Preset ranges + range bar from category labels; filtering itself stays with the fidelity slicer.' },
+  { id: 'slicerpanel', label: 'Slicer Panel', fidelity: ['slicer', 'advancedSlicerVisual', 'listSlicer', 'textSlicer'], isNew: false, note: 'Multi-select panel rendering; selection/filtering stays with the fidelity slicer.' },
+  { id: 'kpi', label: 'KPI Card', fidelity: ['kpi', 'scorecard'], isNew: false, note: 'Count-up value, delta vs previous, sparkline, target bar; 12 themes.' },
+  { id: 'pictogram', label: 'Pictogram', fidelity: [], isNew: true },
+  // Power BI standard visuals as selectable Animated choices
+  { id: 'card', label: 'Card', fidelity: ['cardVisual', 'card'], isNew: false, note: 'Animated count-up number.' },
+  { id: 'multirow', label: 'Multi-row Card', fidelity: ['multiRowCard'], isNew: false },
+  { id: 'table', label: 'Table', fidelity: ['tableEx'], isNew: false },
+  { id: 'matrix', label: 'Matrix', fidelity: ['pivotTable'], isNew: false, note: 'Heat-shaded matrix from summarized rows.' },
+  { id: 'decomposition', label: 'Decomposition Tree', fidelity: ['decompositionTreeVisual'], isNew: false, note: 'Total splitting into category branches (one level in summarized data).' },
 ]
+
+/** Design variants per chart — PowerBA bklit-catalog DESIGNS + designs.html selectors. */
+export const ANIMATED_DESIGNS: Record<string, string[]> = {
+  area: ['Gradient', 'Solid', 'Step', 'Dots', 'Glow', 'Minimal'],
+  bar: ['Rounded', 'Sharp', 'Lollipop', 'Pattern', 'Horizontal', 'Glow'],
+  line: ['Smooth', 'Step', 'Dots', 'Dashed', 'Glow', 'Minimal'],
+  composed: ['Bar + Line', 'Area + Line', 'Stacked Bar + Line', 'Dual Axis', 'Powerviz'],
+  sparkline: ['Area', 'Line', 'Bars', 'Dots', 'Glow'],
+  gauge: ['Notches', 'Needle', 'Triangle', 'Polygon', 'Solid Arc', 'Sector', 'Progress Ring', 'Zones', 'Dots', 'Gradient', 'Pattern', 'Semicircle', 'Linear'],
+  pie: ['Donut', 'Pie', 'Exploded', 'Pattern', 'Glow', 'Labels'],
+  ring: ['Round', 'Square', 'Thin', 'Thick', 'Glow'],
+  radial: ['Bars', 'Dots', 'Lines', 'Glow'],
+  radar: ['Filled', 'Outline', 'Dots', 'Glow'],
+  funnel: ['Rounded', 'Sharp', 'Trapezoid', 'Outline'],
+  waterfall: ['Rounded', 'Sharp', 'Outline', 'Glow'],
+  boxplot: ['Filled', 'Outline', 'Dots', 'Horizontal'],
+  candlestick: ['Solid', 'Hollow', 'Glow', 'Minimal'],
+  scatter: ['Bubble', 'Dots', 'Ring', 'Glow'],
+  heatmap: ['Rounded', 'Sharp', 'Dots', 'Mono'],
+  gantt: ['Rounded', 'Sharp', 'Progress', 'Milestone'],
+  sankey: ['Curved', 'Straight', 'Glow', 'Mono'],
+  sunburst: ['Two Ring', 'One Ring', 'Exploded', 'Glow'],
+  choropleth: ['Blue', 'Teal', 'Mono', 'Hatch'],
+  globe: ['PowerBA', 'Mono', 'Glow'],
+  globebklit: ['Bklit', 'Mono', 'Glow'],
+  live: ['Area', 'Line', 'Glow'],
+  particle: ['Particles', 'Trail', 'Glow'],
+  profitloss: ['Line', 'Bars', 'Glow'],
+  kpi: ['Light', 'Dark', 'Navy', 'Mint', 'Sunset', 'Glass', 'IBCS', 'Minimal', 'Neon', 'Pastel', 'Forest', 'Mono'],
+  card: ['Light', 'Dark', 'Navy', 'Mint', 'Sunset', 'Glass', 'IBCS', 'Minimal', 'Neon', 'Pastel', 'Forest', 'Mono'],
+  datepicker: ['Cream', 'Dark Yellow', 'White', 'Teal', 'Pop-up', 'Preset Sidebar'],
+  activity: ['Full', '270°', 'Semi', 'Pattern fill'],
+  slicerpanel: ['Light', 'Dark', 'Navy', 'Mint'],
+  linear: ['Linear', 'Bar in Bar', 'Cylinder', 'Thermometer', 'Linear Vertical', 'Bar in Bar Vertical'],
+}
+export const designsFor = (id: string): string[] => ANIMATED_DESIGNS[id] ?? ['Default', 'Glow', 'Mono']
+
+/** Colour themes — PowerBA bklit-catalog VARIANTS. */
+export const ANIMATED_THEMES: Record<string, { pal: string[]; bg: string }> = {
+  Default: { pal: ['#118dff', '#12b5a5', '#ff8a3d', '#7c5cff', '#e5488c', '#f5b301', '#22a06b', '#4cc3ff', '#8d6e63', '#90a4ae'], bg: '#ffffff' },
+  Ocean: { pal: ['#0369a1', '#0284c7', '#38bdf8', '#2dd4bf', '#0d9488', '#155e75', '#67e8f9', '#2563eb', '#0891b2', '#7dd3fc'], bg: '#f0f9ff' },
+  Sunset: { pal: ['#f97316', '#ef4444', '#f59e0b', '#ec4899', '#8b5cf6', '#facc15', '#fb7185', '#ea580c', '#a855f7', '#fda4af'], bg: '#fff7ed' },
+  Forest: { pal: ['#166534', '#16a34a', '#65a30d', '#0d9488', '#a3e635', '#15803d', '#84cc16', '#134e4a', '#4ade80', '#365314'], bg: '#f0fdf4' },
+  Neon: { pal: ['#22d3ee', '#a3e635', '#f0abfc', '#facc15', '#fb7185', '#34d399', '#818cf8', '#f472b6', '#38bdf8', '#e879f9'], bg: '#09090b' },
+  Pastel: { pal: ['#93c5fd', '#6ee7b7', '#fcd34d', '#c4b5fd', '#f9a8d4', '#fca5a5', '#a5b4fc', '#5eead4', '#fde68a', '#d8b4fe'], bg: '#fdf4ff' },
+  Mono: { pal: ['#18181b', '#3f3f46', '#52525b', '#71717a', '#a1a1aa', '#27272a', '#404040', '#737373', '#d4d4d8', '#171717'], bg: '#fafafa' },
+  IBCS: { pal: ['#404040', '#808080', '#b0b0b0', '#d0d0d0', '#e5484d', '#16a34a', '#606060', '#989898', '#c8c8c8', '#282828'], bg: '#ffffff' },
+}
 
 /** All 7 PowerBA effects (bklit-catalog EFFECTS). Particle Line is also a chart above. */
 export const ANIMATED_EFFECTS = [
@@ -63,7 +137,7 @@ export const GAUGE_VARIANTS = [
 
 /** Animated counterpart of a fidelity visualType, if any. Card/KPI -> animated number. */
 export function animatedFor(visualType: string): string | null {
-  if (['cardVisual', 'card', 'multiRowCard', 'kpi', 'scorecard'].includes(visualType)) return 'card'
+  if (visualType === 'slicer' || visualType === 'advancedSlicerVisual') return 'slicerpanel'
   return ANIMATED_CHARTS.find((c) => c.fidelity.includes(visualType))?.id ?? null
 }
 
@@ -73,9 +147,13 @@ export interface VisualStyle {
   chart: string | null
   effect: string | null
   gaugeVariant: string | null
+  /** Design variant (designs.html / bklit DESIGNS) for the chosen chart. */
+  design?: string | null
+  /** Colour theme (bklit VARIANTS). */
+  theme?: string | null
 }
 
-export const FIDELITY: VisualStyle = { mode: 'fidelity', chart: null, effect: null, gaugeVariant: null }
+export const FIDELITY: VisualStyle = { mode: 'fidelity', chart: null, effect: null, gaugeVariant: null, design: null, theme: null }
 
 // Style persistence: PowerBIN metadata in localStorage, keyed by
 // report/page/visual name. The PBIX/PBIP file is never touched, so it stays
@@ -183,7 +261,8 @@ export function chartData(csv: string): ChartData {
 // ---------------------------------------------------------------------------
 // SVG rendering. Every chart id + effect id renders from ChartData.
 
-const PAL = ['#118dff', '#12b5a5', '#ff8a3d', '#7c5cff', '#e5488c', '#f5b301', '#22a06b', '#4cc3ff', '#8d6e63', '#90a4ae']
+let PAL = ANIMATED_THEMES.Default.pal
+let DESIGN: string | null = null
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 const compact = (v: number) =>
   Math.abs(v) >= 1e9 ? `${(v / 1e9).toFixed(1)}B` : Math.abs(v) >= 1e6 ? `${(v / 1e6).toFixed(1)}M`
@@ -192,19 +271,27 @@ const compact = (v: number) =>
 export function renderAnimated(
   chartId: string,
   data: ChartData,
-  opts: { width: number; height: number; title?: string | null; effect?: string | null; gaugeVariant?: string | null },
+  opts: { width: number; height: number; title?: string | null; effect?: string | null; gaugeVariant?: string | null; design?: string | null; theme?: string | null },
 ): string {
   const { width: w, height: h } = opts
+  const theme = ANIMATED_THEMES[opts.theme ?? 'Default'] ?? ANIMATED_THEMES.Default
+  PAL = theme.pal
+  DESIGN = opts.design ?? null
+  const dark = theme.bg === '#09090b' || ['Dark', 'Navy', 'Neon'].includes(opts.design ?? '')
+  const ink = dark ? '#e4e4e7' : '#173f5f'
+  const bg = ['Dark', 'Neon'].includes(opts.design ?? '') ? '#09090b' : opts.design === 'Navy' ? '#0f2040' : theme.bg
   const vals = data.series[0]?.values ?? []
   const labels = data.labels
   const title = opts.title ? `<text x="12" y="20" class="t">${esc(opts.title)}</text>` : ''
   const top = opts.title ? 30 : 10
   const body = renderBody(chartId, data, w, h, top, opts.gaugeVariant ?? null)
-  const fx = opts.effect && opts.effect !== chartId ? effectOverlay(opts.effect, w, h) : ''
+  const fx = (opts.effect && opts.effect !== chartId ? effectOverlay(opts.effect, w, h) : '')
+    + (DESIGN === 'Glow' ? effectOverlay('fx-glow', w, h) : '')
+    + (DESIGN ? `<text x="${w - 10}" y="${h - 8}" text-anchor="end" class="l">${esc(DESIGN)}</text>` : '')
   return `<svg viewBox="0 0 ${w} ${h}" width="100%" height="100%" role="img" aria-label="${esc(opts.title ?? chartId)}">
 <style>
-.t{font:600 13px system-ui;fill:#173f5f}.l{font:10px system-ui;fill:#64748b}.v{font:700 12px system-ui;fill:#173f5f}
-.big{font:800 34px system-ui;fill:#173f5f}
+.t{font:600 13px system-ui;fill:${ink}}.l{font:10px system-ui;fill:${dark ? '#a1a1aa' : '#64748b'}}.v{font:700 12px system-ui;fill:${ink}}
+.big{font:800 34px system-ui;fill:${ink}}
 @keyframes grow{from{transform:scaleY(0)}to{transform:scaleY(1)}}
 @keyframes fade{from{opacity:0}to{opacity:1}}
 @keyframes draw{from{stroke-dashoffset:1200}to{stroke-dashoffset:0}}
@@ -216,7 +303,7 @@ export function renderAnimated(
 .line{stroke-dasharray:1200;animation:draw 1.1s ease both}
 @media (prefers-reduced-motion: reduce){*{animation:none!important}}
 </style>
-<rect width="${w}" height="${h}" fill="#ffffff"/>${title}${body}${fx}</svg>`
+<rect width="${w}" height="${h}" fill="${bg}"/>${title}${body}${fx}</svg>`
   void vals; void labels
 }
 
@@ -251,10 +338,6 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
   const cx = w / 2, cy = top + (h - top) / 2, R = Math.min(w, h - top) / 2 - 18
 
   switch (id) {
-    case 'card': {
-      const v = vals[0]
-      return `<text x="${cx}" y="${cy}" text-anchor="middle" class="big fade">${compact(v)}</text><text x="${cx}" y="${cy + 24}" text-anchor="middle" class="l">${esc(d.series[0]?.name ?? '')}</text>`
-    }
     case 'bar': case 'fx-glitch': {
       const a = axes(w, h, top, max, labels)
       const bw = Math.max(3, (a.pw / vals.length) * 0.58)
@@ -440,6 +523,187 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         return `<circle class="pop" style="animation-delay:${i * 70}ms" cx="${x}" cy="${y}" r="${4 + (10 * v) / max}" fill="${PAL[i % 10]}" opacity=".9"><title>${esc(labels[i] ?? '')}: ${compact(v)}</title></circle>`
       }).join('')
       return s + legend(labels, vals, w, h)
+    }
+    case 'kpi': case 'card': {
+      const v = vals[vals.length - 1] ?? vals[0]
+      const prev = vals.length > 1 ? vals[vals.length - 2] : null
+      const delta = prev ? ((v - prev) / Math.abs(prev)) * 100 : null
+      const target = vals2.length ? vals2[vals2.length - 1] : max
+      const spark = pts(vals, 30, w - 60, h - 64, 34, max)
+      return `<text x="24" y="${top + 16}" class="l">${esc(d.series[0]?.name ?? 'KPI')}</text>
+<text x="24" y="${top + 58}" class="big countup" data-value="${v}">${compact(v)}</text>
+${delta !== null ? `<text x="24" y="${top + 80}" font-size="13" font-weight="700" fill="${delta >= 0 ? '#16a34a' : '#e5484d'}">${delta >= 0 ? '▲' : '▼'} ${Math.abs(delta).toFixed(1)}% vs previous</text>` : ''}
+<rect x="24" y="${h - 24}" width="${w - 48}" height="7" rx="3.5" fill="rgba(100,116,139,.25)"/><rect class="fade" x="24" y="${h - 24}" width="${(w - 48) * Math.min(1, v / (target || 1))}" height="7" rx="3.5" fill="${PAL[2]}"/>
+<path class="line" d="${pathOf(spark)}" fill="none" stroke="${PAL[0]}" stroke-width="2"/>`
+    }
+    case 'multirow': {
+      const rh = (h - top - 12) / Math.max(vals.length, 1)
+      return vals.map((v, i) => `<text x="18" y="${top + 8 + i * rh + rh / 2}" class="l">${esc(String(labels[i] ?? '').slice(0, 22))}</text><text x="${w - 18}" y="${top + 8 + i * rh + rh / 2}" text-anchor="end" class="v countup" data-value="${v}">${compact(v)}</text><line x1="14" y1="${top + 8 + (i + 1) * rh}" x2="${w - 14}" y2="${top + 8 + (i + 1) * rh}" stroke="rgba(100,116,139,.2)"/>`).join('')
+    }
+    case 'table': case 'matrix': {
+      const cols = d.series.length
+      const cw = (w - 130) / Math.max(cols, 1)
+      const rh = Math.min(26, (h - top - 34) / Math.max(vals.length, 1))
+      let s = `<text x="14" y="${top + 14}" class="v">${esc('Category')}</text>` + d.series.map((sr, c) => `<text x="${130 + c * cw + cw - 8}" y="${top + 14}" text-anchor="end" class="v">${esc(sr.name.slice(0, 14))}</text>`).join('')
+      s += vals.map((_v, i) => {
+        const y = top + 22 + i * rh
+        const cells = d.series.map((sr, c) => {
+          const cell = sr.values[i] ?? 0
+          const heat = id === 'matrix' ? `<rect x="${130 + c * cw}" y="${y - rh + 6}" width="${cw - 3}" height="${rh - 3}" rx="3" fill="${PAL[0]}" opacity="${0.08 + 0.75 * (cell / Math.max(...sr.values, 1))}"/>` : ''
+          return `${heat}<text x="${130 + c * cw + cw - 8}" y="${y}" text-anchor="end" class="l">${compact(cell)}</text>`
+        }).join('')
+        return `<text x="14" y="${y}" class="l">${esc(String(labels[i] ?? '').slice(0, 18))}</text>${cells}`
+      }).join('')
+      return s
+    }
+    case 'treemap': {
+      // squarified-ish: rows split by share (PowerBA treemap port)
+      let x = 12, y = top + 8
+      const W = w - 24, H = h - top - 20
+      const sorted = vals.map((v, i) => [v, labels[i]] as const).sort((a, b) => b[0] - a[0])
+      let remaining = total, remW = W
+      return sorted.map(([v, lab], i) => {
+        const frac = v / remaining
+        const bw = i === sorted.length - 1 ? remW : Math.max(28, remW * Math.min(0.72, frac * 1.35))
+        const s = `<rect class="fade" style="animation-delay:${i * 50}ms" x="${x}" y="${y}" width="${bw - 3}" height="${H - 3}" rx="6" fill="${PAL[i % 10]}"><title>${esc(String(lab))}: ${compact(v)}</title></rect>${bw > 52 ? `<text x="${x + 8}" y="${y + 20}" fill="#fff" font-size="11" font-weight="700">${esc(String(lab).slice(0, 14))}</text><text x="${x + 8}" y="${y + 36}" fill="#fff" font-size="10">${compact(v)}</text>` : ''}`
+        x += bw; remW -= bw; remaining -= v
+        return s
+      }).join('')
+    }
+    case 'chord': case 'network': case 'decomposition': {
+      const nodes = labels.slice(0, 10)
+      const pos = nodes.map((_, i) => {
+        const ang = (i / Math.max(nodes.length, 1)) * Math.PI * 2 - Math.PI / 2
+        return [cx + R * 0.82 * Math.cos(ang), cy + R * 0.82 * Math.sin(ang)] as const
+      })
+      let s = ''
+      if (id === 'decomposition') {
+        s += `<rect x="${cx - 52}" y="${top + 6}" width="104" height="30" rx="8" fill="#173f5f"/><text x="${cx}" y="${top + 25}" text-anchor="middle" fill="#fff" font-size="12" font-weight="700">Total ${compact(total)}</text>`
+        s += nodes.map((lab, i) => {
+          const x = 40 + ((w - 80) * (i + 0.5)) / nodes.length
+          return `<path class="fade" d="M${cx},${top + 36} C${cx},${top + 70} ${x},${top + 70} ${x},${top + 96}" fill="none" stroke="${PAL[i % 10]}" stroke-width="${2 + 8 * (vals[i] / total)}" opacity=".7"/><rect x="${x - 34}" y="${top + 96}" width="68" height="42" rx="8" fill="${PAL[i % 10]}"/><text x="${x}" y="${top + 113}" text-anchor="middle" fill="#fff" font-size="10" font-weight="700">${esc(String(lab).slice(0, 10))}</text><text x="${x}" y="${top + 128}" text-anchor="middle" fill="#fff" font-size="10">${compact(vals[i])}</text>`
+        }).join('')
+        return s
+      }
+      s += pos.map((p, i) => pos.map((q, j) => (j > i && (i + j) % 2 === 0
+        ? `<path class="fade" d="M${p[0]},${p[1]} Q${cx},${cy} ${q[0]},${q[1]}" fill="none" stroke="${PAL[i % 10]}" stroke-width="${1 + 5 * (Math.min(vals[i], vals[j]) / max)}" opacity=".4"/>` : '')).join('')).join('')
+      s += pos.map((p, i) => `<circle class="pop" style="animation-delay:${i * 60}ms" cx="${p[0]}" cy="${p[1]}" r="${9 + 15 * (vals[i] / max)}" fill="${PAL[i % 10]}"><title>${esc(String(nodes[i]))}: ${compact(vals[i])}</title></circle><text x="${p[0]}" y="${p[1] + 3}" text-anchor="middle" fill="#fff" font-size="9" font-weight="700">${esc(String(nodes[i]).slice(0, 8))}</text>`).join('')
+      return s
+    }
+    case 'bullet': case 'lollipop': {
+      const rh = (h - top - 14) / Math.max(vals.length, 1)
+      return vals.map((v, i) => {
+        const y = top + 8 + i * rh + rh / 2
+        const x2 = 118 + ((w - 160) * v) / max
+        const target = vals2[i] ?? max * 0.8
+        const tx = 118 + ((w - 160) * target) / max
+        const bar = id === 'bullet'
+          ? `<rect x="118" y="${y - rh * 0.32}" width="${w - 160}" height="${rh * 0.64}" rx="4" fill="rgba(100,116,139,.18)"/><rect class="fade" x="118" y="${y - rh * 0.2}" width="${x2 - 118}" height="${rh * 0.4}" rx="3" fill="${PAL[i % 10]}"/><line x1="${tx}" y1="${y - rh * 0.42}" x2="${tx}" y2="${y + rh * 0.42}" stroke="#173f5f" stroke-width="3"/>`
+          : `<line x1="118" y1="${y}" x2="${x2}" y2="${y}" stroke="${PAL[i % 10]}" stroke-width="3"/><circle class="pop" cx="${x2}" cy="${y}" r="7" fill="${PAL[i % 10]}"/>`
+        return `<text x="110" y="${y + 3}" text-anchor="end" class="l">${esc(String(labels[i] ?? '').slice(0, 15))}</text>${bar}<text x="${w - 12}" y="${y + 3}" text-anchor="end" class="l">${compact(v)}</text>`
+      }).join('')
+    }
+    case 'calendar': {
+      const cols = 14, rows = Math.ceil(vals.length / cols)
+      const cw = (w - 24) / cols, ch = Math.min(cw, (h - top - 20) / Math.max(rows, 1))
+      return vals.map((v, i) => `<rect class="fade" style="animation-delay:${i * 25}ms" x="${12 + (i % cols) * cw + 1.5}" y="${top + 10 + Math.floor(i / cols) * ch + 1.5}" width="${cw - 3}" height="${ch - 3}" rx="3" fill="${PAL[6]}" opacity="${0.12 + 0.88 * (v / max)}"><title>${esc(String(labels[i] ?? ''))}: ${compact(v)}</title></rect>`).join('')
+        + legend(labels, vals, w, h)
+    }
+    case 'wordcloud': {
+      return vals.map((v, i) => {
+        const fs = 11 + 30 * (v / max)
+        const x = 30 + ((i * 173) % Math.max(w - 140, 60))
+        const y = top + 34 + ((i * 67) % Math.max(h - top - 50, 40))
+        return `<text class="pop" style="animation-delay:${i * 70}ms" x="${x}" y="${y}" font-size="${fs}" font-weight="800" fill="${PAL[i % 10]}" opacity=".9">${esc(String(labels[i] ?? '').slice(0, 16))}</text>`
+      }).join('')
+    }
+    case 'parallel': {
+      const axesN = Math.max(d.series.length, 2)
+      const ax = (c: number) => 50 + ((w - 100) * c) / (axesN - 1)
+      let s = d.series.map((sr, c) => `<line x1="${ax(c)}" y1="${top + 18}" x2="${ax(c)}" y2="${h - 34}" stroke="rgba(100,116,139,.4)"/><text x="${ax(c)}" y="${h - 16}" text-anchor="middle" class="l">${esc(sr.name.slice(0, 12))}</text>`).join('')
+      s += labels.map((lab, i) => {
+        const p = d.series.map((sr, c) => [ax(c), top + 18 + (h - top - 52) * (1 - (sr.values[i] ?? 0) / Math.max(...sr.values, 1))] as const)
+        return `<path class="fade" style="animation-delay:${i * 50}ms" d="${pathOf(p as [number, number][])}" fill="none" stroke="${PAL[i % 10]}" stroke-width="2" opacity=".75"><title>${esc(String(lab))}</title></path>`
+      }).join('')
+      return s
+    }
+    case 'stream': case 'horizon': case 'ridge': {
+      const a = axes(w, h, top, max, labels)
+      if (id === 'stream') {
+        const layers = d.series.length > 1 ? d.series : [d.series[0], { name: 'b', values: vals.map((v) => v * 0.55) }, { name: 'c', values: vals.map((v) => v * 0.3) }]
+        return a.s + layers.map((sr, li) => {
+          const topP = pts(sr.values.map((v, i) => v + layers.slice(0, li).reduce((acc, x) => acc + (x.values[i] ?? 0), 0)), a.L, a.pw, a.T, a.ph, max * 1.9)
+          const botP = pts(layers.slice(0, li).reduce((acc, x) => acc.map((v, i) => v + (x.values[i] ?? 0)), vals.map(() => 0)), a.L, a.pw, a.T, a.ph, max * 1.9).reverse()
+          return `<path class="fade" style="animation-delay:${li * 90}ms" d="${pathOf(topP)} ${botP.map((q) => `L${q[0].toFixed(1)},${q[1].toFixed(1)}`).join(' ')} Z" fill="${PAL[li % 10]}" opacity=".75"/>`
+        }).join('')
+      }
+      const bands = id === 'horizon' ? 3 : Math.min(vals.length, 6)
+      const bh = (h - top - 30) / bands
+      return Array.from({ length: bands }, (_, b) => {
+        const slice = id === 'ridge' ? vals.map((v, i) => v * (0.35 + ((i + b * 3) % 7) / 9)) : vals.map((v) => Math.max(0, v - (max * b) / bands))
+        const p = pts(slice, 52, w - 70, top + 8 + b * bh, bh - 6, max / (id === 'horizon' ? bands : 1))
+        return `<path class="fade" style="animation-delay:${b * 80}ms" d="${pathOf(p)} L${w - 18},${top + 8 + (b + 1) * bh} L52,${top + 8 + (b + 1) * bh} Z" fill="${PAL[b % 10]}" opacity="${0.35 + b * 0.18}"/><text x="46" y="${top + 8 + b * bh + bh / 2}" text-anchor="end" class="l">${id === 'ridge' ? esc(String(labels[b] ?? '').slice(0, 8)) : `band ${b + 1}`}</text>`
+      }).join('')
+    }
+    case 'rose': {
+      const n = vals.length
+      return vals.map((v, i) => {
+        const a0 = (i / n) * Math.PI * 2 - Math.PI / 2, a1 = ((i + 1) / n) * Math.PI * 2 - Math.PI / 2
+        const r = R * (0.25 + 0.75 * (v / max))
+        return `<path class="pop" style="animation-delay:${i * 60}ms" d="M${cx},${cy} L${cx + r * Math.cos(a0)},${cy + r * Math.sin(a0)} A${r},${r} 0 0 1 ${cx + r * Math.cos(a1)},${cy + r * Math.sin(a1)} Z" fill="${PAL[i % 10]}" opacity=".88" stroke="#fff" stroke-width="2"><title>${esc(String(labels[i] ?? ''))}: ${compact(v)}</title></path>`
+      }).join('') + legend(labels, vals, w, h)
+    }
+    case 'activity': {
+      const semi = DESIGN === 'Semi', sweep = DESIGN === '270°' ? 0.75 : semi ? 0.5 : 1
+      return vals.slice(0, 6).map((v, i) => {
+        const r = R * (1 - i * 0.15), c = 2 * Math.PI * r
+        return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="rgba(100,116,139,.18)" stroke-width="11" stroke-dasharray="${c * sweep} ${c}" transform="rotate(${semi ? 180 : -90} ${cx} ${cy})"/><circle class="fade" cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${PAL[i % 10]}" stroke-width="11" stroke-linecap="round" stroke-dasharray="${DESIGN === 'Pattern fill' ? '3 7' : `${c * sweep * (v / max)} ${c}`}" transform="rotate(${semi ? 180 : -90} ${cx} ${cy})"><title>${esc(String(labels[i] ?? ''))}: ${compact(v)}</title></circle>`
+      }).join('') + legend(labels, vals, w, h)
+    }
+    case 'linear': {
+      const vertical = (DESIGN ?? '').includes('Vertical')
+      const rh = (h - top - 14) / Math.max(vals.length, 1)
+      return vals.map((v, i) => {
+        const f = v / max
+        if (vertical) {
+          const bw = (w - 40) / vals.length, x = 20 + i * bw, bh = h - top - 44
+          return `<rect x="${x + 6}" y="${top + 8}" width="${bw - 14}" height="${bh}" rx="8" fill="rgba(100,116,139,.18)"/><rect class="fade" x="${x + 6}" y="${top + 8 + bh * (1 - f)}" width="${bw - 14}" height="${bh * f}" rx="8" fill="${PAL[i % 10]}"/><text x="${x + bw / 2}" y="${h - 12}" text-anchor="middle" class="l">${esc(String(labels[i] ?? '').slice(0, 9))}</text>`
+        }
+        const y = top + 8 + i * rh
+        const inner = DESIGN === 'Bar in Bar'
+          ? `<rect x="118" y="${y + rh * 0.18}" width="${w - 170}" height="${rh * 0.64}" rx="6" fill="rgba(100,116,139,.2)"/><rect class="fade" x="118" y="${y + rh * 0.3}" width="${(w - 170) * f}" height="${rh * 0.4}" rx="4" fill="${PAL[i % 10]}"/>`
+          : DESIGN === 'Thermometer'
+            ? `<circle cx="132" cy="${y + rh / 2}" r="${rh * 0.34}" fill="${PAL[i % 10]}"/><rect x="132" y="${y + rh * 0.34}" width="${w - 190}" height="${rh * 0.32}" rx="${rh * 0.16}" fill="rgba(100,116,139,.2)"/><rect class="fade" x="132" y="${y + rh * 0.34}" width="${(w - 190) * f}" height="${rh * 0.32}" rx="${rh * 0.16}" fill="${PAL[i % 10]}"/>`
+            : DESIGN === 'Cylinder'
+              ? `<rect x="118" y="${y + rh * 0.16}" width="${w - 170}" height="${rh * 0.68}" rx="${rh * 0.34}" fill="rgba(100,116,139,.2)"/><rect class="fade" x="118" y="${y + rh * 0.16}" width="${(w - 170) * f}" height="${rh * 0.68}" rx="${rh * 0.34}" fill="${PAL[i % 10]}" opacity=".85"/><ellipse cx="${118 + (w - 170) * f}" cy="${y + rh / 2}" rx="6" ry="${rh * 0.34}" fill="${PAL[i % 10]}"/>`
+              : `<rect x="118" y="${y + rh * 0.24}" width="${w - 170}" height="${rh * 0.52}" rx="7" fill="rgba(100,116,139,.18)"/><rect class="fade" x="118" y="${y + rh * 0.24}" width="${(w - 170) * f}" height="${rh * 0.52}" rx="7" fill="${PAL[i % 10]}"/>`
+        return `<text x="110" y="${y + rh / 2 + 3}" text-anchor="end" class="l">${esc(String(labels[i] ?? '').slice(0, 15))}</text>${inner}<text x="${w - 12}" y="${y + rh / 2 + 3}" text-anchor="end" class="l">${compact(v)}</text>`
+      }).join('')
+    }
+    case 'datepicker': case 'slicerpanel': {
+      const presets = id === 'datepicker' ? ['Last 12M', 'Last 6M', 'Last 3M', 'All'] : labels.slice(0, 8).map(String)
+      const cols = id === 'datepicker' ? 4 : 2
+      const bw = (w - 40 - (cols - 1) * 8) / cols
+      let s = presets.map((p, i) => {
+        const x = 20 + (i % cols) * (bw + 8), y = top + 14 + Math.floor(i / cols) * 40
+        return `<rect class="fade" x="${x}" y="${y}" width="${bw}" height="32" rx="16" fill="${i === 0 ? PAL[0] : 'rgba(100,116,139,.14)'}"/><text x="${x + bw / 2}" y="${y + 20}" text-anchor="middle" font-size="11" font-weight="700" fill="${i === 0 ? '#fff' : '#64748b'}">${esc(p.slice(0, 18))}</text>`
+      }).join('')
+      if (id === 'datepicker') {
+        const a = axes(w, h, top + 66, max, labels)
+        s += a.s + `<path class="line" d="${pathOf(pts(vals, a.L, a.pw, a.T, a.ph, max))}" fill="none" stroke="${PAL[0]}" stroke-width="2.5"/>`
+        s += `<text x="20" y="${top + 62}" class="l">${esc(String(labels[0] ?? ''))} – ${esc(String(labels[labels.length - 1] ?? ''))}</text>`
+      } else {
+        s += `<text x="20" y="${h - 14}" class="l">Multi-select panel — filtering stays with the fidelity slicer</text>`
+      }
+      return s
+    }
+    case 'pictogram': {
+      const share = vals[0] / total
+      const filled = Math.round(share * 100)
+      return Array.from({ length: 100 }, (_, i) => {
+        const x = 24 + (i % 10) * ((w - 48) / 10), y = top + 16 + Math.floor(i / 10) * ((h - top - 60) / 10)
+        return `<circle class="pop" style="animation-delay:${i * 12}ms" cx="${x + 12}" cy="${y + 8}" r="7" fill="${i < filled ? PAL[0] : 'rgba(100,116,139,.22)'}"/>`
+      }).join('') + `<text x="${cx}" y="${h - 12}" text-anchor="middle" class="v">${esc(String(labels[0] ?? ''))}: ${(share * 100).toFixed(1)}% of total</text>`
     }
     default:
       return renderBody('bar', d, w, h, top, variant)

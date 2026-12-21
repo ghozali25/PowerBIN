@@ -352,7 +352,8 @@
     position: relative;
     z-index: 40;
     flex: none;
-    background: var(--color-chrome);
+    background: var(--color-ribbon-deep);
+    color: var(--color-ribbon-text);
   }
 
   .tabs {
@@ -361,7 +362,7 @@
     gap: 2px;
     height: var(--ribbon-tabs-height);
     padding: 0 8px;
-    background: var(--color-chrome);
+    background: var(--color-ribbon-deep);
   }
 
   .tab {
@@ -369,13 +370,13 @@
     padding: 0 12px;
     border: none;
     background: transparent;
-    color: var(--color-text);
+    color: var(--color-ribbon-text);
     font-size: 14px;
     cursor: pointer;
   }
 
   .tab:hover {
-    background: var(--color-hover);
+    background: var(--color-ribbon-hover);
   }
 
   .tab.active::after,
@@ -395,7 +396,7 @@
   }
 
   .tab.contextual {
-    color: var(--color-brand);
+    color: #ffb37a;
   }
 
   .tab.file {
@@ -409,9 +410,10 @@
     height: var(--ribbon-body-height);
     padding: 4px 32px 0 6px;
     overflow: hidden;
-    border-top: 1px solid var(--color-border);
-    border-bottom: 1px solid var(--color-border);
+    border-top: 1px solid var(--color-ribbon-border);
+    border-bottom: 1px solid var(--color-ribbon-border);
     background: var(--color-ribbon);
+    color: var(--color-ribbon-text);
   }
 
   .body.floating {
@@ -427,7 +429,7 @@
     flex: none;
     flex-direction: column;
     padding: 0 6px;
-    border-right: 1px solid var(--color-border);
+    border-right: 1px solid var(--color-ribbon-border);
   }
 
   .controls {
@@ -440,7 +442,7 @@
 
   .group-label {
     padding: 2px 0 4px;
-    color: var(--color-text-muted);
+    color: var(--color-ribbon-muted);
     font-size: 11px;
     text-align: center;
     white-space: nowrap;
@@ -484,7 +486,7 @@
   }
 
   .btn-wrap.split:hover:has(button:not(.unavailable)) {
-    border-color: var(--color-border);
+    border-color: var(--color-ribbon-border);
   }
 
   .btn {
@@ -493,7 +495,7 @@
     border: none;
     border-radius: 4px;
     background: transparent;
-    color: var(--color-text);
+    color: var(--color-ribbon-text);
     cursor: pointer;
   }
 
@@ -519,22 +521,22 @@
 
   .btn:hover:not(.unavailable),
   .arrow:hover:not([aria-disabled='true']) {
-    background: var(--color-hover);
+    background: var(--color-ribbon-hover);
   }
 
   .btn:active:not(.unavailable),
   .arrow:active:not([aria-disabled='true']) {
-    background: var(--color-pressed);
+    background: var(--color-ribbon-selected);
   }
 
   .btn.pressed {
-    background: var(--color-selected);
+    background: var(--color-ribbon-selected);
     box-shadow: inset 0 -2px 0 var(--color-brand);
   }
 
   .btn.unavailable,
   .arrow[aria-disabled='true'] {
-    color: var(--color-text-disabled);
+    color: #7286a6;
     cursor: default;
   }
 
@@ -559,7 +561,7 @@
     border: none;
     border-radius: 4px;
     background: transparent;
-    color: var(--color-text);
+    color: var(--color-ribbon-text);
     cursor: pointer;
   }
 
@@ -600,7 +602,7 @@
     gap: 6px;
     height: 24px;
     margin: 2px 4px;
-    color: var(--color-text-muted);
+    color: var(--color-ribbon-muted);
     font-size: 12px;
   }
 
@@ -623,8 +625,8 @@
     padding: 0 6px;
     border: 1px solid var(--color-border-strong);
     border-radius: 3px;
-    background: var(--color-chrome);
-    color: var(--color-text);
+    background: var(--color-ribbon-deep);
+    color: var(--color-ribbon-text);
     font-size: 12px;
   }
 
@@ -672,7 +674,7 @@
   .theme-name {
     max-width: 100px;
     overflow: hidden;
-    color: var(--color-text-muted);
+    color: var(--color-ribbon-muted);
     font-size: 11px;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -689,11 +691,11 @@
     border: none;
     border-radius: 3px;
     background: transparent;
-    color: var(--color-text-muted);
+    color: var(--color-ribbon-muted);
     cursor: pointer;
   }
 
   .collapse:hover {
-    background: var(--color-hover);
+    background: var(--color-ribbon-hover);
   }
 </style>

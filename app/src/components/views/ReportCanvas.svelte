@@ -71,6 +71,7 @@
     onmovevisual,
     onresizevisual,
     ondeletevisual,
+    onungroupvisual,
   }: {
     report: ReportDto
     page: PageDto
@@ -88,6 +89,7 @@
     onmovevisual?: (visualId: number, x: number, y: number) => void
     onresizevisual?: (visualId: number, x: number, y: number, width: number, height: number) => void
     ondeletevisual?: (visualId: number) => void
+    onungroupvisual?: (visualName: string) => void
   } = $props()
   const uid = $props.id()
   const editHelpId = `${uid}-edit-help`
@@ -423,7 +425,13 @@
 
   /** The "More options" items of `visual` (empty when it has no header). */
   function visualOptions(visual: string): MenuItem[] {
-    if (!rendered || !hasHeader(visual)) return []
+    if (!rendered) return []
+    if (byName.get(visual)?.isGroup) {
+      return canEdit && onungroupvisual
+        ? [{ label: 'Ungroup', onclick: () => onungroupvisual(visual) }]
+        : []
+    }
+    if (!hasHeader(visual)) return []
     const info = visualInfo.get(visual)
     const { id: reportId } = report
     const { id: pageId } = page

@@ -74,3 +74,49 @@ sparks/glow/light-band/aurora chart forms).
 - Visual result needs ali's eyes in the browser; automated checks
   cover registry completeness, CSV parsing and SVG generation for
   every chart/effect/gauge variant.
+
+## Full catalog (21 Dec 2026, ali: visuals.html + designs.html)
+
+visuals.html shows 42 cards. 18 were missing from the first Animated
+pass and are now in: Chord, Treemap, Bullet, Calendar Heatmap,
+Word Cloud, Network Graph, Parallel Coordinates, Streamgraph,
+Activity Gauge, Horizon Chart, Ridgeline Plot, Lollipop Chart,
+Rose Donut, Linear Gauge, Date Picker Slicer, Slicer Panel,
+KPI Card, Pictogram. Union with the 25 bklit TYPES = 43, plus
+Power BI standard Card, Multi-row Card, Table, Matrix and
+Decomposition Tree as selectable Animated visuals = **48 chart
+entries**, 7 effects.
+
+KPI Card / Card: count-up value, delta vs previous point,
+sparkline, target progress bar; selectable in the pane, not only
+a convert target. Date Picker / Slicer Panel render the panel;
+actual filtering stays with the fidelity slicer (honest limit).
+Chord/network/decomposition use the one category level in
+summarized visual data (total hub / branches).
+
+### Designs (designs.html + bklit DESIGNS)
+
+Every chart has a Design picker in the Visualizations pane
+(`ANIMATED_DESIGNS`): per-chart designs from bklit-catalog
+(e.g. area Gradient/Solid/Step/Dots/Glow/Minimal, bar
+Rounded/Sharp/Lollipop/Pattern/Horizontal/Glow, pie
+Donut/Pie/Exploded/Pattern/Glow/Labels, gauge 13) plus the
+designs.html selectors: KPI Card 12 themes (Light, Dark, Navy,
+Mint, Sunset, Glass, IBCS, Minimal, Neon, Pastel, Forest, Mono),
+Combo 5 (Bar + Line, Area + Line, Stacked Bar + Line, Dual Axis,
+Powerviz), Date Picker 6 (Cream, Dark Yellow, White, Teal,
+Pop-up, Preset Sidebar), Activity Gauge 4 (Full, 270°, Semi,
+Pattern fill), Slicer Panel 4 (Light, Dark, Navy, Mint),
+Linear Gauge 6 (Linear, Bar in Bar, Cylinder, Thermometer,
+Linear Vertical, Bar in Bar Vertical). Colour themes (bklit
+VARIANTS): Default, Ocean, Sunset, Forest, Neon, Pastel, Mono,
+IBCS — Theme picker next to Design. Design/theme persist with
+the visual style.
+
+### Power BI standard visuals not animated
+
+Key influencers, Q&A, Smart narrative, Paginated report,
+Power Apps and Power Automate visuals need Microsoft AI/service
+backends; they stay fidelity with honest explanations in the
+ribbon audit, not silently dropped. Map/filled map/azure map
+convert to Globe/Choropleth (no world geometry shipped).

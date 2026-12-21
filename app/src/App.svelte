@@ -44,7 +44,8 @@
   import TmdlView from './components/views/TmdlView.svelte'
   import * as ai from './lib/ai'
   import * as backend from './lib/backend'
-  import { dashboardSlug, publishDashboard } from './lib/web'
+  import { dashboardSlug, publishDashboard, setEditMode } from './lib/web'
+  import { swalInfo, swalPrompt, swalToast } from './lib/swal'
   import type {
     BlobMapDto,
     BookmarkOut,
@@ -120,6 +121,22 @@
   let ribbonTab = $state('home')
   let ribbonCollapsed = $state(false)
   let backstage = $state<BackstageSection | null>(null)
+  // Published /d/<slug>: view mode by default (portfolio visitors cannot
+  // edit); explicit Edit enables the editor, changes are never saved back.
+  const publishedSlug = dashboardSlug()
+  let viewMode = $state(publishedSlug !== null)
+  function setViewMode(on: boolean) {
+    viewMode = on
+    setEditMode(!on && publishedSlug !== null)
+    if (on) void reloadPublished()
+  }
+  async function reloadPublished() {
+    if (!publishedSlug) return
+    const res = await fetch(`/api/dashboards/${publishedSlug}`)
+    if (!res.ok) return
+    const info = (await res.json()) as { path?: string }
+    if (info.path) await openPath(info.path, true)
+  }
   let recent = $state.raw<RecentFileDto[]>([])
   let panes = $state({ filters: true, bookmarks: false, selection: false, properties: false })
   let collapsed = $state({ filters: false, viz: false, data: false, bookmarks: false, selection: false, properties: false, explain: false })
@@ -297,7 +314,6 @@
   // Monotonic request counters: responses for superseded requests are dropped.
   let openSeq = 0
   let detailsSeq = 0
-  let toastSeq = 0
   let filterSeq = 0
 
   // ---------------------------------------------------------------------------------------------
@@ -368,7 +384,7 @@
   const formulaFormat = $derived(formula?.target === 'measure' && formula.formatStringDefinition != null && formulaFormatOf === formula.id)
 
   /** Edits go through the registry's `model.*` / `doc.*` commands: they need a local model. */
-  const canEdit = $derived(backend.hasBackend && localModel && doc !== null)
+  const canEdit = $derived(backend.hasBackend && localModel && doc !== null && !viewMode)
 
   const selectedField = $derived.by((): SelectedModelField | null => {
     const s = selection
@@ -737,9 +753,7 @@
   // ---------------------------------------------------------------------------------------------
 
   function toast(kind: Toast['kind'], message: string) {
-    const id = ++toastSeq
-    toasts = [...toasts, { id, kind, message }]
-    setTimeout(() => dismiss(id), kind === 'error' ? 10_000 : 6_000)
+    swalToast(kind, message)
   }
 
   function dismiss(id: number) {
@@ -766,11 +780,11 @@
       return
     }
     const base = doc.summary.fileName.replace(/\.[^.]+$/, '')
-    const title = prompt('Dashboard title', base)?.trim()
+    const title = (await swalPrompt('Publish dashboard', base, 'Dashboard title'))?.trim()
     if (!title) return
     const slugify = (t: string) =>
       t.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'dashboard'
-    let slug = prompt('URL slug (a-z, 0-9, -)', slugify(title))?.trim().toLowerCase()
+    let slug = (await swalPrompt('Publish dashboard', slugify(title), 'URL slug (a-z, 0-9, -)'))?.trim().toLowerCase()
     if (!slug) return
     for (let attempt = 0; attempt < 20; attempt++) {
       try {
@@ -917,6 +931,23 @@
       showDocument(opened.value)
     } finally {
       if (seq === openSeq) busy = false
+    }
+  }
+
+  async function newBlankDocument() {
+    if (!(await confirmDiscard())) return
+    busy = true
+    busyLabel = 'Creating blank report…'
+    try {
+      const opened = await backend.newDocument()
+      if (!opened.ok) {
+        fail(opened.error)
+        return
+      }
+      showDocument(opened.value)
+      activeView = 'report'
+    } finally {
+      busy = false
     }
   }
 
@@ -1880,6 +1911,18 @@
     }
     if (selectedVisualId === visualId) selectedVisualId = null
     status = { message: 'Deleted visual', isError: false }
+    await afterEdit()
+  }
+
+  async function ungroupVisual(name: string) {
+    if (!canEdit || !doc || !report || !page) return
+    const r = await ops.reportVisualUngroup({ docId: doc.summary.docId, report: report.name, page: page.name, visual: name })
+    if (!r.ok) {
+      fail(r.error)
+      return
+    }
+    selectedVisualId = null
+    status = { message: 'Ungrouped — each visual can now be selected and moved on its own', isError: false }
     await afterEdit()
   }
 
@@ -3209,7 +3252,21 @@
 
 <div class="shell">
   <TitleBar title={windowTitle} items={searchItems} {qat} />
-  <Ribbon tabs={ribbonTabs} active={ribbonTab} collapsed={ribbonCollapsed} onselect={(id) => (ribbonTab = id)} onfile={() => openBackstage()} ontogglecollapse={() => (ribbonCollapsed = !ribbonCollapsed)} onunavailable={(label, reason) => toast('warning', `${label}: ${reason}`)} />
+  {#if viewMode}
+    <div class="view-bar">
+      <span class="view-title">{doc?.summary.fileName ?? 'Dashboard'}</span>
+      <span class="view-note">View mode</span>
+      <button class="view-edit" onclick={() => setViewMode(false)}>Edit</button>
+    </div>
+  {:else}
+    <Ribbon tabs={ribbonTabs} active={ribbonTab} collapsed={ribbonCollapsed} onselect={(id) => (ribbonTab = id)} onfile={() => openBackstage()} ontogglecollapse={() => (ribbonCollapsed = !ribbonCollapsed)} onunavailable={(label, reason) => toast('warning', `${label}: ${reason}`)} />
+    {#if publishedSlug}
+      <div class="view-bar editing">
+        <span class="view-note">Editing a published dashboard — changes are not saved to /d/{publishedSlug}</span>
+        <button class="view-edit" onclick={() => setViewMode(true)}>Done — back to view</button>
+      </div>
+    {/if}
+  {/if}
 
   {#if externalBar && doc}
     <div class="bar external" role="status" aria-label="Files changed on disk">
@@ -3318,7 +3375,7 @@
   {/if}
 
   <div class="workspace" aria-busy={busy}>
-    <ViewRail active={activeView} onselect={setView} disabled={doc ? [] : ['table', 'model', 'dax', 'tmdl']} />
+    {#if !viewMode}<ViewRail active={activeView} onselect={setView} disabled={doc ? [] : ['table', 'model', 'dax', 'tmdl']} />{/if}
 
     <main class="center">
       {#if !doc}
@@ -3365,6 +3422,7 @@
               onmovevisual={(id, x, y) => void moveVisual(id, x, y)}
               onresizevisual={(id, x, y, w, h) => void resizeVisual(id, x, y, w, h)}
               ondeletevisual={(id) => void deleteVisual(id)}
+              onungroupvisual={(name) => void ungroupVisual(name)}
             />
           {:else if activeView === 'table'}
             <TableView
@@ -3455,7 +3513,7 @@
       {/if}
     </main>
 
-    {#if doc}
+    {#if doc && !viewMode}
       {@render explainPane()}
       {#if activeView === 'report'}
         {#if panes.properties}{@render propertiesPane(true)}{/if}
@@ -3810,6 +3868,10 @@
     onexport={(kind) => void exportDocument(kind)}
     oncompare={doc ? (kind) => void (kind === 'disk' ? compareWithDisk() : compareWithPath(kind)) : null}
     onoptions={openAiOptions}
+    onnew={() => void newBlankDocument()}
+    ongetdata={() => void pickAndOpen('file')}
+    onimport={() => void swalInfo('Import', 'Import a Power BI file with Open / Get data. Importing themes and custom visuals (.pbiviz) is not available in PowerBIN.')}
+    onpublish={() => void publishCurrent()}
     aiEnabled={aiStatus?.enabled ?? false}
   />
 {/if}
@@ -3827,6 +3889,27 @@
 <Toasts {toasts} ondismiss={dismiss} />
 
 <style>
+  .view-bar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 6px 14px;
+    background: #16213a;
+    color: #f4f7fc;
+    border-bottom: 2px solid #f97316;
+  }
+  .view-title { font-weight: 600; }
+  .view-note { color: #a9bcd6; font-size: 12px; }
+  .view-edit {
+    margin-left: auto;
+    padding: 4px 16px;
+    border: none;
+    border-radius: 4px;
+    background: #f97316;
+    color: #fff;
+    font-weight: 600;
+    cursor: pointer;
+  }
   .shell {
     display: flex;
     flex-direction: column;

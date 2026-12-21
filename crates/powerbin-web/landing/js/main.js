@@ -8,6 +8,8 @@
   const GL = () => window.LUMEN && window.LUMEN.S;
   const setS = (k, v) => { const S = GL(); if (S) S[k] = v; };
   const hasGsap = typeof gsap !== 'undefined';
+  const swalBase = { confirmButtonColor: '#f97316', cancelButtonColor: '#64748b', background: '#16213a', color: '#f4f7fc' };
+  const toast = (icon, title) => window.Swal && Swal.fire({ ...swalBase, toast: true, position: 'bottom-end', icon, title, showConfirmButton: false, timer: 3000, timerProgressBar: true });
   if (hasGsap) gsap.registerPlugin(ScrollTrigger, SplitText);
 
   /* ---------- Dashboard management table (live from this server) ---------- */
@@ -47,27 +49,29 @@
     }));
     rowsEl.querySelectorAll('[data-copy]').forEach((b) => b.addEventListener('click', async () => {
       try { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = '✓'; setTimeout(() => (b.textContent = '⧉'), 1500); }
-      catch { prompt('Copy this URL:', b.dataset.copy); }
+      catch { Swal.fire({ ...swalBase, title: 'Copy this URL', input: 'text', inputValue: b.dataset.copy }); }
     }));
     rowsEl.querySelectorAll('[data-rename]').forEach((b) => b.addEventListener('click', async () => {
-      const title = prompt('Dashboard title', b.dataset.title)?.trim();
+      const r0 = await Swal.fire({ ...swalBase, title: 'Rename dashboard', input: 'text', inputLabel: 'Dashboard title', inputValue: b.dataset.title, showCancelButton: true, inputValidator: (v) => v.trim() ? null : 'Title is required' });
+      const title = r0.isConfirmed ? String(r0.value).trim() : null;
       if (!title || title === b.dataset.title) return;
       const res = await fetch(`/api/dashboards/${encodeURIComponent(b.dataset.rename)}`, {
         method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title }),
       });
       const body = await res.json();
-      if (body && body.status === 'ok') loadDashboards();
-      else alert('Rename failed: ' + ((body.error && body.error.message) || res.status));
+      if (body && body.status === 'ok') { loadDashboards(); toast('success', 'Dashboard renamed'); }
+      else Swal.fire({ ...swalBase, icon: 'error', title: 'Rename failed', text: (body.error && body.error.message) || String(res.status) });
     }));
     rowsEl.querySelectorAll('.dash-del').forEach((btn) => btn.addEventListener('click', async () => {
-      if (!confirm(`Delete dashboard /d/${btn.dataset.slug}? This cannot be undone.`)) return;
+      const conf = await Swal.fire({ ...swalBase, title: 'Delete dashboard?', text: `/d/${btn.dataset.slug} — this cannot be undone.`, icon: 'warning', showCancelButton: true, confirmButtonText: 'Delete', confirmButtonColor: '#dc2626' });
+      if (!conf.isConfirmed) return;
       btn.disabled = true;
       try {
         const res = await fetch(`/api/dashboards/${encodeURIComponent(btn.dataset.slug)}`, { method: 'DELETE' });
         const body = await res.json();
-        if (body && body.status === 'ok') loadDashboards();
-        else { alert('Delete failed: ' + ((body.error && body.error.message) || res.status)); btn.disabled = false; }
-      } catch (err) { alert('Delete failed: ' + err.message); btn.disabled = false; }
+        if (body && body.status === 'ok') { loadDashboards(); toast('success', 'Dashboard deleted'); }
+        else { Swal.fire({ ...swalBase, icon: 'error', title: 'Delete failed', text: (body.error && body.error.message) || String(res.status) }); btn.disabled = false; }
+      } catch (err) { Swal.fire({ ...swalBase, icon: 'error', title: 'Delete failed', text: err.message }); btn.disabled = false; }
     }));
   };
   const loadDashboards = () => fetch('/api/dashboards')
@@ -110,8 +114,10 @@
         status.innerHTML = `Published: <a href="/d/${esc(body.data.slug)}">/d/${esc(body.data.slug)}</a> — it is added to the list above, nothing was overwritten.`;
         form.reset();
         loadDashboards();
+        toast('success', `Published /d/${body.data.slug}`);
       } else {
         status.textContent = 'Publish failed: ' + ((body && body.error && body.error.message) || 'unknown error');
+        Swal.fire({ ...swalBase, icon: 'error', title: 'Publish failed', text: (body && body.error && body.error.message) || 'unknown error' });
       }
     } catch (err) {
       status.textContent = 'Publish failed: ' + err.message;

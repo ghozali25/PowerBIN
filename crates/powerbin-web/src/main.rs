@@ -232,6 +232,10 @@ struct OpsRequest {
     /// Published-dashboard slug whose workspace runs this (`/d/<slug>`).
     #[serde(default)]
     slug: Option<String>,
+    /// Explicit Edit mode on a published dashboard; without it mutating
+    /// commands are refused (view mode is the portfolio default).
+    #[serde(default)]
+    edit: bool,
     #[serde(default)]
     params: Value,
 }
@@ -265,6 +269,24 @@ async fn ops_execute(
             return Json(e);
         }
     };
+    // View mode: a published dashboard refuses mutating commands unless the
+    // visitor explicitly entered Edit mode; doc.save/saveAs are always
+    // refused so visitor edits can never reach the published file.
+    if req.slug.is_some() {
+        let mutates = state
+            .registry
+            .list()
+            .iter()
+            .find(|spec| spec.meta.id == req.id)
+            .is_some_and(|spec| spec.meta.mutates_document);
+        let always_refused = matches!(req.id.as_str(), "doc.save" | "doc.saveAs");
+        if always_refused || (mutates && !req.edit) {
+            lock(&state.requests).remove(&req.request_id);
+            return Json(op_error_json(&OpError::invalid_params(
+                "this published dashboard is in view mode; click Edit to make changes (they are not saved)",
+            )));
+        }
+    }
     let ctx = Ctx::new(CallerKind::App).with_cancel(cancel);
     let result = state
         .registry
@@ -323,6 +345,9 @@ struct AppRequest {
     command: String,
     #[serde(default)]
     slug: Option<String>,
+    #[serde(default)]
+    #[allow(dead_code)]
+    edit: bool,
     #[serde(default)]
     args: Value,
 }
@@ -935,6 +960,7 @@ const LANDING_HTML: &str = include_str!("../landing/index.html");
 const LANDING_CSS: &str = include_str!("../landing/css/style.css");
 const LANDING_MAIN_JS: &str = include_str!("../landing/js/main.js");
 const LANDING_SCENE_JS: &str = include_str!("../landing/js/scene.js");
+const LANDING_SWAL_JS: &str = include_str!("../landing/js/sweetalert2.min.js");
 
 async fn landing() -> Html<&'static str> {
     Html(LANDING_HTML)
@@ -943,14 +969,9 @@ async fn landing() -> Html<&'static str> {
 async fn landing_asset(UrlPath(path): UrlPath<String>) -> Response {
     let (content_type, body) = match path.as_str() {
         "css/style.css" => ("text/css; charset=utf-8", LANDING_CSS),
-        "js/main.js" | "js/scene.js" => (
-            "text/javascript; charset=utf-8",
-            if path == "js/main.js" {
-                LANDING_MAIN_JS
-            } else {
-                LANDING_SCENE_JS
-            },
-        ),
+        "js/main.js" => ("text/javascript; charset=utf-8", LANDING_MAIN_JS),
+        "js/scene.js" => ("text/javascript; charset=utf-8", LANDING_SCENE_JS),
+        "js/sweetalert2.min.js" => ("text/javascript; charset=utf-8", LANDING_SWAL_JS),
         _ => return (StatusCode::NOT_FOUND, "not found").into_response(),
     };
     ([(header::CONTENT_TYPE, content_type)], body).into_response()

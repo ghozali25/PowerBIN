@@ -2,8 +2,11 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   ANIMATED_CHARTS,
+  ANIMATED_DESIGNS,
   ANIMATED_EFFECTS,
+  ANIMATED_THEMES,
   GAUGE_VARIANTS,
+  designsFor,
   animatedFor,
   chartData,
   renderAnimated,
@@ -11,14 +14,25 @@ import {
 
 const data = chartData('Month,Sales,Qty\nJan,100,10\nFeb,160,14\nMar,90,8\nApr,220,20\n')
 
-test('registry holds every PowerBA chart, effect and gauge variant', () => {
-  assert.equal(ANIMATED_CHARTS.length, 25)
+test('registry holds full PowerBA visuals+designs catalog and Power BI standards', () => {
+  // 25 bklit TYPES + 18 visuals.html-only cards + card/multirow/table/matrix/decomposition
+  assert.equal(ANIMATED_CHARTS.length, 48)
   assert.equal(ANIMATED_EFFECTS.length, 7)
   assert.equal(GAUGE_VARIANTS.length, 13)
+  assert.equal(Object.keys(ANIMATED_THEMES).length, 8)
   const ids = ANIMATED_CHARTS.map((c) => c.id)
-  for (const id of ['area','bar','boxplot','candlestick','choropleth','composed','funnel','gantt','gauge','globe','globebklit','heatmap','line','live','particle','pie','profitloss','radar','radial','ring','sankey','scatter','sparkline','sunburst','waterfall'])
+  for (const id of ['area','bar','boxplot','candlestick','choropleth','composed','funnel','gantt','gauge','globe','globebklit','heatmap','line','live','particle','pie','profitloss','radar','radial','ring','sankey','scatter','sparkline','sunburst','waterfall',
+    'chord','treemap','bullet','calendar','wordcloud','network','parallel','stream','activity','horizon','ridge','lollipop','rose','linear','datepicker','slicerpanel','kpi','pictogram',
+    'card','multirow','table','matrix','decomposition'])
     assert.ok(ids.includes(id), id)
-  assert.equal(ANIMATED_CHARTS.filter((c) => c.isNew).length, 10)
+  // designs.html selectors
+  assert.equal(ANIMATED_DESIGNS.kpi.length, 12)
+  assert.equal(ANIMATED_DESIGNS.composed.length, 5)
+  assert.equal(ANIMATED_DESIGNS.datepicker.length, 6)
+  assert.equal(ANIMATED_DESIGNS.activity.length, 4)
+  assert.equal(ANIMATED_DESIGNS.slicerpanel.length, 4)
+  assert.equal(ANIMATED_DESIGNS.linear.length, 6)
+  for (const c of ANIMATED_CHARTS) assert.ok(designsFor(c.id).length >= 3, c.id)
 })
 
 test('fidelity counterparts map, table/slicer stay fidelity', () => {
@@ -26,8 +40,13 @@ test('fidelity counterparts map, table/slicer stay fidelity', () => {
   assert.equal(animatedFor('donutChart'), 'ring')
   assert.equal(animatedFor('gauge'), 'gauge')
   assert.equal(animatedFor('cardVisual'), 'card')
-  assert.equal(animatedFor('tableEx'), null)
-  assert.equal(animatedFor('slicer'), null)
+  assert.equal(animatedFor('kpi'), 'kpi')
+  assert.equal(animatedFor('multiRowCard'), 'multirow')
+  assert.equal(animatedFor('tableEx'), 'table')
+  assert.equal(animatedFor('pivotTable'), 'matrix')
+  assert.equal(animatedFor('treemap'), 'treemap')
+  assert.equal(animatedFor('decompositionTreeVisual'), 'decomposition')
+  assert.equal(animatedFor('slicer'), 'slicerpanel')
 })
 
 test('csv parsing: labels + numeric series, quoted cells', () => {
@@ -54,5 +73,11 @@ test('every chart, effect and gauge variant renders svg from data', () => {
     const svg = renderAnimated('gauge', data, { width: 420, height: 300, gaugeVariant: v })
     assert.ok(svg.includes(v), v)
   }
-  assert.ok(renderAnimated('card', data, { width: 300, height: 160 }).includes('100'))
+  assert.ok(renderAnimated('card', data, { width: 300, height: 160 }).includes('220'))
+  assert.ok(renderAnimated('kpi', data, { width: 300, height: 180, design: 'Navy' }).includes('countup'))
+  for (const c of ANIMATED_CHARTS)
+    for (const design of designsFor(c.id)) {
+      const svg = renderAnimated(c.id, data, { width: 420, height: 300, design, theme: 'Ocean' })
+      assert.ok(svg.startsWith('<svg') && svg.length > 400, `${c.id}/${design}`)
+    }
 })

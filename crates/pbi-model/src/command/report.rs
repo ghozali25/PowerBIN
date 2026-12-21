@@ -348,6 +348,47 @@ impl Command for RestoreVisual {
     }
 }
 
+/// Replaces a page's visual list (group/ungroup) as one reversible edit.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SetPageVisuals {
+    pub page: ObjectId,
+    pub visuals: Vec<Visual>,
+    pub label: String,
+}
+
+impl Command for SetPageVisuals {
+    fn apply(&self, doc: &mut Document) -> Result<Applied, CommandError> {
+        let ObjectPath::Page { report: r, page: p } =
+            expect_kind(doc, self.page, ObjectKind::Page)?
+        else {
+            return Err(CommandError::NotFound(self.page));
+        };
+        let page = doc
+            .reports
+            .get_mut(r)
+            .and_then(|rep| rep.pages.get_mut(p))
+            .ok_or(CommandError::NotFound(self.page))?;
+        let old = mem::replace(&mut page.visuals, self.visuals.clone());
+        let events = old
+            .iter()
+            .filter(|v| !self.visuals.iter().any(|n| n.id == v.id))
+            .map(|v| ChangeEvent::ObjectRemoved { id: v.id })
+            .collect();
+        Ok(Applied::new(
+            SetPageVisuals {
+                page: self.page,
+                visuals: old,
+                label: self.label.clone(),
+            },
+            events,
+        ))
+    }
+
+    fn label(&self) -> String {
+        self.label.clone()
+    }
+}
+
 /// Changes a visual's `visualType`, pruning incompatible projections and sorts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChangeVisualType {

@@ -559,6 +559,102 @@ impl Page {
         out
     }
 
+    /// Visuals after ungrouping `group_name`: the group container is removed,
+    /// its direct children move to the group's parent (or the page) at their
+    /// page rectangles, so each becomes individually selectable/movable.
+    /// Nested groups stay groups. `None` when no such group exists.
+    pub fn ungrouped_visuals(&self, group_name: &str) -> Option<Vec<Visual>> {
+        let group = self
+            .visuals
+            .iter()
+            .find(|v| v.name == group_name && v.is_group())?;
+        let parent = group.parent_group_name.clone();
+        let mut out = Vec::with_capacity(self.visuals.len().saturating_sub(1));
+        for v in &self.visuals {
+            if v.name == group_name && v.is_group() {
+                continue;
+            }
+            let mut v = v.clone();
+            if v.parent_group_name.as_deref() == Some(group_name) {
+                let r = self.page_rect(&v);
+                v.position.x = r.x;
+                v.position.y = r.y;
+                v.position.width = r.width;
+                v.position.height = r.height;
+                v.parent_group_name = parent.clone();
+            }
+            out.push(v);
+        }
+        Some(out)
+    }
+
+    /// Visuals after grouping `names` into a new group container
+    /// `group_name`: bounding box of the members' page rectangles, members
+    /// keep page coordinates and point at the group. `None` when fewer than
+    /// two named visuals exist or the name is taken.
+    pub fn grouped_visuals(
+        &self,
+        names: &[String],
+        group_name: &str,
+        display_name: &str,
+    ) -> Option<Vec<Visual>> {
+        if self.visual(group_name).is_some() {
+            return None;
+        }
+        let members: Vec<&Visual> = self
+            .visuals
+            .iter()
+            .filter(|v| names.contains(&v.name))
+            .collect();
+        if members.len() < 2 {
+            return None;
+        }
+        let rects: Vec<PageRect> = members.iter().map(|v| self.page_rect(v)).collect();
+        let x = rects.iter().map(|r| r.x).fold(f64::INFINITY, f64::min);
+        let y = rects.iter().map(|r| r.y).fold(f64::INFINITY, f64::min);
+        let right = rects
+            .iter()
+            .map(|r| r.x + r.width)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let bottom = rects
+            .iter()
+            .map(|r| r.y + r.height)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let z = members
+            .iter()
+            .map(|v| v.position.z)
+            .fold(f64::INFINITY, f64::min);
+        let group = Visual {
+            name: group_name.to_owned(),
+            kind: VisualKind::Group,
+            display_name: Some(display_name.to_owned()),
+            position: Position {
+                x,
+                y,
+                z,
+                width: right - x,
+                height: bottom - y,
+                tab_order: None,
+                angle: None,
+            },
+            ..Visual::default()
+        };
+        let mut out = vec![group];
+        for v in &self.visuals {
+            let mut v = v.clone();
+            if names.contains(&v.name) {
+                let r = self.page_rect(&v);
+                v.position.x = r.x;
+                v.position.y = r.y;
+                v.position.width = r.width;
+                v.position.height = r.height;
+                v.parent_group_name = Some(group_name.to_owned());
+            }
+            out.push(v);
+        }
+        Some(out)
+    }
+
     pub fn visit_fields(&self, f: &mut dyn FnMut(&FieldExpr)) {
         self.filters.iter().for_each(|x| x.visit_fields(f));
         self.visuals.iter().for_each(|v| v.visit_fields(f));
@@ -884,6 +980,39 @@ mod tests {
         assert_eq!(page.group_members(3), [4]);
         assert!(page.group_members(5).is_empty());
         assert!(page.group_members(99).is_empty());
+    }
+
+    #[test]
+    fn ungroup_and_regroup_kpi_cards() {
+        let page = grouped_page();
+        let out = page.ungrouped_visuals("g").unwrap();
+        assert_eq!(
+            out.iter().map(|v| v.name.as_str()).collect::<Vec<_>>(),
+            ["r", "a", "n", "m", "free"]
+        );
+        let r = out.iter().find(|v| v.name == "r").unwrap();
+        assert_eq!(r.parent_group_name, None);
+        assert_eq!([r.position.x, r.position.y], [110.0, 70.0]);
+        let n = out.iter().find(|v| v.name == "n").unwrap();
+        assert!(n.is_group());
+        assert_eq!(n.parent_group_name, None);
+        assert!(page.ungrouped_visuals("missing").is_none());
+        let page2 = Page {
+            visuals: out,
+            ..Page::default()
+        };
+        let regrouped = page2
+            .grouped_visuals(&["r".into(), "a".into()], "g2", "KPI cards")
+            .unwrap();
+        assert!(regrouped[0].is_group());
+        assert_eq!(
+            regrouped
+                .iter()
+                .filter(|v| v.parent_group_name.as_deref() == Some("g2"))
+                .count(),
+            2
+        );
+        assert!(page2.grouped_visuals(&["r".into()], "g3", "x").is_none());
     }
 
     #[test]

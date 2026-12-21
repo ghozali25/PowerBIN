@@ -20,6 +20,15 @@ export function dashboardSlug(): string | null {
   return match ? match[1] : null
 }
 
+/** Published dashboards open in view mode; mutating ops need explicit Edit. */
+let editMode = false
+export function setEditMode(on: boolean): void {
+  editMode = on
+}
+export function isEditMode(): boolean {
+  return editMode
+}
+
 /** POSTs JSON to a powerbin-web API route and parses the JSON answer. */
 export async function webPost<T>(path: string, body: unknown): Promise<T> {
   // Per-dashboard isolation: ops/app requests carry this page's slug so
@@ -27,7 +36,7 @@ export async function webPost<T>(path: string, body: unknown): Promise<T> {
   const slug = dashboardSlug()
   const payload =
     slug && (path === '/api/ops' || path === '/api/app') && body && typeof body === 'object'
-      ? { ...(body as Record<string, unknown>), slug }
+      ? { ...(body as Record<string, unknown>), slug, edit: editMode }
       : body
   const response = await fetch(path, {
     method: 'POST',

@@ -64,9 +64,9 @@ pub use command::{
     RenameTable, ReplaceModelStructure, ReplaceObjects, SetCalculationGroup, SetColumnProperties,
     SetCulture, SetDescription, SetDiagramLayout, SetDiscourageImplicitMeasures,
     SetFilterDefinition, SetFunction, SetMeasureExpression, SetMeasureProperties, SetModelSettings,
-    SetPerspective, SetRelationshipProperties, SetRole, SetTableDefinition, SetVisualObjects,
-    SetVisualPosition, Snapshot, UpdateHierarchy, is_valid_culture_name, is_valid_function_name,
-    is_valid_pbir_name, synonym_target_exists, translation_target_exists,
+    SetPageVisuals, SetPerspective, SetRelationshipProperties, SetRole, SetTableDefinition,
+    SetVisualObjects, SetVisualPosition, Snapshot, UpdateHierarchy, is_valid_culture_name,
+    is_valid_function_name, is_valid_pbir_name, synonym_target_exists, translation_target_exists,
 };
 pub use compatibility::{
     COMPATIBILITY_FEATURES, CompatibilityFeature, KNOWN_COMPATIBILITY_LEVELS, features_in_use,

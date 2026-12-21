@@ -36,6 +36,10 @@
     oncompare = null,
     onoptions,
     aiEnabled = false,
+    onnew,
+    ongetdata,
+    onimport,
+    onpublish,
   }: {
     section: BackstageSection
     recent: RecentFileDto[]
@@ -64,22 +68,26 @@
     onoptions?: () => void
     /** The opt-in AI features are on (shown on the Options entry). */
     aiEnabled?: boolean
+    onnew?: () => void
+    ongetdata?: () => void
+    onimport?: () => void
+    onpublish?: () => void
   } = $props()
 
   type Nav = { id: string; label: string; icon: IconName; section?: BackstageSection; enabled: boolean; onclick?: () => void; title?: string }
 
   const nav = $derived<Array<Nav | null>>([
     { id: 'home', label: 'Home', icon: 'home', section: 'home', enabled: true },
-    { id: 'new', label: 'New', icon: 'document', enabled: false },
+    { id: 'new', label: 'New', icon: 'document', enabled: hasBackend, onclick: () => onnew?.(), title: 'Blank report: empty model, one page' },
     { id: 'open', label: 'Open', icon: 'open', section: 'open', enabled: true },
     { id: 'save', label: 'Save', icon: 'save', enabled: !!onsave, onclick: () => onsave?.(), title: 'Save the edits into the project (Ctrl+S)' },
     { id: 'saveas', label: 'Save as', icon: 'save', enabled: !!onsaveas, onclick: () => onsaveas?.(), title: 'Save as a new Power BI project (PBIP) folder (Ctrl+Shift+S)' },
     null,
-    { id: 'getdata', label: 'Get data', icon: 'getData', enabled: false },
-    { id: 'import', label: 'Import', icon: 'importTheme', enabled: false },
+    { id: 'getdata', label: 'Get data', icon: 'getData', enabled: hasBackend, onclick: () => ongetdata?.(), title: 'Open a data file (PBIX, PBIT, PBIP…)' },
+    { id: 'import', label: 'Import', icon: 'importTheme', enabled: true, onclick: () => onimport?.(), title: 'About importing' },
     { id: 'export', label: 'Export', icon: 'export', section: 'export', enabled: true },
     { id: 'compare', label: 'Compare', icon: 'arrowBoth', section: 'compare', enabled: true },
-    { id: 'publish', label: 'Publish', icon: 'publish', enabled: false },
+    { id: 'publish', label: 'Publish', icon: 'publish', enabled: hasDoc, onclick: () => onpublish?.(), title: 'Publish this dashboard to a shareable /d/<slug> URL' },
     null,
     { id: 'options', label: 'Options and settings', icon: 'settings', section: 'options', enabled: true },
     { id: 'about', label: 'Get help', icon: 'help', section: 'about', enabled: true },
@@ -163,7 +171,7 @@
           <Icon name="folder" size={28} />
           <span>Open folder</span>
         </button>
-        <button class="tile" disabled title={NOT_AVAILABLE}>
+        <button class="tile" onclick={() => onnew?.()} disabled={!hasBackend} title="Blank report: empty model, one page">
           <Icon name="document" size={28} />
           <span>Blank report</span>
         </button>

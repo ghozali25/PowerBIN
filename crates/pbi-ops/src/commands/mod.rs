@@ -88,6 +88,7 @@ pub fn catalog() -> Registry {
         // workspace
         .with::<workspace::DocDetect>()
         .with::<workspace::DocOpen>()
+        .with::<workspace::DocNew>()
         .with::<workspace::DocClose>()
         .with::<workspace::DocList>()
         .with::<workspace::DocStatus>()
@@ -186,6 +187,8 @@ pub fn catalog() -> Registry {
         .with::<report_edit::ReportVisualWells>()
         .with::<report_edit::ReportVisualAdd>()
         .with::<report_edit::ReportVisualDelete>()
+        .with::<report_edit::ReportVisualUngroup>()
+        .with::<report_edit::ReportVisualGroup>()
         .with::<report_edit::ReportVisualChangeType>()
         .with::<report_edit::ReportVisualAddField>()
         .with::<report_edit::ReportVisualRemoveField>()

@@ -53,7 +53,7 @@ pub use perspective::{CreatePerspective, DeletePerspective, SetPerspective};
 pub use rename::{MoveMeasure, RenameColumn, RenameExpression, RenameMeasure, RenameTable};
 pub use report::{
     AddPage, AddVisual, AddVisualField, ChangeVisualType, DeletePage, DeleteVisual,
-    MoveVisualField, RemoveVisualField, RenamePage, is_valid_pbir_name,
+    MoveVisualField, RemoveVisualField, RenamePage, SetPageVisuals, is_valid_pbir_name,
 };
 pub use role::{CreateRole, DeleteRole, SetRole};
 pub use settings::SetModelSettings;
