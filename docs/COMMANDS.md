@@ -90,7 +90,7 @@ Flags: **M** mutates an open document (ordered per document) · **L** long-runni
 | [`commands.batch`](#commandsbatch) | Runs ordered steps on the shared workspace; strings like "${d.docId}" reference earlier results named with "as". | A |
 | [`doc.detect`](#docdetect) | Content-based format detection of a file or folder (signals, models, reports) without reading it fully. | A |
 | [`doc.open`](#docopen) | Opens a Power BI file or folder into the workspace (no data loaded yet) and returns its docId and summary. | A |
-| [`doc.new`](#docnew) | Creates a blank document (empty model, one report page) in the workspace; Save As writes it as a PBIP project. | M A |
+| [`doc.new`](#docnew) | Creates a blank document (empty model, one report page) in the workspace; Save As writes it as a PBIP project. | A |
 | [`doc.close`](#docclose) | Closes an open document and frees its data; unsaved edits require explicit discardChanges. | M A |
 | [`doc.list`](#doclist) | The open documents of the workspace with their summaries. | A |
 | [`doc.status`](#docstatus) | Revision, unsaved edits, undo/redo, whether doc.save can save in place, and the project files changed on disk by other programs since the open or last save. | A |
@@ -435,7 +435,7 @@ Examples:
 
 **New blank document.** Creates a blank document (empty model, one report page) in the workspace; Save As writes it as a PBIP project.
 
-_mutates the document, agent-safe; since 0.3.0._
+_agent-safe; since 0.3.0._
 
 Parameters:
 

@@ -339,7 +339,7 @@ impl Command for DocNew {
             title: "New blank document",
             summary: "Creates a blank document (empty model, one report page) in the workspace; Save As writes it as a PBIP project.",
             category: Category::Workspace,
-            mutates_document: true,
+            mutates_document: false,
             examples: &[("Blank report", r#"{"name": "Untitled"}"#)],
             ..BASE
         }
