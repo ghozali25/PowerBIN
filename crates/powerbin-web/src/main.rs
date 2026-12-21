@@ -881,16 +881,15 @@ async fn publish_from_path(
             // A .pbip project is more than its file: copy the sibling
             // .Report/.SemanticModel folders too, or the published
             // dashboard cannot reopen.
-            if canon.extension().is_some_and(|e| e == "pbip") {
-                if let (Some(parent), Some(stem)) =
+            if canon.extension().is_some_and(|e| e == "pbip")
+                && let (Some(parent), Some(stem)) =
                     (canon.parent(), canon.file_stem().and_then(|n| n.to_str()))
-                {
-                    for suffix in ["Report", "SemanticModel"] {
-                        let sibling = parent.join(format!("{stem}.{suffix}"));
-                        if sibling.is_dir() {
-                            copy_dir(&sibling, &dir.join(format!("{stem}.{suffix}")))
-                                .map_err(|e| app_error("io", e))?;
-                        }
+            {
+                for suffix in ["Report", "SemanticModel"] {
+                    let sibling = parent.join(format!("{stem}.{suffix}"));
+                    if sibling.is_dir() {
+                        copy_dir(&sibling, &dir.join(format!("{stem}.{suffix}")))
+                            .map_err(|e| app_error("io", e))?;
                     }
                 }
             }
