@@ -81,3 +81,53 @@ test('every chart, effect and gauge variant renders svg from data', () => {
       assert.ok(svg.startsWith('<svg') && svg.length > 400, `${c.id}/${design}`)
     }
 })
+
+test('effects are live rAF canvas loops ported from PowerBA, not static dots', async () => {
+  const { startEffect, FX_IDS } = await import('../src/lib/fx.ts')
+  assert.equal(FX_IDS.length, 7)
+  // Fake canvas/context recording draw calls; fake rAF we pump manually.
+  let frames = 0
+  const queue: ((t: number) => void)[] = []
+  const g = globalThis as Record<string, unknown>
+  const origRaf = g.requestAnimationFrame
+  const origCancel = g.cancelAnimationFrame
+  g.requestAnimationFrame = (cb: (t: number) => void) => queue.push(cb)
+  g.cancelAnimationFrame = () => {}
+  try {
+    for (const id of FX_IDS) {
+      let draws = 0
+      const ctx = new Proxy(
+        {},
+        {
+          get: (_t, prop) => {
+            if (prop === 'createLinearGradient' || prop === 'createRadialGradient')
+              return () => ({ addColorStop: () => {} })
+            return () => {
+              draws++
+            }
+          },
+          set: () => true,
+        },
+      )
+      const canvas = { width: 0, height: 0, getContext: () => ctx } as unknown as HTMLCanvasElement
+      const stop = startEffect(canvas, id, data, { width: 400, height: 300, title: 'T' })
+      // Pump 3 frames: each frame must draw and schedule the next.
+      for (let i = 0; i < 3; i++) {
+        const cb = queue.shift()
+        assert.ok(cb, `${id} scheduled frame ${i}`)
+        cb(1000 + i * 16)
+        frames++
+      }
+      assert.ok(draws > 20, `${id} drew ${draws} calls over 3 frames`)
+      stop()
+      queue.length = 0
+    }
+  } finally {
+    g.requestAnimationFrame = origRaf
+    g.cancelAnimationFrame = origCancel
+  }
+  assert.equal(frames, 21)
+  // No static SVG effect overlay remains in the renderer.
+  const svg = renderAnimated('pie', data, { width: 400, height: 300, effect: 'fx-sparks' })
+  assert.ok(!svg.includes('animation:pulse'), 'static spark dots gone')
+})

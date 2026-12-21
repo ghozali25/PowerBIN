@@ -285,9 +285,9 @@ export function renderAnimated(
   const title = opts.title ? `<text x="12" y="20" class="t">${esc(opts.title)}</text>` : ''
   const top = opts.title ? 30 : 10
   const body = renderBody(chartId, data, w, h, top, opts.gaugeVariant ?? null)
-  const fx = (opts.effect && opts.effect !== chartId ? effectOverlay(opts.effect, w, h) : '')
-    + (DESIGN === 'Glow' ? effectOverlay('fx-glow', w, h) : '')
-    + (DESIGN ? `<text x="${w - 10}" y="${h - 8}" text-anchor="end" class="l">${esc(DESIGN)}</text>` : '')
+  // Effects are live canvas loops (lib/fx.ts, ported from PowerBA), drawn
+  // over this SVG by AnimatedVisual — no static SVG overlay dots.
+  const fx = (DESIGN ? `<text x="${w - 10}" y="${h - 8}" text-anchor="end" class="l">${esc(DESIGN)}</text>` : '')
   return `<svg viewBox="0 0 ${w} ${h}" width="100%" height="100%" role="img" aria-label="${esc(opts.title ?? chartId)}">
 <style>
 .t{font:600 13px system-ui;fill:${ink}}.l{font:10px system-ui;fill:${dark ? '#a1a1aa' : '#64748b'}}.v{font:700 12px system-ui;fill:${ink}}
@@ -769,27 +769,3 @@ function needle(cx: number, cy: number, len: number, f: number): string {
   return `<line x1="${cx}" y1="${cy}" x2="${cx + len * Math.cos(ang)}" y2="${cy + len * Math.sin(ang)}" stroke="#173f5f" stroke-width="3" stroke-linecap="round"/><circle cx="${cx}" cy="${cy}" r="6" fill="#173f5f"/>`
 }
 
-function effectOverlay(effect: string, w: number, h: number): string {
-  switch (effect) {
-    case 'fx-lightband':
-      return `<rect width="${w * 0.35}" height="${h}" fill="#a78bfa" opacity=".18" style="animation:sweep 2.6s ease-in-out infinite alternate"/>`
-    case 'fx-glow':
-      return `<circle cx="${w / 2}" cy="${h / 2}" r="${Math.min(w, h) / 2}" fill="#f59e0b" opacity=".14" style="animation:pulse 1.8s infinite"/>`
-    case 'fx-aurora':
-      return ['#22d3ee', '#a78bfa', '#34d399'].map((c, i) =>
-        `<path d="M0,${30 + i * 16} Q${w / 2},${10 + i * 22} ${w},${34 + i * 14}" fill="none" stroke="${c}" stroke-width="3" opacity=".55" class="fade"/>`).join('')
-    case 'fx-glyph':
-      return Array.from({ length: 14 }, (_, i) =>
-        `<text x="${(i * 67) % w}" y="${20 + ((i * 43) % Math.max(h - 30, 20))}" font-family="monospace" font-size="12" fill="#12b5a5" opacity=".55">01&lt;&gt;</text>`).join('')
-    case 'fx-sparks':
-      return Array.from({ length: 10 }, (_, i) =>
-        `<circle cx="${(i * 89) % w}" cy="${24 + ((i * 57) % Math.max(h - 40, 20))}" r="3" fill="#fbbf24" style="animation:pulse ${0.9 + i * 0.13}s infinite"/>`).join('')
-    case 'particle':
-      return Array.from({ length: 16 }, (_, i) =>
-        `<circle cx="${(i * 73) % w}" cy="${20 + ((i * 41) % Math.max(h - 30, 20))}" r="2.6" fill="${PAL[i % 10]}" opacity=".7" class="pop"/>`).join('')
-    case 'fx-glitch':
-      return `<rect x="0" y="${h * 0.38}" width="${w}" height="3" fill="#ff004c" opacity=".5"/><rect x="0" y="${h * 0.62}" width="${w}" height="3" fill="#00e5ff" opacity=".5"/>`
-    default:
-      return ''
-  }
-}

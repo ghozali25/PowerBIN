@@ -1,0 +1,27 @@
+@import "tailwindcss";
+@source "./bklit-src";
+@source "./bklit-entry.tsx";
+@source "./bklit-group-a.tsx";
+@source "./bklit-group-b.tsx";
+@source "./bklit-group-c.tsx";
+@theme inline{
+  --color-chart-tooltip-background:var(--chart-tooltip-background);
+  --color-chart-tooltip-foreground:var(--chart-tooltip-foreground);
+  --color-chart-tooltip-muted:#c3cedb;
+  --color-chart-label:var(--chart-label);
+}
+:root{
+  --chart-1:#118dff;--chart-2:#12b5a5;--chart-3:#e66c37;--chart-4:#7c5cff;--chart-5:#f2b705;
+  --chart-background:transparent;--chart-foreground:#173f5f;--chart-foreground-muted:#64748b;
+  --chart-label:#52616d;--chart-line-primary:#118dff;--chart-line-secondary:#e66c37;
+  --chart-crosshair:#94a3b8;--chart-grid:#e8eef4;--chart-indicator-color:#118dff;
+  --chart-indicator-secondary-color:#e66c37;--chart-marker-background:#fff;--chart-marker-border:#dbe4ec;
+  --chart-marker-foreground:#173f5f;--chart-marker-badge-background:#eaf6ff;--chart-marker-badge-foreground:#1267d8;
+  --chart-segment-background:#e8eff5;--chart-segment-line:#cbd8e3;--chart-brush-border:#118dff;
+  --chart-tooltip-background:rgba(15,39,57,.94);--chart-tooltip-foreground:#fff;
+  --background:#fff;--foreground:#09090b;--muted-foreground:#71717a;--border:#e4e4e7;
+}
+html[data-theme=dark]{
+  --chart-foreground:#f1f5f9;--chart-foreground-muted:#b6c2d2;--chart-label:#cbd5e1;--chart-grid:#27272a;
+  --background:#09090b;--foreground:#fafafa;--muted-foreground:#a1a1aa;--border:#27272a;
+}

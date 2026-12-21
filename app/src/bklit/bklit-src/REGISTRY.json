@@ -1,0 +1,96 @@
+{
+ "items": [
+  "area-chart",
+  "aurora-strands",
+  "background",
+  "bar-chart",
+  "box-plot-chart",
+  "candlestick-chart",
+  "chart-animation",
+  "chart-context",
+  "chart-parent-size",
+  "chart-series",
+  "chart-tooltip",
+  "chart-utils",
+  "choropleth-chart",
+  "composed-chart",
+  "deadline",
+  "effects",
+  "funnel-chart",
+  "gantt-chart",
+  "gauge-chart",
+  "glitch-bars",
+  "globe-chart",
+  "glyph-rain",
+  "gradients",
+  "grid",
+  "heatmap-chart",
+  "legend",
+  "light-band",
+  "line-chart",
+  "live-line-chart",
+  "particle-line",
+  "patterns",
+  "pie-chart",
+  "profit-loss-line",
+  "radar-chart",
+  "radial-chart",
+  "ring-chart",
+  "sankey-chart",
+  "scatter-chart",
+  "shimmering-text",
+  "slice-sparks",
+  "sparkline",
+  "sunburst-chart",
+  "utils",
+  "warm-glow",
+  "waterfall-chart",
+  "weekends",
+  "x-axis",
+  "y-axis"
+ ],
+ "deps": [
+  "@base-ui/react",
+  "@number-flow/react",
+  "@types/geojson",
+  "clsx",
+  "d3-array",
+  "d3-geo",
+  "d3-sankey",
+  "d3-scale",
+  "d3-shape",
+  "motion",
+  "tailwind-merge",
+  "topojson-client"
+ ],
+ "failed": [
+  [
+   "light-band",
+   "HTTP Error 404: Not Found"
+  ],
+  [
+   "aurora-strands",
+   "HTTP Error 404: Not Found"
+  ],
+  [
+   "glitch-bars",
+   "HTTP Error 404: Not Found"
+  ],
+  [
+   "glyph-rain",
+   "HTTP Error 404: Not Found"
+  ],
+  [
+   "slice-sparks",
+   "HTTP Error 404: Not Found"
+  ],
+  [
+   "warm-glow",
+   "HTTP Error 404: Not Found"
+  ],
+  [
+   "effects",
+   "HTTP Error 404: Not Found"
+  ]
+ ]
+}

@@ -1,4 +1,6 @@
 import { svelte } from '@sveltejs/vite-plugin-svelte'
+import tailwindcss from '@tailwindcss/vite'
+import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
 
 // Set by `tauri dev` when targeting a remote device; unset for desktop development.
@@ -6,7 +8,11 @@ const host = process.env.TAURI_DEV_HOST
 
 // https://vite.dev/config/ — tuned for Tauri (https://v2.tauri.app/start/frontend/vite/)
 export default defineConfig({
-  plugins: [svelte()],
+  plugins: [svelte(), tailwindcss()],
+  // Bklit React islands (PowerBA stack): JSX via esbuild, @ alias like PowerBA.
+  resolve: {
+    alias: { '@': fileURLToPath(new URL('./src/bklit/bklit-src', import.meta.url)) },
+  },
   // Keep Rust compiler errors visible in the terminal.
   clearScreen: false,
   server: {

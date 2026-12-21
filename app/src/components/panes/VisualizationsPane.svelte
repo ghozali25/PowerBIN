@@ -9,6 +9,7 @@
   import { ops, type OpsOutcome, type VisualWellOut } from '../../lib/ops'
   import { NOT_AVAILABLE } from '../../lib/shell'
   import { GALLERY, galleryEntry, visualKind } from '../../lib/visuals'
+  import { chartIconSvg } from '../../lib/chartIcons'
   import { ANIMATED_CHARTS, ANIMATED_EFFECTS, ANIMATED_THEMES, FIDELITY, GAUGE_VARIANTS, animatedFor, designsFor, getStyle, onStyleChange, setStyle } from '../../lib/animated'
 
   const wellCache = new Map<string, VisualWellOut[]>()
@@ -330,7 +331,9 @@
             title={`${c.label}${c.isNew ? ' (new in PowerBIN)' : ''}${c.note ? ` — ${c.note}` : ''}`}
             onclick={() => applyAnimated({ chart: c.id })}
           >
-            {c.label.replace(' Chart', '')}
+            aria-label={c.label}
+          >
+            {@html chartIconSvg(c.id)}
           </button>
         {/each}
       </div>
@@ -344,7 +347,9 @@
             title={`${e.label} effect on the selected visual`}
             onclick={() => applyAnimated({ effect: visualStyle?.effect === e.id ? null : e.id })}
           >
-            {e.label}
+            aria-label={e.label}
+          >
+            {@html chartIconSvg(e.id)}
           </button>
         {/each}
       </div>
@@ -637,12 +642,20 @@
     gap: 4px;
   }
   .animated-tile {
-    padding: 4px 8px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    height: 34px;
+    padding: 0;
     border: 1px solid var(--color-border);
-    border-radius: 999px;
+    border-radius: 6px;
     background: transparent;
-    font-size: 11px;
     cursor: pointer;
+  }
+  .animated-tile:hover:not(:disabled) {
+    border-color: #f97316;
+    color: #f97316;
   }
   .animated-tile.current {
     background: #f97316;
