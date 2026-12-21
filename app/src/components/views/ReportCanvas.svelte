@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte'
   import Icon from '../Icon.svelte'
+  import AnimatedVisual from '../AnimatedVisual.svelte'
   import Menu from '../shell/Menu.svelte'
   import * as backend from '../../lib/backend'
   import type { CanvasAction, FilterSpec, PageDto, RenderedPage, ReportDto, TooltipLine, TooltipPage, VisualDto } from '../../lib/backend'
@@ -1019,6 +1020,32 @@
     {/each}
   {:else}
     <div class="svg-layer" bind:this={svgHost}></div>
+    {#if rendered}
+      {#each rendered.visuals.filter((v) => v.rect && !v.hidden) as info (info.name)}
+        {#if info.rect}
+          <div
+            class="animated-layer"
+            style:left={px(info.rect.x)}
+            style:top={px(info.rect.y)}
+            style:width={px(info.rect.width)}
+            style:height={px(info.rect.height)}
+          >
+            <AnimatedVisual
+              reportId={report.id}
+              pageId={page.id}
+              reportName={report.name}
+              pageName={page.name}
+              visualName={info.name}
+              visualType={info.visualType}
+              title={info.title}
+              width={Math.max(80, Math.round(info.rect.width))}
+              height={Math.max(60, Math.round(info.rect.height))}
+              generation={rendered.generation}
+            />
+          </div>
+        {/if}
+      {/each}
+    {/if}
     <div class="overlay-layer" bind:this={overlayHost}></div>
 
     <div class="chrome-layer">
@@ -1349,6 +1376,11 @@
 
   .svg-layer :global(svg) {
     display: block;
+  }
+
+  .animated-layer {
+    position: absolute;
+    pointer-events: none;
   }
 
   /* Popups overflow the page; only the popup itself takes pointer events. */

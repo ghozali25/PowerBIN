@@ -953,6 +953,13 @@ export function exportVisualData(reportId: number, pageId: number, visual: strin
   return onPage(reportId, pageId, (t) => ops.exportVisualData({ ...t, visual, mode, path, formatted: true, excelSafe: true, overwrite: true }))
 }
 
+/** Summarized data of `visual` as inline CSV (Animated style rendering; filters applied). */
+export function visualDataCsv(reportId: number, pageId: number, visual: string): Promise<Outcome<string>> {
+  return onPage(reportId, pageId, async (t) =>
+    map(await ops.exportVisualData({ ...t, visual, mode: 'summarized' }), (r) => r.csv ?? ''),
+  )
+}
+
 /** Id of the report named `name` in the open document. */
 export function reportIdOf(name: string): number | null {
   return current?.reports.find((r) => r.name === name)?.id ?? null

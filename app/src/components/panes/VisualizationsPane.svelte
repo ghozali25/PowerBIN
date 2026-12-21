@@ -9,6 +9,7 @@
   import { ops, type OpsOutcome, type VisualWellOut } from '../../lib/ops'
   import { NOT_AVAILABLE } from '../../lib/shell'
   import { GALLERY, galleryEntry, visualKind } from '../../lib/visuals'
+  import { ANIMATED_CHARTS, ANIMATED_EFFECTS, FIDELITY, GAUGE_VARIANTS, getStyle, onStyleChange, setStyle } from '../../lib/animated'
 
   const wellCache = new Map<string, VisualWellOut[]>()
 
@@ -59,6 +60,20 @@
   let wellSeq = 0
   let galleryEl = $state<HTMLDivElement | null>(null)
   let galleryFocus = $state(0)
+
+  let styleVersion = $state(0)
+  $effect(() => onStyleChange(() => styleVersion++))
+  const visualStyle = $derived.by(() => {
+    void styleVersion
+    return visual && page && reportName ? getStyle(reportName, page.name, visual.name) : null
+  })
+
+  function applyAnimated(patch: Partial<{ chart: string | null; effect: string | null; gaugeVariant: string | null }>) {
+    if (!visual || !page || !reportName) return
+    const current = getStyle(reportName, page.name, visual.name)
+    setStyle(reportName, page.name, visual.name, { ...current, ...patch, mode: 'animated' })
+    onstatus?.('Animated style applied to the selected visual', false)
+  }
 
   const entry = $derived(visual ? galleryEntry(visual.visualType) : null)
   const kind = $derived(visual ? visualKind(visual.visualType) : null)
@@ -299,6 +314,59 @@
       <p class="other"><Icon name={kind.icon} size={16} /> <span>{kind.label}{kind.label !== visual.visualType ? ` (${visual.visualType})` : ' (custom or element)'}</span></p>
     {/if}
 
+    <div class="animated">
+      <h4>Animated charts (PowerBA)</h4>
+      <p class="hint">
+        {visual && page
+          ? 'Pick a chart or effect for the selected visual. Convert Style in the Home ribbon converts the whole page.'
+          : 'Select a visual, then pick its animated chart. Convert Style in the Home ribbon converts the whole page.'}
+      </p>
+      <div class="animated-grid" role="list" aria-label="Animated charts">
+        {#each ANIMATED_CHARTS as c (c.id)}
+          <button
+            class="animated-tile"
+            class:current={visualStyle?.mode === 'animated' && visualStyle?.chart === c.id}
+            disabled={!visual || !page || !reportName}
+            title={`${c.label}${c.isNew ? ' (new in PowerBIN)' : ''}${c.note ? ` — ${c.note}` : ''}`}
+            onclick={() => applyAnimated({ chart: c.id })}
+          >
+            {c.label.replace(' Chart', '')}
+          </button>
+        {/each}
+      </div>
+      <h4>Effects</h4>
+      <div class="animated-grid" role="list" aria-label="Animated effects">
+        {#each ANIMATED_EFFECTS as e (e.id)}
+          <button
+            class="animated-tile"
+            class:current={visualStyle?.mode === 'animated' && visualStyle?.effect === e.id}
+            disabled={!visual || !page || !reportName}
+            title={`${e.label} effect on the selected visual`}
+            onclick={() => applyAnimated({ effect: visualStyle?.effect === e.id ? null : e.id })}
+          >
+            {e.label}
+          </button>
+        {/each}
+      </div>
+      {#if visualStyle?.chart === 'gauge' || visual?.visualType === 'gauge'}
+        <label class="gauge-variant">
+          Gauge design
+          <select
+            disabled={!visual || !page || !reportName}
+            value={visualStyle?.gaugeVariant ?? 'Needle'}
+            onchange={(e) => applyAnimated({ chart: 'gauge', gaugeVariant: (e.currentTarget as HTMLSelectElement).value })}
+          >
+            {#each GAUGE_VARIANTS as v (v)}<option value={v}>{v}</option>{/each}
+          </select>
+        </label>
+      {/if}
+      {#if visual && page && reportName && visualStyle?.mode === 'animated'}
+        <button class="animated-tile" onclick={() => visual && page && reportName && setStyle(reportName, page.name, visual.name, FIDELITY)}>
+          Back to Fidelity
+        </button>
+      {/if}
+    </div>
+
     <div class="wells">
       {#if editError}
         <p class="error" role="alert">{editError}</p>
@@ -528,6 +596,45 @@
     gap: 2px;
     padding: 8px 10px;
     border-bottom: 1px solid var(--color-border);
+  }
+
+  .animated {
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--color-border);
+  }
+  .animated h4 {
+    margin: 6px 0 4px;
+    font-size: 12px;
+  }
+  .animated-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .animated-tile {
+    padding: 4px 8px;
+    border: 1px solid var(--color-border);
+    border-radius: 999px;
+    background: transparent;
+    font-size: 11px;
+    cursor: pointer;
+  }
+  .animated-tile.current {
+    background: #f97316;
+    border-color: #f97316;
+    color: #fff;
+    font-weight: 700;
+  }
+  .animated-tile:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+  .gauge-variant {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    margin-top: 8px;
+    font-size: 12px;
   }
 
   .build-mode {

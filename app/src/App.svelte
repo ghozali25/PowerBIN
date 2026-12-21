@@ -86,6 +86,7 @@
   import { daxColumnRef, daxTableRef, findHierarchy, ownerTables, type LoadedDocument, type SelectedId } from './lib/model'
   import { ops, type AiPreviewParams, type AiStatusOut, type CalcGroupOut, type CreateWhatIfParams, type CultureEditOut, type DateTableValidationOut, type DependentOut, type DiagramOperation, type FieldParameterFieldParam, type FieldParameterOut, type GroupGetOut, type KpiGetOut, type KpiSetParams, type ModelCulturesOut, type ModelDiagramOut, type ModelSynonymsOut, type PerspectiveEditOut, type PerspectiveOut, type RelationshipEditParam, type RoleEditOut } from './lib/ops'
   import { buildRibbon, type FormatTarget, type RibbonSelection } from './lib/ribbon'
+  import { convertPage } from './lib/animated'
   import { tabButtons, type MenuItem, type ViewId, type ZoomMode } from './lib/shell'
 
   // ---------------------------------------------------------------------------------------------
@@ -592,6 +593,9 @@
             if (error) fail(error)
           }),
         openKpi: (m) => void openKpi(m),
+        convertStyle: (mode) => {
+          if (report && page) convertPage(report.name, page.name, mode)
+        },
       },
     }),
   )

@@ -121,6 +121,8 @@ export interface RibbonActions {
   applyFormat: (target: FormatTarget, change: FormatChange) => void
   /** Measure tools → KPI: the KPI dialog of `measure`. */
   openKpi: (measure: MeasureDto) => void
+  /** Home → Style → Convert Style: page visuals Fidelity <-> Animated. */
+  convertStyle: (mode: 'fidelity' | 'animated') => void
 }
 
 export interface RibbonContext {
@@ -476,6 +478,20 @@ function homeTab(ctx: RibbonContext): RibbonTab {
         queries(ctx),
         group('insert', 'Insert', off('new-visual', 'New visual', 'newVisual'), off('text-box', 'Text box', 'textBox'), off('more-visuals', 'More visuals', 'moreVisuals')),
         calculations(ctx),
+        group(
+          'style',
+          'Style',
+          button('convert-animated', 'Animated', 'vLine', {
+            enabled: ctx.hasReport,
+            title: 'Convert Style: draw this page with animated PowerBA charts (data, filters and slicers unchanged)',
+            onclick: () => ctx.act.convertStyle('animated'),
+          }),
+          button('convert-fidelity', 'Fidelity', 'vColumn', {
+            enabled: ctx.hasReport,
+            title: 'Convert Style: back to the exact PBIX look',
+            onclick: () => ctx.act.convertStyle('fidelity'),
+          }),
+        ),
         aiGroup(ctx, selectedMeasure(ctx)),
         ...share(),
       )
