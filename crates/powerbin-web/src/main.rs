@@ -107,13 +107,46 @@ struct Dashboard {
     title: String,
     /// Server path of the file/folder to open (inside data or sample dir).
     path: String,
+    /// Original uploaded file name (management table "Source .pbix").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source: Option<String>,
+    /// Last publish/rename time, ISO-8601 UTC (management table "Updated").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    updated: Option<String>,
+}
+
+fn now_iso() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    // Civil-from-days (Howard Hinnant's algorithm), no date crate needed.
+    let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        rem / 3600,
+        (rem % 3600) / 60,
+        rem % 60
+    )
 }
 
 #[derive(Debug)]
 struct AppState {
     config: Config,
     registry: Registry,
-    workspace: Arc<Workspace>,
+    policy: PathPolicy,
+    blob_map: Option<PathBuf>,
+    /// One workspace per published slug ("" = the default /app workspace),
+    /// so dashboards never replace each other for other visitors.
+    workspaces: Mutex<HashMap<String, Arc<Workspace>>>,
     requests: Mutex<HashMap<String, CancellationToken>>,
     dashboards: Mutex<Vec<Dashboard>>,
 }
@@ -134,6 +167,8 @@ impl AppState {
                 Dashboard {
                     slug: "acme-outfitters".into(),
                     title: "Acme Outfitters (sample)".into(),
+                    source: sample.file_name().map(|n| n.to_string_lossy().into_owned()),
+                    updated: None,
                     path: sample.to_string_lossy().into_owned(),
                 },
             );
@@ -145,6 +180,27 @@ impl AppState {
         let list = lock(&self.dashboards).clone();
         let text = serde_json::to_string_pretty(&list).unwrap_or_else(|_| "[]".into());
         std::fs::write(self.dashboards_file(), text)
+    }
+
+    /// The workspace of one dashboard slug (created on first use), or the
+    /// default workspace when no slug is given. Unknown slugs are refused
+    /// so a typo cannot mint unbounded workspaces.
+    fn workspace_for(&self, slug: Option<&str>) -> Result<Arc<Workspace>, Value> {
+        let key = slug.unwrap_or_default();
+        if !key.is_empty() && !self.list_dashboards().iter().any(|d| d.slug == key) {
+            return Err(app_error("notFound", format!("no dashboard '{key}'")));
+        }
+        let mut map = lock(&self.workspaces);
+        if let Some(ws) = map.get(key) {
+            return Ok(Arc::clone(ws));
+        }
+        let ws = Workspace::with_policy(self.policy.clone());
+        if let Some(map_path) = &self.blob_map {
+            let _ = ws.set_default_blob_map(Some(map_path));
+        }
+        let ws = Arc::new(ws);
+        map.insert(key.to_owned(), Arc::clone(&ws));
+        Ok(ws)
     }
 }
 
@@ -173,6 +229,9 @@ fn to_value<T: Serialize>(v: &T) -> Value {
 struct OpsRequest {
     request_id: String,
     id: String,
+    /// Published-dashboard slug whose workspace runs this (`/d/<slug>`).
+    #[serde(default)]
+    slug: Option<String>,
     #[serde(default)]
     params: Value,
 }
@@ -199,10 +258,17 @@ async fn ops_execute(
     }
     // Progress events have no HTTP channel yet (MVP): refresh still runs,
     // the UI just gets no per-table progress in web mode.
+    let workspace = match state.workspace_for(req.slug.as_deref()) {
+        Ok(ws) => ws,
+        Err(e) => {
+            lock(&state.requests).remove(&req.request_id);
+            return Json(e);
+        }
+    };
     let ctx = Ctx::new(CallerKind::App).with_cancel(cancel);
     let result = state
         .registry
-        .execute(&state.workspace, &req.id, req.params, &ctx)
+        .execute(&workspace, &req.id, req.params, &ctx)
         .await;
     lock(&state.requests).remove(&req.request_id);
     Json(match result {
@@ -255,6 +321,8 @@ async fn catalog(State(state): State<Arc<AppState>>) -> Json<Value> {
 #[derive(Debug, Deserialize)]
 struct AppRequest {
     command: String,
+    #[serde(default)]
+    slug: Option<String>,
     #[serde(default)]
     args: Value,
 }
@@ -313,9 +381,8 @@ fn open_load(session: &Session, summary: &DocumentSummary) -> OpenLoad {
     }
 }
 
-fn document_views(state: &AppState, doc_id: &str) -> Result<Value, Value> {
-    let entry = state
-        .workspace
+fn document_views(workspace: &Workspace, doc_id: &str) -> Result<Value, Value> {
+    let entry = workspace
         .find(doc_id)
         .ok_or_else(|| app_error("noDocument", format!("no open document '{doc_id}'")))?;
     let info = path_info(&entry.path())?;
@@ -328,7 +395,7 @@ fn document_views(state: &AppState, doc_id: &str) -> Result<Value, Value> {
     // (the published sample) refreshes on open so visitors see data at once.
     if summary.on_open == OpenLoad::None
         && summary.counts.tables > 0
-        && state.workspace.settings().blob_map.is_some()
+        && workspace.settings().blob_map.is_some()
     {
         summary.on_open = OpenLoad::Query;
     }
@@ -346,6 +413,10 @@ async fn app_command(
     Json(req): Json<AppRequest>,
 ) -> Json<Value> {
     let args = &req.args;
+    let workspace = match state.workspace_for(req.slug.as_deref()) {
+        Ok(ws) => ws,
+        Err(e) => return Json(e),
+    };
     let doc_id = args
         .get("docId")
         .and_then(Value::as_str)
@@ -355,10 +426,10 @@ async fn app_command(
         "aiDemoMode" => Ok(json!(false)),
         // No argv path on the web; the SPA auto-opens /d/<slug> instead.
         "startupPath" => Ok(Value::Null),
-        "documentViews" => document_views(&state, doc_id),
+        "documentViews" => document_views(&workspace, doc_id),
         "objectDetails" => {
             let id = args.get("id").and_then(Value::as_u64).unwrap_or_default();
-            match state.workspace.find(doc_id) {
+            match workspace.find(doc_id) {
                 None => Err(app_error(
                     "noDocument",
                     format!("no open document '{doc_id}'"),
@@ -373,7 +444,7 @@ async fn app_command(
                     }),
             }
         }
-        "tmdlView" => match state.workspace.find(doc_id) {
+        "tmdlView" => match workspace.find(doc_id) {
             None => Err(app_error(
                 "noDocument",
                 format!("no open document '{doc_id}'"),
@@ -400,7 +471,7 @@ async fn app_command(
                 .and_then(Value::as_u64)
                 .and_then(|n| u32::try_from(n).ok())
                 .unwrap_or_default();
-            match state.workspace.find(doc_id) {
+            match workspace.find(doc_id) {
                 None => Err(app_error(
                     "noDocument",
                     format!("no open document '{doc_id}'"),
@@ -560,7 +631,7 @@ async fn list_dashboards(State(state): State<Arc<AppState>>) -> Json<Value> {
     let list: Vec<Value> = state
         .list_dashboards()
         .iter()
-        .map(|d| json!({"slug": d.slug, "title": d.title}))
+        .map(|d| json!({"slug": d.slug, "title": d.title, "source": d.source, "updated": d.updated, "url": format!("/d/{}", d.slug)}))
         .collect();
     Json(ok(json!(list)))
 }
@@ -571,7 +642,7 @@ async fn get_dashboard(
 ) -> Response {
     match state.list_dashboards().iter().find(|d| d.slug == slug) {
         Some(d) => Json(ok(
-            json!({"slug": d.slug, "title": d.title, "path": d.path}),
+            json!({"slug": d.slug, "title": d.title, "path": d.path, "source": d.source, "updated": d.updated}),
         ))
         .into_response(),
         None => (
@@ -622,6 +693,8 @@ async fn publish_dashboard(
         let dashboard = Dashboard {
             slug: slug.clone(),
             title,
+            source: Some(file.file_name.clone()),
+            updated: Some(now_iso()),
             path: path.to_string_lossy().into_owned(),
         };
         {
@@ -641,6 +714,197 @@ async fn publish_dashboard(
     })
 }
 
+#[derive(Debug, Deserialize)]
+struct RenameRequest {
+    title: String,
+}
+
+async fn rename_dashboard(
+    State(state): State<Arc<AppState>>,
+    UrlPath(slug): UrlPath<String>,
+    Json(req): Json<RenameRequest>,
+) -> Response {
+    let title = req.title.trim().to_owned();
+    if title.is_empty() || title.len() > 120 {
+        return Json(app_error(
+            "invalidArgument",
+            "title must be 1-120 characters",
+        ))
+        .into_response();
+    }
+    let updated = {
+        let mut list = lock(&state.dashboards);
+        match list.iter_mut().find(|d| d.slug == slug) {
+            Some(d) => {
+                d.title = title.clone();
+                d.updated = Some(now_iso());
+                Some(d.updated.clone())
+            }
+            None => None,
+        }
+    };
+    match updated {
+        None => (
+            StatusCode::NOT_FOUND,
+            Json(app_error(
+                "notFound",
+                format!("no published dashboard '{slug}' (the bundled sample cannot be renamed)"),
+            )),
+        )
+            .into_response(),
+        Some(updated) => match state.save_dashboards() {
+            Ok(()) => Json(ok(
+                json!({"slug": slug, "title": title, "updated": updated}),
+            ))
+            .into_response(),
+            Err(e) => Json(app_error("io", format!("dashboards registry: {e}"))).into_response(),
+        },
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct PublishPathRequest {
+    slug: String,
+    #[serde(default)]
+    title: Option<String>,
+    path: String,
+    #[serde(default)]
+    overwrite: bool,
+}
+
+/// Share > Publish from inside the app: publish the currently open
+/// document (already a server path: an upload or a published file) under
+/// a slug, copying it into `published/<slug>/` so it stands alone.
+async fn publish_from_path(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<PublishPathRequest>,
+) -> Json<Value> {
+    let result = (|| -> Result<Value, Value> {
+        if !valid_slug(&req.slug) {
+            return Err(app_error(
+                "invalidArgument",
+                "slug must be lowercase letters, digits and dashes (max 64)",
+            ));
+        }
+        let src = PathBuf::from(&req.path);
+        let canon = src
+            .canonicalize()
+            .map_err(|e| app_error("notFound", format!("{}: {e}", src.display())))?;
+        let inside = [
+            &state.config.data_dir,
+            state
+                .config
+                .sample_dir
+                .as_ref()
+                .unwrap_or(&state.config.data_dir),
+        ]
+        .iter()
+        .filter_map(|r| r.canonicalize().ok())
+        .any(|root| canon.starts_with(&root));
+        if !inside {
+            return Err(app_error(
+                "pathDenied",
+                "only files already on this server can be published",
+            ));
+        }
+        {
+            let list = lock(&state.dashboards);
+            if !req.overwrite && list.iter().any(|d| d.slug == req.slug) {
+                return Err(app_error(
+                    "unsupported",
+                    format!(
+                        "dashboard '{}' already exists (pass overwrite=true to replace)",
+                        req.slug
+                    ),
+                ));
+            }
+        }
+        let file_name = safe_file_name(&canon.file_name().map_or_else(
+            || "dashboard.pbix".into(),
+            |n| n.to_string_lossy().into_owned(),
+        ));
+        let dir = state.config.data_dir.join("published").join(&req.slug);
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| app_error("io", format!("{}: {e}", dir.display())))?;
+        let dest = dir.join(&file_name);
+        if canon.is_dir() {
+            copy_dir(&canon, &dest).map_err(|e| app_error("io", e))?;
+        } else if canon != dest.canonicalize().unwrap_or_default() {
+            std::fs::copy(&canon, &dest)
+                .map_err(|e| app_error("io", format!("{}: {e}", dest.display())))?;
+        }
+        let dashboard = Dashboard {
+            slug: req.slug.clone(),
+            title: req
+                .title
+                .filter(|t| !t.trim().is_empty())
+                .unwrap_or_else(|| req.slug.clone()),
+            source: Some(file_name),
+            updated: Some(now_iso()),
+            path: dest.to_string_lossy().into_owned(),
+        };
+        {
+            let mut list = lock(&state.dashboards);
+            list.retain(|d| d.slug != req.slug);
+            list.push(dashboard.clone());
+        }
+        lock(&state.workspaces).remove(&req.slug);
+        state
+            .save_dashboards()
+            .map_err(|e| app_error("io", format!("dashboards registry: {e}")))?;
+        Ok(
+            json!({"slug": dashboard.slug, "title": dashboard.title, "url": format!("/d/{}", req.slug)}),
+        )
+    })();
+    Json(match result {
+        Ok(data) => ok(data),
+        Err(e) => e,
+    })
+}
+
+fn copy_dir(src: &Path, dest: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(dest).map_err(|e| format!("{}: {e}", dest.display()))?;
+    for entry in std::fs::read_dir(src).map_err(|e| format!("{}: {e}", src.display()))? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let to = dest.join(entry.file_name());
+        if entry.path().is_dir() {
+            copy_dir(&entry.path(), &to)?;
+        } else {
+            std::fs::copy(entry.path(), &to).map_err(|e| format!("{}: {e}", to.display()))?;
+        }
+    }
+    Ok(())
+}
+
+async fn delete_dashboard(
+    State(state): State<Arc<AppState>>,
+    UrlPath(slug): UrlPath<String>,
+) -> Response {
+    let removed = {
+        let mut list = lock(&state.dashboards);
+        let before = list.len();
+        list.retain(|d| d.slug != slug);
+        before != list.len()
+    };
+    if !removed {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(app_error(
+                "notFound",
+                format!("no published dashboard '{slug}' (the bundled sample cannot be deleted)"),
+            )),
+        )
+            .into_response();
+    }
+    if let Err(e) = state.save_dashboards() {
+        return Json(app_error("io", format!("dashboards registry: {e}"))).into_response();
+    }
+    lock(&state.workspaces).remove(&slug);
+    let dir = state.config.data_dir.join("published").join(&slug);
+    let _ = std::fs::remove_dir_all(&dir);
+    Json(ok(json!({"slug": slug, "deleted": true}))).into_response()
+}
+
 async fn sample(State(state): State<Arc<AppState>>) -> Response {
     match state.config.sample_path() {
         Some(path) => Json(ok(json!({"path": path.to_string_lossy()}))).into_response(),
@@ -658,6 +922,15 @@ async fn sample(State(state): State<Arc<AppState>>) -> Response {
 
 /// Landing page assets, embedded in the binary (adapted from the
 /// MIT-licensed Lumen template; see `landing/LICENSE-lumen`).
+/// Git commit this binary was built from, stamped at Docker build time via
+/// `--build-arg POWERBIN_COMMIT=$(git rev-parse --short HEAD)`. Lets a deploy
+/// be verified from `/api/version` alone, since the crate version rarely
+/// changes between deploys. `"unknown"` for local builds without the arg.
+const BUILD_COMMIT: &str = match option_env!("POWERBIN_COMMIT") {
+    Some(commit) if !commit.is_empty() => commit,
+    _ => "unknown",
+};
+
 const LANDING_HTML: &str = include_str!("../landing/index.html");
 const LANDING_CSS: &str = include_str!("../landing/css/style.css");
 const LANDING_MAIN_JS: &str = include_str!("../landing/js/main.js");
@@ -760,7 +1033,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .ok()
             .and_then(|text| serde_json::from_str(&text).ok())
             .unwrap_or_default();
-    let workspace = Workspace::with_policy(policy);
     // Offline blob sources: POWERBIN_BLOB_MAP, else the sample's own
     // blob-map.json so the published sample refreshes with data.
     let blob_map = std::env::var_os("POWERBIN_BLOB_MAP")
@@ -772,18 +1044,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .map(|d| d.join("blob-map.json"))
                 .filter(|p| p.is_file())
         });
-    if let Some(map) = &blob_map
-        && let Err(e) = workspace.set_default_blob_map(Some(map))
-    {
-        eprintln!(
-            "powerbin-web: blob map {} not used: {}",
-            map.display(),
-            e.message
-        );
+    if let Some(map) = &blob_map {
+        // Validate once at startup; each slug workspace applies it on creation.
+        let probe = Workspace::with_policy(policy.clone());
+        if let Err(e) = probe.set_default_blob_map(Some(map)) {
+            eprintln!(
+                "powerbin-web: blob map {} not used: {}",
+                map.display(),
+                e.message
+            );
+        }
     }
     let state = Arc::new(AppState {
         registry: pbi_ai::catalog(),
-        workspace: Arc::new(workspace),
+        policy,
+        blob_map,
+        workspaces: Mutex::new(HashMap::new()),
         requests: Mutex::new(HashMap::new()),
         dashboards: Mutex::new(dashboards),
         config,
@@ -795,7 +1071,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route(
             "/api/version",
             get(|| async {
-                Json(json!({"name": "powerbin-web", "version": env!("CARGO_PKG_VERSION")}))
+                Json(json!({
+                    "name": "powerbin-web",
+                    "version": env!("CARGO_PKG_VERSION"),
+                    "commit": BUILD_COMMIT,
+                }))
             }),
         )
         .route("/api/catalog", get(catalog))
@@ -808,7 +1088,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "/api/dashboards",
             get(list_dashboards).post(publish_dashboard),
         )
-        .route("/api/dashboards/{slug}", get(get_dashboard))
+        .route("/api/dashboards/from-path", post(publish_from_path))
+        .route(
+            "/api/dashboards/{slug}",
+            get(get_dashboard)
+                .delete(delete_dashboard)
+                .patch(rename_dashboard),
+        )
         .route(
             "/api/startup-path",
             get(|| async { Json(json!({"path": null})) }),

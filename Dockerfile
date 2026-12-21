@@ -22,6 +22,10 @@ RUN npm run build
 FROM rust:1-bookworm AS server
 WORKDIR /build
 COPY . .
+# Stamp the source commit into the binary so /api/version identifies the
+# exact deploy: docker build --build-arg POWERBIN_COMMIT=$(git rev-parse --short HEAD) .
+ARG POWERBIN_COMMIT=unknown
+ENV POWERBIN_COMMIT=$POWERBIN_COMMIT
 RUN cargo build --release -p powerbin-web --locked
 
 FROM debian:bookworm-slim

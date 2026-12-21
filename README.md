@@ -70,10 +70,12 @@ dashboards in a volume:
 
 ```sh
 git clone https://github.com/ghozali25/PowerBIN && cd PowerBIN
-docker build -t powerbin-web .
+docker build --build-arg POWERBIN_COMMIT=$(git rev-parse --short HEAD) -t powerbin-web .
 docker run -d --name powerbin-web --restart unless-stopped \
   --memory=1g -p 127.0.0.1:8090:8080 -v powerbin-data:/data powerbin-web
 curl http://localhost:8090/api/version
+# {"name":"powerbin-web","version":"0.6.0","commit":"<short HEAD>"} — the
+# commit field proves which build is live after a redeploy.
 ```
 
 Put a reverse proxy (nginx/Caddy) with HTTPS in front for a public
