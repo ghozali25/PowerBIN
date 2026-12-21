@@ -2,7 +2,7 @@
 // lives here.
 
 import type { ColumnFilter, GridColumn, RefreshReport, TableStatus } from './backend'
-import { daxColumnRef } from './model'
+import { daxColumnRef } from './model.ts'
 import type { DiagnosticOut } from './ops'
 
 /** Data state of a table, for chips and icons. */

@@ -598,6 +598,10 @@
           if (report && page) convertPage(report.name, page.name, mode)
         },
         publish: () => void publishCurrent(),
+        getData: () => void pickAndOpen('file'),
+        recentSources: () => openBackstage('home'),
+        newPage: () => void addPage(),
+        addVisual: (visualType) => void addVisualFromRibbon(visualType),
       },
     }),
   )
@@ -1876,6 +1880,17 @@
     }
     if (selectedVisualId === visualId) selectedVisualId = null
     status = { message: 'Deleted visual', isError: false }
+    await afterEdit()
+  }
+
+  async function addVisualFromRibbon(visualType: string) {
+    if (!canEdit || !doc || !report || !page) return
+    const r = await ops.reportVisualAdd({ docId: doc.summary.docId, report: report.name, page: page.name, visualType })
+    if (!r.ok) {
+      fail(r.error)
+      return
+    }
+    status = { message: `Added ${visualType} visual — add fields in the Visualizations pane`, isError: false }
     await afterEdit()
   }
 
@@ -3194,7 +3209,7 @@
 
 <div class="shell">
   <TitleBar title={windowTitle} items={searchItems} {qat} />
-  <Ribbon tabs={ribbonTabs} active={ribbonTab} collapsed={ribbonCollapsed} onselect={(id) => (ribbonTab = id)} onfile={() => openBackstage()} ontogglecollapse={() => (ribbonCollapsed = !ribbonCollapsed)} />
+  <Ribbon tabs={ribbonTabs} active={ribbonTab} collapsed={ribbonCollapsed} onselect={(id) => (ribbonTab = id)} onfile={() => openBackstage()} ontogglecollapse={() => (ribbonCollapsed = !ribbonCollapsed)} onunavailable={(label, reason) => toast('warning', `${label}: ${reason}`)} />
 
   {#if externalBar && doc}
     <div class="bar external" role="status" aria-label="Files changed on disk">

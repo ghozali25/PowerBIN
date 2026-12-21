@@ -19,6 +19,8 @@ export interface MenuItem {
   enabled?: boolean
   title?: string
   checked?: boolean
+  /** Why this item cannot run; shown when it is clicked anyway. */
+  unavailable?: string
   /** A non-clickable section title. */
   header?: boolean
   /** A separator line (other fields ignored). */
@@ -40,6 +42,8 @@ export interface RibbonButton {
   /** A small button that shows only its icon (Formatting's $ % , .00): the label is its name and tooltip. */
   iconOnly?: boolean
   onclick?: () => void
+  /** Why this button cannot run; shown when it is clicked anyway. */
+  unavailable?: string
   /** Dropdown items: the button opens a menu (`split`: only the arrow does). */
   menu?: MenuItem[]
   split?: boolean
@@ -113,6 +117,7 @@ export function button(
     pressed: options.pressed,
     iconOnly: options.iconOnly,
     onclick: options.onclick,
+    unavailable: options.unavailable,
     menu: options.menu,
     split: options.split,
   }

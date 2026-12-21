@@ -16,6 +16,7 @@
     onselect,
     onfile,
     ontogglecollapse,
+    onunavailable,
   }: {
     tabs: RibbonTab[]
     active: string
@@ -23,6 +24,8 @@
     onselect: (id: string) => void
     onfile: () => void
     ontogglecollapse: () => void
+    /** A greyed-out button was clicked: explain why it cannot run. */
+    onunavailable: (label: string, reason: string) => void
   } = $props()
 
   let floating = $state(false)
@@ -82,7 +85,7 @@
       if (b.menu && !b.split) {
         items.push({ header: true, label: b.label }, ...b.menu)
       } else {
-        items.push({ label: b.label, icon: b.icon, enabled: b.enabled, title: b.title, checked: b.pressed, onclick: b.onclick })
+        items.push({ label: b.label, icon: b.icon, enabled: b.enabled, title: b.title, unavailable: b.unavailable, checked: b.pressed, onclick: b.onclick })
         if (b.menu) items.push(...b.menu.map((m) => ({ ...m })))
       }
     }
@@ -118,12 +121,20 @@
 
   function openMenu(b: RibbonButton, anchor: HTMLElement) {
     if (!b.menu) return
+    if (!b.menu.some((m) => m.enabled !== false && !m.header && !m.separator)) {
+      const first = b.menu.find((m) => !m.header && !m.separator)
+      onunavailable(b.label, first?.unavailable ?? first?.title ?? b.unavailable ?? b.title ?? 'Not available in PowerBIN (yet).')
+      return
+    }
     const r = anchor.getBoundingClientRect()
     menu = { items: b.menu, x: r.left, y: r.bottom + 2, label: b.label }
   }
 
   function press(b: RibbonButton, event: MouseEvent) {
-    if (!b.enabled) return
+    if (!b.enabled) {
+      onunavailable(b.label, b.unavailable ?? b.title ?? 'Not available in PowerBIN (yet).')
+      return
+    }
     const anchor = event.currentTarget as HTMLElement
     if (b.menu && !b.split) {
       openMenu(b, anchor.closest('.btn-wrap') ?? anchor)
@@ -157,12 +168,12 @@
   {#if b.split && b.menu && b.size === 'large'}
     <!-- Large split button, as in Desktop: the icon runs the command, the label opens the menu. -->
     <span class="btn-wrap large split">
-      <button class="btn split-top" disabled={!b.enabled} title={b.title ?? b.label} onclick={(e) => press(b, e)} aria-label={b.label}>
+      <button class="btn split-top" aria-disabled={!b.enabled} class:unavailable={!b.enabled} title={b.title ?? b.label} onclick={(e) => press(b, e)} aria-label={b.label}>
         <Icon name={b.icon} size={32} />
       </button>
       <button
         class="btn split-bottom"
-        disabled={!menuEnabled}
+        aria-disabled={!menuEnabled}
         title={`${b.label} options`}
         aria-haspopup="menu"
         onclick={(e) => openMenu(b, (e.currentTarget as HTMLElement).closest('.btn-wrap') as HTMLElement)}
@@ -175,7 +186,7 @@
       <button
         class="btn {b.size}"
         class:pressed={b.pressed}
-        disabled={!b.enabled}
+        aria-disabled={!b.enabled} class:unavailable={!b.enabled}
         title={b.title ?? b.label}
         aria-pressed={b.pressed === undefined ? undefined : b.pressed}
         aria-haspopup={b.menu && !b.split ? 'menu' : undefined}
@@ -190,7 +201,7 @@
       {#if b.split && b.menu}
         <button
           class="arrow {b.size}"
-          disabled={!menuEnabled}
+          aria-disabled={!menuEnabled}
           title={`${b.label} options`}
           aria-haspopup="menu"
           aria-label={`${b.label} options`}
@@ -333,7 +344,7 @@
 </div>
 
 {#if menu}
-  <Menu items={menu.items} x={menu.x} y={menu.y} label={menu.label} onclose={() => (menu = null)} />
+  <Menu items={menu.items} x={menu.x} y={menu.y} label={menu.label} onclose={() => (menu = null)} {onunavailable} />
 {/if}
 
 <style>
@@ -472,7 +483,7 @@
     flex-direction: column;
   }
 
-  .btn-wrap.split:hover:has(button:not(:disabled)) {
+  .btn-wrap.split:hover:has(button:not(.unavailable)) {
     border-color: var(--color-border);
   }
 
@@ -506,13 +517,13 @@
     white-space: nowrap;
   }
 
-  .btn:hover:not(:disabled),
-  .arrow:hover:not(:disabled) {
+  .btn:hover:not(.unavailable),
+  .arrow:hover:not([aria-disabled='true']) {
     background: var(--color-hover);
   }
 
-  .btn:active:not(:disabled),
-  .arrow:active:not(:disabled) {
+  .btn:active:not(.unavailable),
+  .arrow:active:not([aria-disabled='true']) {
     background: var(--color-pressed);
   }
 
@@ -521,8 +532,8 @@
     box-shadow: inset 0 -2px 0 var(--color-brand);
   }
 
-  .btn:disabled,
-  .arrow:disabled {
+  .btn.unavailable,
+  .arrow[aria-disabled='true'] {
     color: var(--color-text-disabled);
     cursor: default;
   }

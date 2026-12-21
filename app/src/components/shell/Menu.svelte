@@ -11,7 +11,8 @@
     y,
     onclose,
     label = 'Menu',
-  }: { items: MenuItem[]; x: number; y: number; onclose: () => void; label?: string } = $props()
+    onunavailable,
+  }: { items: MenuItem[]; x: number; y: number; onclose: () => void; label?: string; onunavailable?: (label: string, reason: string) => void } = $props()
 
   let menu = $state<HTMLDivElement | null>(null)
   let left = $state(0)
@@ -62,6 +63,10 @@
 
   function choose(item: MenuItem) {
     onclose()
+    if (item.enabled === false) {
+      onunavailable?.(item.label, item.unavailable ?? item.title ?? 'Not available in PowerBIN (yet).')
+      return
+    }
     item.onclick?.()
   }
 </script>
@@ -75,7 +80,7 @@
     {:else if item.header}
       <div class="header">{item.label}</div>
     {:else}
-      <button role="menuitem" disabled={item.enabled === false} title={item.title} onclick={() => choose(item)}>
+      <button role="menuitem" class:unavailable={item.enabled === false} aria-disabled={item.enabled === false} title={item.title} onclick={() => choose(item)}>
         <span class="check">{#if item.checked}<Icon name="check" size={14} />{/if}</span>
         {#if item.icon}<Icon name={item.icon} size={16} />{:else}<span class="no-icon"></span>{/if}
         <span class="text">{item.label}</span>
@@ -118,13 +123,13 @@
     cursor: pointer;
   }
 
-  button:hover:not(:disabled),
+  button:hover:not(.unavailable),
   button:focus-visible {
     background: var(--color-hover);
     outline: none;
   }
 
-  button:disabled {
+  button.unavailable {
     color: var(--color-text-disabled);
     cursor: default;
   }

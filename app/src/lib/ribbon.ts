@@ -3,13 +3,13 @@
 // enabled and wired to `RibbonContext.act`; everything else is shown disabled with the "Not
 // available in PowerBIN (yet)" tooltip.
 
-import { isWeb } from './web'
+import { isWeb } from './web.ts'
 import type { BlobMapDto, ColumnDto, MeasureDto, ReportThemeDto, TableDto } from './bindings'
-import { dataTypeLabel } from './data'
-import { groupBlocker } from './groups'
-import { calcGroupBlocker } from './calcGroups'
-import { fieldParameterBlocker } from './fieldParameters'
-import { rolesBlocker } from './roles'
+import { dataTypeLabel } from './data.ts'
+import { groupBlocker } from './groups.ts'
+import { calcGroupBlocker } from './calcGroups.ts'
+import { fieldParameterBlocker } from './fieldParameters.ts'
+import { rolesBlocker } from './roles.ts'
 import {
   DATA_CATEGORIES,
   DATA_TYPES,
@@ -27,8 +27,8 @@ import {
   newTableBlocker,
   summarizeByValue,
   withCurrent,
-} from './modeling'
-import { sortByChoices, type ColumnToolsField } from './tableview'
+} from './modeling.ts'
+import { sortByChoices, type ColumnToolsField } from './tableview.ts'
 import {
   KIND_LABELS,
   MAX_DECIMALS,
@@ -47,8 +47,8 @@ import {
   type FormatCatalog,
   type FormatChange,
   type FormatState,
-} from './formatString'
-import { button, field, group, row, small, stack, type MenuItem, type RibbonControl, type RibbonGroup, type RibbonTab, type ViewId, type ZoomMode } from './shell'
+} from './formatString.ts'
+import { button, field, group, row, small, stack, type MenuItem, type RibbonControl, type RibbonGroup, type RibbonTab, type ViewId, type ZoomMode } from './shell.ts'
 
 /** The model object selected in the Data pane, for the contextual tabs. */
 export type RibbonSelection =
@@ -126,6 +126,14 @@ export interface RibbonActions {
   convertStyle: (mode: 'fidelity' | 'animated') => void
   /** Share > Publish (web): publish the open document as a shareable dashboard. */
   publish: () => void
+  /** Get data: open a Power BI file from disk / upload. */
+  getData: () => void
+  /** Recent sources: the File backstage with recent files. */
+  recentSources: () => void
+  /** Insert → New page. */
+  newPage: () => void
+  /** Insert → New visual / Text box: add a visual of this PBIR type to the page. */
+  addVisual: (visualType: string) => void
 }
 
 export interface RibbonContext {
@@ -172,8 +180,69 @@ export interface RibbonContext {
   act: RibbonActions
 }
 
-const off = (id: string, label: string, icon: Parameters<typeof button>[2]) => button(id, label, icon)
-const offSmall = (id: string, label: string, icon: Parameters<typeof button>[2]) => small(id, label, icon)
+/** Honest explanations for commands PowerBIN cannot run; clicking the button shows this. */
+export const UNAVAILABLE_REASONS: Record<string, string> = {
+  paste: 'Paste is not available in PowerBIN yet: visuals cannot be pasted between pages. Alternative: add the visual again from Insert → New visual or the Visualizations pane.',
+  cut: 'Cut is not available in PowerBIN yet. Alternative: delete the visual (Delete key) and add it again where you want it.',
+  copy: 'Copy is not available in PowerBIN yet. Alternative: use Share → Publish to share the whole dashboard URL.',
+  'format-painter': 'Format painter is not available in PowerBIN yet. Alternative: set formatting in the Format pane of each visual.',
+  excel: 'Excel workbook import is not available in PowerBIN: it opens Power BI files (PBIX/PBIP/PBIT/TMDL) offline. Alternative: load a CSV via Transform data → Load CSV manually, or Enter data for a small table.',
+  onelake: 'OneLake catalog needs a Microsoft Fabric account and network access; PowerBIN is offline/self-hosted and cannot connect to OneLake. Alternative: download the file and open it with Get data.',
+  'sql-server': 'Live SQL Server connections are not available in PowerBIN (offline engine, no network database access). Alternative: export the data to CSV and use Transform data → Load CSV manually, or refresh through a blob map.',
+  dataverse: 'Dataverse needs a Microsoft Power Platform account and network access; PowerBIN cannot connect to it. Alternative: export to CSV/PBIX and open it with Get data.',
+  'quick-measure': 'Quick measure templates are not available in PowerBIN yet. Alternative: New measure and write the DAX, or AI → Suggest a measure.',
+  sensitivity: 'Sensitivity labels are a Microsoft 365 / Purview feature; PowerBIN has no M365 account to apply them. Your file stays unlabelled and fully usable offline.',
+  publish: 'Publish needs the PowerBIN web server: open this dashboard on your PowerBIN site, then Share → Publish gives it a shareable URL. The desktop app has no server to publish to.',
+  'more-visuals': 'The AppSource custom-visual marketplace needs a Microsoft account; PowerBIN cannot install custom visuals. Alternative: the built-in gallery plus Animated charts (PowerBA) in the Visualizations pane.',
+  'key-influencers': 'Key influencers is a Power BI AI visual that needs the Microsoft service; PowerBIN cannot run it. Alternative: analyze with DAX measures or AI → Explain measure.',
+  'decomposition-tree': 'Decomposition tree is a Power BI AI visual that needs the Microsoft service; PowerBIN cannot run it. Alternative: drill through a bar chart or matrix.',
+  qna: 'Q&A needs the Microsoft Power BI service (natural-language engine); PowerBIN cannot run it offline.',
+  narrative: 'Narrative (smart narrative) needs the Microsoft Power BI AI service; PowerBIN cannot generate it offline.',
+  paginated: 'Paginated reports need Power BI Report Builder / the Microsoft service; PowerBIN opens PBIX/PBIP reports only.',
+  'power-apps': 'Power Apps needs a Microsoft Power Platform account; PowerBIN cannot embed or run Power Apps.',
+  'power-automate': 'Power Automate needs a Microsoft Power Platform account; PowerBIN cannot run flows.',
+  buttons: 'Inserting action buttons is not available in PowerBIN yet. Existing buttons in a report still render and navigate.',
+  shapes: 'Inserting shapes is not available in PowerBIN yet. Existing shapes in a report still render.',
+  image: 'Inserting images is not available in PowerBIN yet. Existing images in a report still render.',
+  'add-sparkline': 'Adding sparklines is not available in PowerBIN yet. Alternative: a small line chart visual, or Animated → Sparkline in the Visualizations pane.',
+  'change-detection': 'Page refresh / change detection needs a DirectQuery connection to a live source; PowerBIN models are offline imports.',
+  'qna-setup': 'Q&A setup needs the Microsoft Power BI service; PowerBIN has no Q&A engine.',
+  language: 'Q&A language settings need the Microsoft Power BI service. For model translations use Modeling → Translations.',
+  'linguistic-schema': 'The linguistic schema is for Power BI Q&A, which needs the Microsoft service; PowerBIN cannot use it.',
+  'theme-gallery': 'The theme gallery is read-only in PowerBIN: the current report theme is shown on the left. Applying another theme is not available yet.',
+  'customize-theme': 'Customize theme is not available in PowerBIN yet. The report keeps the theme saved in the file.',
+  'download-theme': 'Download theme is not available in PowerBIN yet.',
+  'import-theme': 'Import theme is not available in PowerBIN yet. A theme already saved in the file is applied as-is.',
+  'page-size': 'Page size editing is not available in PowerBIN yet. The page keeps the size saved in the file; use View → Page view to fit it on screen.',
+  'page-background': 'Page background editing is not available in PowerBIN yet.',
+  wallpaper: 'Wallpaper editing is not available in PowerBIN yet.',
+  'theme-help': 'Theme help opens Microsoft documentation in Desktop. In PowerBIN the Design tab shows the current theme read-only.',
+  'mobile-layout': 'Mobile layout editing is not available in PowerBIN yet. The report page itself is responsive in the browser.',
+  gridlines: 'Gridlines are not available in PowerBIN yet.',
+  'snap-to-grid': 'Snap to grid is not available in PowerBIN yet.',
+  'lock-objects': 'Lock objects is not available in PowerBIN yet.',
+  'pane-performance': 'Performance analyzer is not available in PowerBIN yet. Alternative: Refresh shows per-table timing in the status bar.',
+  'sync-slicers': 'Sync slicers pane is not available in PowerBIN yet. Slicers saved as synced in the file still apply.',
+  'pause-visuals': 'Pause visuals is not available in PowerBIN: visuals only recompute when filters or data change.',
+  'refresh-visuals': 'Refresh visuals is not needed in PowerBIN: visuals recompute automatically when filters change. Use Home → Refresh to reload data.',
+  'optimization-presets': 'Optimization presets are not available in PowerBIN yet.',
+  'performance-analyzer': 'Performance analyzer is not available in PowerBIN yet. Alternative: Refresh shows per-table timing in the status bar.',
+  'apply-all-slicers': 'Apply all slicers button is not available in PowerBIN yet: slicers apply immediately when changed.',
+  'guided-learning': 'Guided learning is Microsoft training content; PowerBIN does not bundle it. See Help → About for version and licenses.',
+  documentation: 'PowerBIN documentation lives in the GitHub repository (README and docs/). This button does not open external sites.',
+  'training-videos': 'Training videos are Microsoft content; PowerBIN does not bundle them.',
+  support: 'Support for PowerBIN is via its GitHub repository issues. This button does not open external sites.',
+  blog: 'The Power BI blog is Microsoft content; PowerBIN does not open external sites.',
+  community: 'The Power BI community forum is a Microsoft service; PowerBIN does not open external sites.',
+  'submit-idea': 'Submit ideas for PowerBIN via its GitHub repository issues. This button does not open external sites.',
+  format: 'DAX Format is not available in PowerBIN yet. Comment/Uncomment next to it work.',
+  find: 'Find in the DAX editor: use your browser/desktop find (Ctrl+F) for now.',
+  replace: 'Replace in the DAX editor is not available in PowerBIN yet.',
+  'command-palette': 'The command palette is not available in PowerBIN yet. Every command is on the ribbon tabs.',
+}
+const reason = (id: string) => UNAVAILABLE_REASONS[id] ?? 'Not available in PowerBIN (yet).'
+const off = (id: string, label: string, icon: Parameters<typeof button>[2]) => button(id, label, icon, { title: reason(id), unavailable: reason(id) })
+const offSmall = (id: string, label: string, icon: Parameters<typeof button>[2]) => small(id, label, icon, { title: reason(id), unavailable: reason(id) })
 
 function clipboard(): RibbonGroup {
   return group(
@@ -188,13 +257,13 @@ function data(ctx: RibbonContext): RibbonGroup {
   return group(
     'data',
     'Data',
-    off('get-data', 'Get data', 'getData'),
+    button('get-data', 'Get data', 'getData', { enabled: ctx.hasBackend, title: 'Get data: open a Power BI file (PBIX, PBIP, PBIT, TMDL)', unavailable: 'Get data needs the PowerBIN backend (desktop app or web server).', onclick: ctx.act.getData }),
     off('excel', 'Excel workbook', 'excel'),
     off('onelake', 'OneLake catalog', 'onelake'),
     off('sql-server', 'SQL Server', 'sqlServer'),
     enterData(ctx),
     off('dataverse', 'Dataverse', 'dataverse'),
-    off('recent-sources', 'Recent sources', 'recentSources'),
+    button('recent-sources', 'Recent sources', 'recentSources', { enabled: true, title: 'Recent files you opened in PowerBIN', onclick: ctx.act.recentSources }),
   )
 }
 
@@ -208,8 +277,8 @@ function queries(ctx: RibbonContext): RibbonGroup {
     { separator: true, label: '' },
     { header: true, label: 'Load CSV manually…' },
     ...(ctx.csvTables.length > 0
-      ? ctx.csvTables.map((t): MenuItem => ({ label: t, icon: 'csv', enabled: ctx.hasBackend && !ctx.refreshing, onclick: () => act.loadCsv(t) }))
-      : [{ label: 'No table can load a CSV', enabled: false }]),
+      ? ctx.csvTables.map((t): MenuItem => ({ label: t, icon: 'csv', enabled: ctx.hasBackend && !ctx.refreshing, unavailable: ctx.refreshing ? 'A refresh is running; wait for it to finish.' : 'Load CSV needs the PowerBIN backend.', onclick: () => act.loadCsv(t) }))
+      : [{ label: 'No table can load a CSV', enabled: false, unavailable: 'No table in this model can load a CSV manually (calculated tables cannot). Open a model with imported tables first.' }]),
   ]
   return group(
     'queries',
@@ -487,7 +556,7 @@ function homeTab(ctx: RibbonContext): RibbonTab {
       groups.push(
         data(ctx),
         queries(ctx),
-        group('insert', 'Insert', off('new-visual', 'New visual', 'newVisual'), off('text-box', 'Text box', 'textBox'), off('more-visuals', 'More visuals', 'moreVisuals')),
+        group('insert', 'Insert', newVisual(ctx), textBox(ctx), off('more-visuals', 'More visuals', 'moreVisuals')),
         calculations(ctx),
         group(
           'style',
@@ -542,13 +611,32 @@ function homeTab(ctx: RibbonContext): RibbonTab {
   return { id: 'home', label: 'Home', groups }
 }
 
-function insertTab(): RibbonTab {
+function newVisual(ctx: RibbonContext) {
+  const types: [string, string][] = [['clusteredColumnChart', 'Clustered column chart'], ['clusteredBarChart', 'Clustered bar chart'], ['lineChart', 'Line chart'], ['areaChart', 'Area chart'], ['pieChart', 'Pie chart'], ['donutChart', 'Donut chart'], ['cardVisual', 'Card'], ['gauge', 'Gauge'], ['slicer', 'Slicer'], ['tableEx', 'Table'], ['pivotTable', 'Matrix']]
+  return button('new-visual', 'New visual', 'newVisual', {
+    enabled: ctx.hasReport && ctx.canEdit,
+    title: 'New visual: add a visual to this page, then add fields in the Visualizations pane',
+    unavailable: ctx.hasReport ? 'New visual needs an editable document with a local model.' : 'Open a report first, then add visuals to its page.',
+    menu: types.map(([visualType, label]): MenuItem => ({ label, enabled: ctx.hasReport && ctx.canEdit, unavailable: 'New visual needs an editable report page.', onclick: () => ctx.act.addVisual(visualType) })),
+  })
+}
+
+function textBox(ctx: RibbonContext) {
+  return button('text-box', 'Text box', 'textBox', {
+    enabled: ctx.hasReport && ctx.canEdit,
+    title: 'Text box: add a text box to this page',
+    unavailable: ctx.hasReport ? 'Text box needs an editable document with a local model.' : 'Open a report first, then add a text box to its page.',
+    onclick: () => ctx.act.addVisual('textbox'),
+  })
+}
+
+function insertTab(ctx: RibbonContext): RibbonTab {
   return {
     id: 'insert',
     label: 'Insert',
     groups: [
-      group('pages', 'Pages', off('new-page', 'New page', 'newPage')),
-      group('visuals', 'Visuals', off('new-visual', 'New visual', 'newVisual'), off('more-visuals', 'More visuals', 'moreVisuals')),
+      group('pages', 'Pages', button('new-page', 'New page', 'newPage', { enabled: ctx.hasReport && ctx.canEdit, title: 'New page: add a page to this report', unavailable: ctx.hasReport ? 'New page needs an editable document with a local model.' : 'Open a report first, then add pages to it.', onclick: ctx.act.newPage })),
+      group('visuals', 'Visuals', newVisual(ctx), off('more-visuals', 'More visuals', 'moreVisuals')),
       group(
         'ai-visuals',
         'AI visuals',
@@ -558,7 +646,7 @@ function insertTab(): RibbonTab {
         off('narrative', 'Narrative', 'narrative'),
       ),
       group('power-platform', 'Power Platform', off('paginated', 'Paginated report', 'paginated'), off('power-apps', 'Power Apps', 'powerApps'), off('power-automate', 'Power Automate', 'powerAutomate')),
-      group('elements', 'Elements', off('text-box', 'Text box', 'textBox'), off('buttons', 'Buttons', 'buttons'), off('shapes', 'Shapes', 'shapes'), off('image', 'Image', 'image')),
+      group('elements', 'Elements', textBox(ctx), off('buttons', 'Buttons', 'buttons'), off('shapes', 'Shapes', 'shapes'), off('image', 'Image', 'image')),
       group('sparklines', 'Sparklines', off('add-sparkline', 'Add', 'sparklines')),
     ],
   }
@@ -613,7 +701,7 @@ function designTab(ctx: RibbonContext): RibbonTab {
 
 function viewTab(ctx: RibbonContext): RibbonTab {
   const { act } = ctx
-  const mode = (m: ZoomMode, label: string): MenuItem => ({ label, checked: ctx.zoomMode === m, enabled: ctx.hasReport, onclick: () => act.setZoomMode(m) })
+  const mode = (m: ZoomMode, label: string): MenuItem => ({ label, checked: ctx.zoomMode === m, enabled: ctx.hasReport, unavailable: 'Open a report page first.', onclick: () => act.setZoomMode(m) })
   return {
     id: 'view',
     label: 'View',
@@ -926,7 +1014,7 @@ function tableTools(ctx: RibbonContext, t: TableDto): RibbonTab {
 /** The ribbon tabs for the current view and selection (File is rendered by the ribbon). */
 export function buildRibbon(ctx: RibbonContext): RibbonTab[] {
   const tabs: RibbonTab[] = [homeTab(ctx)]
-  if (ctx.view === 'report') tabs.push(insertTab(), modelingTab(ctx), designTab(ctx), viewTab(ctx), optimizeTab())
+  if (ctx.view === 'report') tabs.push(insertTab(ctx), modelingTab(ctx), designTab(ctx), viewTab(ctx), optimizeTab())
   tabs.push(helpTab(ctx))
   const sel = ctx.selection
   if (ctx.view === 'report' && sel) {
