@@ -8736,7 +8736,7 @@ export const OPS_META = {
   'commands.batch': { category: 'meta', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
   'doc.detect': { category: 'workspace', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
   'doc.open': { category: 'workspace', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
-  'doc.new': { category: 'workspace', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'doc.new': { category: 'workspace', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
   'doc.close': { category: 'workspace', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'doc.list': { category: 'workspace', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
   'doc.status': { category: 'workspace', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
