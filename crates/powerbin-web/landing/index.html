@@ -33,7 +33,7 @@
 
 <header class="nav" id="nav">
   <a href="#top" class="brand" aria-label="PowerBIN home">
-    <svg class="brand-mark" viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M7 27V5h9.5a7 7 0 0 1 0 14H11v8H7zm4-11h5.2a3.4 3.4 0 0 0 0-6.8H11V16z" fill="#f4f5f7"/><rect x="19" y="19" width="3.4" height="8" rx="1" fill="#f97316"/><rect x="23.6" y="15" width="3.4" height="12" rx="1" fill="#fb923c"/></svg>
+    <img class="brand-mark" src="/favicon.png" alt="" width="32" height="32">
     PowerBIN
   </a>
   <nav class="nav-links" aria-label="Primary">
@@ -45,7 +45,6 @@
   </nav>
   <div class="nav-cta">
     <a href="https://github.com/ghozali25/PowerBIN" class="link">GitHub</a>
-    <a href="/d/acme-outfitters" class="btn btn-primary btn-sm magnetic">Open live demo</a>
   </div>
 </header>
 
@@ -54,8 +53,6 @@
 <section class="hero" data-gl>
   <div class="wrap hero-inner">
     <div class="hero-copy">
-      <a href="#dashboards" class="launch" data-hero-fade><b>Demo</b> Acme Outfitters dashboard, live in your browser
-        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M6 3.5 10.5 8 6 12.5"/></svg></a>
       <h1 class="display">Your Power BI files, <em>open anywhere.</em></h1>
       <p class="lead" data-hero-fade>PowerBIN opens PBIX, PBIP, PBIT and TMDL files in the browser, on the desktop and from the CLI — with its own DAX and Power Query M engines, slicers and cross-filtering. Self-hosted, no per-user license.</p>
       <div class="hero-ctas" data-hero-fade>
@@ -150,8 +147,20 @@
       <h2 class="h2" data-split>Published <em>dashboards.</em></h2>
       <p class="lead" data-reveal-one>Live on this server right now. Pick one — it opens in your browser, slicers and all.</p>
     </div>
-    <div class="dash-grid" id="dashGrid" data-reveal>
-      <p class="lead">Loading dashboards…</p>
+    <div class="dash-manage" data-reveal>
+      <div class="dash-toolbar">
+        <input id="dashSearch" type="search" placeholder="Search dashboards…" aria-label="Search dashboards">
+        <span class="dash-count" id="dashCount"></span>
+        <button type="button" class="btn btn-ghost" id="dashRefresh" title="Refresh list">↻</button>
+        <a class="btn btn-primary" href="#publish">+ New dashboard</a>
+      </div>
+      <div class="dash-table-wrap">
+        <table class="dash-table">
+          <thead><tr><th>Name</th><th>Source .pbix</th><th>URL</th><th>Updated</th><th>Actions</th></tr></thead>
+          <tbody id="dashRows"><tr><td colspan="5">Loading dashboards…</td></tr></tbody>
+        </table>
+      </div>
+      <div class="dash-pager" id="dashPager"></div>
     </div>
   </div>
 </section>
@@ -204,10 +213,10 @@
 <section class="cta" id="cta" data-gl>
   <div class="wrap cta-inner">
     <span class="eyebrow">Ready when you are</span>
-    <h2 data-split>Open <em>the demo.</em></h2>
+    <h2 data-split>Your dashboards, <em>your server.</em></h2>
     <p class="lead" data-reveal-one>The Acme Outfitters sample is live on this server — 11 tables, 33 measures, real slicers.</p>
     <div class="cta-ctas" data-reveal>
-      <a href="/d/acme-outfitters" class="btn btn-primary btn-lg magnetic">Open live demo
+      <a href="#dashboards" class="btn btn-primary btn-lg magnetic">Browse dashboards
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 8h10M9 4l4 4-4 4"/></svg></a>
       <a href="https://github.com/ghozali25/PowerBIN" class="btn btn-ghost btn-lg">View on GitHub</a>
     </div>
@@ -222,17 +231,17 @@
     <div class="foot-grid">
       <div>
         <a href="#top" class="brand">
-          <svg class="brand-mark" viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M7 27V5h9.5a7 7 0 0 1 0 14H11v8H7zm4-11h5.2a3.4 3.4 0 0 0 0-6.8H11V16z" fill="#f4f5f7"/><rect x="19" y="19" width="3.4" height="8" rx="1" fill="#f97316"/><rect x="23.6" y="15" width="3.4" height="12" rx="1" fill="#fb923c"/></svg>
+          <img class="brand-mark" src="/favicon.png" alt="" width="32" height="32">
           PowerBIN</a>
         <p>Open Power BI files anywhere — browser, desktop and CLI, on your own server.</p>
         <span class="status"><i class="live"></i><span id="footStatus">Checking server…</span></span>
       </div>
-      <div><h5>Product</h5><ul><li><a href="/d/acme-outfitters">Live demo</a></li><li><a href="#dashboards">Dashboards</a></li><li><a href="#publish">Publish</a></li><li><a href="/app">Open a file</a></li></ul></div>
+      <div><h5>Product</h5><ul><li><a href="#dashboards">Dashboards</a></li><li><a href="#publish">Publish</a></li><li><a href="/app">Open a file</a></li></ul></div>
       <div><h5>Developers</h5><ul><li><a href="https://github.com/ghozali25/PowerBIN">GitHub</a></li><li><a href="#features">Features</a></li><li><a href="#platform">Platform</a></li><li><a href="#faq">FAQ</a></li></ul></div>
     </div>
   </div>
   <div class="wordmark" aria-hidden="true">powerbin</div>
-  <div class="wrap legal"><span>© 2026 PowerBIN contributors</span><span class="credit">Landing design adapted from the MIT-licensed <a href="https://github.com/MiddleSugar7000/lumen-saas-landing-page-template" target="_blank" rel="noopener">Lumen template</a> by Vantle</span></div>
+  <div class="wrap legal"><span>© 2026 PowerBIN contributors</span></div>
 </footer>
 
 <script src="https://cdn.jsdelivr.net/npm/gsap@3.13.0/dist/gsap.min.js"></script>

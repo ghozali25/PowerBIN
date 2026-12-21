@@ -22,10 +22,17 @@ export function dashboardSlug(): string | null {
 
 /** POSTs JSON to a powerbin-web API route and parses the JSON answer. */
 export async function webPost<T>(path: string, body: unknown): Promise<T> {
+  // Per-dashboard isolation: ops/app requests carry this page's slug so
+  // the server runs them in that dashboard's own workspace.
+  const slug = dashboardSlug()
+  const payload =
+    slug && (path === '/api/ops' || path === '/api/app') && body && typeof body === 'object'
+      ? { ...(body as Record<string, unknown>), slug }
+      : body
   const response = await fetch(path, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body),
+    body: JSON.stringify(payload),
   })
   return (await response.json()) as T
 }
@@ -65,4 +72,19 @@ export function pickAndUpload(extensions: string[]): Promise<string | null> {
     }
     input.click()
   })
+}
+
+/** Share > Publish (web): publish an already-uploaded server file as a dashboard. */
+export async function publishDashboard(
+  slug: string,
+  title: string,
+  path: string,
+  overwrite = false,
+): Promise<{ slug: string; title: string; url: string }> {
+  const result = await webPost<ApiResult<{ slug: string; title: string; url: string }>>(
+    '/api/dashboards/from-path',
+    { slug, title, path, overwrite },
+  )
+  if (result.status === 'ok') return result.data
+  throw new Error(result.error.message)
 }

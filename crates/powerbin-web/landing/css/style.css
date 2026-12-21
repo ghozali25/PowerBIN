@@ -619,3 +619,20 @@ section{position:relative}
 .code-snippet{font-family:var(--mono);font-size:13px;line-height:1.7;background:var(--bg-2);border:1px solid var(--line);border-radius:var(--r-lg);padding:20px;overflow-x:auto;white-space:pre;color:var(--fg-80)}
 .form-status{font-size:14px;color:var(--fg-60);min-height:1.4em}
 .form-status a{color:var(--accent-2);text-decoration:underline}
+
+/* Dashboard management table */
+.dash-manage{border:1px solid var(--line);border-radius:var(--r-lg);background:var(--bg-2);padding:18px}
+.dash-toolbar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
+.dash-toolbar input[type=search]{flex:1;min-width:200px;padding:10px 14px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:inherit}
+.dash-count{color:var(--fg-50);font-size:14px;margin-left:auto}
+.dash-table-wrap{overflow-x:auto}
+.dash-table{width:100%;border-collapse:collapse;font-size:14px}
+.dash-table th{text-align:left;color:var(--fg-50);font-weight:550;padding:10px 12px;border-bottom:1px solid var(--line)}
+.dash-table td{padding:12px;border-bottom:1px solid var(--line);vertical-align:middle}
+.dash-table a{color:inherit}
+.dash-url{font-family:var(--mono);font-size:12px;color:var(--accent-2);word-break:break-all}
+.dash-actions{white-space:nowrap}
+.dash-act{display:inline-flex;align-items:center;justify-content:center;min-width:32px;height:32px;padding:0 8px;margin-right:4px;border-radius:8px;border:1px solid var(--line);background:transparent;color:inherit;cursor:pointer;text-decoration:none}
+.dash-act:hover{border-color:rgb(249 115 22/.55)}
+.dash-del{color:#f87171}
+.dash-pager{display:flex;gap:10px;align-items:center;justify-content:flex-end;margin-top:12px;color:var(--fg-50)}

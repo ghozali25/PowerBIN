@@ -10,34 +10,72 @@
   const hasGsap = typeof gsap !== 'undefined';
   if (hasGsap) gsap.registerPlugin(ScrollTrigger, SplitText);
 
-  /* ---------- Published dashboards (live from this server) ---------- */
-  const grid = $('#dashGrid');
-  const esc = (t) => t.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  /* ---------- Dashboard management table (live from this server) ---------- */
+  const rowsEl = $('#dashRows'), countEl = $('#dashCount'), searchEl = $('#dashSearch'), pagerEl = $('#dashPager');
+  const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  let dashboards = [], dashPage = 1;
+  const PAGE_SIZE = 10;
+  const renderDashboards = () => {
+    const q = (searchEl.value || '').toLowerCase();
+    const list = dashboards.filter((d) => !q || `${d.title} ${d.slug} ${d.source || ''}`.toLowerCase().includes(q));
+    countEl.textContent = `${dashboards.length} dashboard${dashboards.length === 1 ? '' : 's'}`;
+    const pages = Math.max(1, Math.ceil(list.length / PAGE_SIZE));
+    dashPage = Math.min(dashPage, pages);
+    const page = list.slice((dashPage - 1) * PAGE_SIZE, dashPage * PAGE_SIZE);
+    rowsEl.innerHTML = page.length ? page.map((d) => {
+      const url = `${location.origin}/d/${d.slug}`;
+      const sample = d.slug === 'acme-outfitters';
+      return `<tr>
+        <td><a href="/d/${esc(d.slug)}"><strong>${esc(d.title)}</strong></a></td>
+        <td>${esc(d.source || '—')}</td>
+        <td><span class="dash-url">${esc(url)}</span> <button type="button" class="dash-act" data-copy="${esc(url)}" title="Copy URL">⧉</button></td>
+        <td>${esc((d.updated || '').slice(0, 10) || '—')}</td>
+        <td class="dash-actions">
+          <a class="dash-act" href="/d/${esc(d.slug)}" title="Open">↗</a>
+          ${sample ? '' : `<button type="button" class="dash-act" data-rename="${esc(d.slug)}" data-title="${esc(d.title)}" title="Rename">T</button>
+          <a class="dash-act" href="/d/${esc(d.slug)}" title="Edit">✎</a>
+          <button type="button" class="dash-act dash-del" data-slug="${esc(d.slug)}" title="Delete">🗑</button>`}
+        </td></tr>`;
+    }).join('') : '<tr><td colspan="5">No dashboards match. Publish one below.</td></tr>';
+    pagerEl.innerHTML = pages > 1
+      ? `<button type="button" class="dash-act" data-page="prev" ${dashPage === 1 ? 'disabled' : ''}>‹</button>
+         <span>${dashPage} / ${pages}</span>
+         <button type="button" class="dash-act" data-page="next" ${dashPage === pages ? 'disabled' : ''}>›</button>`
+      : '';
+    pagerEl.querySelectorAll('[data-page]').forEach((b) => b.addEventListener('click', () => {
+      dashPage += b.dataset.page === 'next' ? 1 : -1; renderDashboards();
+    }));
+    rowsEl.querySelectorAll('[data-copy]').forEach((b) => b.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = '✓'; setTimeout(() => (b.textContent = '⧉'), 1500); }
+      catch { prompt('Copy this URL:', b.dataset.copy); }
+    }));
+    rowsEl.querySelectorAll('[data-rename]').forEach((b) => b.addEventListener('click', async () => {
+      const title = prompt('Dashboard title', b.dataset.title)?.trim();
+      if (!title || title === b.dataset.title) return;
+      const res = await fetch(`/api/dashboards/${encodeURIComponent(b.dataset.rename)}`, {
+        method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title }),
+      });
+      const body = await res.json();
+      if (body && body.status === 'ok') loadDashboards();
+      else alert('Rename failed: ' + ((body.error && body.error.message) || res.status));
+    }));
+    rowsEl.querySelectorAll('.dash-del').forEach((btn) => btn.addEventListener('click', async () => {
+      if (!confirm(`Delete dashboard /d/${btn.dataset.slug}? This cannot be undone.`)) return;
+      btn.disabled = true;
+      try {
+        const res = await fetch(`/api/dashboards/${encodeURIComponent(btn.dataset.slug)}`, { method: 'DELETE' });
+        const body = await res.json();
+        if (body && body.status === 'ok') loadDashboards();
+        else { alert('Delete failed: ' + ((body.error && body.error.message) || res.status)); btn.disabled = false; }
+      } catch (err) { alert('Delete failed: ' + err.message); btn.disabled = false; }
+    }));
+  };
   const loadDashboards = () => fetch('/api/dashboards')
     .then((r) => r.json())
-    .then((body) => {
-      const list = (body && body.data) || [];
-      if (!list.length) {
-        grid.innerHTML = '<p class="lead">No dashboards published yet. Publish the first one below.</p>';
-        return;
-      }
-      grid.innerHTML = list.map((d) =>
-        `<div class="dash-card"><a href="/d/${esc(d.slug)}"><h3>${esc(d.title)}</h3><span>/d/${esc(d.slug)}</span><p>Open in your browser — slicers and cross-filtering included.</p></a>${d.slug === 'acme-outfitters' ? '' : `<button type="button" class="dash-del" data-slug="${esc(d.slug)}">Delete</button>`}</div>`
-      ).join('');
-      grid.querySelectorAll('.dash-del').forEach((btn) => btn.addEventListener('click', async () => {
-        if (!confirm(`Delete dashboard /d/${btn.dataset.slug}? This cannot be undone.`)) return;
-        btn.disabled = true;
-        try {
-          const res = await fetch(`/api/dashboards/${encodeURIComponent(btn.dataset.slug)}`, { method: 'DELETE' });
-          const body = await res.json();
-          if (body && body.status === 'ok') loadDashboards();
-          else { alert('Delete failed: ' + ((body.error && body.error.message) || res.status)); btn.disabled = false; }
-        } catch (err) { alert('Delete failed: ' + err.message); btn.disabled = false; }
-      }));
-    })
-    .catch(() => {
-      grid.innerHTML = '<p class="lead">Could not load the dashboard list. Try the <a href="/d/acme-outfitters" style="text-decoration:underline">live demo</a> instead.</p>';
-    });
+    .then((body) => { dashboards = (body && body.data) || []; renderDashboards(); })
+    .catch(() => { rowsEl.innerHTML = '<tr><td colspan="5">Could not load the dashboard list.</td></tr>'; });
+  searchEl.addEventListener('input', () => { dashPage = 1; renderDashboards(); });
+  $('#dashRefresh').addEventListener('click', loadDashboards);
   loadDashboards();
 
   /* ---------- Footer server status ---------- */

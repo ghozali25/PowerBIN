@@ -33,7 +33,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use axum::extract::{DefaultBodyLimit, Multipart, Path as UrlPath, State};
 use axum::http::{StatusCode, Uri, header};
 use axum::response::{Html, IntoResponse, Response};
-use axum::routing::{delete, get, post};
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use pbi_model::{ObjectId, SourceFormat};
 use pbi_ops::{CallerKind, CommandInfo, Ctx, OpError, PathPolicy, Registry, Workspace};
@@ -641,34 +641,6 @@ async fn publish_dashboard(
     })
 }
 
-async fn delete_dashboard(
-    State(state): State<Arc<AppState>>,
-    UrlPath(slug): UrlPath<String>,
-) -> Response {
-    let removed = {
-        let mut list = lock(&state.dashboards);
-        let before = list.len();
-        list.retain(|d| d.slug != slug);
-        before != list.len()
-    };
-    if !removed {
-        return (
-            StatusCode::NOT_FOUND,
-            Json(app_error(
-                "notFound",
-                format!("no published dashboard '{slug}' (the bundled sample cannot be deleted)"),
-            )),
-        )
-            .into_response();
-    }
-    if let Err(e) = state.save_dashboards() {
-        return Json(app_error("io", format!("dashboards registry: {e}"))).into_response();
-    }
-    let dir = state.config.data_dir.join("published").join(&slug);
-    let _ = std::fs::remove_dir_all(&dir);
-    Json(ok(json!({"slug": slug, "deleted": true}))).into_response()
-}
-
 async fn sample(State(state): State<Arc<AppState>>) -> Response {
     match state.config.sample_path() {
         Some(path) => Json(ok(json!({"path": path.to_string_lossy()}))).into_response(),
@@ -686,15 +658,6 @@ async fn sample(State(state): State<Arc<AppState>>) -> Response {
 
 /// Landing page assets, embedded in the binary (adapted from the
 /// MIT-licensed Lumen template; see `landing/LICENSE-lumen`).
-/// Git commit this binary was built from, stamped at Docker build time via
-/// `--build-arg POWERBIN_COMMIT=$(git rev-parse --short HEAD)`. Lets a deploy
-/// be verified from `/api/version` alone, since the crate version rarely
-/// changes between deploys. `"unknown"` for local builds without the arg.
-const BUILD_COMMIT: &str = match option_env!("POWERBIN_COMMIT") {
-    Some(commit) if !commit.is_empty() => commit,
-    _ => "unknown",
-};
-
 const LANDING_HTML: &str = include_str!("../landing/index.html");
 const LANDING_CSS: &str = include_str!("../landing/css/style.css");
 const LANDING_MAIN_JS: &str = include_str!("../landing/js/main.js");
@@ -832,11 +795,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route(
             "/api/version",
             get(|| async {
-                Json(json!({
-                    "name": "powerbin-web",
-                    "version": env!("CARGO_PKG_VERSION"),
-                    "commit": BUILD_COMMIT,
-                }))
+                Json(json!({"name": "powerbin-web", "version": env!("CARGO_PKG_VERSION")}))
             }),
         )
         .route("/api/catalog", get(catalog))
@@ -849,10 +808,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "/api/dashboards",
             get(list_dashboards).post(publish_dashboard),
         )
-        .route(
-            "/api/dashboards/{slug}",
-            get(get_dashboard).delete(delete_dashboard),
-        )
+        .route("/api/dashboards/{slug}", get(get_dashboard))
         .route(
             "/api/startup-path",
             get(|| async { Json(json!({"path": null})) }),

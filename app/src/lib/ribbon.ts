@@ -3,6 +3,7 @@
 // enabled and wired to `RibbonContext.act`; everything else is shown disabled with the "Not
 // available in PowerBIN (yet)" tooltip.
 
+import { isWeb } from './web'
 import type { BlobMapDto, ColumnDto, MeasureDto, ReportThemeDto, TableDto } from './bindings'
 import { dataTypeLabel } from './data'
 import { groupBlocker } from './groups'
@@ -123,6 +124,8 @@ export interface RibbonActions {
   openKpi: (measure: MeasureDto) => void
   /** Home → Style → Convert Style: page visuals Fidelity <-> Animated. */
   convertStyle: (mode: 'fidelity' | 'animated') => void
+  /** Share > Publish (web): publish the open document as a shareable dashboard. */
+  publish: () => void
 }
 
 export interface RibbonContext {
@@ -465,8 +468,16 @@ function security(ctx: RibbonContext): RibbonGroup {
   )
 }
 
-function share(): RibbonGroup[] {
-  return [group('sensitivity', 'Sensitivity', off('sensitivity', 'Sensitivity', 'sensitivity')), group('share', 'Share', off('publish', 'Publish', 'publish'))]
+function share(ctx: RibbonContext): RibbonGroup[] {
+  const publish =
+    isWeb && ctx.hasDoc
+      ? button('publish', 'Publish', 'publish', {
+          enabled: true,
+          title: 'Publish this dashboard to its own shareable URL on this server',
+          onclick: ctx.act.publish,
+        })
+      : off('publish', 'Publish', 'publish')
+  return [group('sensitivity', 'Sensitivity', off('sensitivity', 'Sensitivity', 'sensitivity')), group('share', 'Share', publish)]
 }
 
 function homeTab(ctx: RibbonContext): RibbonTab {
@@ -493,11 +504,11 @@ function homeTab(ctx: RibbonContext): RibbonTab {
           }),
         ),
         aiGroup(ctx, selectedMeasure(ctx)),
-        ...share(),
+        ...share(ctx),
       )
       break
     case 'table':
-      groups.push(data(ctx), queries(ctx), calculations(ctx), aiGroup(ctx, selectedMeasure(ctx)), ...share())
+      groups.push(data(ctx), queries(ctx), calculations(ctx), aiGroup(ctx, selectedMeasure(ctx)), ...share(ctx))
       break
     case 'model':
       groups.push(
@@ -507,7 +518,7 @@ function homeTab(ctx: RibbonContext): RibbonTab {
         calculations(ctx),
         aiGroup(ctx, selectedMeasure(ctx)),
         security(ctx),
-        ...share(),
+        ...share(ctx),
       )
       break
     case 'dax':

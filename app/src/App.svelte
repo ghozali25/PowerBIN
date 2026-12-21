@@ -44,6 +44,7 @@
   import TmdlView from './components/views/TmdlView.svelte'
   import * as ai from './lib/ai'
   import * as backend from './lib/backend'
+  import { dashboardSlug, publishDashboard } from './lib/web'
   import type {
     BlobMapDto,
     BookmarkOut,
@@ -596,6 +597,7 @@
         convertStyle: (mode) => {
           if (report && page) convertPage(report.name, page.name, mode)
         },
+        publish: () => void publishCurrent(),
       },
     }),
   )
@@ -743,6 +745,50 @@
   function fail(message: string) {
     status = { message, isError: true }
     toast('error', message)
+  }
+
+  /** Share > Publish (web): this document gets its own shareable /d/<slug> URL. */
+  async function publishCurrent() {
+    if (!doc) return
+    const existing = dashboardSlug()
+    if (existing) {
+      const url = `${location.origin}/d/${existing}`
+      try {
+        await navigator.clipboard.writeText(url)
+        toast('info', `Already published: ${url} (copied)`)
+      } catch {
+        toast('info', `Already published: ${url}`)
+      }
+      return
+    }
+    const base = doc.summary.fileName.replace(/\.[^.]+$/, '')
+    const title = prompt('Dashboard title', base)?.trim()
+    if (!title) return
+    const slugify = (t: string) =>
+      t.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'dashboard'
+    let slug = prompt('URL slug (a-z, 0-9, -)', slugify(title))?.trim().toLowerCase()
+    if (!slug) return
+    for (let attempt = 0; attempt < 20; attempt++) {
+      try {
+        const published = await publishDashboard(slug, title, doc.summary.path)
+        const url = `${location.origin}${published.url}`
+        try {
+          await navigator.clipboard.writeText(url)
+          toast('info', `Published: ${url} (copied)`)
+        } catch {
+          toast('info', `Published: ${url}`)
+        }
+        return
+      } catch (e) {
+        const message = e instanceof Error ? e.message : String(e)
+        if (/already exists/i.test(message) && attempt < 19) {
+          slug = `${slug.replace(/-\d+$/, '')}-${attempt + 2}`
+          continue
+        }
+        fail(`Publish failed: ${message}`)
+        return
+      }
+    }
   }
 
   function defaultQuery(): string {
