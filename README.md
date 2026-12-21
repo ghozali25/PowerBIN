@@ -102,7 +102,9 @@ edits saved back to PBIP projects. Advanced modeling, most of the Format
 pane and Power Query editing are not there yet.
 
 ## Update Docker
+```sh
 docker pull ghcr.io/ghozali25/powerbin-web:latest && docker rm -f powerbin-web && docker run -d --name powerbin-web --restart unless-stopped --memory=1g -p 127.0.0.1:8090:8080 -v powerbin-data:/data ghcr.io/ghozali25/powerbin-web:latest && sleep 3 && curl -s http://localhost:8090/api/version
+```
 
 ## License and attribution
 
