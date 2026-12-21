@@ -22,8 +22,18 @@
         return;
       }
       grid.innerHTML = list.map((d) =>
-        `<a class="dash-card" href="/d/${esc(d.slug)}"><h3>${esc(d.title)}</h3><span>/d/${esc(d.slug)}</span><p>Open in your browser — slicers and cross-filtering included.</p></a>`
+        `<div class="dash-card"><a href="/d/${esc(d.slug)}"><h3>${esc(d.title)}</h3><span>/d/${esc(d.slug)}</span><p>Open in your browser — slicers and cross-filtering included.</p></a>${d.slug === 'acme-outfitters' ? '' : `<button type="button" class="dash-del" data-slug="${esc(d.slug)}">Delete</button>`}</div>`
       ).join('');
+      grid.querySelectorAll('.dash-del').forEach((btn) => btn.addEventListener('click', async () => {
+        if (!confirm(`Delete dashboard /d/${btn.dataset.slug}? This cannot be undone.`)) return;
+        btn.disabled = true;
+        try {
+          const res = await fetch(`/api/dashboards/${encodeURIComponent(btn.dataset.slug)}`, { method: 'DELETE' });
+          const body = await res.json();
+          if (body && body.status === 'ok') loadDashboards();
+          else { alert('Delete failed: ' + ((body.error && body.error.message) || res.status)); btn.disabled = false; }
+        } catch (err) { alert('Delete failed: ' + err.message); btn.disabled = false; }
+      }));
     })
     .catch(() => {
       grid.innerHTML = '<p class="lead">Could not load the dashboard list. Try the <a href="/d/acme-outfitters" style="text-decoration:underline">live demo</a> instead.</p>';
