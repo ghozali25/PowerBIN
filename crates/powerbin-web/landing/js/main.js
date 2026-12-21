@@ -13,7 +13,7 @@
   /* ---------- Published dashboards (live from this server) ---------- */
   const grid = $('#dashGrid');
   const esc = (t) => t.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  fetch('/api/dashboards')
+  const loadDashboards = () => fetch('/api/dashboards')
     .then((r) => r.json())
     .then((body) => {
       const list = (body && body.data) || [];
@@ -28,6 +28,7 @@
     .catch(() => {
       grid.innerHTML = '<p class="lead">Could not load the dashboard list. Try the <a href="/d/acme-outfitters" style="text-decoration:underline">live demo</a> instead.</p>';
     });
+  loadDashboards();
 
   /* ---------- Footer server status ---------- */
   fetch('/api/version')
@@ -43,13 +44,26 @@
     btn.disabled = true;
     status.textContent = 'Publishing…';
     try {
-      const res = await fetch('/api/dashboards', { method: 'POST', body: new FormData(form) });
-      const body = await res.json();
+      const slugify = (t) => t.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'dashboard';
+      const title = form.elements.title.value.trim();
+      let slug = form.elements.slug.value.trim() || slugify(title);
+      let body = null;
+      for (let attempt = 0; attempt < 20; attempt++) {
+        const data = new FormData(form);
+        data.set('slug', attempt === 0 ? slug : `${slug}-${attempt + 1}`);
+        const res = await fetch('/api/dashboards', { method: 'POST', body: data });
+        body = await res.json();
+        if (body && body.status === 'ok') break;
+        const msg = (body && body.error && body.error.message) || '';
+        if (!/exist|overwrite|already/i.test(msg)) break;
+        status.textContent = `Slug "${data.get('slug')}" is taken, trying a new one…`;
+      }
       if (body && body.status === 'ok' && body.data && body.data.slug) {
-        status.innerHTML = `Published: <a href="/d/${esc(body.data.slug)}">/d/${esc(body.data.slug)}</a>`;
+        status.innerHTML = `Published: <a href="/d/${esc(body.data.slug)}">/d/${esc(body.data.slug)}</a> — it is added to the list above, nothing was overwritten.`;
         form.reset();
+        loadDashboards();
       } else {
-        status.textContent = 'Publish failed: ' + ((body && body.error && body.error.message) || res.status);
+        status.textContent = 'Publish failed: ' + ((body && body.error && body.error.message) || 'unknown error');
       }
     } catch (err) {
       status.textContent = 'Publish failed: ' + err.message;

@@ -166,8 +166,8 @@
       <label>Dashboard title
         <input name="title" required maxlength="120" placeholder="Sales overview 2026">
       </label>
-      <label>URL slug (a-z, 0-9, -)
-        <input name="slug" required pattern="[a-z0-9-]+" maxlength="64" placeholder="sales-overview">
+      <label>URL slug (optional — auto from title, unique per dashboard)
+        <input name="slug" pattern="[a-z0-9-]+" maxlength="64" placeholder="auto: sales-overview">
       </label>
       <label>Power BI file (.pbix / .pbit)
         <input name="file" type="file" required accept=".pbix,.pbit">
