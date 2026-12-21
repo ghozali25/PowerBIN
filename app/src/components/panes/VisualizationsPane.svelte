@@ -330,7 +330,6 @@
             disabled={!visual || !page || !reportName}
             title={`${c.label}${c.isNew ? ' (new in PowerBIN)' : ''}${c.note ? ` — ${c.note}` : ''}`}
             onclick={() => applyAnimated({ chart: c.id })}
-          >
             aria-label={c.label}
           >
             {@html chartIconSvg(c.id)}
@@ -346,7 +345,6 @@
             disabled={!visual || !page || !reportName}
             title={`${e.label} effect on the selected visual`}
             onclick={() => applyAnimated({ effect: visualStyle?.effect === e.id ? null : e.id })}
-          >
             aria-label={e.label}
           >
             {@html chartIconSvg(e.id)}

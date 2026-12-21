@@ -145,6 +145,7 @@
     void gen
     if (style.mode !== 'animated' || !chartId) {
       svg = null
+      reactMode = false
       return
     }
     const mine = ++seq
@@ -227,6 +228,13 @@
     inset: 0;
     overflow: hidden;
     border-radius: 4px;
+    /* Opaque: Animated replaces the fidelity visual, never overlays it. */
+    background: #fff;
+  }
+  .animated-visual :global(svg) {
+    display: block;
+    width: 100%;
+    height: 100%;
   }
   .react-island {
     position: absolute;
