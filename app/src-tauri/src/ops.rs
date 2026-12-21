@@ -11,9 +11,9 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::State;
 
-use pbi_views::dto::OpsCommandDto;
 use crate::events::OpsProgress;
 use crate::state::AppState;
+use pbi_views::dto::OpsCommandDto;
 
 /// TS shape of any JSON value. `serde_json::Value` itself cannot be exported: specta refuses
 /// its 64-bit integers (JSON numbers are JS `number`s on the UI side anyway).

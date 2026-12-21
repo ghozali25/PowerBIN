@@ -11,8 +11,8 @@ use pbi_ops::Workspace;
 use pbi_ops::recovery::RecoveryStore;
 use serde::{Deserialize, Serialize};
 
-use pbi_views::dto::AutoRecoveryDto;
 use crate::error::AppError;
+use pbi_views::dto::AutoRecoveryDto;
 
 /// Largest `auto-recovery.json` read (bytes).
 const MAX_SETTING_BYTES: u64 = 64 * 1024;
