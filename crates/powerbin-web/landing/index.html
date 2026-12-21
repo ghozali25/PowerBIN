@@ -1,0 +1,245 @@
+<!doctype html>
+<!--
+  PowerBIN landing page, adapted from the Lumen template (MIT, see LICENSE-lumen).
+  Lumen designed & built by Vantle: https://vantle.studio
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PowerBIN · Open Power BI files in your browser</title>
+<meta name="description" content="PowerBIN opens Power BI files (PBIX, PBIP, PBIT, TMDL) offline in a native app, CLI and web server written in Rust. DAX and Power Query M engines included. No per-user license.">
+<meta name="theme-color" content="#060a14">
+<meta property="og:title" content="PowerBIN · Open Power BI files in your browser">
+<meta property="og:description" content="Self-hosted Power BI file viewer and publisher. Open a PBIX, explore slicers and cross-filtering, publish dashboards to shareable URLs.">
+<meta property="og:type" content="website">
+<link rel="icon" href="/favicon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400&family=Instrument+Serif:ital@1&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/landing/css/style.css">
+<script>document.documentElement.classList.add('js')</script>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+
+<canvas id="gl" aria-hidden="true"></canvas>
+<div class="grain" aria-hidden="true"></div>
+
+<header class="nav" id="nav">
+  <a href="#top" class="brand" aria-label="PowerBIN home">
+    <svg class="brand-mark" viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M7 27V5h9.5a7 7 0 0 1 0 14H11v8H7zm4-11h5.2a3.4 3.4 0 0 0 0-6.8H11V16z" fill="#f4f5f7"/><rect x="19" y="19" width="3.4" height="8" rx="1" fill="#f97316"/><rect x="23.6" y="15" width="3.4" height="12" rx="1" fill="#fb923c"/></svg>
+    PowerBIN
+  </a>
+  <nav class="nav-links" aria-label="Primary">
+    <a href="#platform">Platform</a>
+    <a href="#features">Features</a>
+    <a href="#dashboards">Dashboards</a>
+    <a href="#publish">Publish</a>
+    <a href="#faq">FAQ</a>
+  </nav>
+  <div class="nav-cta">
+    <a href="https://github.com/ghozali25/PowerBIN" class="link">GitHub</a>
+    <a href="/d/acme-outfitters" class="btn btn-primary btn-sm magnetic">Open live demo</a>
+  </div>
+</header>
+
+<main id="top">
+
+<section class="hero" data-gl>
+  <div class="wrap hero-inner">
+    <div class="hero-copy">
+      <a href="#dashboards" class="launch" data-hero-fade><b>Demo</b> Acme Outfitters dashboard, live in your browser
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M6 3.5 10.5 8 6 12.5"/></svg></a>
+      <h1 class="display">Your Power BI files, <em>open anywhere.</em></h1>
+      <p class="lead" data-hero-fade>PowerBIN opens PBIX, PBIP, PBIT and TMDL files in the browser, on the desktop and from the CLI — with its own DAX and Power Query M engines, slicers and cross-filtering. Self-hosted, no per-user license.</p>
+      <div class="hero-ctas" data-hero-fade>
+        <a href="/d/acme-outfitters" class="btn btn-primary btn-lg magnetic">Open live demo
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 8h10M9 4l4 4-4 4"/></svg></a>
+        <a href="https://github.com/ghozali25/PowerBIN" class="btn btn-ghost btn-lg">GitHub</a>
+      </div>
+    </div>
+
+    <div class="telemetry" data-hero-fade>
+      <div><span><i class="live"></i>Formats</span><b>PBIX · PBIP · PBIT · TMDL</b></div>
+      <div><span>Engines</span><b>DAX + Power Query M</b></div>
+      <div><span>Surfaces</span><b>Web · Desktop · CLI</b></div>
+      <div><span>Licensing</span><b>Self-hosted, no seats</b></div>
+    </div>
+  </div>
+  <div class="scroll-cue" aria-hidden="true"><i></i>Scroll</div>
+</section>
+
+<section class="statement" data-gl>
+  <div class="wrap">
+    <span class="eyebrow">Why PowerBIN</span>
+    <p class="fill-text">A dashboard locked inside a file helps no one. PowerBIN turns your Power BI files into <em>links anyone can open</em> — on your own server, under your own rules.</p>
+  </div>
+</section>
+
+<section class="morph" id="platform" data-gl>
+  <div class="wrap morph-inner">
+    <div class="stages">
+      <div class="stage on" data-stage="0">
+        <span class="num">01 / Open the file</span>
+        <h3>Drop in a PBIX. <em>It just opens.</em></h3>
+        <p>PBIX, PBIP, PBIT and TMDL models are decoded locally by a clean-room VertiPaq reader — tables, measures, relationships and report pages, no Power BI Desktop required.</p>
+        <div class="chips"><span class="chip"><i></i>PBIX</span><span class="chip"><i></i>PBIP</span><span class="chip"><i></i>PBIT</span><span class="chip"><i></i>TMDL</span></div>
+      </div>
+      <div class="stage" data-stage="1">
+        <span class="num">02 / Explore the model</span>
+        <h3>Real DAX. <em>Real filtering.</em></h3>
+        <p>Measures evaluate through a built-in DAX engine, data refreshes through Power Query M, and slicers cross-filter every visual on the page — just like the original report.</p>
+        <div class="stat"><b>DAX + M</b><span>engines built in,<br>offline-capable</span></div>
+      </div>
+      <div class="stage" data-stage="2">
+        <span class="num">03 / Publish a link</span>
+        <h3>Every dashboard <em>gets a URL.</em></h3>
+        <p>Publish a report to <span class="mono">/d/your-slug</span> and share the link. Viewers need no account and no license — the server is yours.</p>
+        <div class="stat"><b>/d/&lt;slug&gt;</b><span>shareable dashboard<br>URLs, no sign-in</span></div>
+      </div>
+    </div>
+  </div>
+  <div class="hud" aria-hidden="true">
+    <span class="tag" data-hud="0" style="left:-6%;top:6%"><i style="background:var(--accent)"></i><b>report.pbix</b> decoded locally</span>
+    <span class="tag" data-hud="0" style="right:-4%;bottom:6%"><i></i><b>11 tables</b> · 33 measures</span>
+    <span class="tag" data-hud="1" style="left:0;top:22%"><i></i><b>DAX</b> measure evaluated</span>
+    <span class="tag" data-hud="1" style="right:2%;top:40%"><i></i><b>slicer</b> cross-filter on</span>
+    <span class="tag" data-hud="1" style="left:12%;bottom:12%"><i></i><b>M query</b> refreshed</span>
+    <span class="tag warm" data-hud="2" style="left:2%;top:14%"><i></i><b>/d/acme-outfitters</b> published</span>
+    <span class="tag" data-hud="2" style="right:0;bottom:16%"><i></i>viewers need <b>no license</b></span>
+  </div>
+  <div class="rail" aria-hidden="true"><span id="railNum">01</span><span class="rail-bar"><i id="railBar"></i></span><span>03</span></div>
+</section>
+
+<section class="features solid edge" id="features">
+  <div class="wrap">
+    <div class="sec-head split">
+      <h2 class="h2" data-split>One codebase. <em>Every surface.</em></h2>
+      <p class="lead" data-reveal-one>The same Rust engine powers the web server you are looking at, a native desktop app and a CLI — so a file behaves the same everywhere.</p>
+    </div>
+
+    <div class="bento" data-reveal>
+      <article class="cell spot s3">
+        <div class="txt"><h3>Browser-first viewing</h3><p>Open a report from a link, slice and cross-filter it, and share the URL. Nothing to install for viewers.</p></div>
+      </article>
+      <article class="cell spot s3">
+        <div class="txt"><h3>DAX + Power Query M engines</h3><p>Measures and refresh queries run in PowerBIN's own engines, offline-capable, against the decoded model.</p></div>
+      </article>
+      <article class="cell spot s2">
+        <div class="txt"><h3>Publish to /d/&lt;slug&gt;</h3><p>Each published dashboard gets a stable, shareable URL on your server.</p></div>
+      </article>
+      <article class="cell spot s2">
+        <div class="txt"><h3>No per-user license</h3><p>Self-hosted means viewers are free. No Pro seats, no capacity tiers.</p></div>
+      </article>
+      <article class="cell spot s2">
+        <div class="txt"><h3>Desktop + CLI included</h3><p>A native app for local files and a CLI for inspection, queries and rendering.</p></div>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section class="features solid alt" id="dashboards">
+  <div class="wrap">
+    <div class="sec-head split">
+      <h2 class="h2" data-split>Published <em>dashboards.</em></h2>
+      <p class="lead" data-reveal-one>Live on this server right now. Pick one — it opens in your browser, slicers and all.</p>
+    </div>
+    <div class="dash-grid" id="dashGrid" data-reveal>
+      <p class="lead">Loading dashboards…</p>
+    </div>
+  </div>
+</section>
+
+<section class="features solid" id="publish">
+  <div class="wrap">
+    <div class="sec-head split">
+      <h2 class="h2" data-split>Publish <em>yours.</em></h2>
+      <p class="lead" data-reveal-one>Upload a PBIX/PBIT file, pick a slug, and your dashboard is live at its own URL.</p>
+    </div>
+    <form class="pub-form" id="pubForm">
+      <label>Dashboard title
+        <input name="title" required maxlength="120" placeholder="Sales overview 2026">
+      </label>
+      <label>URL slug (a-z, 0-9, -)
+        <input name="slug" required pattern="[a-z0-9-]+" maxlength="64" placeholder="sales-overview">
+      </label>
+      <label>Power BI file (.pbix / .pbit)
+        <input name="file" type="file" required accept=".pbix,.pbit">
+      </label>
+      <button type="submit" class="btn btn-primary btn-lg magnetic">Publish dashboard</button>
+      <p class="form-status" id="pubStatus" role="status"></p>
+    </form>
+    <p class="lead" style="margin:28px 0 14px">Prefer the terminal?</p>
+    <div class="code-snippet">curl -F slug=my-report -F title="My Report" -F file=@report.pbix \
+  https://powerbin.hiddenlab.me/api/dashboards
+# then open https://powerbin.hiddenlab.me/d/my-report</div>
+  </div>
+</section>
+
+<section class="faq solid alt" id="faq">
+  <div class="wrap faq-grid">
+    <div class="sec-head">
+      <span class="eyebrow">Questions</span>
+      <h2 class="h2" data-split>The things people <em>ask first.</em></h2>
+    </div>
+    <div class="qas">
+      <div class="qa open"><button aria-expanded="true">Do viewers need a Power BI license?<span class="pm"></span></button>
+        <div class="ans"><div><p>No. PowerBIN is self-hosted: anyone with the dashboard link can open it in a browser, with no account and no per-user license.</p></div></div></div>
+      <div class="qa"><button aria-expanded="false">Which files can it open?<span class="pm"></span></button>
+        <div class="ans"><div><p>PBIX, PBIP, PBIT and TMDL models. The model is decoded locally — tables, columns, measures, relationships and report pages included.</p></div></div></div>
+      <div class="qa"><button aria-expanded="false">Do slicers and cross-filtering work?<span class="pm"></span></button>
+        <div class="ans"><div><p>Yes. Slicers filter the page and visuals cross-filter each other, with measures evaluated by the built-in DAX engine.</p></div></div></div>
+      <div class="qa"><button aria-expanded="false">Can I run it myself?<span class="pm"></span></button>
+        <div class="ans"><div><p>Yes — the web server ships as a single container, and the same codebase builds a desktop app and a CLI. Source is on GitHub.</p></div></div></div>
+    </div>
+  </div>
+</section>
+
+<section class="cta" id="cta" data-gl>
+  <div class="wrap cta-inner">
+    <span class="eyebrow">Ready when you are</span>
+    <h2 data-split>Open <em>the demo.</em></h2>
+    <p class="lead" data-reveal-one>The Acme Outfitters sample is live on this server — 11 tables, 33 measures, real slicers.</p>
+    <div class="cta-ctas" data-reveal>
+      <a href="/d/acme-outfitters" class="btn btn-primary btn-lg magnetic">Open live demo
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 8h10M9 4l4 4-4 4"/></svg></a>
+      <a href="https://github.com/ghozali25/PowerBIN" class="btn btn-ghost btn-lg">View on GitHub</a>
+    </div>
+    <small>Self-hosted · No per-user license · Rust</small>
+  </div>
+</section>
+
+</main>
+
+<footer class="footer">
+  <div class="wrap">
+    <div class="foot-grid">
+      <div>
+        <a href="#top" class="brand">
+          <svg class="brand-mark" viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M7 27V5h9.5a7 7 0 0 1 0 14H11v8H7zm4-11h5.2a3.4 3.4 0 0 0 0-6.8H11V16z" fill="#f4f5f7"/><rect x="19" y="19" width="3.4" height="8" rx="1" fill="#f97316"/><rect x="23.6" y="15" width="3.4" height="12" rx="1" fill="#fb923c"/></svg>
+          PowerBIN</a>
+        <p>Open Power BI files anywhere — browser, desktop and CLI, on your own server.</p>
+        <span class="status"><i class="live"></i><span id="footStatus">Checking server…</span></span>
+      </div>
+      <div><h5>Product</h5><ul><li><a href="/d/acme-outfitters">Live demo</a></li><li><a href="#dashboards">Dashboards</a></li><li><a href="#publish">Publish</a></li><li><a href="/app">Open a file</a></li></ul></div>
+      <div><h5>Developers</h5><ul><li><a href="https://github.com/ghozali25/PowerBIN">GitHub</a></li><li><a href="#features">Features</a></li><li><a href="#platform">Platform</a></li><li><a href="#faq">FAQ</a></li></ul></div>
+    </div>
+  </div>
+  <div class="wordmark" aria-hidden="true">powerbin</div>
+  <div class="wrap legal"><span>© 2026 PowerBIN contributors</span><span class="credit">Landing design adapted from the MIT-licensed <a href="https://github.com/MiddleSugar7000/lumen-saas-landing-page-template" target="_blank" rel="noopener">Lumen template</a> by Vantle</span></div>
+</footer>
+
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.13.0/dist/gsap.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.13.0/dist/ScrollTrigger.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.13.0/dist/SplitText.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/lenis@1.3.4/dist/lenis.min.js"></script>
+<script type="module" src="/landing/js/scene.js"></script>
+<script src="/landing/js/main.js"></script>
+</body>
+</html>

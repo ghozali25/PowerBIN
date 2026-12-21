@@ -9,8 +9,8 @@ export type ViewId = 'report' | 'table' | 'model' | 'dax' | 'tmdl'
 /** View → Page view, plus a custom zoom from the status bar slider. */
 export type ZoomMode = 'fitPage' | 'fitWidth' | 'actual' | 'custom'
 
-/** Tooltip of every command DashCraft does not implement. */
-export const NOT_AVAILABLE = 'Not available in DashCraft (yet)'
+/** Tooltip of every command PowerBIN does not implement. */
+export const NOT_AVAILABLE = 'Not available in PowerBIN (yet)'
 
 export interface MenuItem {
   label: string

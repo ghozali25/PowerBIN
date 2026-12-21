@@ -44,7 +44,7 @@
 
 <Modal title="Allow this AI request?" width={760} onclose={() => ondone(false)}>
   <p class="lead">
-    DashCraft asks before anything is sent to an AI provider. This is <strong>exactly</strong> what “Allow and send” sends now; your choice is remembered for this provider, endpoint, feature and kind of data until you revoke it in Options → AI.
+    PowerBIN asks before anything is sent to an AI provider. This is <strong>exactly</strong> what “Allow and send” sends now; your choice is remembered for this provider, endpoint, feature and kind of data until you revoke it in Options → AI.
   </p>
 
   <dl class="facts">

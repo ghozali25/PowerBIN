@@ -376,7 +376,7 @@
     left: 12px;
     height: 3px;
     border-radius: 2px;
-    background: var(--color-brand);
+    background: var(--color-accent); /* PowerBIN orange active-tab underline */
   }
 
   .tab.selected {

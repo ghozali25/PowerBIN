@@ -73,7 +73,7 @@ export function filterMentions(filter: string, column: string): boolean {
 
 /**
  * The column header menu of the Table view, in Power BI Desktop's order (sort, filters, copy,
- * new measure / column, refresh, rename, delete, visibility, sort by column), then DashCraft's
+ * new measure / column, refresh, rename, delete, visibility, sort by column), then PowerBIN's
  * extras (statistics, the SQL filter, Parse people field, derived columns). Commands that cannot
  * run stay listed, disabled, with the reason as their title.
  */

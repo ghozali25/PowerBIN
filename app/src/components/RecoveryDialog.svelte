@@ -3,7 +3,7 @@
   import type { RecoveryJournal } from '../lib/backend'
   import { baseName, formatTimestamp, plural } from '../lib/format'
 
-  // Document recovery: unsaved edits left by a session that ended without saving (DashCraft
+  // Document recovery: unsaved edits left by a session that ended without saving (PowerBIN
   // stopped unexpectedly), as Power BI Desktop offers after a crash. Restore reopens the file
   // with the edits (still unsaved); Open saved opens the file as saved and, like Decide later,
   // keeps the edits to ask again next start; Discard deletes them.
@@ -34,7 +34,7 @@
 </script>
 
 <Modal title="Document recovery" width={620} {onclose}>
-  <p>DashCraft closed before these files were saved. Restore one to reopen it with its unsaved edits, then save it; Open saved opens the file as it was last saved and keeps the edits for the next start.</p>
+  <p>PowerBIN closed before these files were saved. Restore one to reopen it with its unsaved edits, then save it; Open saved opens the file as it was last saved and keeps the edits for the next start.</p>
   <ul class="journals" aria-label="Recoverable files">
     {#each journals as j (j.recoveryId)}
       {@const problem = blocker(j)}

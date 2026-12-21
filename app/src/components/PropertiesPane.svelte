@@ -417,7 +417,7 @@
 
     {#if details.extra.length > 0}
       <details class="section">
-        <summary title="Properties DashCraft does not model yet; kept for lossless round-tripping">Other properties ({details.extra.length})</summary>
+        <summary title="Properties PowerBIN does not model yet; kept for lossless round-tripping">Other properties ({details.extra.length})</summary>
         <dl class="props">
           {#each details.extra as a, i (i)}
             <dt class="mono">{a.label}</dt>

@@ -35,7 +35,7 @@ test('the compatibility note names the features and their levels', () => {
   )
   assert.equal(
     compatibilityNote({ requiredCompatibilityLevel: null, compatibilityFeatures: [], raisableCompatibilityLevels: [] }),
-    'No feature DashCraft checks needs a higher level. It cannot be raised further.',
+    'No feature PowerBIN checks needs a higher level. It cannot be raised further.',
   )
 })
 

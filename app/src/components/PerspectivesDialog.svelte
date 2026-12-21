@@ -8,7 +8,7 @@
   import { keepRadio, sameSelection } from '../lib/focus'
   import { isMember, memberCount, membersOf, membershipOf, membershipParams, perspectiveNameError, setMember, setTable, tableState, type MemberKind } from '../lib/perspectives'
 
-  // Modeling → Perspectives (M11.6): a DashCraft addition, as Power BI Desktop has no perspective
+  // Modeling → Perspectives (M11.6): a PowerBIN addition, as Power BI Desktop has no perspective
   // editor (Tabular Editor has one). Perspectives on the left (New, Delete), the selected one's
   // name and description, and the model's tables with a checkbox each (all its objects, also
   // those added later) and, expanded, checkboxes for its columns, measures and hierarchies. Every
@@ -202,7 +202,7 @@
 <Modal title="Perspectives" width={820} {onclose}>
   <p class="muted intro">
     A perspective is a named subset of the model's tables, columns, measures and hierarchies, for a simpler field list (View as a perspective shows only its objects in
-    the Data pane). It is not security: every query still sees the whole model. Power BI Desktop has no perspective editor; DashCraft adds one. Each change can be undone.
+    the Data pane). It is not security: every query still sees the whole model. Power BI Desktop has no perspective editor; PowerBIN adds one. Each change can be undone.
   </p>
   <div class="columns" aria-busy={busy}>
     <section class="pane" aria-labelledby="perspectives-heading">

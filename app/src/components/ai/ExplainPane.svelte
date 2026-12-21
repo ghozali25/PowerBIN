@@ -147,7 +147,7 @@
         <Markdown text={bullets(r.caveats)} />
       {/if}
       <details class="refs">
-        <summary title="Computed by DashCraft from the model, not by the AI">References (from the model)</summary>
+        <summary title="Computed by PowerBIN from the model, not by the AI">References (from the model)</summary>
         <dl>
           {#each [{ label: 'Measures', items: r.references.measures }, { label: 'Columns', items: r.references.columns }, { label: 'Tables', items: r.references.tables }, { label: 'Relationships', items: r.references.relationships }] as group (group.label)}
             {#if group.items.length > 0}

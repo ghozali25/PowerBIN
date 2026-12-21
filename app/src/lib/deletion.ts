@@ -155,7 +155,7 @@ export function relationshipName(from: { table: string; column: string }, to: { 
 
 /**
  * Why a column cannot be deleted, or `null`: only calculated columns can, for now (a data column
- * comes from the table's query, which DashCraft does not edit yet).
+ * comes from the table's query, which PowerBIN does not edit yet).
  */
 export function columnDeleteBlocker(column: Pick<ColumnDto, 'kind'>): string | null {
   switch (column.kind) {

@@ -91,7 +91,7 @@ export const ICONS = {
   calcGroup: 'calculator_multiple',
   sensitivity: 'shield_badge',
   publish: 'cloud_arrow_up',
-  /** DashCraft's opt-in AI features (Fluent "Sparkle"). */
+  /** PowerBIN's opt-in AI features (Fluent "Sparkle"). */
   ai: 'sparkle',
   newPage: 'document_add',
   keyInfluencers: 'lightbulb_filament',

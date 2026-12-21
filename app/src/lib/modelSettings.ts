@@ -27,7 +27,7 @@ export function discourageBlocker(settings: Pick<ModelSettingsOut, 'discourageIm
 /** The line under the compatibility level: what the model's features need. */
 export function compatibilityNote(settings: Pick<ModelSettingsOut, 'requiredCompatibilityLevel' | 'compatibilityFeatures' | 'raisableCompatibilityLevels'>): string {
   const features = settings.compatibilityFeatures.map((f) => `${f.description} (${f.minLevel}${f.verified ? '' : ', unverified'})`)
-  const needs = settings.requiredCompatibilityLevel == null ? 'No feature DashCraft checks needs a higher level.' : `The model's features need at least ${settings.requiredCompatibilityLevel}: ${features.join('; ')}.`
+  const needs = settings.requiredCompatibilityLevel == null ? 'No feature PowerBIN checks needs a higher level.' : `The model's features need at least ${settings.requiredCompatibilityLevel}: ${features.join('; ')}.`
   const raise = settings.raisableCompatibilityLevels.length === 0 ? ' It cannot be raised further.' : ' The level can only be raised.'
   return needs + raise
 }

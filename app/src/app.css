@@ -1,7 +1,7 @@
 /*
- * DashCraft UI theme, modelled on Power BI Desktop's light theme (Fluent 2): off-white chrome
+ * PowerBIN UI theme, modelled on Power BI Desktop's light theme (Fluent 2): off-white chrome
  * (title bar, ribbon tabs, view rail, status bar), white ribbon body and panes, a light gray
- * canvas surround, teal selection accents and the yellow product accent used sparingly.
+ * canvas surround, navy selection accents and the orange product accent (PowerBIN logo) used sparingly.
  * Font: Segoe UI where the OS has it, else the bundled Selawik (SIL OFL 1.1, assets/fonts).
  * Selawik 1.01 draws U+2026 (…) as a single dot, so its faces skip that code point
  * (`unicode-range`) and the next font in the stack draws it (text-overflow ellipses too).
@@ -92,11 +92,11 @@
   --font-mono: 'Cascadia Code', 'Cascadia Mono', Consolas, 'SF Mono', Menlo, 'Liberation Mono', monospace;
 
   /* Product accent (used sparingly) and selection accent. */
-  --color-accent: #f2c811;
-  --color-accent-dark: #a67c00;
-  --color-brand: #117865;
-  --color-brand-hover: #0e6656;
-  --color-brand-soft: #e6f2ef;
+  --color-accent: #f97316; /* PowerBIN orange */
+  --color-accent-dark: #c2410c;
+  --color-brand: #1d4e79; /* PowerBIN navy */
+  --color-brand-hover: #163a5c;
+  --color-brand-soft: #e8eff7;
 
   /* Neutrals (Fluent 2 light). */
   --color-text: #242424;
@@ -107,15 +107,15 @@
   --color-border-strong: #d1d1d1;
   /* Bottom border of text inputs: at least 3:1 against the pane (WCAG 1.4.11), as in Fluent 2. */
   --color-border-accessible: #616161;
-  --color-chrome: #f5f5f5; /* title bar, ribbon tabs, view rail, status bar */
-  --color-ribbon: #ffffff;
+  --color-chrome: #edf1f7; /* navy-tinted chrome: title bar, ribbon tabs */ /* title bar, ribbon tabs, view rail, status bar */
+  --color-ribbon: #fbfcfe;
   --color-pane: #ffffff;
   --color-pane-strip: #f7f9fa; /* collapsed panes */
   --color-canvas: #eaeaea; /* around report pages and the model diagram */
   --color-pagetabs: #f7f7f7;
   --color-hover: #f0f0f0;
   --color-pressed: #e0e0e0;
-  --color-selected: #ebebeb;
+  --color-selected: #e3ebf5;
   --color-danger: #c50f1f;
   --color-danger-bg: #fdf3f4;
   --color-warning-bg: #fff9f5;

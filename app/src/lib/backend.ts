@@ -1129,7 +1129,7 @@ export async function removeRecentFile(path: string | null): Promise<RecentFileD
   return result.ok ? result.value : []
 }
 
-/** Native window title (`<file> - DashCraft`); also the document title for the browser preview. */
+/** Native window title (`<file> - PowerBIN`); also the document title for the browser preview. */
 export async function setWindowTitle(title: string): Promise<void> {
   document.title = title
   if (!hasBackend || isWeb) return

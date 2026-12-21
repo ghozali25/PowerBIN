@@ -1,7 +1,7 @@
 // The ribbon of each view, as in Power BI Desktop (tab, group and button names and order from
-// Microsoft Learn: see app/docs/desktop-ui-reference.md). Commands DashCraft implements are
+// Microsoft Learn: see app/docs/desktop-ui-reference.md). Commands PowerBIN implements are
 // enabled and wired to `RibbonContext.act`; everything else is shown disabled with the "Not
-// available in DashCraft (yet)" tooltip.
+// available in PowerBIN (yet)" tooltip.
 
 import type { BlobMapDto, ColumnDto, MeasureDto, ReportThemeDto, TableDto } from './bindings'
 import { dataTypeLabel } from './data'
@@ -231,7 +231,7 @@ function calculations(ctx: RibbonContext): RibbonGroup {
 }
 
 /**
- * DashCraft's opt-in AI features (pbi-ai; neutral name, Fluent "Sparkle" icon). Visible but
+ * PowerBIN's opt-in AI features (pbi-ai; neutral name, Fluent "Sparkle" icon). Visible but
  * disabled until AI is turned on with a provider in Options; "AI options" always opens them.
  */
 function aiGroup(ctx: RibbonContext, measure: { measure: MeasureDto; table: TableDto } | null): RibbonGroup {
@@ -414,7 +414,7 @@ function enterData(ctx: RibbonContext) {
 /**
  * Security: Manage roles (`security.role.*`), View as (row-level security, perspectives and
  * cultures, `security.viewAs`), Perspectives (`model.perspective.*`) and Translations
- * (`model.culture.*`, `model.translation.set`); the last two are DashCraft additions: Desktop has
+ * (`model.culture.*`, `model.translation.set`); the last two are PowerBIN additions: Desktop has
  * no perspective or translation editor.
  */
 function security(ctx: RibbonContext): RibbonGroup {
@@ -613,11 +613,11 @@ function viewTab(ctx: RibbonContext): RibbonTab {
       ),
       group(
         'dashcraft-canvas',
-        'DashCraft',
+        'PowerBIN',
         button('pane-properties', 'Properties', 'settings', {
           enabled: ctx.hasDoc,
           pressed: ctx.panes.properties,
-          title: 'DashCraft: show the Properties pane (everything about the selected object: properties, DAX / M / JSON, source file)',
+          title: 'PowerBIN: show the Properties pane (everything about the selected object: properties, DAX / M / JSON, source file)',
           onclick: () => act.togglePane('properties'),
         }),
         button('reset-default', 'Reset to default', 'undo', {
@@ -630,7 +630,7 @@ function viewTab(ctx: RibbonContext): RibbonTab {
         button('canvas-outline', 'Outline', 'hierarchy', {
           enabled: ctx.hasReport,
           pressed: ctx.canvasMode === 'outline',
-          title: 'DashCraft: show the page as a table of visuals (position, fields, filters) instead of the canvas',
+          title: 'PowerBIN: show the page as a table of visuals (position, fields, filters) instead of the canvas',
           onclick: () => act.setCanvasMode(ctx.canvasMode === 'outline' ? 'wireframe' : 'outline'),
         }),
       ),
@@ -663,7 +663,7 @@ function helpTab(ctx: RibbonContext): RibbonTab {
         off('documentation', 'Documentation', 'documentation'),
         off('training-videos', 'Training videos', 'training'),
         off('support', 'Support', 'support'),
-        button('about', 'About', 'about', { enabled: true, title: 'About DashCraft: version, licenses, notices', onclick: ctx.act.about }),
+        button('about', 'About', 'about', { enabled: true, title: 'About PowerBIN: version, licenses, notices', onclick: ctx.act.about }),
       ),
       group('community', 'Community', off('blog', 'Blog', 'blog'), off('community', 'Community', 'community'), off('submit-idea', 'Submit an idea', 'idea')),
     ],
@@ -737,7 +737,7 @@ function measureTools(ctx: RibbonContext, m: MeasureDto, t: TableDto): RibbonTab
       group('calculations', 'Calculations', newMeasure(ctx, t), off('quick-measure', 'Quick measure', 'quickMeasure')),
       group(
         'dashcraft-kpi',
-        'DashCraft',
+        'PowerBIN',
         button('kpi', 'KPI', 'kpi', {
           enabled: reason === undefined,
           pressed: m.hasKpi,
@@ -829,7 +829,7 @@ function columnTools(ctx: RibbonContext, c: ColumnInfo, model: ColumnDto | null,
     groups.push(
       group(
         'dashcraft-analyze',
-        'DashCraft',
+        'PowerBIN',
         button('column-stats', 'Column statistics', 'stats', { enabled: true, title: 'Rows, blanks, distinct values, min and max of this column', onclick: () => ctx.act.columnStats(c.name) }),
         button('parse-people', 'Parse people field', 'people', {
           enabled: text && ctx.hasBackend,
@@ -874,7 +874,7 @@ function tableTools(ctx: RibbonContext, t: TableDto): RibbonTab {
     groups.push(
       group(
         'dashcraft-data',
-        'DashCraft',
+        'PowerBIN',
         button('refresh-table', 'Refresh table', 'refresh', {
           enabled: !remote && ctx.canRefresh && !ctx.refreshing,
           title: 'Refresh this table and what depends on it (offline)',

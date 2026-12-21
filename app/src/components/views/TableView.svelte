@@ -428,7 +428,7 @@
     {/if}
 
     {#if mode === 'grid'}
-      <div class="filter-bar" title="DashCraft: filter the rows with a SQL WHERE expression">
+      <div class="filter-bar" title="PowerBIN: filter the rows with a SQL WHERE expression">
         <Icon name="filter" size={14} />
         <input
           class="filter mono"

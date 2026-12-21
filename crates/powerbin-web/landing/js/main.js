@@ -1,0 +1,209 @@
+/* PowerBIN landing: motion + live dashboards + publish form.
+   Adapted from the Lumen template (MIT, see ../LICENSE-lumen). */
+(() => {
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const fine = matchMedia('(pointer: fine)').matches;
+  const GL = () => window.LUMEN && window.LUMEN.S;
+  const setS = (k, v) => { const S = GL(); if (S) S[k] = v; };
+  const hasGsap = typeof gsap !== 'undefined';
+  if (hasGsap) gsap.registerPlugin(ScrollTrigger, SplitText);
+
+  /* ---------- Published dashboards (live from this server) ---------- */
+  const grid = $('#dashGrid');
+  const esc = (t) => t.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  fetch('/api/dashboards')
+    .then((r) => r.json())
+    .then((body) => {
+      const list = (body && body.data) || [];
+      if (!list.length) {
+        grid.innerHTML = '<p class="lead">No dashboards published yet. Publish the first one below.</p>';
+        return;
+      }
+      grid.innerHTML = list.map((d) =>
+        `<a class="dash-card" href="/d/${esc(d.slug)}"><h3>${esc(d.title)}</h3><span>/d/${esc(d.slug)}</span><p>Open in your browser — slicers and cross-filtering included.</p></a>`
+      ).join('');
+    })
+    .catch(() => {
+      grid.innerHTML = '<p class="lead">Could not load the dashboard list. Try the <a href="/d/acme-outfitters" style="text-decoration:underline">live demo</a> instead.</p>';
+    });
+
+  /* ---------- Footer server status ---------- */
+  fetch('/api/version')
+    .then((r) => r.json())
+    .then((v) => { $('#footStatus').textContent = `${v.name} ${v.version} online`; })
+    .catch(() => { $('#footStatus').textContent = 'Server status unknown'; });
+
+  /* ---------- Publish form ---------- */
+  const form = $('#pubForm'), status = $('#pubStatus');
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = form.querySelector('button[type=submit]');
+    btn.disabled = true;
+    status.textContent = 'Publishing…';
+    try {
+      const res = await fetch('/api/dashboards', { method: 'POST', body: new FormData(form) });
+      const body = await res.json();
+      if (body && body.status === 'ok' && body.data && body.data.slug) {
+        status.innerHTML = `Published: <a href="/d/${esc(body.data.slug)}">/d/${esc(body.data.slug)}</a>`;
+        form.reset();
+      } else {
+        status.textContent = 'Publish failed: ' + ((body && body.error && body.error.message) || res.status);
+      }
+    } catch (err) {
+      status.textContent = 'Publish failed: ' + err.message;
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  if (!hasGsap) return;
+
+  /* ---------- Smooth scroll ---------- */
+  let lenis = null;
+  if (!reduce && typeof Lenis !== 'undefined') {
+    lenis = new Lenis({ lerp: 0.085, smoothWheel: true, wheelMultiplier: 0.95 });
+    lenis.on('scroll', ScrollTrigger.update);
+    gsap.ticker.add((t) => lenis.raf(t * 1000));
+    gsap.ticker.lagSmoothing(0);
+  }
+  $$('a[href^="#"]').forEach((a) => a.addEventListener('click', (e) => {
+    const id = a.getAttribute('href');
+    if (id.length < 2) return;
+    const el = $(id); if (!el) return;
+    e.preventDefault();
+    lenis ? lenis.scrollTo(el, { offset: id === '#top' ? 0 : -20, duration: 1.6 }) : el.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth' });
+  }));
+
+  /* ---------- Nav ---------- */
+  const nav = $('#nav');
+  let lastY = 0;
+  const onScroll = () => {
+    const y = scrollY;
+    nav.classList.toggle('scrolled', y > 40);
+    nav.classList.toggle('hide', y > 600 && y > lastY + 4);
+    if (y < lastY - 4) nav.classList.remove('hide');
+    lastY = y;
+  };
+  addEventListener('scroll', onScroll, { passive: true });
+
+  /* ---------- WebGL visibility governor ---------- */
+  const glSections = new Set();
+  const io = new IntersectionObserver((entries) => {
+    entries.forEach((en) => en.isIntersecting ? glSections.add(en.target) : glSections.delete(en.target));
+    window.LUMEN && window.LUMEN.setActive(glSections.size > 0);
+  }, { rootMargin: '10% 0px' });
+  $$('[data-gl]').forEach((s) => io.observe(s));
+
+  /* ---------- FAQ ---------- */
+  $$('.qa button').forEach((b) => b.addEventListener('click', () => {
+    const qa = b.parentElement, open = !qa.classList.contains('open');
+    $$('.qa').forEach((q) => { q.classList.remove('open'); $('button', q).setAttribute('aria-expanded', 'false'); });
+    if (open) { qa.classList.add('open'); b.setAttribute('aria-expanded', 'true'); }
+    setTimeout(() => ScrollTrigger.refresh(), 600);
+  }));
+
+  /* ---------- Spotlight + magnetic ---------- */
+  $$('.spot').forEach((c) => c.addEventListener('pointermove', (e) => {
+    const r = c.getBoundingClientRect();
+    c.style.setProperty('--x', e.clientX - r.left + 'px'); c.style.setProperty('--y', e.clientY - r.top + 'px');
+  }));
+  if (fine && !reduce) $$('.magnetic').forEach((el) => {
+    el.addEventListener('mousemove', (e) => {
+      const r = el.getBoundingClientRect();
+      gsap.to(el, { x: (e.clientX - r.left - r.width / 2) * 0.22, y: (e.clientY - r.top - r.height / 2) * 0.3, duration: 0.4, ease: 'power3.out' });
+    });
+    el.addEventListener('mouseleave', () => gsap.to(el, { x: 0, y: 0, duration: 0.7, ease: 'power3.out' }));
+  });
+
+  /* ---------- Morph stages ---------- */
+  const stages = $$('.stage'), huds = $$('.hud .tag'), railNum = $('#railNum'), railBar = $('#railBar');
+  let curStage = -1;
+  const showStage = (i) => {
+    if (i === curStage) return;
+    const prev = curStage; curStage = i;
+    railNum.textContent = String(i + 1).padStart(2, '0');
+    stages.forEach((s, k) => {
+      if (k === i) {
+        s.classList.add('on');
+        if (!reduce) gsap.fromTo(s.children, { y: 34, opacity: 0, filter: 'blur(8px)' }, { y: 0, opacity: 1, filter: 'blur(0px)', duration: 0.8, ease: 'expo.out', stagger: 0.06, overwrite: true });
+      } else if (k === prev && !reduce) {
+        gsap.to(s.children, { y: -24, opacity: 0, filter: 'blur(6px)', duration: 0.35, ease: 'power2.in', stagger: 0.02, overwrite: true, onComplete: () => s.classList.remove('on') });
+      } else s.classList.remove('on');
+    });
+    huds.forEach((h) => {
+      const on = +h.dataset.hud === i;
+      gsap.to(h, { opacity: on ? 1 : 0, y: on ? 0 : 10, scale: on ? 1 : 0.96, duration: on ? 0.7 : 0.3, delay: on ? 0.35 + Math.random() * 0.3 : 0, ease: 'power3.out', overwrite: true });
+    });
+  };
+
+  const init = () => {
+    if (reduce) {
+      $$('[data-hero-fade]').forEach((e) => e.style.opacity = 1);
+      showStage(0);
+      return;
+    }
+    const h1 = $('.hero h1');
+    SplitText.create(h1, {
+      type: 'words,lines', mask: 'lines', autoSplit: true,
+      onSplit(self) {
+        return gsap.from(self.words, { yPercent: 115, rotate: 4, opacity: 0, duration: 1.25, ease: 'expo.out', stagger: 0.075, delay: 0.25 });
+      },
+    });
+    gsap.fromTo('[data-hero-fade]', { y: 26, opacity: 0, filter: 'blur(6px)' },
+      { y: 0, opacity: 1, filter: 'blur(0px)', duration: 1.1, ease: 'power3.out', stagger: 0.09, delay: 0.55, clearProps: 'filter' });
+    gsap.from('.nav', { y: -30, opacity: 0, duration: 1, ease: 'power3.out', delay: 0.2 });
+    const startIntro = () => window.LUMEN && window.LUMEN.intro && window.LUMEN.intro();
+    window.LUMEN ? startIntro() : addEventListener('lumen:ready', startIntro, { once: true });
+
+    gsap.to('.hero-copy', { yPercent: -18, opacity: 0.0, ease: 'none', scrollTrigger: { trigger: '.hero', start: 'top top', end: 'bottom 15%', scrub: true } });
+    gsap.to('.telemetry', { y: -40, opacity: 0, ease: 'none', scrollTrigger: { trigger: '.hero', start: '55% top', end: 'bottom top', scrub: true } });
+
+    ScrollTrigger.create({ trigger: '.hero', start: 'top top', endTrigger: '.statement', end: 'bottom 70%', scrub: true, onUpdate: (s) => setS('hero', s.progress) });
+    ScrollTrigger.create({ trigger: '.morph', start: 'top bottom', end: 'top top', onUpdate: (s) => setS('morphIn', s.progress) });
+    ScrollTrigger.create({ trigger: '.cta', start: 'top bottom', end: 'top 15%', onUpdate: (s) => setS('cta', s.progress) });
+
+    const map = (p) => {
+      if (p < 0.14) return 0;
+      if (p < 0.42) return (p - 0.14) / 0.28;
+      if (p < 0.58) return 1;
+      if (p < 0.86) return 1 + (p - 0.58) / 0.28;
+      return 2;
+    };
+    ScrollTrigger.create({
+      trigger: '.morph', start: 'top top', end: () => '+=' + innerHeight * 3.2, pin: true, scrub: true,
+      onUpdate: (s) => {
+        const m = map(s.progress);
+        setS('morph', m);
+        railBar.style.transform = `scaleX(${s.progress})`;
+        showStage(m < 0.5 ? 0 : m < 1.5 ? 1 : 2);
+      },
+    });
+    showStage(0);
+
+    SplitText.create('.fill-text', {
+      type: 'lines', linesClass: 'line', autoSplit: true,
+      onSplit(self) {
+        return self.lines.map((l) => gsap.to(l, { backgroundPosition: '0% 0', ease: 'none',
+          scrollTrigger: { trigger: l, start: 'top 82%', end: 'bottom 42%', scrub: true } }));
+      },
+    });
+
+    $$('[data-split]').forEach((el) => SplitText.create(el, {
+      type: 'lines', mask: 'lines', autoSplit: true,
+      onSplit(self) {
+        return gsap.from(self.lines, { yPercent: 105, duration: 1.15, ease: 'expo.out', stagger: 0.1, scrollTrigger: { trigger: el, start: 'top 86%' } });
+      },
+    }));
+    $$('[data-reveal-one]').forEach((el) => gsap.from(el, { y: 24, opacity: 0, duration: 1, ease: 'power3.out', delay: 0.15, scrollTrigger: { trigger: el, start: 'top 88%' } }));
+    $$('[data-reveal]').forEach((g) => gsap.fromTo(g.children, { y: 50, opacity: 0 }, { y: 0, opacity: 1, duration: 1, ease: 'power3.out', stagger: 0.08, clearProps: 'transform,opacity', scrollTrigger: { trigger: g, start: 'top 84%' } }));
+
+    gsap.fromTo('.cta h2', { scale: 0.92 }, { scale: 1, ease: 'none', scrollTrigger: { trigger: '.cta', start: 'top bottom', end: 'top 20%', scrub: true } });
+    gsap.from('.wordmark', { yPercent: 40, opacity: 0, ease: 'none', scrollTrigger: { trigger: '.footer', start: 'top bottom', end: 'bottom bottom', scrub: true } });
+
+    addEventListener('load', () => ScrollTrigger.refresh());
+  };
+
+  document.fonts.ready.then(init);
+})();

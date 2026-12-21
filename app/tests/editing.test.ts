@@ -61,9 +61,9 @@ test('the DAX of a formula starts after its =', () => {
 })
 
 test('the window title marks unsaved edits', () => {
-  assert.equal(windowTitle('Acme.pbip', false), 'Acme.pbip - DashCraft')
-  assert.equal(windowTitle('Acme.pbip', true), '*Acme.pbip - DashCraft')
-  assert.equal(windowTitle(null, true), 'DashCraft')
+  assert.equal(windowTitle('Acme.pbip', false), 'Acme.pbip - PowerBIN')
+  assert.equal(windowTitle('Acme.pbip', true), '*Acme.pbip - PowerBIN')
+  assert.equal(windowTitle(null, true), 'PowerBIN')
 })
 
 test('only a PBIP project saves in place; refusals are recognised', () => {

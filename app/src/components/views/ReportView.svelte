@@ -8,8 +8,8 @@
   import { visualKind } from '../../lib/visuals'
 
   // Report view centre: the gray canvas surround with the page (ReportCanvas: the rendered,
-  // interactive page, scaled per View → Page view or the status bar zoom), the DashCraft "Outline"
-  // alternative, and the Measures panel docked at the bottom (DashCraft extra: every measure under
+  // interactive page, scaled per View → Page view or the status bar zoom), the PowerBIN "Outline"
+  // alternative, and the Measures panel docked at the bottom (PowerBIN extra: every measure under
   // the canvas's filters, slicers and cross-filter, or the report / page filters only).
   let {
     report,

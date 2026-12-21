@@ -11,7 +11,7 @@
   // if any checked role allows it) and / or "Other user" (what USERPRINCIPALNAME() returns, for
   // dynamic roles), then OK applies them to every query of the document (`security.viewAs`).
   // A role filter that cannot be evaluated is reported here and the previous view stays.
-  // DashCraft adds a perspective choice (M11.6): the Data pane then lists only its objects; it
+  // PowerBIN adds a perspective choice (M11.6): the Data pane then lists only its objects; it
   // restricts no query (perspectives are not security). And a culture choice (M11.7): the Data pane
   // and the visuals then show its translated captions; it restricts no query either.
   let {

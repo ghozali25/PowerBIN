@@ -11,7 +11,8 @@
 //!   ends return identical shapes. Desktop-only settings (blob map, recent
 //!   files, auto recovery) degrade to empty/unsupported answers.
 //! - Published dashboards: a JSON registry in the data dir maps
-//!   `slug -> {title, path}`. `GET /` is a gallery, `GET /d/<slug>` serves
+//!   `slug -> {title, path}`. `GET /` is the landing page (embedded from `landing/`,
+//!   adapted from the MIT Lumen template), `GET /d/<slug>` serves
 //!   the SPA which auto-opens that dashboard, `GET /api/dashboards` lists
 //!   them and `POST /api/dashboards` publishes an uploaded file. The
 //!   bundled Acme Outfitters sample is published by default at
@@ -652,42 +653,34 @@ async fn sample(State(state): State<Arc<AppState>>) -> Response {
 }
 
 // ---------------------------------------------------------------------------
-// Gallery + static SPA
+// Landing page + static SPA
 // ---------------------------------------------------------------------------
 
-fn escape_html(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
+/// Landing page assets, embedded in the binary (adapted from the
+/// MIT-licensed Lumen template; see `landing/LICENSE-lumen`).
+const LANDING_HTML: &str = include_str!("../landing/index.html");
+const LANDING_CSS: &str = include_str!("../landing/css/style.css");
+const LANDING_MAIN_JS: &str = include_str!("../landing/js/main.js");
+const LANDING_SCENE_JS: &str = include_str!("../landing/js/scene.js");
+
+async fn landing() -> Html<&'static str> {
+    Html(LANDING_HTML)
 }
 
-async fn gallery(State(state): State<Arc<AppState>>) -> Html<String> {
-    let cards: String = state
-        .list_dashboards()
-        .iter()
-        .map(|d| {
-            format!(
-                "<li><a href=\"/d/{}\">{}</a><span>/d/{}</span></li>",
-                escape_html(&d.slug),
-                escape_html(&d.title),
-                escape_html(&d.slug)
-            )
-        })
-        .collect();
-    Html(format!(
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
-         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
-         <title>PowerBIN dashboards</title><style>\
-         body{{font-family:system-ui,sans-serif;margin:2rem auto;max-width:44rem;padding:0 1rem;color:#1b1b1b}}\
-         h1{{font-size:1.6rem}} ul{{list-style:none;padding:0}} li{{border:1px solid #ddd;border-radius:.6rem;\
-         padding:1rem;margin:.6rem 0;display:flex;justify-content:space-between;gap:1rem}}\
-         a{{color:#0b57d0;text-decoration:none;font-weight:600}} span{{color:#666}}\
-         </style></head><body><h1>PowerBIN dashboards</h1>\
-         <p>Published dashboards, each with its own shareable URL. \
-         Or <a href=\"/app\">open your own Power BI file</a> in the browser.</p>\
-         <ul>{cards}</ul></body></html>"
-    ))
+async fn landing_asset(UrlPath(path): UrlPath<String>) -> Response {
+    let (content_type, body) = match path.as_str() {
+        "css/style.css" => ("text/css; charset=utf-8", LANDING_CSS),
+        "js/main.js" | "js/scene.js" => (
+            "text/javascript; charset=utf-8",
+            if path == "js/main.js" {
+                LANDING_MAIN_JS
+            } else {
+                LANDING_SCENE_JS
+            },
+        ),
+        _ => return (StatusCode::NOT_FOUND, "not found").into_response(),
+    };
+    ([(header::CONTENT_TYPE, content_type)], body).into_response()
 }
 
 fn content_type(path: &Path) -> &'static str {
@@ -797,7 +790,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     let body_limit = state.config.max_upload_bytes + 1024 * 1024;
     let app = Router::new()
-        .route("/", get(gallery))
+        .route("/", get(landing))
+        .route("/landing/{*path}", get(landing_asset))
         .route(
             "/api/version",
             get(|| async {

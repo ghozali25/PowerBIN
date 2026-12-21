@@ -721,7 +721,7 @@
   <div class="signature" id={signatureId} role="tooltip" style:left={`${Math.max(4, signature.x - 26)}px`} style:top={`${signature.y - 4}px`}>
     <div class="sig-label">{sigParts[0]}<strong>{sigParts[1]}</strong>{sigParts[2]}</div>
     {#if signature.sig.description}<div class="sig-doc">{signature.sig.description}</div>{/if}
-    {#if !signature.sig.supported}<div class="sig-doc">DashCraft cannot evaluate {signature.sig.function} yet.</div>{/if}
+    {#if !signature.sig.supported}<div class="sig-doc">PowerBIN cannot evaluate {signature.sig.function} yet.</div>{/if}
   </div>
 {/if}
 

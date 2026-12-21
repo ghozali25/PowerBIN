@@ -240,9 +240,9 @@
     <div>
       <strong>Off by default. Nothing leaves this computer unless you allow it.</strong>
       <p>
-        DashCraft works offline. With AI off it makes no network requests. With AI on, a request goes only to the provider you add here, only for a feature you allowed, and only with the kind of
-        data you allowed: <em>model metadata</em> (table, column and measure names, types, descriptions, relationships and DAX), never whole tables. Before the first request to a provider DashCraft
-        shows exactly what would be sent and asks you. There is no background activity, no telemetry and no DashCraft server: the provider you choose receives the request under its own terms. A local
+        PowerBIN works offline. With AI off it makes no network requests. With AI on, a request goes only to the provider you add here, only for a feature you allowed, and only with the kind of
+        data you allowed: <em>model metadata</em> (table, column and measure names, types, descriptions, relationships and DAX), never whole tables. Before the first request to a provider PowerBIN
+        shows exactly what would be sent and asks you. There is no background activity, no telemetry and no PowerBIN server: the provider you choose receives the request under its own terms. A local
         provider (Ollama, LM Studio) keeps everything on this computer.
       </p>
     </div>
@@ -351,7 +351,7 @@
                     <button class="small-btn primary" type="submit" disabled={busy || keyValue.trim() === ''}>Save key</button>
                     <button class="small-btn" type="button" onclick={() => ((keyFor = null), (keyValue = ''))}>Cancel</button>
                   </form>
-                  <p class="muted small">Stored only in {keychain} (service <code>dashcraft</code>, account <code>ai:{p.id}</code>), shared with <code>dashcraft ai login</code>. It is write-only: DashCraft never shows it again and never writes it to the settings file.</p>
+                  <p class="muted small">Stored only in {keychain} (service <code>dashcraft</code>, account <code>ai:{p.id}</code>), shared with <code>dashcraft ai login</code>. It is write-only: PowerBIN never shows it again and never writes it to the settings file.</p>
                 </td>
               </tr>
             {/if}

@@ -35,7 +35,7 @@
   <header>
     <Icon name="transformData" size={18} />
     <h2>Power Query Editor <span class="muted">— read-only</span></h2>
-    <span class="note">Queries are evaluated offline by DashCraft's M engine on Refresh; editing is {NOT_AVAILABLE.toLowerCase()}.</span>
+    <span class="note">Queries are evaluated offline by PowerBIN's M engine on Refresh; editing is {NOT_AVAILABLE.toLowerCase()}.</span>
     <button class="close" onclick={onclose} title="Close (Esc)" aria-label="Close"><Icon name="close" size={16} /></button>
   </header>
   <div class="body">

@@ -4,7 +4,7 @@
   import { autoRecovery, setAutoRecovery, type AutoRecoveryDto } from '../lib/backend'
 
   // Options → Auto recovery (Global): whether unsaved edits are kept so they can be restored after
-  // DashCraft stops unexpectedly. Desktop saves a recovery copy every few minutes; DashCraft
+  // PowerBIN stops unexpectedly. Desktop saves a recovery copy every few minutes; PowerBIN
   // journals each edit as it happens (`doc.recovery.*`), so there is no interval to choose.
   let current = $state.raw<AutoRecoveryDto | null>(null)
   let busy = $state(false)
@@ -40,7 +40,7 @@
     <input type="checkbox" checked={current?.enabled ?? false} disabled={busy || !current?.available} onchange={(e) => void toggle(e.currentTarget as HTMLInputElement)} />
     <span>
       <strong>Keep unsaved edits for recovery</strong>
-      <span class="muted">Every edit is recorded as you make it. If DashCraft stops before you save, it offers to restore the edits the next time it starts. Turning this off deletes the recovery files of open documents.</span>
+      <span class="muted">Every edit is recorded as you make it. If PowerBIN stops before you save, it offers to restore the edits the next time it starts. Turning this off deletes the recovery files of open documents.</span>
     </span>
   </label>
   <h3>Recovery file location</h3>

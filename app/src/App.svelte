@@ -1979,7 +1979,7 @@
       const choice = await ask(
         'Save as a Power BI project',
         [
-          `DashCraft saves edits as a Power BI project (PBIP) folder; ${summary.fileName} stays unchanged.`,
+          `PowerBIN saves edits as a Power BI project (PBIP) folder; ${summary.fileName} stays unchanged.`,
           'Data imported into the file is not carried over: refresh the project to load it.',
         ],
         [
@@ -3223,7 +3223,7 @@
       <Icon name="info" />
       <span>
         <strong>Loaded with the template's saved parameter values.</strong>
-        Power BI Desktop asks for them when it opens a template; DashCraft does not edit parameters yet.
+        Power BI Desktop asks for them when it opens a template; PowerBIN does not edit parameters yet.
       </span>
       <button class="bar-action" onclick={() => (powerQuery = { initial: doc?.tree.expressions.find((e) => e.isParameter)?.id ?? null })} title="Show the parameters and their values">
         View parameters
@@ -3662,7 +3662,7 @@
   {#if webLink}
     {@const url = webLink}
     <Modal title="Web link" width={480} onclose={() => (webLink = null)}>
-      <p>This button opens a web page. DashCraft works offline and does not open links; copy it to open it in your browser if you trust it:</p>
+      <p>This button opens a web page. PowerBIN works offline and does not open links; copy it to open it in your browser if you trust it:</p>
       <p class="web-link"><code>{url}</code></p>
       {#snippet footer()}
         <button onclick={() => void copyLink(url)}>Copy link</button>

@@ -66,7 +66,7 @@ export function expressionStart(text: string): number | null {
 
 /** The window title: the file name (`*` while there are unsaved edits) and the app name. */
 export function windowTitle(fileName: string | null, dirty: boolean): string {
-  return fileName ? `${dirty ? '*' : ''}${fileName} - DashCraft` : 'DashCraft'
+  return fileName ? `${dirty ? '*' : ''}${fileName} - PowerBIN` : 'PowerBIN'
 }
 
 /**

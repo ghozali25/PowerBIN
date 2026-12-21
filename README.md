@@ -2,7 +2,12 @@
 
 # PowerBIN
 
-**Open Power BI files anywhere, offline, in a native app and CLI written in Rust.**
+**Open Power BI files anywhere — browser, native app and CLI written in Rust.**
+
+🌐 **Live demo: [powerbin.hiddenlab.me](https://powerbin.hiddenlab.me)** —
+open the [Acme Outfitters sample dashboard](https://powerbin.hiddenlab.me/d/acme-outfitters)
+in your browser, slicers and cross-filtering included. No account, no
+per-user license.
 
 PBIP, PBIX and PBIT reports with their data, DAX and Power Query M engines,
 and interactive report pages, on macOS, Windows and Linux. No Power BI
@@ -31,11 +36,21 @@ target/release/powerbin inspect path/to/report.pbix
 
 ## Web version (desktop + web, one branch)
 
-The same Svelte UI also runs in a plain browser against `powerbin-web`, a
-small Rust HTTP server over the same command registry — for sharing
-published dashboards, each with its own URL (`/d/<slug>`), plus a gallery
-at `/`. The bundled Acme Outfitters sample is published by default at
-`/d/acme-outfitters`.
+Desktop and web live on the same `main` branch and share the engine crates
+and the Svelte UI; only the transport differs (Tauri IPC vs HTTP). The web
+server, `powerbin-web`, is a small Rust (Axum) HTTP server over the same
+command registry. It serves:
+
+- a **landing page** at `/` with the live list of published dashboards;
+- **published dashboards** at `/d/<slug>` — shareable URLs that open the
+  report in the browser with slicers and cross-filtering, no sign-in;
+- **upload/publish**: post a PBIX/PBIT file with a slug and title and it
+  gets its own `/d/<slug>` URL (the landing page has a form for this);
+- the full app at `/app` for opening your own file in the browser.
+
+The bundled Acme Outfitters sample is published by default at
+`/d/acme-outfitters`. A public instance runs at
+[powerbin.hiddenlab.me](https://powerbin.hiddenlab.me).
 
 ```sh
 cd app && npm ci && npm run build && cd ..
@@ -43,15 +58,40 @@ cargo run --release -p powerbin-web   # http://127.0.0.1:8080/
 # publish a dashboard:
 curl -F slug=my-report -F title="My Report" -F file=@report.pbix \
   http://127.0.0.1:8080/api/dashboards
+# then open http://127.0.0.1:8080/d/my-report
 ```
 
-Or with Docker (arm64-friendly, e.g. a small ARM VPS next to other
-services): `docker build -t powerbin-web .` then run it with a memory cap
-and a data volume — see the `Dockerfile` header. Configuration is via
-`POWERBIN_BIND`, `POWERBIN_DATA_DIR`, `POWERBIN_STATIC_DIR`,
-`POWERBIN_SAMPLE_DIR` and `POWERBIN_MAX_UPLOAD_MB`. There is no auth yet;
-reads are confined to the data/sample dirs and writes to the data dir, but
-treat a public instance as a demo, not a vault.
+### Deploy with Docker
+
+The image is multi-arch friendly (build it on/for the target arch, e.g.
+linux/arm64 on a small ARM VPS next to other services). The container
+listens on 8080; map any free host port, cap the memory and keep published
+dashboards in a volume:
+
+```sh
+git clone https://github.com/ghozali25/PowerBIN && cd PowerBIN
+docker build -t powerbin-web .
+docker run -d --name powerbin-web --restart unless-stopped \
+  --memory=1g -p 127.0.0.1:8090:8080 -v powerbin-data:/data powerbin-web
+curl http://localhost:8090/api/version
+```
+
+Put a reverse proxy (nginx/Caddy) with HTTPS in front for a public
+hostname. Configuration is via `POWERBIN_BIND`, `POWERBIN_DATA_DIR`,
+`POWERBIN_STATIC_DIR`, `POWERBIN_SAMPLE_DIR` and
+`POWERBIN_MAX_UPLOAD_MB`. There is no auth yet; reads are confined to the
+data/sample dirs and writes to the data dir, but treat a public instance
+as a demo, not a vault.
+
+CI runs on every push to `main` (fmt, clippy, tests on Linux/macOS/Windows,
+app build, cargo-deny) and is currently green.
+
+### Roadmap
+
+Next up is an **animated style** mode for the web version: convert a
+report's visuals from the faithful Power BI look to animated charts, saved
+with the dashboard — see
+[docs/PLAN-WEB-ANIMATED.md](docs/PLAN-WEB-ANIMATED.md).
 
 ## Status
 
@@ -66,6 +106,11 @@ Jack Sweeney and the DashCraft contributors, and is open source under
 either the [MIT License](LICENSE-MIT) or the
 [Apache License, Version 2.0](LICENSE-APACHE), at your option. See
 [NOTICE](NOTICE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+The web landing page is adapted from the MIT-licensed
+[Lumen template](https://github.com/MiddleSugar7000/lumen-saas-landing-page-template)
+by Vantle; its license text ships in
+`crates/powerbin-web/landing/LICENSE-lumen`.
 
 PowerBIN is an independent project, not affiliated with, endorsed or
 sponsored by Microsoft. "Power BI" and "Microsoft" are trademarks of

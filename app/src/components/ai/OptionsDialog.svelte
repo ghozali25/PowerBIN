@@ -10,7 +10,7 @@
   import type { AiStatusOut } from '../../lib/ops'
 
   // File → Options and settings → Options, as in Power BI Desktop: a dialog with the pages in a
-  // left column (GLOBAL, CURRENT FILE). DashCraft has Auto recovery (Global), AI and the current file's
+  // left column (GLOBAL, CURRENT FILE). PowerBIN has Auto recovery (Global), AI and the current file's
   // Data Load (Auto date/time), Regional settings (model culture, locale for import) and Model (discourage
   // implicit measures, compatibility level; Desktop shows these in the model's Properties pane) pages;
   // Desktop's other pages are listed disabled. Settings apply as soon as they are changed, so the
@@ -63,7 +63,7 @@ ull without one. */
         class="page-item"
         class:active={page === 'ai'}
         aria-current={page === 'ai' ? 'page' : undefined}
-        title="AI features (DashCraft): providers, keys, consents"
+        title="AI features (PowerBIN): providers, keys, consents"
         onclick={() => (page = 'ai')}
       >
         <Icon name="ai" size={14} />

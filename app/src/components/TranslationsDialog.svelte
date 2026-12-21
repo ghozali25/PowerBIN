@@ -19,7 +19,7 @@
     type TranslationProperty,
   } from '../lib/translations'
 
-  // Modeling → Translations (M11.7): a DashCraft addition, as Power BI Desktop has no translation
+  // Modeling → Translations (M11.7): a PowerBIN addition, as Power BI Desktop has no translation
   // editor (Tabular Editor and Translations Builder have one). The model's cultures on the left
   // (Add a language tag such as pt-PT, Delete), and a grid of the translatable objects (the
   // model, tables, columns, measures, hierarchies, levels) with the selected culture's caption,
@@ -160,7 +160,7 @@
 <Modal title="Translations" width={1000} {onclose}>
   <p class="muted intro">
     A culture holds translated captions, descriptions and display folders of the model's objects (Power BI shows them to report readers in that language). View as a
-    culture shows its captions in the Data pane and the visuals. Power BI Desktop has no translation editor; DashCraft adds one. Each change can be undone.
+    culture shows its captions in the Data pane and the visuals. Power BI Desktop has no translation editor; PowerBIN adds one. Each change can be undone.
   </p>
   <div class="columns" aria-busy={busy}>
     <section class="pane" aria-labelledby="cultures-heading">

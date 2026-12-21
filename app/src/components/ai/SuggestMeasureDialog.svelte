@@ -126,7 +126,7 @@
 <Modal title="Suggest a measure (AI)" width={720} {onclose}>
   <div class="info" role="note">
     <Icon name="info" size={14} />
-    <span>Suggestions are <strong>never written to the model</strong>. DashCraft checks the DAX with its own parser; copy it, or open it in the DAX query view.</span>
+    <span>Suggestions are <strong>never written to the model</strong>. PowerBIN checks the DAX with its own parser; copy it, or open it in the DAX query view.</span>
   </div>
 
   <label class="field">

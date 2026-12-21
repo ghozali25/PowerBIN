@@ -7,7 +7,7 @@ import { DEFAULT_NAME } from './fieldParameters.ts'
 
 /** Above this many values Power BI Desktop's slicer samples the values evenly. */
 export const DESKTOP_VALUE_LIMIT = 1_000
-/** DashCraft refuses parameters with more values. */
+/** PowerBIN refuses parameters with more values. */
 export const MAX_VALUES = 100_000
 const MAX_MAGNITUDE = 1e15
 

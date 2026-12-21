@@ -46,7 +46,7 @@ const item = (entries: HeaderMenuEntry[], action: string) => {
   return found
 }
 
-test("the header menu follows Desktop's order, then DashCraft's extras", () => {
+test("the header menu follows Desktop's order, then PowerBIN's extras", () => {
   const labels = headerMenu(MONTH, ctx()).map((e) => (e.separator ? '—' : e.label))
   assert.deepEqual(labels, [
     'Sort ascending',

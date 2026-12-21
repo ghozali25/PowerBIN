@@ -4,7 +4,7 @@
   import type { FilterSpec, MeasureValue, PageDto, ReportDto } from '../../lib/backend'
   import { filterSummary } from '../../lib/data'
 
-  // Measures panel (DashCraft extra, docked under the report canvas, collapsed by default): every
+  // Measures panel (PowerBIN extra, docked under the report canvas, collapsed by default): every
   // model measure evaluated by pbi-dax, by default in the canvas's filter context (report and
   // page filters plus the slicer selections and the cross-filter, so the values follow the
   // cards), or under the report's (and page's) filters only, or unfiltered. The values also

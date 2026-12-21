@@ -152,7 +152,7 @@
 
   <section class="page" aria-label={nav.find((n) => n?.section === section)?.label ?? 'File'}>
     {#if section === 'home'}
-      <h1>Welcome to DashCraft</h1>
+      <h1>Welcome to PowerBIN</h1>
       <p class="lead muted">Opens Power BI files offline: PBIX, PBIT, PBIP, BIM and TMDL. Nothing leaves this computer.</p>
       <div class="tiles">
         <button class="tile" onclick={() => onopen('file')} disabled={!hasBackend} title="Open a Power BI file (Ctrl+O)">
@@ -250,10 +250,10 @@
         {/if}
       </div>
     {:else}
-      <h1>About DashCraft</h1>
-      <p><strong>DashCraft {version}</strong> — opens Power BI files offline. Files change only when you save; no telemetry, no network.</p>
+      <h1>About PowerBIN</h1>
+      <p><strong>PowerBIN {version}</strong> — opens Power BI files offline. Files change only when you save; no telemetry, no network.</p>
       <h2>Notice</h2>
-      <p class="muted small">DashCraft is an independent project. It is not affiliated with, endorsed or sponsored by Microsoft. “Power BI” and “Microsoft” are trademarks of Microsoft Corporation, used only to describe which files DashCraft opens. DashCraft is not affiliated with storytold/ArtCraft or with other products named “DashCraft”. The full notice is the <code>NOTICE</code> file installed with the app (<code>licenses/NOTICE</code>). DashCraft is open source under the MIT License (<code>licenses/LICENSE-MIT</code>) or the Apache License, Version 2.0 (<code>licenses/LICENSE-APACHE</code>), at your option.</p>
+      <p class="muted small">PowerBIN is an independent project. It is not affiliated with, endorsed or sponsored by Microsoft. “Power BI” and “Microsoft” are trademarks of Microsoft Corporation, used only to describe which files PowerBIN opens. PowerBIN is not affiliated with storytold/ArtCraft or with other products named “PowerBIN”. The full notice is the <code>NOTICE</code> file installed with the app (<code>licenses/NOTICE</code>). PowerBIN is open source under the MIT License (<code>licenses/LICENSE-MIT</code>) or the Apache License, Version 2.0 (<code>licenses/LICENSE-APACHE</code>), at your option.</p>
       <h2>Third-party assets</h2>
       <ul class="notices">
         <li><strong>Fluent UI System Icons</strong> — MIT License, © Microsoft Corporation (<code>src/assets/icons/LICENSE</code>).</li>

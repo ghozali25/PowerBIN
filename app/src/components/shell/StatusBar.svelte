@@ -24,7 +24,7 @@
   import { problemsLabel, problemsSummary, type Problem } from '../../lib/problems'
 
   // Desktop status bar: view-specific text on the left ("Page 1 of 2", "Table: …"), then
-  // DashCraft's extras (status message, data state, diagnostics) kept unobtrusive, and the zoom
+  // PowerBIN's extras (status message, data state, diagnostics) kept unobtrusive, and the zoom
   // slider with the percentage and "Fit to page" on the right.
   let {
     text,
@@ -119,7 +119,7 @@
       <button class="zbtn fit" onclick={zoom.onfit} title={zoom.fitTitle} aria-label={zoom.fitTitle}><Icon name="fitPage" size={14} /></button>
     </span>
   {:else}
-    <span class="version">DashCraft {version}</span>
+    <span class="version">PowerBIN {version}</span>
   {/if}
 </footer>
 

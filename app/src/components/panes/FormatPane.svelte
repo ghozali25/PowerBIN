@@ -199,7 +199,7 @@
                 {:else}
                   <label for={fid(p)}>{p.label}</label>
                 {/if}
-                {#if p.status === 'planned'}<span class="badge" title="Saved in the report; DashCraft does not draw it yet">Not drawn yet</span>{/if}
+                {#if p.status === 'planned'}<span class="badge" title="Saved in the report; PowerBIN does not draw it yet">Not drawn yet</span>{/if}
                 {#if p.selector === 'none'}
                   <button
                     type="button"
