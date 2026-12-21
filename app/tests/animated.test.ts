@@ -8,6 +8,7 @@ import {
   GAUGE_VARIANTS,
   designsFor,
   animatedFor,
+  FIDELITY_VISUAL_TYPES,
   chartData,
   renderAnimated,
 } from '../src/lib/animated.ts'
@@ -130,4 +131,20 @@ test('effects are live rAF canvas loops ported from PowerBA, not static dots', a
   // No static SVG effect overlay remains in the renderer.
   const svg = renderAnimated('pie', data, { width: 400, height: 300, effect: 'fx-sparks' })
   assert.ok(!svg.includes('animation:pulse'), 'static spark dots gone')
+})
+
+test('DashboardView coverage: every fidelity type + all 48 charts render, no fallback', () => {
+  for (const t of FIDELITY_VISUAL_TYPES) {
+    const id = animatedFor(t)
+    assert.ok(ANIMATED_CHARTS.some((c) => c.id === id), `${t} -> ${id}`)
+    const svg = renderAnimated(id, data, { width: 420, height: 300, title: t })
+    assert.ok(svg.startsWith('<svg') && svg.length > 400, t)
+  }
+  // unknown/custom visual types still render a chart, never a label
+  assert.ok(ANIMATED_CHARTS.some((c) => c.id === animatedFor('someCustomVisual')))
+  // KPI delta + sparkline present
+  const kpi = renderAnimated('kpi', data, { width: 360, height: 200 })
+  assert.ok(kpi.includes('vs previous') && kpi.includes('countup'))
+  // globe renders markers + legend
+  assert.ok(renderAnimated('globe', data, { width: 420, height: 320 }).includes('Jan'))
 })

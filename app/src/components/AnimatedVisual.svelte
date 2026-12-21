@@ -34,6 +34,7 @@
     height,
     generation,
     forceAnimated = false,
+    svgOnly = false,
   }: {
     reportId: number
     pageId: number
@@ -46,6 +47,7 @@
     height: number
     generation: number
     forceAnimated?: boolean
+    svgOnly?: boolean
   } = $props()
 
   let styleVersion = $state(0)
@@ -55,7 +57,7 @@
     void styleVersion
     return getStyle(reportName, pageName, visualName)
   })
-  const chartId = $derived(style.chart ?? animatedFor(visualType))
+  const chartId = $derived(forceAnimated ? animatedFor(visualType) : (style.chart ?? animatedFor(visualType)))
 
   let svg = $state<string | null>(null)
   let reactHost = $state<HTMLDivElement | null>(null)
@@ -145,7 +147,7 @@
   $effect(() => {
     const gen = generation
     void gen
-    if ((!forceAnimated && style.mode !== 'animated') || !chartId) {
+    if (!forceAnimated && style.mode !== 'animated') {
       svg = null
       reactMode = false
       return
@@ -160,15 +162,13 @@
     void backend.visualDataCsv(reportId, pageId, visualName).then((r) => {
       if (mine !== seq) return
       const data: ChartData | null = r.ok ? chartData(r.value) : null
-      svg = data
-        ? renderAnimated(chart, data, { width, height, title, effect, gaugeVariant: variant, design, theme })
-        : null
+      svg = renderAnimated(chart, data ?? { labels: [], series: [] }, { width, height, title, effect, gaugeVariant: variant, design, theme })
       if (!data) return
       // Real bklit React island first (PowerBA stack: React + motion + d3 +
       // Tailwind CSS), exactly as PowerBA renders its catalog. Charts bklit
       // has no component for fall back to the SVG renderer + canvas effects.
       const fxChart = (FX_IDS as readonly string[]).includes(chart)
-      if (!fxChart && !effect) {
+      if (!svgOnly && !fxChart && !effect) {
         void (async () => {
           try {
             await import('../bklit/bklit.css')

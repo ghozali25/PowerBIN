@@ -18,8 +18,8 @@ export interface AnimatedChart {
 /** Full PowerBA catalog: bklit TYPES (25) + visuals.html cards (42) union +
  * Power BI standard card/table/matrix/decomposition. 48 entries. */
 export const ANIMATED_CHARTS: AnimatedChart[] = [
-  { id: 'area', label: 'Area Chart', fidelity: ['areaChart', 'stackedAreaChart'], isNew: false },
-  { id: 'bar', label: 'Bar Chart', fidelity: ['barChart', 'columnChart', 'clusteredBarChart', 'clusteredColumnChart'], isNew: false },
+  { id: 'area', label: 'Area Chart', fidelity: ['areaChart', 'stackedAreaChart', 'hundredPercentStackedAreaChart'], isNew: false },
+  { id: 'bar', label: 'Bar Chart', fidelity: ['barChart', 'columnChart', 'clusteredBarChart', 'clusteredColumnChart', 'stackedBarChart', 'stackedColumnChart', 'hundredPercentStackedBarChart', 'hundredPercentStackedColumnChart'], isNew: false },
   { id: 'boxplot', label: 'Box Plot Chart', fidelity: [], isNew: true, note: 'Quartiles computed from the visual rows.' },
   { id: 'candlestick', label: 'Candlestick Chart', fidelity: [], isNew: true, note: 'Uses first four numeric columns as O/H/L/C when present, else derives from the value series.' },
   { id: 'choropleth', label: 'Choropleth Chart', fidelity: ['filledMap', 'shapeMap'], isNew: false, note: 'Tile-grid choropleth from category values; no world geometry shipped, so regions are tiles, not map shapes.' },
@@ -65,9 +65,9 @@ export const ANIMATED_CHARTS: AnimatedChart[] = [
   // Power BI standard visuals as selectable Animated choices
   { id: 'card', label: 'Card', fidelity: ['cardVisual', 'card'], isNew: false, note: 'Animated count-up number.' },
   { id: 'multirow', label: 'Multi-row Card', fidelity: ['multiRowCard'], isNew: false },
-  { id: 'table', label: 'Table', fidelity: ['tableEx'], isNew: false },
+  { id: 'table', label: 'Table', fidelity: ['tableEx', 'narrativeVisual', 'qnaVisual', 'paginatedReportVisual', 'pythonVisual', 'scriptVisual', 'powerAppsVisual', 'powerAutomateVisual'], isNew: false },
   { id: 'matrix', label: 'Matrix', fidelity: ['pivotTable'], isNew: false, note: 'Heat-shaded matrix from summarized rows.' },
-  { id: 'decomposition', label: 'Decomposition Tree', fidelity: ['decompositionTreeVisual'], isNew: false, note: 'Total splitting into category branches (one level in summarized data).' },
+  { id: 'decomposition', label: 'Decomposition Tree', fidelity: ['decompositionTreeVisual', 'keyDriversVisual'], isNew: false, note: 'Total splitting into category branches (one level in summarized data).' },
 ]
 
 /** Design variants per chart — PowerBA bklit-catalog DESIGNS + designs.html selectors. */
@@ -136,10 +136,36 @@ export const GAUGE_VARIANTS = [
 ] as const
 
 /** Animated counterpart of a fidelity visualType, if any. Card/KPI -> animated number. */
-export function animatedFor(visualType: string): string | null {
+export function animatedFor(visualType: string): string {
   if (visualType === 'slicer' || visualType === 'advancedSlicerVisual') return 'slicerpanel'
-  return ANIMATED_CHARTS.find((c) => c.fidelity.includes(visualType))?.id ?? null
+  const hit = ANIMATED_CHARTS.find((c) => c.fidelity.includes(visualType))?.id
+  if (hit) return hit
+  // Total mapping (ali: "di semua chart"): no visual ever falls back to a
+  // label in DashboardView. Unknown/custom types render from their data.
+  const t = visualType.toLowerCase()
+  if (t.includes('slicer')) return 'slicerpanel'
+  if (t.includes('map') || t.includes('geo')) return 'globe'
+  if (t.includes('card') || t.includes('kpi') || t.includes('score')) return 'kpi'
+  if (t.includes('table') || t.includes('matrix') || t.includes('pivot')) return 'table'
+  if (t.includes('pie') || t.includes('donut') || t.includes('ring')) return 'ring'
+  if (t.includes('line') || t.includes('area')) return 'area'
+  if (t.includes('gauge')) return 'gauge'
+  if (t.includes('text') || t.includes('shape') || t.includes('image') || t.includes('button') || t.includes('group')) return 'card'
+  return 'bar'
 }
+
+/** Every fidelity visualType PowerBIN knows, for registry coverage tests. */
+export const FIDELITY_VISUAL_TYPES = [
+  'areaChart','stackedAreaChart','hundredPercentStackedAreaChart','barChart','columnChart',
+  'clusteredBarChart','clusteredColumnChart','stackedBarChart','stackedColumnChart',
+  'hundredPercentStackedBarChart','hundredPercentStackedColumnChart','lineChart',
+  'lineStackedColumnComboChart','lineClusteredColumnComboChart','ribbonChart','waterfallChart',
+  'funnel','scatterChart','pieChart','donutChart','treemap','map','filledMap','shapeMap','azureMap',
+  'gauge','kpi','scorecard','cardVisual','card','multiRowCard','tableEx','pivotTable',
+  'decompositionTreeVisual','keyDriversVisual','slicer','advancedSlicerVisual','listSlicer','textSlicer',
+  'narrativeVisual','qnaVisual','paginatedReportVisual','pythonVisual','scriptVisual',
+  'textbox','shape','basicShape','image','actionButton','group',
+] as const
 
 export interface VisualStyle {
   mode: 'fidelity' | 'animated'
@@ -525,13 +551,23 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       return s + legend(labels, vals, w, h)
     }
     case 'kpi': case 'card': {
+      // New card visual with several measures (FMCG KPI strip): auto-convert
+      // to a row of KPI cards, PowerBA style, one per measure.
+      if (d.series.length > 1 && labels.length <= 2) {
+        const cw = (w - 24) / d.series.length
+        return d.series.map((sr, i) => {
+          const v = sr.values[sr.values.length - 1] ?? 0
+          const x = 12 + i * cw
+          return `<rect x="${x + 4}" y="${top + 4}" width="${cw - 8}" height="${h - top - 14}" rx="12" fill="#fff" stroke="rgba(15,53,86,.12)"/><text x="${x + 16}" y="${top + 16}" class="l">${esc(sr.name.slice(0, 22))}</text><text x="${x + 16}" y="${top + Math.max(42, Math.min(56, h - top - 24))}" class="big countup" style="font-size:${Math.max(15, Math.min(26, cw / 7, h * 0.34))}px" data-value="${v}">${compact(v)}</text><path class="line" d="M${x + 16},${h - 22} q${cw / 4},-14 ${cw / 2},0 t${cw / 2 - 20},0" fill="none" stroke="${PAL[i % 10]}" stroke-width="2"/>`
+        }).join('')
+      }
       const v = vals[vals.length - 1] ?? vals[0]
       const prev = vals.length > 1 ? vals[vals.length - 2] : null
       const delta = prev ? ((v - prev) / Math.abs(prev)) * 100 : null
       const target = vals2.length ? vals2[vals2.length - 1] : max
       const spark = pts(vals, 30, w - 60, h - 64, 34, max)
-      return `<text x="24" y="${top + 16}" class="l">${esc(d.series[0]?.name ?? 'KPI')}</text>
-<text x="24" y="${top + 58}" class="big countup" data-value="${v}">${compact(v)}</text>
+      return `<text x="24" y="${top + 12}" class="l">${esc(d.series[0]?.name ?? 'KPI')}</text>
+<text x="24" y="${top + Math.min(62, Math.max(44, h * 0.5))}" class="big countup" font-size="${Math.max(20, Math.min(34, h * 0.3))}" data-value="${v}">${compact(v)}</text>
 ${delta !== null ? `<text x="24" y="${top + 80}" font-size="13" font-weight="700" fill="${delta >= 0 ? '#16a34a' : '#e5484d'}">${delta >= 0 ? '▲' : '▼'} ${Math.abs(delta).toFixed(1)}% vs previous</text>` : ''}
 <rect x="24" y="${h - 24}" width="${w - 48}" height="7" rx="3.5" fill="rgba(100,116,139,.25)"/><rect class="fade" x="24" y="${h - 24}" width="${(w - 48) * Math.min(1, v / (target || 1))}" height="7" rx="3.5" fill="${PAL[2]}"/>
 <path class="line" d="${pathOf(spark)}" fill="none" stroke="${PAL[0]}" stroke-width="2"/>`
@@ -542,15 +578,16 @@ ${delta !== null ? `<text x="24" y="${top + 80}" font-size="13" font-weight="700
     }
     case 'table': case 'matrix': {
       const cols = d.series.length
-      const cw = (w - 130) / Math.max(cols, 1)
+      const labelW = Math.min(130, w * 0.3)
+      const cw = (w - labelW - 14) / Math.max(cols, 1)
       const rh = Math.min(26, (h - top - 34) / Math.max(vals.length, 1))
-      let s = `<text x="14" y="${top + 14}" class="v">${esc('Category')}</text>` + d.series.map((sr, c) => `<text x="${130 + c * cw + cw - 8}" y="${top + 14}" text-anchor="end" class="v">${esc(sr.name.slice(0, 14))}</text>`).join('')
+      let s = `<text x="14" y="${top + 14}" class="v">${esc('Category')}</text>` + d.series.map((sr, c) => `<text x="${labelW + c * cw + cw - 8}" y="${top + 14}" text-anchor="end" class="v">${esc(sr.name.slice(0, Math.max(4, Math.floor(cw / 7))))}</text>`).join('')
       s += vals.map((_v, i) => {
         const y = top + 22 + i * rh
         const cells = d.series.map((sr, c) => {
           const cell = sr.values[i] ?? 0
-          const heat = id === 'matrix' ? `<rect x="${130 + c * cw}" y="${y - rh + 6}" width="${cw - 3}" height="${rh - 3}" rx="3" fill="${PAL[0]}" opacity="${0.08 + 0.75 * (cell / Math.max(...sr.values, 1))}"/>` : ''
-          return `${heat}<text x="${130 + c * cw + cw - 8}" y="${y}" text-anchor="end" class="l">${compact(cell)}</text>`
+          const heat = id === 'matrix' ? `<rect x="${labelW + c * cw}" y="${y - rh + 6}" width="${cw - 3}" height="${rh - 3}" rx="3" fill="${PAL[0]}" opacity="${0.08 + 0.75 * (cell / Math.max(...sr.values, 1))}"/>` : ''
+          return `${heat}<text x="${labelW + c * cw + cw - 8}" y="${y}" text-anchor="end" class="l">${compact(cell)}</text>`
         }).join('')
         return `<text x="14" y="${y}" class="l">${esc(String(labels[i] ?? '').slice(0, 18))}</text>${cells}`
       }).join('')
@@ -712,9 +749,11 @@ ${delta !== null ? `<text x="24" y="${top + 80}" font-size="13" font-weight="700
 
 function legend(labels: string[], vals: number[], w: number, h: number): string {
   const items = labels.slice(0, 6)
-  return items.map((lab, i) =>
-    `<rect x="${12 + i * ((w - 24) / Math.max(items.length, 1))}" y="${h - 18}" width="9" height="9" rx="2" fill="${PAL[i % 10]}"/><text x="${25 + i * ((w - 24) / Math.max(items.length, 1))}" y="${h - 10}" class="l">${esc(String(lab).slice(0, 12))} ${compact(vals[i])}</text>`,
-  ).join('')
+  const perRow = 3, cw = (w - 24) / perRow
+  return items.map((lab, i) => {
+    const x = 12 + (i % perRow) * cw, y = h - 30 + Math.floor(i / perRow) * 15
+    return `<rect x="${x}" y="${y}" width="9" height="9" rx="2" fill="${PAL[i % 10]}"/><text x="${x + 13}" y="${y + 8}" class="l">${esc(String(lab).slice(0, 12))} ${compact(vals[i])}</text>`
+  }).join('')
 }
 
 function gauge(value: number, max: number, cx: number, cy: number, R: number, variant: string, name: string): string {

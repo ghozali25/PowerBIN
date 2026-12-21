@@ -26,7 +26,9 @@
 
   // Title bar row: app mark, Quick Access Toolbar (Save, Undo and Redo of the document's edit
   // history), the centered document title and the search box (commands and fields).
-  let { title, items, qat }: { title: string; items: SearchItem[]; qat: { save: QatAction; undo: QatAction; redo: QatAction } } = $props()
+  let { title, items, qat, docName = null, saveState = '', onrename }: { title: string; items: SearchItem[]; qat: { save: QatAction; undo: QatAction; redo: QatAction }; docName?: string | null; saveState?: string; onrename?: (name: string) => void } = $props()
+  let editingName = $state<string | null>(null)
+  function commitName() { const n = editingName?.trim(); editingName = null; if (n && n !== docName) onrename?.(n) }
 
   const qatButtons = $derived<Array<{ action: QatAction; icon: IconName; label: string }>>([
     { action: qat.save, icon: 'save', label: 'Save' },
@@ -98,7 +100,17 @@
       {/each}
     </div>
   </div>
-  <div class="title" title={title}>{title}</div>
+  <div class="title" title={title}>
+    {#if editingName !== null}
+      <!-- svelte-ignore a11y_autofocus -->
+      <input class="name-edit" bind:value={editingName} autofocus aria-label="Document name"
+        onblur={commitName}
+        onkeydown={(e) => { if (e.key === 'Enter') commitName(); if (e.key === 'Escape') editingName = null }} />
+    {:else if docName && onrename}
+      <button class="name" title="Click to rename" onclick={() => (editingName = docName)}>{docName}</button>
+    {:else}{title}{/if}
+    {#if saveState}<span class="save-state">{saveState}</span>{/if}
+  </div>
   <div class="search-wrap">
     <label class="search" class:focused={open}>
       <Icon name="search" size={16} />
@@ -199,6 +211,10 @@
     cursor: default;
   }
 
+  .name { background: none; border: none; color: inherit; font: inherit; cursor: text; padding: 2px 6px; border-radius: 4px; }
+  .name:hover { background: var(--color-ribbon-hover); }
+  .name-edit { font: inherit; text-align: center; border: 1px solid var(--color-brand); border-radius: 4px; padding: 2px 6px; background: var(--color-pane); color: var(--color-ribbon-text); }
+  .save-state { margin-left: 8px; font-size: 11px; color: var(--color-ribbon-muted); }
   .title {
     overflow: hidden;
     font-size: 13px;

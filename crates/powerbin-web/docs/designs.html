@@ -1,5 +1,5 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 100 100%27%3E%3Ccircle cx=%2750%27 cy=%2750%27 r=%2746%27 fill=%27%230e7490%27/%3E%3Ctext x=%2750%27 y=%2766%27 font-size=%2752%27 text-anchor=%27middle%27 fill=%27white%27 font-family=%27sans-serif%27 font-weight=%27bold%27%3EP%3C/text%3E%3C/svg%3E"><title>Designs | PowerBA</title><script src="/docs-assets/js/powerba-anim.js"></script><link rel="stylesheet" href="/docs-assets/css/bklit.css"><script src="/docs-assets/js/bklit-charts.js"></script><script src="/docs-assets/js/bklit-catalog.js"></script>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 100 100%27%3E%3Ccircle cx=%2750%27 cy=%2750%27 r=%2746%27 fill=%27%230e7490%27/%3E%3Ctext x=%2750%27 y=%2766%27 font-size=%2752%27 text-anchor=%27middle%27 fill=%27white%27 font-family=%27sans-serif%27 font-weight=%27bold%27%3EP%3C/text%3E%3C/svg%3E"><title>Designs · PowerBIN Documentation</title><script src="/docs-assets/js/powerba-anim.js"></script><link rel="stylesheet" href="/docs-assets/css/bklit.css"><script src="/docs-assets/js/bklit-charts.js"></script><script src="/docs-assets/js/bklit-catalog.js"></script>
 <style>
 *{box-sizing:border-box}body{margin:0;font-family:"Segoe UI",system-ui,sans-serif;background:linear-gradient(135deg,#dbe7f3,#eef6f5);color:#173f5f}
 header{padding:28px 36px 6px}h1{margin:0;font-size:30px;letter-spacing:-.02em}.sub{color:#5b7186;margin-top:6px}
@@ -72,12 +72,24 @@ addEventListener('powerba:replay',drawCombo);
 .legend{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;margin-top:10px}.dot{width:11px;height:11px;border-radius:50%;display:inline-block;margin-right:6px}
 .cat-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(330px,1fr));gap:16px}.cat-card{border:1px solid #dbe4ec;border-radius:14px;padding:14px;background:#f7fafc}.cat-card h3{margin:0 0 8px;font-size:15px}.cat-chart{height:250px}.cat-chart.tall{height:420px}@media(max-width:800px){main{padding:14px}.panel{grid-template-columns:1fr 1fr}}
 .var-sel{flex-wrap:wrap;gap:4px;margin:6px 0}.var-sel button{padding:3px 8px;font-size:11px;border-radius:999px}
-</style><link rel="stylesheet" href="/docs-assets/css/powerba-ui.css"><script>document.documentElement.dataset.theme=localStorage.getItem("powerba-theme")||"light"</script></head><body>
+</style><link rel="stylesheet" href="/docs-assets/css/powerba-ui.css"><script>document.documentElement.dataset.theme=localStorage.getItem("powerba-theme")||"light"</script><script>window.echarts=window.echarts||{init:function(){return{setOption:function(){},resize:function(){}}},getInstanceByDom:function(){return null},graphic:{LinearGradient:function(){return{}}}};</script></head><body><style>
+.pbin-nav{position:sticky;top:0;z-index:50;display:flex;align-items:center;gap:22px;padding:10px 32px;background:#101a30;color:#e8eef7;box-shadow:0 2px 14px rgba(16,26,48,.35)}
+.pbin-nav .brand{display:flex;align-items:center;gap:10px;font-weight:800;font-size:18px;color:#fff;text-decoration:none}
+.pbin-nav .brand img{width:30px;height:30px;background:#fff;border-radius:8px;padding:2px}
+.pbin-nav a{color:#c7d4e8;text-decoration:none;font-size:14px;font-weight:600}
+.pbin-nav a:hover{color:#fff}
+.pbin-nav a.active{color:#f97316;border-bottom:2px solid #f97316;padding-bottom:2px}
+.pbin-nav .sp{flex:1}
+body{background:linear-gradient(180deg,#edf1f7,#f7fafc)!important;color:#173a5e!important}
+h1{color:#0f3556}
+.card{border-top:3px solid #f97316!important}
+</style>
+
 <header><h1>Designs</h1></header>
 <main>
 <section class="card"><h2>KPI Card</h2><div class="sel" id="kpiSel"></div><div class="stage" id="kpiStage"></div></section>
 <section class="card"><h2>Combo Chart</h2><div class="sel" id="comboSel"></div><div class="stage" id="comboStage" style="display:block;padding:10px"></div><div class="legend" id="comboLegend"></div></section>
-<section class="card"><h2>Globe Chart PowerBA</h2><div class="stage" style="display:block;padding:10px"><div class="cat-chart tall" id="globeStage"></div></div></section>
+<section class="card"><h2>Globe Chart</h2><div class="stage" style="display:block;padding:10px"><div class="cat-chart tall" id="globeStage"></div></div></section>
 <section class="card"><h2>Globe Chart Bklit</h2><div class="stage" style="display:block;padding:10px"><div class="cat-chart tall" id="globeBklitStage"></div></div></section>
 <section class="card"><h2>Bklit Catalog</h2><div class="cat-grid" id="catGrid"></div></section>
 <section class="card"><h2>Effects</h2><div class="cat-grid" id="fxGrid"></div></section>

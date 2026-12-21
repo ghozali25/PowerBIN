@@ -505,7 +505,7 @@ function GanttView({ d, design }: { d: Data; design: string }) {
 let worldPromise: Promise<any> | null = null;
 function loadWorld(): Promise<any> {
   if (!worldPromise) {
-    worldPromise = fetch("assets/world.geo.json")
+    worldPromise = fetch("/assets/world.geo.json")
       .then((r) => {
         if (!r.ok) throw new Error(`world.geo.json ${r.status}`);
         return r.json();

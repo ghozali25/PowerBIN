@@ -134,6 +134,16 @@ export interface RibbonActions {
   newPage: () => void
   /** Insert → New visual / Text box: add a visual of this PBIR type to the page. */
   addVisual: (visualType: string) => void
+  /** Help links / documentation (opens in a new tab). */
+  openLink: (url: string) => void
+  /** Command palette: focus the title-bar command search. */
+  commandPalette: () => void
+  /** Optimize → Refresh visuals: recompute visuals now. */
+  refreshVisuals: () => void
+  /** Design → Download theme: save the current theme as JSON. */
+  downloadTheme: () => void
+  /** View → Gridlines toggle. */
+  toggleGridlines: () => void
 }
 
 export interface RibbonContext {
@@ -602,7 +612,7 @@ function homeTab(ctx: RibbonContext): RibbonTab {
           button('uncomment', 'Uncomment', 'uncomment', { enabled: editable, title: editable ? 'Uncomment the selected lines (Ctrl+/)' : undefined, onclick: () => ctx.act.daxComment(false) }),
           off('find', 'Find', 'find'),
           off('replace', 'Replace', 'replace'),
-          off('command-palette', 'Command palette', 'commandPalette'),
+          button('command-palette', 'Command palette', 'commandPalette', { enabled: true, title: 'Search commands (Alt+Q)', onclick: ctx.act.commandPalette }),
         ),
       )
       break
@@ -691,7 +701,7 @@ function designTab(ctx: RibbonContext): RibbonTab {
         'Themes',
         { kind: 'themes', id: 'theme-gallery-view', theme: ctx.theme },
         off('theme-gallery', 'Theme gallery', 'themeGallery'),
-        stack('theme-stack', offSmall('customize-theme', 'Customize theme', 'customizeTheme'), offSmall('download-theme', 'Download theme', 'downloadTheme'), offSmall('import-theme', 'Import theme', 'importTheme')),
+        stack('theme-stack', offSmall('customize-theme', 'Customize theme', 'customizeTheme'), small('download-theme', 'Download theme', 'downloadTheme', { enabled: ctx.theme !== null, title: 'Download the current report theme as JSON', unavailable: 'Open a report with a theme first.', onclick: ctx.act.downloadTheme }), offSmall('import-theme', 'Import theme', 'importTheme')),
       ),
       group('customize-page', 'Customize page', off('page-size', 'Page size', 'pageSize'), off('page-background', 'Page background', 'pageBackground'), off('wallpaper', 'Wallpaper', 'wallpaper')),
       group('design-help', 'Help', off('theme-help', 'How to create a theme', 'help')),
@@ -716,7 +726,7 @@ function viewTab(ctx: RibbonContext): RibbonTab {
         }),
       ),
       group('mobile', 'Mobile', off('mobile-layout', 'Mobile layout', 'mobileLayout')),
-      group('page-options', 'Page options', stack('page-options-stack', offSmall('gridlines', 'Gridlines', 'gridlines'), offSmall('snap-to-grid', 'Snap to grid', 'snapToGrid'), offSmall('lock-objects', 'Lock objects', 'lockObjects'))),
+      group('page-options', 'Page options', stack('page-options-stack', small('gridlines', 'Gridlines', 'gridlines', { enabled: true, title: 'Show or hide canvas gridlines', onclick: ctx.act.toggleGridlines }), offSmall('snap-to-grid', 'Snap to grid', 'snapToGrid'), offSmall('lock-objects', 'Lock objects', 'lockObjects'))),
       group(
         'show-panes',
         'Show panes',
@@ -753,12 +763,12 @@ function viewTab(ctx: RibbonContext): RibbonTab {
   }
 }
 
-function optimizeTab(): RibbonTab {
+function optimizeTab(ctx: RibbonContext): RibbonTab {
   return {
     id: 'optimize',
     label: 'Optimize',
     groups: [
-      group('optimize-queries', 'Queries', off('pause-visuals', 'Pause visuals', 'pause'), off('refresh-visuals', 'Refresh visuals', 'refresh')),
+      group('optimize-queries', 'Queries', off('pause-visuals', 'Pause visuals', 'pause'), button('refresh-visuals', 'Refresh visuals', 'refresh', { enabled: ctx.hasReport, title: 'Recompute all visuals now', unavailable: 'Open a report first.', onclick: ctx.act.refreshVisuals })),
       group('optimize-report', 'Report', off('optimization-presets', 'Optimization presets', 'optimizationPresets')),
       group('review', 'Review', off('performance-analyzer', 'Performance analyzer', 'performance')),
       group('apply', 'Apply', off('apply-all-slicers', 'Apply all slicers button', 'applySlicers')),
@@ -774,13 +784,13 @@ function helpTab(ctx: RibbonContext): RibbonTab {
       group(
         'help',
         'Help',
-        off('guided-learning', 'Guided learning', 'guidedLearning'),
-        off('documentation', 'Documentation', 'documentation'),
-        off('training-videos', 'Training videos', 'training'),
-        off('support', 'Support', 'support'),
+        button('guided-learning', 'Guided learning', 'guidedLearning', { enabled: true, onclick: () => ctx.act.openLink('/visuals') }),
+        button('documentation', 'Documentation', 'documentation', { enabled: true, title: 'PowerBIN documentation: Visuals catalog', onclick: () => ctx.act.openLink('/visuals') }),
+        button('training-videos', 'Training videos', 'training', { enabled: true, onclick: () => ctx.act.openLink('/designs') }),
+        button('support', 'Support', 'support', { enabled: true, onclick: () => ctx.act.openLink('https://github.com/ghozali25/PowerBIN/issues') }),
         button('about', 'About', 'about', { enabled: true, title: 'About PowerBIN: version, licenses, notices', onclick: ctx.act.about }),
       ),
-      group('community', 'Community', off('blog', 'Blog', 'blog'), off('community', 'Community', 'community'), off('submit-idea', 'Submit an idea', 'idea')),
+      group('community', 'Community', button('blog', 'Blog', 'blog', { enabled: true, onclick: () => ctx.act.openLink('https://github.com/ghozali25/PowerBIN') }), button('community', 'Community', 'community', { enabled: true, onclick: () => ctx.act.openLink('https://github.com/ghozali25/PowerBIN/discussions') }), button('submit-idea', 'Submit an idea', 'idea', { enabled: true, onclick: () => ctx.act.openLink('https://github.com/ghozali25/PowerBIN/issues/new') })),
     ],
   }
 }
@@ -1014,7 +1024,7 @@ function tableTools(ctx: RibbonContext, t: TableDto): RibbonTab {
 /** The ribbon tabs for the current view and selection (File is rendered by the ribbon). */
 export function buildRibbon(ctx: RibbonContext): RibbonTab[] {
   const tabs: RibbonTab[] = [homeTab(ctx)]
-  if (ctx.view === 'report') tabs.push(insertTab(ctx), modelingTab(ctx), designTab(ctx), viewTab(ctx), optimizeTab())
+  if (ctx.view === 'report') tabs.push(insertTab(ctx), modelingTab(ctx), designTab(ctx), viewTab(ctx), optimizeTab(ctx))
   tabs.push(helpTab(ctx))
   const sel = ctx.selection
   if (ctx.view === 'report' && sel) {

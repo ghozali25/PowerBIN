@@ -521,7 +521,7 @@
   const csvTables = $derived(statuses.filter((s) => s.canLoadCsv).map((s) => s.name))
   const tableStatus = $derived(dataTable ? (statuses.find((s) => s.name === dataTable.name) ?? null) : null)
 
-  const ribbonTabs = $derived(
+  const ribbonTabsBase = $derived(
     buildRibbon({
       view: activeView,
       hasDoc: doc !== null,
@@ -619,6 +619,14 @@
         recentSources: () => openBackstage('home'),
         newPage: () => void addPage(),
         addVisual: (visualType) => void addVisualFromRibbon(visualType),
+        openLink: (url) => window.open(url, '_blank', 'noopener'),
+        commandPalette: () => document.querySelector<HTMLInputElement>('.title-bar .search input')?.focus(),
+        refreshVisuals: () => { dataVersion += 1; toast('info', 'Visuals refreshed') },
+        downloadTheme: () => {
+          const blob = new Blob([JSON.stringify(report?.theme ?? {}, null, 2)], { type: 'application/json' })
+          const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'powerbin-theme.json'; a.click(); URL.revokeObjectURL(a.href)
+        },
+        toggleGridlines: () => { gridlines = !gridlines; toast('info', gridlines ? 'Gridlines on' : 'Gridlines off') },
       },
     }),
   )
@@ -629,6 +637,11 @@
     if (!ids.includes(untrack(() => ribbonTab))) ribbonTab = 'home'
   })
 
+  const ribbonTabs = $derived(
+    publishedSlug && !viewMode
+      ? ribbonTabsBase.map((t) => t.id === 'home' ? { ...t, groups: [...t.groups, { id: 'backToView', label: 'View', controls: [{ kind: 'button' as const, id: 'backToView', label: 'Back to view', icon: 'eye' as const, size: 'large' as const, enabled: true, title: 'Back to view mode', onclick: () => setViewMode(true) }] }] } : t)
+      : ribbonTabsBase,
+  )
   const windowTitle = $derived(editing.windowTitle(doc?.summary.fileName ?? null, history?.dirty ?? false))
   $effect(() => {
     void backend.setWindowTitle(windowTitle)
@@ -1142,6 +1155,7 @@
   // back to the server (/data volume) after a short debounce.
   let autosaveTimer: ReturnType<typeof setTimeout> | null = null
   let savedAt = $state('')
+  let gridlines = $state(false)
   function scheduleAutosave() {
     if (!isWeb || !publishedSlug || viewMode) return
     if (autosaveTimer) clearTimeout(autosaveTimer)
@@ -1181,10 +1195,10 @@
   }
 
   /** Rename the dashboard/document title (slug unchanged). */
-  async function renameTitle() {
+  async function renameTitle(name?: string) {
     if (!doc) return
     const current = doc.summary.fileName.replace(/\.[^.]+$/, '')
-    const title = (await swalPrompt('Rename dashboard', current, 'Dashboard title'))?.trim()
+    const title = (name ?? (await swalPrompt('Rename dashboard', current, 'Dashboard title')))?.trim()
     if (!title || title === current) return
     if (publishedSlug) {
       try {
@@ -3319,22 +3333,15 @@
 {/snippet}
 
 <div class="shell">
-  <TitleBar title={windowTitle} items={searchItems} {qat} />
+  <TitleBar title={windowTitle} items={searchItems} {qat} docName={doc ? doc.summary.fileName.replace(/\.[^.]+$/, '') : null} saveState={publishedSlug && !viewMode ? (saving ? 'Saving…' : savedAt ? `Saved ${savedAt}` : 'Auto-save on') : ''} onrename={(n) => void renameTitle(n)} />
   {#if viewMode}
     <div class="view-bar">
       <span class="view-title">{doc?.summary.fileName ?? 'Dashboard'}</span>
-      <span class="view-note">View mode</span>
+      <span class="view-note">View mode</span><nav class="view-nav"><a href="/">Dashboards</a><a href="/visuals">Visuals</a><a href="/designs">Designs</a><a href="/app">Open app</a></nav>
       <button class="view-edit" onclick={() => setViewMode(false)}>Edit</button>
     </div>
   {:else}
     <Ribbon tabs={ribbonTabs} active={ribbonTab} collapsed={ribbonCollapsed} onselect={(id) => (ribbonTab = id)} onfile={() => openBackstage()} ontogglecollapse={() => (ribbonCollapsed = !ribbonCollapsed)} onunavailable={(label, reason) => toast('warning', `${label}: ${reason}`)} />
-    {#if publishedSlug}
-      <div class="view-bar editing">
-        <span class="view-note">Editing /d/{publishedSlug} — auto-save on{savedAt ? ` · Saved ${savedAt}` : ''}</span>
-        <button class="view-edit" onclick={() => void renameTitle()}>Rename</button>
-        <button class="view-edit" onclick={() => setViewMode(true)}>Done — back to view</button>
-      </div>
-    {/if}
   {/if}
 
   {#if externalBar && doc}
@@ -3463,7 +3470,7 @@
       {:else}
         {#key doc.summary.docId}
           {#if activeView === 'report' && viewMode && report && page}
-            <DashboardView {report} {page} title={doc.summary.fileName.replace(/\.[^.]+$/, '')} generation={dataVersion} />
+            <DashboardView {report} {page} title={doc.summary.fileName.replace(/\.[^.]+$/, '')} generation={dataVersion} oninteract={() => (dataVersion += 1)} />
           {:else if activeView === 'report'}
             <ReportView
               {report}
@@ -3970,6 +3977,9 @@
     border-bottom: 2px solid #f97316;
   }
   .view-title { font-weight: 600; }
+  .view-nav { display: flex; gap: 14px; margin-left: 12px; }
+  .view-nav a { color: #c7d3e6; text-decoration: none; font-size: 13px; }
+  .view-nav a:hover { color: #f97316; }
   .view-note { color: #a9bcd6; font-size: 12px; }
   .view-edit {
     margin-left: auto;

@@ -195,3 +195,15 @@ html[data-theme=dark] .cat-card h3{color:#fafafa!important}
 html[data-theme=dark] .cat-card .sel button{background:#1c1c1f;border-color:#3f3f46;color:#e4e4e7}
 html[data-theme=dark] .cat-card .sel button.on{background:#fafafa;color:#09090b;border-color:#fafafa}
 .cat-chart{overflow:hidden}
+
+/* PowerBIN documentation theme: navy + orange, matches the frontend. */
+:root{--pba-bg:#f4f7fb;--pba-fg:#173a5e;--pba-muted:#5b7186;--pba-border:#d7e2ef;--pba-panel:#101a30;--pba-hover:#1d2b4f}
+.pba-topbar{background:#101a30;color:#e8eef7;border-bottom:3px solid #f97316}
+.pba-drawer{background:#101a30;color:#c7d3e6;border-right:none}
+.pba-drawer a{color:#c7d3e6}
+.pba-drawer a:hover,.pba-drawer a.active{background:#1d2b4f;color:#fff}
+.pba-drawer a.active{box-shadow:inset 3px 0 0 #f97316}
+.pba-ico{background:#1d2b4f;border-color:#2c4066;color:#f97316}
+.pba-btn{background:#16213a;border-color:#2c4066;color:#e8eef7}
+.pba-search{background:#16213a!important;border-color:#2c4066!important;color:#c7d3e6!important}
+h1{color:#0f3556}

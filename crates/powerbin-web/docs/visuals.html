@@ -1,5 +1,5 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 100 100%27%3E%3Ccircle cx=%2750%27 cy=%2750%27 r=%2746%27 fill=%27%230e7490%27/%3E%3Ctext x=%2750%27 y=%2766%27 font-size=%2752%27 text-anchor=%27middle%27 fill=%27white%27 font-family=%27sans-serif%27 font-weight=%27bold%27%3EP%3C/text%3E%3C/svg%3E"><title>Visuals | PowerBA</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 100 100%27%3E%3Ccircle cx=%2750%27 cy=%2750%27 r=%2746%27 fill=%27%230e7490%27/%3E%3Ctext x=%2750%27 y=%2766%27 font-size=%2752%27 text-anchor=%27middle%27 fill=%27white%27 font-family=%27sans-serif%27 font-weight=%27bold%27%3EP%3C/text%3E%3C/svg%3E"><title>Visuals · PowerBIN Documentation</title>
 <script src="/docs-assets/js/powerba-anim.js"></script><script src="/docs-assets/js/bklit-catalog.js"></script>
 <style>
 body{margin:0;font-family:"Segoe UI",system-ui,sans-serif;background:linear-gradient(135deg,#dbe7f3,#eef6f5);color:#173f5f}
@@ -9,7 +9,19 @@ header{padding:28px 32px 6px}h1{margin:0;font-size:30px;letter-spacing:-.02em}he
 .card h3{margin:0 0 2px;font-size:16px}.card small{color:#6b8a99}.chart{height:320px;margin-top:8px}
 .wc span{display:inline-block;margin:4px 8px;font-weight:700}
 .picto{display:flex;gap:6px}.picto i{width:24px;height:24px;border-radius:4px;background:#e2e8f0}.picto i.on{background:#118dff}
-</style><link rel="stylesheet" href="/docs-assets/css/powerba-ui.css"><script>document.documentElement.dataset.theme=localStorage.getItem("powerba-theme")||"light"</script></head><body>
+</style><link rel="stylesheet" href="/docs-assets/css/powerba-ui.css"><script>document.documentElement.dataset.theme=localStorage.getItem("powerba-theme")||"light"</script><script>window.echarts=window.echarts||{init:function(){return{setOption:function(){},resize:function(){}}},getInstanceByDom:function(){return null},graphic:{LinearGradient:function(){return{}}}};</script></head><body><style>
+.pbin-nav{position:sticky;top:0;z-index:50;display:flex;align-items:center;gap:22px;padding:10px 32px;background:#101a30;color:#e8eef7;box-shadow:0 2px 14px rgba(16,26,48,.35)}
+.pbin-nav .brand{display:flex;align-items:center;gap:10px;font-weight:800;font-size:18px;color:#fff;text-decoration:none}
+.pbin-nav .brand img{width:30px;height:30px;background:#fff;border-radius:8px;padding:2px}
+.pbin-nav a{color:#c7d4e8;text-decoration:none;font-size:14px;font-weight:600}
+.pbin-nav a:hover{color:#fff}
+.pbin-nav a.active{color:#f97316;border-bottom:2px solid #f97316;padding-bottom:2px}
+.pbin-nav .sp{flex:1}
+body{background:linear-gradient(180deg,#edf1f7,#f7fafc)!important;color:#173a5e!important}
+h1{color:#0f3556}
+.card{border-top:3px solid #f97316!important}
+</style>
+
 <header><h1>Visuals</h1></header>
 <div class="grid" id="grid"></div>
 <script>
@@ -17,7 +29,7 @@ const D={"cat": [["Category4", 627548043032.0], ["Category7", 518018821489.0], [
 const PAL=['#118dff','#12b5a5','#ff8a3d','#7c5cff','#e5488c','#f5b301','#22a06b','#4cc3ff','#8d6e63','#90a4ae'];
 const fmt=v=>v>=1e12?(v/1e12).toFixed(2)+'T':v>=1e9?(v/1e9).toFixed(1)+'B':v>=1e6?(v/1e6).toFixed(1)+'M':v>=1e3?(v/1e3).toFixed(1)+'K':Math.round(v);
 const cards=[
-['Globe Chart PowerBA','Destination revenue, drag to rotate','globe'],['Globe Chart Bklit','Quantile buckets, hatch, fly to country','globebklit'],
+['Globe Chart','Destination revenue, drag to rotate','globe'],['Globe Chart Bklit','Quantile buckets, hatch, fly to country','globebklit'],
 ['Choropleth Chart','Destination revenue by country','choropleth'],
 ['Live Line Chart','Monthly revenue, streaming','live'],
 ['Particle Line','Monthly revenue, particles','particle'],
@@ -165,10 +177,10 @@ const catData={months:D.ym.map(x=>[x[0],x[1][0],x[1][2]||0,x[1][1]||0]),cats:D.c
  destNames:{IRQ:'Irak',AFG:'Afganistan',AZE:'Azerbaijan',PAK:'Pakistan',BHR:'Bahrain',
  ROU:'Rumania',KWT:'Kuwait',ARE:'Uni Emirat Arab',UAE:'Uni Emirat Arab',AUS:'Australia',
  OMN:'Oman',FIN:'Finlandia',DJI:'Djibouti'}};
-['globe','globebklit','choropleth','live','particle','ring','radial','profitloss','fx-lightband','fx-aurora','fx-glitch','fx-glyph','fx-sparks','fx-glow'].forEach(t=>{
- const el=document.getElementById(t);if(el)PowerBACatalog.render(el,t,catData)});
-addEventListener('powerba:replay',()=>['globe','globebklit','choropleth','live','particle','ring','radial','profitloss','fx-lightband','fx-aurora','fx-glitch','fx-glyph','fx-sparks','fx-glow']
- .forEach(t=>{const el=document.getElementById(t);if(el)PowerBACatalog.render(el,t,catData)}));
+cards.map(c=>c[2]).concat(['globe','globebklit','choropleth','live','particle','ring','radial','profitloss','fx-lightband','fx-aurora','fx-glitch','fx-glyph','fx-sparks','fx-glow']).forEach(t=>{
+ const el=document.getElementById(t);const alias={bullet:'bar',chord:'sankey',treemap:'sunburst',calendar:'heatmap',wordcloud:'bar',network:'sankey',candle:'candlestick',parallel:'radar',stream:'area',activity:'gauge',horizon:'area',ridge:'area',lollipop:'bar',rose:'ring',linear:'gauge',datepicker:'slicer',slicerpanel:'slicer',kpipro:'kpi',pictogram:'bar'};if(el&&!el.dataset.done){el.dataset.done=1;PowerBACatalog.render(el,alias[t]||t,catData)}});
+addEventListener('powerba:replay',()=>cards.map(c=>c[2]).concat(['globe','globebklit','choropleth','live','particle','ring','radial','profitloss','fx-lightband','fx-aurora','fx-glitch','fx-glyph','fx-sparks','fx-glow'])
+ .forEach(t=>{const el=document.getElementById(t);const alias={bullet:'bar',chord:'sankey',treemap:'sunburst',calendar:'heatmap',wordcloud:'bar',network:'sankey',candle:'candlestick',parallel:'radar',stream:'area',activity:'gauge',horizon:'area',ridge:'area',lollipop:'bar',rose:'ring',linear:'gauge',datepicker:'slicer',slicerpanel:'slicer',kpipro:'kpi',pictogram:'bar'};if(el&&!el.dataset.done){el.dataset.done=1;PowerBACatalog.render(el,alias[t]||t,catData)}}));
 
 addEventListener('resize',()=>document.querySelectorAll('.chart').forEach(el=>{const i=echarts.getInstanceByDom(el);i&&i.resize();}));
 </script><script src="/docs-assets/js/powerba-ui.js"></script></body></html>
