@@ -65,8 +65,8 @@ export const ANIMATED_CHARTS: AnimatedChart[] = [
   // Power BI standard visuals as selectable Animated choices
   { id: 'card', label: 'Card', fidelity: ['cardVisual', 'card'], isNew: false, note: 'Animated count-up number.' },
   { id: 'multirow', label: 'Multi-row Card', fidelity: ['multiRowCard'], isNew: false },
-  { id: 'table', label: 'Table', fidelity: ['tableEx', 'narrativeVisual', 'qnaVisual', 'paginatedReportVisual', 'pythonVisual', 'scriptVisual', 'powerAppsVisual', 'powerAutomateVisual'], isNew: false },
-  { id: 'matrix', label: 'Matrix', fidelity: ['pivotTable'], isNew: false, note: 'Heat-shaded matrix from summarized rows.' },
+  { id: 'table', label: 'Table', fidelity: ['tableEx', 'table', 'narrativeVisual', 'aiNarratives', 'qnaVisual', 'paginatedReportVisual', 'pythonVisual', 'scriptVisual', 'powerAppsVisual', 'powerAutomateVisual', 'powerApps', 'powerAutomate'], isNew: false },
+  { id: 'matrix', label: 'Matrix', fidelity: ['pivotTable', 'matrix'], isNew: false, note: 'Heat-shaded matrix from summarized rows.' },
   { id: 'decomposition', label: 'Decomposition Tree', fidelity: ['decompositionTreeVisual', 'keyDriversVisual'], isNew: false, note: 'Total splitting into category branches (one level in summarized data).' },
 ]
 
@@ -144,6 +144,9 @@ export function animatedFor(visualType: string): string {
   // label in DashboardView. Unknown/custom types render from their data.
   const t = visualType.toLowerCase()
   if (t.includes('slicer')) return 'slicerpanel'
+  if (t.includes('navigator') || t.includes('button')) return 'slicerpanel'
+  if (t.includes('narrative') || t.includes('qna') || t.includes('paginated') || t.includes('python') || t.includes('script') || t.includes('powerapps') || t.includes('powerautomate')) return 'table'
+  if (t.includes('decomposition') || t.includes('keydriver')) return 'decomposition'
   if (t.includes('map') || t.includes('geo')) return 'globe'
   if (t.includes('card') || t.includes('kpi') || t.includes('score')) return 'kpi'
   if (t.includes('table') || t.includes('matrix') || t.includes('pivot')) return 'table'
@@ -163,8 +166,9 @@ export const FIDELITY_VISUAL_TYPES = [
   'funnel','scatterChart','pieChart','donutChart','treemap','map','filledMap','shapeMap','azureMap',
   'gauge','kpi','scorecard','cardVisual','card','multiRowCard','tableEx','pivotTable',
   'decompositionTreeVisual','keyDriversVisual','slicer','advancedSlicerVisual','listSlicer','textSlicer',
-  'narrativeVisual','qnaVisual','paginatedReportVisual','pythonVisual','scriptVisual',
-  'textbox','shape','basicShape','image','actionButton','group',
+  'narrativeVisual','aiNarratives','qnaVisual','paginatedReportVisual','pythonVisual','scriptVisual',
+  'powerApps','powerAutomate','powerAppsVisual','powerAutomateVisual','table','matrix',
+  'textbox','shape','basicShape','image','actionButton','pageNavigator','bookmarkNavigator','group',
 ] as const
 
 export interface VisualStyle {
@@ -238,6 +242,10 @@ export function onStyleChange(fn: () => void): () => void {
 export interface ChartData {
   labels: string[]
   series: { name: string; values: number[] }[]
+  /** Raw summarized rows (headers + cells) so text-only visuals (slicer,
+   * table, narrative) render their real values, not "No data". */
+  headers?: string[]
+  rows?: string[][]
 }
 
 export function parseCsv(csv: string): string[][] {
@@ -266,22 +274,37 @@ export function parseCsv(csv: string): string[][] {
 }
 
 const num = (s: string): number => {
-  const v = Number(String(s).replace(/[$€£,\s%]/g, ''))
-  return Number.isFinite(v) ? v : NaN
+  let t = String(s).trim()
+  if (!t || t === '(Blank)' || t === 'BLANK') return NaN
+  let sign = 1
+  if (/^\(.*\)$/.test(t)) { sign = -1; t = t.slice(1, -1) }
+  if (t.endsWith('-')) { sign = -1; t = t.slice(0, -1) }
+  const v = Number(t.replace(/[$€£,\s%]/g, ''))
+  return Number.isFinite(v) ? sign * v : NaN
 }
 
 export function chartData(csv: string): ChartData {
   const rows = parseCsv(csv)
-  if (rows.length < 2) return { labels: [], series: [] }
+  if (rows.length < 2) return { labels: [], series: [], headers: rows[0] ?? [], rows: [] }
   const [header, ...body] = rows
   const numericCols = header.map((_, c) => body.some((r) => !Number.isNaN(num(r[c] ?? ''))))
-  const labelCol = numericCols.findIndex((n) => !n)
+  // First column is the category in summarized export order. A numeric
+  // first column is still the label when it looks like a year/date/id
+  // (or when every other column is text); otherwise the first text
+  // column labels the rows and numeric columns are the series.
+  const firstNumericLabel =
+    numericCols[0] &&
+    header.length > 1 &&
+    (/year|date|month|day|week|quarter|\bid\b|code|rank/i.test(header[0]) ||
+      body.every((r) => /^\d{4}$/.test((r[0] ?? '').trim())) ||
+      !numericCols.slice(1).some(Boolean))
+  const labelCol = firstNumericLabel ? 0 : numericCols.findIndex((n) => !n)
   const labels = body.map((r, i) => (labelCol >= 0 ? r[labelCol] : String(i + 1)))
   const series = header
     .map((name, c) => ({ name, values: body.map((r) => num(r[c] ?? '')) }))
     .filter((_, c) => numericCols[c] && c !== labelCol)
     .map((s) => ({ name: s.name, values: s.values.map((v) => (Number.isNaN(v) ? 0 : v)) }))
-  return { labels, series }
+  return { labels, series, headers: header, rows: body }
 }
 
 // ---------------------------------------------------------------------------
@@ -333,12 +356,14 @@ export function renderAnimated(
   void vals; void labels
 }
 
-function axes(w: number, h: number, top: number, max: number, labels: string[]): { s: string; L: number; pw: number; ph: number; T: number } {
-  const L = 48, R = 12, B = 24, T = top + 6, pw = w - L - R, ph = h - T - B
+function axes(w: number, h: number, top: number, max: number, labels: string[], min = 0): { s: string; L: number; pw: number; ph: number; T: number; y: (v: number) => number } {
+  const L = Math.min(48, Math.max(30, w * 0.16)), R = 12, B = 24, T = top + 6, pw = Math.max(10, w - L - R), ph = Math.max(10, h - T - B)
+  const span = max - min || 1
+  const y = (v: number) => T + ph - (ph * (v - min)) / span
   let s = ''
   for (let i = 0; i <= 4; i++) {
-    const y = T + ph - (ph * i) / 4
-    s += `<line x1="${L}" y1="${y}" x2="${w - R}" y2="${y}" stroke="rgba(23,63,95,.1)"/><text x="${L - 5}" y="${y + 3}" text-anchor="end" class="l">${compact((max * i) / 4)}</text>`
+    const yy = T + ph - (ph * i) / 4
+    s += `<line x1="${L}" y1="${yy}" x2="${w - R}" y2="${yy}" stroke="rgba(23,63,95,.1)"/><text x="${L - 5}" y="${yy + 3}" text-anchor="end" class="l">${compact(min + (span * i) / 4)}</text>`
   }
   const step = Math.max(1, Math.ceil(labels.length / 8))
   labels.forEach((lab, i) => {
@@ -346,51 +371,92 @@ function axes(w: number, h: number, top: number, max: number, labels: string[]):
     const x = L + (labels.length === 1 ? pw / 2 : (pw * i) / (labels.length - 1))
     s += `<text x="${x}" y="${h - 7}" text-anchor="middle" class="l">${esc(String(lab).slice(0, 12))}</text>`
   })
-  return { s, L, pw, ph, T }
+  return { s, L, pw, ph, T, y }
 }
 
-function pts(vals: number[], L: number, pw: number, T: number, ph: number, max: number): [number, number][] {
-  return vals.map((v, i) => [L + (vals.length === 1 ? pw / 2 : (pw * i) / (vals.length - 1)), T + ph - (ph * v) / max])
+function pts(vals: number[], L: number, pw: number, T: number, ph: number, max: number, min = 0): [number, number][] {
+  const span = max - min || 1
+  return vals.map((v, i) => [L + (vals.length === 1 ? pw / 2 : (pw * i) / (vals.length - 1)), T + ph - (ph * (v - min)) / span])
 }
 const pathOf = (p: [number, number][]) => p.map((q, i) => `${i ? 'L' : 'M'}${q[0].toFixed(1)},${q[1].toFixed(1)}`).join(' ')
 
 function renderBody(id: string, d: ChartData, w: number, h: number, top: number, variant: string | null): string {
+  const labels = d.labels
+  // Text-only visuals (slicer values, narrative, text table): render the
+  // real labels/rows. Magnitude charts count one per label; card/table
+  // show the text itself. Only a truly empty visual says "No data".
+  if (!d.series.length || !d.series[0].values.length) {
+    if (!labels.length && !(d.rows?.length))
+      return `<text x="${w / 2}" y="${h / 2}" text-anchor="middle" class="l">No data</text>`
+    if (id === 'card' || id === 'kpi') {
+      const cells = (d.rows ?? labels.map((l) => [l])).flat().filter(Boolean)
+      return `<text x="24" y="${top + 16}" class="l">${esc(d.headers?.[0] ?? 'Value')}</text><text x="24" y="${top + 52}" class="big" font-size="${Math.max(16, Math.min(30, h * 0.28))}">${esc(String(cells[0] ?? '').slice(0, 28))}</text>${cells.length > 1 ? `<text x="24" y="${top + 76}" class="l">${esc(cells.slice(1, 4).join(' · ').slice(0, 48))}</text>` : ''}`
+    }
+    if (id !== 'table' && id !== 'matrix' && id !== 'multirow')
+      return renderBody(id, { ...d, series: [{ name: 'Count', values: labels.map(() => 1) }] }, w, h, top, variant)
+  }
   const vals = d.series[0]?.values ?? []
   const vals2 = d.series[1]?.values ?? []
-  const labels = d.labels
-  if (!vals.length) return `<text x="${w / 2}" y="${h / 2}" text-anchor="middle" class="l">No data</text>`
-  const max = Math.max(...vals, 1)
-  const total = vals.reduce((a, b) => a + b, 0) || 1
-  const cx = w / 2, cy = top + (h - top) / 2, R = Math.min(w, h - top) / 2 - 18
+  const max = Math.max(...vals.map(Math.abs), 1e-9)
+  const lo = Math.min(0, ...vals), hi = Math.max(0, ...vals)
+  const mag = vals.map(Math.abs)
+  const magTotal = mag.reduce((a, b) => a + b, 0)
+  const total = vals.reduce((a, b) => a + b, 0)
+  const cx = w / 2, cy = top + (h - top) / 2, R = Math.max(12, Math.min(w, h - top) / 2 - 18)
+  const fitRows = (rowH: number) => Math.max(1, Math.floor((h - top - 18) / rowH))
+  const moreNote = (shown: number) =>
+    vals.length > shown ? `<text x="${w - 12}" y="${h - 6}" text-anchor="end" class="l">+${vals.length - shown} more</text>` : ''
 
   switch (id) {
     case 'bar': case 'fx-glitch': {
-      const a = axes(w, h, top, max, labels)
-      const bw = Math.max(3, (a.pw / vals.length) * 0.58)
-      return a.s + vals.map((v, i) => {
-        const x = a.L + (a.pw * (i + 0.5)) / vals.length - bw / 2
-        const bh = (a.ph * v) / max
+      const all = d.series.flatMap((sr) => sr.values)
+      const blo = Math.min(0, ...all), bhi = Math.max(0, ...all) || 1
+      if (DESIGN === 'Horizontal' && id === 'bar') {
+        const shown = Math.min(vals.length, fitRows(16))
+        const rh = (h - top - 16) / shown
+        const lx = Math.min(110, w * 0.3), tw = Math.max(20, w - lx - 56)
+        const x0 = lx + (tw * (0 - blo)) / (bhi - blo || 1)
+        return vals.slice(0, shown).map((v, i) => {
+          const x1 = lx + (tw * (v - blo)) / (bhi - blo || 1)
+          return `<text x="${lx - 6}" y="${top + 8 + i * rh + rh / 2 + 3}" text-anchor="end" class="l">${esc(String(labels[i] ?? '').slice(0, 14))}</text><rect class="fade" x="${Math.min(x0, x1)}" y="${top + 8 + i * rh + 2}" width="${Math.max(2, Math.abs(x1 - x0))}" height="${Math.max(3, rh - 5)}" rx="4" fill="${PAL[i % 10]}"><title>${esc(labels[i] ?? '')}: ${compact(v)}</title></rect><text x="${w - 10}" y="${top + 8 + i * rh + rh / 2 + 3}" text-anchor="end" class="l">${compact(v)}</text>`
+        }).join('') + moreNote(shown)
+      }
+      const a = axes(w, h, top, bhi, labels, blo)
+      const groupW = a.pw / vals.length
+      const bw = Math.max(2, (groupW * 0.62) / d.series.length)
+      return a.s + d.series.map((sr, si) => sr.values.map((v, i) => {
+        const x = a.L + groupW * i + groupW * 0.19 + si * bw
+        const y0 = a.y(0), y1 = a.y(v)
         const glitch = id === 'fx-glitch'
-          ? `<rect x="${x - 3}" y="${a.T + a.ph - bh}" width="${bw}" height="${bh}" fill="#ff004c" opacity=".45"/><rect x="${x + 3}" y="${a.T + a.ph - bh}" width="${bw}" height="${bh}" fill="#00e5ff" opacity=".45"/>` : ''
-        return `${glitch}<rect class="bar" style="animation-delay:${i * 40}ms" x="${x}" y="${a.T + a.ph - bh}" width="${bw}" height="${bh}" rx="4" fill="${PAL[i % 10]}"/>`
-      }).join('')
+          ? `<rect x="${x - 3}" y="${Math.min(y0, y1)}" width="${bw}" height="${Math.max(1, Math.abs(y1 - y0))}" fill="#ff004c" opacity=".45"/><rect x="${x + 3}" y="${Math.min(y0, y1)}" width="${bw}" height="${Math.max(1, Math.abs(y1 - y0))}" fill="#00e5ff" opacity=".45"/>` : ''
+        return `${glitch}<rect class="bar" style="animation-delay:${i * 40}ms" x="${x}" y="${Math.min(y0, y1)}" width="${bw}" height="${Math.max(1, Math.abs(y1 - y0))}" rx="4" fill="${d.series.length > 1 ? PAL[si % 10] : PAL[i % 10]}"><title>${esc(labels[i] ?? '')} ${esc(sr.name)}: ${compact(v)}</title></rect>`
+      }).join('')).join('')
     }
     case 'line': case 'area': case 'sparkline': case 'composed': case 'live': case 'particle': case 'fx-lightband': case 'fx-aurora': {
-      const a = axes(w, h, top, max, labels)
-      const p = pts(vals, a.L, a.pw, a.T, a.ph, max)
+      const allL = d.series.flatMap((sr) => sr.values)
+      const llo = Math.min(0, ...allL), lhi = Math.max(0, ...allL) || 1
+      const a = axes(w, h, top, lhi, labels, llo)
+      const p = pts(vals, a.L, a.pw, a.T, a.ph, lhi, llo)
       let s = a.s
       if (id === 'composed') {
         const bw = Math.max(3, (a.pw / vals.length) * 0.55)
-        s += vals.map((v, i) => `<rect class="bar" x="${a.L + (a.pw * (i + 0.5)) / vals.length - bw / 2}" y="${a.T + a.ph - (a.ph * v) / max}" width="${bw}" height="${(a.ph * v) / max}" rx="4" fill="${PAL[0]}" opacity=".8"/>`).join('')
-        if (vals2.length) s += `<path class="line" d="${pathOf(pts(vals2, a.L, a.pw, a.T, a.ph, Math.max(...vals2, 1)))}" fill="none" stroke="${PAL[2]}" stroke-width="2.5"/>`
+        s += vals.map((v, i) => `<rect class="bar" x="${a.L + (a.pw * (i + 0.5)) / vals.length - bw / 2}" y="${Math.min(a.y(0), a.y(v))}" width="${bw}" height="${Math.max(1, Math.abs(a.y(v) - a.y(0)))}" rx="4" fill="${PAL[0]}" opacity=".8"/>`).join('')
+        if (vals2.length) s += `<path class="line" d="${pathOf(pts(vals2, a.L, a.pw, a.T, a.ph, Math.max(0, ...vals2) || 1, Math.min(0, ...vals2)))}" fill="none" stroke="${PAL[2]}" stroke-width="2.5"/>`
         return s
       }
       if (id === 'area' || id === 'sparkline' || id === 'fx-lightband')
-        s += `<path class="fade" d="${pathOf(p)} L${a.L + a.pw},${a.T + a.ph} L${a.L},${a.T + a.ph} Z" fill="${PAL[1]}" opacity=".28"/>`
+        s += `<path class="fade" d="${pathOf(p)} L${a.L + a.pw},${a.y(0)} L${a.L},${a.y(0)} Z" fill="${PAL[1]}" opacity="${DESIGN === 'Solid' ? 0.55 : 0.28}"/>`
       if (id === 'fx-aurora')
         s += ['#22d3ee', '#a78bfa', '#34d399', '#f472b6'].map((c, k) =>
           `<path class="fade" d="${pathOf(p.map((q, i) => [q[0], q[1] + Math.sin(i * 0.55 + k * 1.7) * (7 + k * 4)]))}" fill="none" stroke="${c}" stroke-width="2.2" opacity=".75"/>`).join('')
-      s += `<path class="line" d="${pathOf(p)}" fill="none" stroke="${PAL[0]}" stroke-width="2.5" stroke-linejoin="round"/>`
+      const stepPath = (q: [number, number][]) => q.map((pt, i) => i === 0 ? `M${pt[0]},${pt[1]}` : `H${pt[0]} V${pt[1]}`).join(' ')
+      const lineD = (q: [number, number][]) => (DESIGN === 'Step' ? stepPath(q) : pathOf(q))
+      s += `<path class="line" d="${lineD(p)}" fill="none" stroke="${PAL[0]}" stroke-width="2.5" stroke-linejoin="round" ${DESIGN === 'Dashed' ? 'stroke-dasharray="7 5"' : ''}/>`
+      // Extra measures are extra lines, never dropped.
+      if (id === 'line' || id === 'area')
+        s += d.series.slice(1).map((sr, si) => `<path class="line" d="${lineD(pts(sr.values, a.L, a.pw, a.T, a.ph, lhi, llo))}" fill="none" stroke="${PAL[(si + 1) % 10]}" stroke-width="2.5" stroke-linejoin="round"><title>${esc(sr.name)}</title></path>`).join('')
+      if (DESIGN === 'Dots')
+        s += p.map((q) => `<circle cx="${q[0]}" cy="${q[1]}" r="3.5" fill="${PAL[0]}"/>`).join('')
       if (id === 'particle')
         s += p.map((q, i) => `<circle class="pop" style="animation-delay:${i * 60}ms" cx="${q[0]}" cy="${q[1]}" r="3.5" fill="${PAL[i % 10]}"/>`).join('')
       if (id === 'live' || id === 'fx-lightband')
@@ -399,9 +465,12 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
     }
     case 'pie': case 'ring': case 'sunburst': case 'fx-glyph': case 'fx-sparks': {
       let a0 = -Math.PI / 2
-      const inner = id === 'pie' ? 0 : R * 0.58
+      const inner = DESIGN === 'Pie' ? 0 : DESIGN === 'Donut' ? R * 0.58
+        : id === 'pie' ? 0 : R * (DESIGN === 'Thin' ? 0.78 : DESIGN === 'Thick' ? 0.4 : 0.58)
+      const weights = magTotal > 0 ? mag : vals.map(() => 1)
+      const wTotal = weights.reduce((x, y) => x + y, 0)
       let s = vals.map((v, i) => {
-        const sweep = (v / total) * Math.PI * 2
+        const sweep = (weights[i] / wTotal) * Math.PI * 2
         const a1 = a0 + sweep
         const large = sweep > Math.PI ? 1 : 0
         const x0 = cx + R * Math.cos(a0), y0 = cy + R * Math.sin(a0)
@@ -418,33 +487,44 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       s += legend(labels, vals, w, h)
       return s
     }
-    case 'gauge': return gauge(vals[0], max, cx, cy, R, variant ?? 'Needle', d.series[0]?.name ?? '')
+    case 'gauge': {
+      // Gauge CSV is one row: Y, MinValue, MaxValue, TargetValue columns.
+      const multi = d.series.length > 1 && labels.length <= 2
+      const gv = multi ? (d.series[0].values[0] ?? 0) : vals[0]
+      const gmin = multi ? (d.series[1]?.values[0] ?? 0) : Math.min(0, gv)
+      const gmax = multi ? (d.series[2]?.values[0] ?? Math.max(gv * 2, 1)) : Math.max(gv * 2, max, 1)
+      return gauge(gv, gmax, cx, cy, R, variant ?? DESIGN ?? 'Needle', d.series[0]?.name ?? '', gmin)
+    }
     case 'funnel': {
-      const sorted = vals.map((v, i) => [v, labels[i]] as const).sort((x, y) => y[0] - x[0])
-      const fh = (h - top - 16) / sorted.length
+      const sorted = vals.map((v, i) => [v, labels[i]] as const).sort((x, y) => Math.abs(y[0]) - Math.abs(x[0])).slice(0, fitRows(18))
+      const fh = (h - top - 16) / Math.max(sorted.length, 1)
       return sorted.map(([v, lab], i) => {
-        const fw = (w * 0.72 * v) / max
-        return `<rect class="fade" style="animation-delay:${i * 80}ms" x="${cx - fw / 2}" y="${top + 8 + i * fh}" width="${fw}" height="${fh - 4}" rx="5" fill="${PAL[i % 10]}"/><text x="${cx}" y="${top + 8 + i * fh + fh / 2 + 3}" text-anchor="middle" fill="#fff" font-size="11" font-weight="700">${esc(String(lab).slice(0, 18))} · ${compact(v)}</text>`
-      }).join('')
+        const fw = Math.max(4, (w * 0.72 * Math.abs(v)) / max)
+        return `<rect class="fade" style="animation-delay:${i * 80}ms" x="${cx - fw / 2}" y="${top + 8 + i * fh}" width="${fw}" height="${Math.max(3, fh - 4)}" rx="5" fill="${PAL[i % 10]}"/><text x="${cx}" y="${top + 8 + i * fh + fh / 2 + 3}" text-anchor="middle" fill="#fff" font-size="11" font-weight="700">${esc(String(lab).slice(0, 18))} · ${compact(v)}</text>`
+      }).join('') + moreNote(sorted.length)
     }
     case 'waterfall': {
-      const a = axes(w, h, top, Math.max(...vals.map((_, i) => vals.slice(0, i + 1).reduce((x, y) => x + y, 0)), 1), labels)
+      const cum = vals.map((_, i) => vals.slice(0, i + 1).reduce((x, y) => x + y, 0))
+      const wlo = Math.min(0, ...cum), whi = Math.max(0, ...cum) || 1
+      const a = axes(w, h, top, whi, labels, wlo)
       let run = 0
-      const bw = Math.max(3, (a.pw / vals.length) * 0.58)
+      const bw = Math.max(2, (a.pw / vals.length) * 0.58)
       return a.s + vals.map((v, i) => {
-        const y0 = a.T + a.ph - (a.ph * (run + v)) / (Math.max(...vals.map((_, j) => vals.slice(0, j + 1).reduce((x, y) => x + y, 0)), 1))
-        const bh = Math.abs((a.ph * v) / (Math.max(...vals.map((_, j) => vals.slice(0, j + 1).reduce((x, y) => x + y, 0)), 1)))
+        const y1 = a.y(run + v), y0 = a.y(run)
         run += v
-        return `<rect class="bar" style="animation-delay:${i * 50}ms" x="${a.L + (a.pw * (i + 0.5)) / vals.length - bw / 2}" y="${y0}" width="${bw}" height="${Math.max(2, bh)}" rx="3" fill="${v >= 0 ? PAL[6] : '#e5484d'}"/>`
+        return `<rect class="bar" style="animation-delay:${i * 50}ms" x="${a.L + (a.pw * (i + 0.5)) / vals.length - bw / 2}" y="${Math.min(y0, y1)}" width="${bw}" height="${Math.max(2, Math.abs(y1 - y0))}" rx="3" fill="${v >= 0 ? PAL[6] : '#e5484d'}"><title>${esc(labels[i] ?? '')}: ${compact(v)}</title></rect>`
       }).join('')
     }
     case 'scatter': case 'fx-glow': {
-      const ys = vals2.length ? vals2 : vals.map((v, i) => v * (0.3 + ((i * 53) % 70) / 100))
-      const a = axes(w, h, top, Math.max(...ys, 1), [])
-      return a.s + vals.map((v, i) => {
-        const x = a.L + (a.pw * v) / max, y = a.T + a.ph - (a.ph * ys[i]) / Math.max(...ys, 1)
+      const xs = vals2.length ? vals : vals.map((_, i) => i + 1)
+      const ys = vals2.length ? vals2 : vals
+      const xlo = Math.min(0, ...xs), xhi = Math.max(0, ...xs) || 1
+      const ylo = Math.min(0, ...ys), yhi = Math.max(0, ...ys) || 1
+      const a = axes(w, h, top, yhi, [], ylo)
+      return a.s + xs.map((v, i) => {
+        const x = a.L + (a.pw * (v - xlo)) / (xhi - xlo || 1), y = a.y(ys[i])
         const glow = id === 'fx-glow' ? `<circle cx="${x}" cy="${y}" r="26" fill="#f59e0b" opacity=".28" style="animation:pulse 1.6s infinite"/>` : ''
-        return `${glow}<circle class="pop" style="animation-delay:${i * 40}ms" cx="${x}" cy="${y}" r="6" fill="${PAL[i % 10]}" opacity=".85"><title>${esc(labels[i] ?? '')}: ${compact(v)}</title></circle>`
+        return `${glow}<circle class="pop" style="animation-delay:${i * 40}ms" cx="${x}" cy="${y}" r="6" fill="${PAL[i % 10]}" opacity=".85"><title>${esc(labels[i] ?? '')}: ${compact(vals[i])}${vals2.length ? `, ${compact(vals2[i])}` : ''}</title></circle>`
       }).join('')
     }
     case 'radar': {
@@ -455,7 +535,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       }).join(' ')
       const shape = vals.slice(0, n).map((v, i) => {
         const ang = (i / n) * Math.PI * 2 - Math.PI / 2
-        return `${cx + R * (v / max) * Math.cos(ang)},${cy + R * (v / max) * Math.sin(ang)}`
+        return `${cx + R * (Math.abs(v) / max) * Math.cos(ang)},${cy + R * (Math.abs(v) / max) * Math.sin(ang)}`
       }).join(' ')
       return [0.25, 0.5, 0.75, 1].map((f) => `<polygon points="${ring(f)}" fill="none" stroke="rgba(23,63,95,.15)"/>`).join('')
         + `<polygon class="fade" points="${shape}" fill="${PAL[0]}" opacity=".35" stroke="${PAL[0]}" stroke-width="2"/>`
@@ -468,7 +548,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       return vals.slice(0, 8).map((v, i) => {
         const r = R * (1 - i * 0.11)
         const c = 2 * Math.PI * r
-        return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="rgba(23,63,95,.12)" stroke-width="9"/><circle class="fade" cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${PAL[i % 10]}" stroke-width="9" stroke-linecap="round" stroke-dasharray="${(c * v) / max} ${c}" transform="rotate(-90 ${cx} ${cy})"><title>${esc(labels[i] ?? '')}: ${compact(v)}</title></circle>`
+        return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="rgba(23,63,95,.12)" stroke-width="9"/><circle class="fade" cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${PAL[i % 10]}" stroke-width="9" stroke-linecap="round" stroke-dasharray="${(c * Math.abs(v)) / max} ${c}" transform="rotate(-90 ${cx} ${cy})"><title>${esc(labels[i] ?? '')}: ${compact(v)}</title></circle>`
       }).join('') + legend(labels, vals, w, h)
     }
     case 'heatmap': case 'choropleth': {
@@ -477,15 +557,15 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       const cw = (w - 24) / cols, ch = (h - top - 16) / rows
       return vals.map((v, i) => {
         const x = 12 + (i % cols) * cw, y = top + 8 + Math.floor(i / cols) * ch
-        const t = v / max
-        return `<rect class="fade" style="animation-delay:${i * 30}ms" x="${x + 2}" y="${y + 2}" width="${cw - 4}" height="${ch - 4}" rx="6" fill="${PAL[0]}" opacity="${0.15 + t * 0.85}"><title>${esc(labels[i] ?? '')}: ${compact(v)}</title></rect><text x="${x + cw / 2}" y="${y + ch / 2 + 3}" text-anchor="middle" font-size="10" font-weight="700" fill="${t > 0.55 ? '#fff' : '#173f5f'}">${esc(String(labels[i] ?? '').slice(0, 10))}</text>`
+        const t = Math.abs(v) / max
+        return `<rect class="fade" style="animation-delay:${i * 30}ms" x="${x + 2}" y="${y + 2}" width="${Math.max(1, cw - 4)}" height="${Math.max(1, ch - 4)}" rx="6" fill="${PAL[0]}" opacity="${0.15 + t * 0.85}"><title>${esc(labels[i] ?? '')}: ${compact(v)}</title></rect><text x="${x + cw / 2}" y="${y + ch / 2 + 3}" text-anchor="middle" font-size="10" font-weight="700" fill="${t > 0.55 ? '#fff' : '#173f5f'}">${esc(String(labels[i] ?? '').slice(0, 10))}</text>`
       }).join('')
     }
     case 'boxplot': {
       const sorted = [...vals].sort((a, b) => a - b)
       const q = (f: number) => sorted[Math.min(sorted.length - 1, Math.floor(f * sorted.length))]
-      const a = axes(w, h, top, max, [])
-      const Y = (v: number) => a.T + a.ph - (a.ph * v) / max
+      const a = axes(w, h, top, hi || 1, [], lo)
+      const Y = a.y
       const bw = Math.min(120, a.pw * 0.4), x = cx - bw / 2
       return a.s + `<line x1="${cx}" y1="${Y(sorted[0])}" x2="${cx}" y2="${Y(sorted[sorted.length - 1])}" stroke="${PAL[0]}" stroke-width="2"/>
 <rect class="fade" x="${x}" y="${Y(q(0.75))}" width="${bw}" height="${Math.max(3, Y(q(0.25)) - Y(q(0.75)))}" fill="${PAL[0]}" opacity=".3" stroke="${PAL[0]}"/>
@@ -493,37 +573,44 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
 <text x="${cx}" y="${h - 7}" text-anchor="middle" class="l">min ${compact(sorted[0])} · median ${compact(q(0.5))} · max ${compact(sorted[sorted.length - 1])}</text>`
     }
     case 'candlestick': {
-      const a = axes(w, h, top, max, labels)
-      const bw = Math.max(3, (a.pw / vals.length) * 0.5)
-      const Y = (v: number) => a.T + a.ph - (a.ph * v) / max
+      const a = axes(w, h, top, hi || 1, labels, lo)
+      const bw = Math.max(2, (a.pw / vals.length) * 0.5)
+      const Y = a.y
+      const pad = (hi - lo || 1) * 0.03
       return a.s + vals.map((v, i) => {
-        const open = i ? vals[i - 1] : v * 0.95
-        const hi = Math.max(open, v) * 1.03, lo = Math.min(open, v) * 0.97
+        const open = i ? vals[i - 1] : v
+        const hi2 = Math.max(open, v) + pad, lo2 = Math.min(open, v) - pad
         const x = a.L + (a.pw * (i + 0.5)) / vals.length
         const up = v >= open
-        return `<line x1="${x}" y1="${Y(hi)}" x2="${x}" y2="${Y(lo)}" stroke="${up ? PAL[6] : '#e5484d'}"/><rect class="fade" x="${x - bw / 2}" y="${Y(Math.max(open, v))}" width="${bw}" height="${Math.max(2, Math.abs(Y(open) - Y(v)))}" fill="${up ? PAL[6] : '#e5484d'}"/>`
+        return `<line x1="${x}" y1="${Y(hi2)}" x2="${x}" y2="${Y(lo2)}" stroke="${up ? PAL[6] : '#e5484d'}"/><rect class="fade" x="${x - bw / 2}" y="${Y(Math.max(open, v))}" width="${bw}" height="${Math.max(2, Math.abs(Y(open) - Y(v)))}" fill="${up ? PAL[6] : '#e5484d'}"/>`
       }).join('')
     }
     case 'gantt': {
-      const ends = vals2.length ? vals2 : vals
-      const span = Math.max(...ends, 1)
-      const rh = (h - top - 16) / vals.length
-      return vals.map((v, i) => {
-        const x = 110 + ((w - 130) * (vals2.length ? v : 0)) / span
-        const bw = Math.max(6, ((w - 130) * (vals2.length ? Math.max(ends[i] - v, span * 0.02) : v)) / span)
-        return `<text x="104" y="${top + 8 + i * rh + rh / 2 + 3}" text-anchor="end" class="l">${esc(String(labels[i] ?? '').slice(0, 14))}</text><rect class="fade" style="animation-delay:${i * 60}ms" x="${x}" y="${top + 8 + i * rh + 2}" width="${bw}" height="${rh - 6}" rx="5" fill="${PAL[i % 10]}"/>`
-      }).join('')
+      const shown = Math.min(vals.length, fitRows(16))
+      const ends = vals2.length ? vals2 : mag
+      const span = Math.max(...ends.map(Math.abs), ...mag, 1e-9)
+      const rh = (h - top - 16) / Math.max(shown, 1)
+      const lx = Math.min(110, w * 0.3), tw = Math.max(20, w - lx - 20)
+      return vals.slice(0, shown).map((v, i) => {
+        const start = vals2.length ? Math.min(Math.abs(v), span) : 0
+        const x = lx + (tw * start) / span
+        const bw = Math.max(4, Math.min(lx + tw - x, (tw * (vals2.length ? Math.max(Math.abs(ends[i]) - Math.abs(v), span * 0.02) : Math.abs(v))) / span))
+        return `<text x="${lx - 6}" y="${top + 8 + i * rh + rh / 2 + 3}" text-anchor="end" class="l">${esc(String(labels[i] ?? '').slice(0, 14))}</text><rect class="fade" style="animation-delay:${i * 60}ms" x="${x}" y="${top + 8 + i * rh + 2}" width="${bw}" height="${Math.max(3, rh - 6)}" rx="5" fill="${PAL[i % 10]}"><title>${esc(labels[i] ?? '')}: ${compact(v)}</title></rect>`
+      }).join('') + moreNote(shown)
     }
     case 'sankey': {
-      const leftH = h - top - 24
+      const weights = magTotal > 0 ? mag : vals.map(() => 1)
+      const wTotal = weights.reduce((x, y) => x + y, 0)
+      const leftH = Math.max(20, h - top - 24)
+      const lx = Math.min(120, w * 0.28), rx = Math.max(lx + 40, w - Math.min(150, w * 0.36))
       let y = top + 12
       const flows = vals.map((v, i) => {
-        const fh = (leftH * v) / total
-        const s = `<path class="fade" style="animation-delay:${i * 60}ms" d="M120,${top + 12} C${w / 2},${top + 12} ${w / 2},${y + fh / 2} ${w - 150},${y} L${w - 150},${y + fh} C${w / 2},${y + fh} ${w / 2},${top + 12 + leftH} 120,${top + 12 + leftH} Z" fill="${PAL[i % 10]}" opacity=".35"/><rect x="${w - 150}" y="${y}" width="14" height="${Math.max(2, fh)}" fill="${PAL[i % 10]}"/><text x="${w - 130}" y="${y + fh / 2 + 3}" class="l">${esc(String(labels[i] ?? '').slice(0, 14))} · ${compact(v)}</text>`
+        const fh = (leftH * weights[i]) / wTotal
+        const s = `<path class="fade" style="animation-delay:${i * 60}ms" d="M${lx},${top + 12} C${w / 2},${top + 12} ${w / 2},${y + fh / 2} ${rx},${y} L${rx},${y + fh} C${w / 2},${y + fh} ${w / 2},${top + 12 + leftH} ${lx},${top + 12 + leftH} Z" fill="${PAL[i % 10]}" opacity=".35"/><rect x="${rx}" y="${y}" width="14" height="${Math.max(2, fh)}" fill="${PAL[i % 10]}"/><text x="${rx + 20}" y="${y + fh / 2 + 3}" class="l">${esc(String(labels[i] ?? '').slice(0, 14))} · ${compact(v)}</text>`
         y += fh
         return s
       }).join('')
-      return `<rect x="106" y="${top + 12}" width="14" height="${leftH}" fill="#173f5f"/><text x="100" y="${top + 12 + leftH / 2}" text-anchor="end" class="v">Total ${compact(total)}</text>${flows}`
+      return `<rect x="${lx - 14}" y="${top + 12}" width="14" height="${leftH}" fill="#173f5f"/><text x="${lx - 20}" y="${top + 12 + leftH / 2}" text-anchor="end" class="v">Total ${compact(total)}</text>${flows}`
     }
     case 'profitloss': {
       const diffs = vals.map((v, i) => (i ? v - vals[i - 1] : 0))
@@ -546,7 +633,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         const ang = (i / Math.max(vals.length, 1)) * Math.PI * 2
         const rr = R * (0.35 + ((i * 37) % 55) / 100)
         const x = cx + rr * Math.cos(ang), y = cy + rr * Math.sin(ang) * 0.8
-        return `<circle class="pop" style="animation-delay:${i * 70}ms" cx="${x}" cy="${y}" r="${4 + (10 * v) / max}" fill="${PAL[i % 10]}" opacity=".9"><title>${esc(labels[i] ?? '')}: ${compact(v)}</title></circle>`
+        return `<circle class="pop" style="animation-delay:${i * 70}ms" cx="${x}" cy="${y}" r="${4 + (10 * Math.abs(v)) / max}" fill="${PAL[i % 10]}" opacity=".9"><title>${esc(labels[i] ?? '')}: ${compact(v)}</title></circle>`
       }).join('')
       return s + legend(labels, vals, w, h)
     }
@@ -558,52 +645,70 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         return d.series.map((sr, i) => {
           const v = sr.values[sr.values.length - 1] ?? 0
           const x = 12 + i * cw
-          return `<rect x="${x + 4}" y="${top + 4}" width="${cw - 8}" height="${h - top - 14}" rx="12" fill="#fff" stroke="rgba(15,53,86,.12)"/><text x="${x + 16}" y="${top + 16}" class="l">${esc(sr.name.slice(0, 22))}</text><text x="${x + 16}" y="${top + Math.max(42, Math.min(56, h - top - 24))}" class="big countup" style="font-size:${Math.max(15, Math.min(26, cw / 7, h * 0.34))}px" data-value="${v}">${compact(v)}</text><path class="line" d="M${x + 16},${h - 22} q${cw / 4},-14 ${cw / 2},0 t${cw / 2 - 20},0" fill="none" stroke="${PAL[i % 10]}" stroke-width="2"/>`
+          return `<rect x="${x + 4}" y="${top + 4}" width="${Math.max(10, cw - 8)}" height="${Math.max(10, h - top - 14)}" rx="12" fill="#fff" stroke="rgba(15,53,86,.12)"/><text x="${x + 16}" y="${top + 16}" class="l">${esc(sr.name.slice(0, 22))}</text><text x="${x + 16}" y="${top + Math.max(42, Math.min(56, h - top - 24))}" class="big countup" style="font-size:${Math.max(15, Math.min(26, cw / 7, h * 0.34))}px" data-value="${v}">${compact(v)}</text><path class="line" d="M${x + 16},${h - 12} q${cw / 4},-6 ${cw / 2},0 t${cw / 2 - 20},0" fill="none" stroke="${PAL[i % 10]}" stroke-width="2"/>`
         }).join('')
       }
       const v = vals[vals.length - 1] ?? vals[0]
       const prev = vals.length > 1 ? vals[vals.length - 2] : null
       const delta = prev ? ((v - prev) / Math.abs(prev)) * 100 : null
       const target = vals2.length ? vals2[vals2.length - 1] : max
-      const spark = pts(vals, 30, w - 60, h - 64, 34, max)
+      const spark = pts(vals, 30, Math.max(20, w - 60), h - 64, 34, hi || 1, lo)
       return `<text x="24" y="${top + 12}" class="l">${esc(d.series[0]?.name ?? 'KPI')}</text>
 <text x="24" y="${top + Math.min(62, Math.max(44, h * 0.5))}" class="big countup" font-size="${Math.max(20, Math.min(34, h * 0.3))}" data-value="${v}">${compact(v)}</text>
 ${delta !== null ? `<text x="24" y="${top + 80}" font-size="13" font-weight="700" fill="${delta >= 0 ? '#16a34a' : '#e5484d'}">${delta >= 0 ? '▲' : '▼'} ${Math.abs(delta).toFixed(1)}% vs previous</text>` : ''}
-<rect x="24" y="${h - 24}" width="${w - 48}" height="7" rx="3.5" fill="rgba(100,116,139,.25)"/><rect class="fade" x="24" y="${h - 24}" width="${(w - 48) * Math.min(1, v / (target || 1))}" height="7" rx="3.5" fill="${PAL[2]}"/>
+<rect x="24" y="${h - 24}" width="${w - 48}" height="7" rx="3.5" fill="rgba(100,116,139,.25)"/><rect class="fade" x="24" y="${h - 24}" width="${Math.max(0, w - 48) * Math.max(0, Math.min(1, v / (target || 1)))}" height="7" rx="3.5" fill="${PAL[2]}"/>
 <path class="line" d="${pathOf(spark)}" fill="none" stroke="${PAL[0]}" stroke-width="2"/>`
     }
     case 'multirow': {
-      const rh = (h - top - 12) / Math.max(vals.length, 1)
-      return vals.map((v, i) => `<text x="18" y="${top + 8 + i * rh + rh / 2}" class="l">${esc(String(labels[i] ?? '').slice(0, 22))}</text><text x="${w - 18}" y="${top + 8 + i * rh + rh / 2}" text-anchor="end" class="v countup" data-value="${v}">${compact(v)}</text><line x1="14" y1="${top + 8 + (i + 1) * rh}" x2="${w - 14}" y2="${top + 8 + (i + 1) * rh}" stroke="rgba(100,116,139,.2)"/>`).join('')
+      const cells = d.rows?.length && !d.series.length
+        ? d.rows.map((r) => [r[0] ?? '', r.slice(1).join(' · ')] as const)
+        : vals.map((v, i) => [labels[i] ?? '', compact(v)] as const)
+      const shown = Math.min(cells.length, fitRows(18))
+      const rh = (h - top - 12) / Math.max(shown, 1)
+      return cells.slice(0, shown).map(([lab, val], i) => `<text x="18" y="${top + 8 + i * rh + rh / 2}" class="l">${esc(String(lab).slice(0, 22))}</text><text x="${w - 18}" y="${top + 8 + i * rh + rh / 2}" text-anchor="end" class="v">${esc(String(val).slice(0, 24))}</text><line x1="14" y1="${top + 8 + (i + 1) * rh}" x2="${w - 14}" y2="${top + 8 + (i + 1) * rh}" stroke="rgba(100,116,139,.2)"/>`).join('')
+        + (cells.length > shown ? `<text x="${w - 12}" y="${h - 6}" text-anchor="end" class="l">+${cells.length - shown} more</text>` : '')
     }
     case 'table': case 'matrix': {
-      const cols = d.series.length
-      const labelW = Math.min(130, w * 0.3)
-      const cw = (w - labelW - 14) / Math.max(cols, 1)
-      const rh = Math.min(26, (h - top - 34) / Math.max(vals.length, 1))
-      let s = `<text x="14" y="${top + 14}" class="v">${esc('Category')}</text>` + d.series.map((sr, c) => `<text x="${labelW + c * cw + cw - 8}" y="${top + 14}" text-anchor="end" class="v">${esc(sr.name.slice(0, Math.max(4, Math.floor(cw / 7))))}</text>`).join('')
-      s += vals.map((_v, i) => {
-        const y = top + 22 + i * rh
-        const cells = d.series.map((sr, c) => {
-          const cell = sr.values[i] ?? 0
-          const heat = id === 'matrix' ? `<rect x="${labelW + c * cw}" y="${y - rh + 6}" width="${cw - 3}" height="${rh - 3}" rx="3" fill="${PAL[0]}" opacity="${0.08 + 0.75 * (cell / Math.max(...sr.values, 1))}"/>` : ''
-          return `${heat}<text x="${labelW + c * cw + cw - 8}" y="${y}" text-anchor="end" class="l">${compact(cell)}</text>`
+      // Drop a numeric column identical to an earlier one (a sparkline
+      // value exported as its scalar total duplicates the measure).
+      const rawHeaders = d.headers?.length ? d.headers : ['Category', ...d.series.map((sr) => sr.name)]
+      const rawRows = d.rows?.length ? d.rows : labels.map((l, i) => [l, ...d.series.map((sr) => compact(sr.values[i] ?? 0))])
+      const keep = rawHeaders.map((_, c) => c === 0 || !rawHeaders.some((_, p) => p < c && rawRows.length > 0 && rawRows.every((r) => r[p] === r[c])))
+      const headers = rawHeaders.filter((_, c) => keep[c])
+      const rows = rawRows.map((r) => r.filter((_, c) => keep[c]))
+      const cols = Math.max(headers.length, 1)
+      const cw = Math.max(24, (w - 28) / cols)
+      const shown = Math.min(rows.length, Math.max(1, Math.floor((h - top - 36) / 18)))
+      const rh = Math.min(26, Math.max(14, (h - top - 34) / Math.max(shown, 1)))
+      const colMax = headers.map((_, c) => Math.max(...rows.map((r) => Math.abs(num(r[c] ?? '')) || 0), 1e-9))
+      let s = headers.map((hd, c) => `<text x="${14 + c * cw + (c ? cw - 8 : 0)}" y="${top + 14}" ${c ? 'text-anchor="end"' : ''} class="v">${esc(hd.slice(0, Math.max(4, Math.floor(cw / 7))))}</text>`).join('')
+      s += rows.slice(0, shown).map((row, i) => {
+        const y = top + 22 + (i + 1) * rh - 4
+        return row.slice(0, cols).map((cell, c) => {
+          const heat = id === 'matrix' && c > 0 && !Number.isNaN(num(cell))
+            ? `<rect x="${14 + c * cw}" y="${y - rh + 5}" width="${Math.max(1, cw - 3)}" height="${Math.max(1, rh - 3)}" rx="3" fill="${PAL[0]}" opacity="${0.08 + 0.75 * (Math.abs(num(cell)) / colMax[c])}"/>` : ''
+          const shownCell = c > 0 && !Number.isNaN(num(cell)) && d.rows?.length ? compact(num(cell)) : cell
+          return `${heat}<text x="${14 + c * cw + (c ? cw - 8 : 0)}" y="${y}" ${c ? 'text-anchor="end"' : ''} class="l">${esc(String(shownCell).slice(0, Math.max(4, Math.floor(cw / 6))))}</text>`
         }).join('')
-        return `<text x="14" y="${y}" class="l">${esc(String(labels[i] ?? '').slice(0, 18))}</text>${cells}`
       }).join('')
-      return s
+      return s + (rows.length > shown ? `<text x="${w - 12}" y="${h - 6}" text-anchor="end" class="l">+${rows.length - shown} more rows</text>` : '')
     }
     case 'treemap': {
-      // squarified-ish: rows split by share (PowerBA treemap port)
-      let x = 12, y = top + 8
-      const W = w - 24, H = h - top - 20
-      const sorted = vals.map((v, i) => [v, labels[i]] as const).sort((a, b) => b[0] - a[0])
-      let remaining = total, remW = W
-      return sorted.map(([v, lab], i) => {
-        const frac = v / remaining
-        const bw = i === sorted.length - 1 ? remW : Math.max(28, remW * Math.min(0.72, frac * 1.35))
-        const s = `<rect class="fade" style="animation-delay:${i * 50}ms" x="${x}" y="${y}" width="${bw - 3}" height="${H - 3}" rx="6" fill="${PAL[i % 10]}"><title>${esc(String(lab))}: ${compact(v)}</title></rect>${bw > 52 ? `<text x="${x + 8}" y="${y + 20}" fill="#fff" font-size="11" font-weight="700">${esc(String(lab).slice(0, 14))}</text><text x="${x + 8}" y="${y + 36}" fill="#fff" font-size="10">${compact(v)}</text>` : ''}`
-        x += bw; remW -= bw; remaining -= v
+      let x = 12
+      const y = top + 8
+      const W = Math.max(20, w - 24), H = Math.max(20, h - top - 20)
+      const sortedAll = vals.map((v, i) => [Math.abs(v), labels[i], v] as const).sort((a, b) => b[0] - a[0])
+      const sorted = sortedAll.length > 12
+        ? [...sortedAll.slice(0, 11), [sortedAll.slice(11).reduce((a, b) => a + b[0], 0), 'Other', sortedAll.slice(11).reduce((a, b) => a + b[2], 0)] as const]
+        : sortedAll
+      const weights = magTotal > 0 ? sorted.map((t) => t[0]) : sorted.map(() => 1)
+      const wTotal = weights.reduce((a, b) => a + b, 0)
+      let remaining = wTotal, remW = W
+      return sorted.map(([, lab, v], i) => {
+        const frac = remaining > 0 ? weights[i] / remaining : 0
+        const bw = i === sorted.length - 1 ? remW : Math.max(0, Math.min(remW, Math.max(24, remW * Math.min(0.72, frac * 1.35))))
+        const s = `<rect class="fade" style="animation-delay:${i * 50}ms" x="${x}" y="${y}" width="${Math.max(1, bw - 3)}" height="${Math.max(1, H - 3)}" rx="6" fill="${PAL[i % 10]}"><title>${esc(String(lab))}: ${compact(v)}</title></rect>${bw > 52 ? `<text x="${x + 8}" y="${y + 20}" fill="#fff" font-size="11" font-weight="700">${esc(String(lab).slice(0, 14))}</text><text x="${x + 8}" y="${y + 36}" fill="#fff" font-size="10">${compact(v)}</text>` : ''}`
+        x += bw; remW -= bw; remaining -= weights[i]
         return s
       }).join('')
     }
@@ -618,37 +723,39 @@ ${delta !== null ? `<text x="24" y="${top + 80}" font-size="13" font-weight="700
         s += `<rect x="${cx - 52}" y="${top + 6}" width="104" height="30" rx="8" fill="#173f5f"/><text x="${cx}" y="${top + 25}" text-anchor="middle" fill="#fff" font-size="12" font-weight="700">Total ${compact(total)}</text>`
         s += nodes.map((lab, i) => {
           const x = 40 + ((w - 80) * (i + 0.5)) / nodes.length
-          return `<path class="fade" d="M${cx},${top + 36} C${cx},${top + 70} ${x},${top + 70} ${x},${top + 96}" fill="none" stroke="${PAL[i % 10]}" stroke-width="${2 + 8 * (vals[i] / total)}" opacity=".7"/><rect x="${x - 34}" y="${top + 96}" width="68" height="42" rx="8" fill="${PAL[i % 10]}"/><text x="${x}" y="${top + 113}" text-anchor="middle" fill="#fff" font-size="10" font-weight="700">${esc(String(lab).slice(0, 10))}</text><text x="${x}" y="${top + 128}" text-anchor="middle" fill="#fff" font-size="10">${compact(vals[i])}</text>`
+          return `<path class="fade" d="M${cx},${top + 36} C${cx},${top + 70} ${x},${top + 70} ${x},${top + 96}" fill="none" stroke="${PAL[i % 10]}" stroke-width="${2 + 8 * (magTotal ? Math.abs(vals[i]) / magTotal : 0)}" opacity=".7"/><rect x="${x - 34}" y="${top + 96}" width="68" height="42" rx="8" fill="${PAL[i % 10]}"/><text x="${x}" y="${top + 113}" text-anchor="middle" fill="#fff" font-size="10" font-weight="700">${esc(String(lab).slice(0, 10))}</text><text x="${x}" y="${top + 128}" text-anchor="middle" fill="#fff" font-size="10">${compact(vals[i])}</text>`
         }).join('')
         return s
       }
-      s += pos.map((p, i) => pos.map((q, j) => (j > i && (i + j) % 2 === 0
-        ? `<path class="fade" d="M${p[0]},${p[1]} Q${cx},${cy} ${q[0]},${q[1]}" fill="none" stroke="${PAL[i % 10]}" stroke-width="${1 + 5 * (Math.min(vals[i], vals[j]) / max)}" opacity=".4"/>` : '')).join('')).join('')
-      s += pos.map((p, i) => `<circle class="pop" style="animation-delay:${i * 60}ms" cx="${p[0]}" cy="${p[1]}" r="${9 + 15 * (vals[i] / max)}" fill="${PAL[i % 10]}"><title>${esc(String(nodes[i]))}: ${compact(vals[i])}</title></circle><text x="${p[0]}" y="${p[1] + 3}" text-anchor="middle" fill="#fff" font-size="9" font-weight="700">${esc(String(nodes[i]).slice(0, 8))}</text>`).join('')
+      s += pos.map((p, i) => `<path class="fade" d="M${cx},${cy} Q${(cx + p[0]) / 2},${(cy + p[1]) / 2} ${p[0]},${p[1]}" fill="none" stroke="${PAL[i % 10]}" stroke-width="${1 + 5 * (Math.abs(vals[i]) / max)}" opacity=".45"/>`).join('')
+      s += `<circle cx="${cx}" cy="${cy}" r="16" fill="#173f5f"/><text x="${cx}" y="${cy + 3}" text-anchor="middle" fill="#fff" font-size="9" font-weight="700">${compact(total)}</text>`
+      s += pos.map((p, i) => `<circle class="pop" style="animation-delay:${i * 60}ms" cx="${p[0]}" cy="${p[1]}" r="${9 + 15 * (Math.abs(vals[i]) / max)}" fill="${PAL[i % 10]}"><title>${esc(String(nodes[i]))}: ${compact(vals[i])}</title></circle><text x="${p[0]}" y="${p[1] + 3}" text-anchor="middle" fill="#fff" font-size="9" font-weight="700">${esc(String(nodes[i]).slice(0, 8))}</text>`).join('')
       return s
     }
     case 'bullet': case 'lollipop': {
-      const rh = (h - top - 14) / Math.max(vals.length, 1)
-      return vals.map((v, i) => {
+      const shown = Math.min(vals.length, fitRows(16))
+      const rh = (h - top - 14) / Math.max(shown, 1)
+      const lx = Math.min(118, w * 0.32), tw = Math.max(20, w - lx - 52)
+      return vals.slice(0, shown).map((v, i) => {
         const y = top + 8 + i * rh + rh / 2
-        const x2 = 118 + ((w - 160) * v) / max
-        const target = vals2[i] ?? max * 0.8
-        const tx = 118 + ((w - 160) * target) / max
+        const x2 = lx + (tw * Math.abs(v)) / max
+        const target = vals2[i] !== undefined ? Math.abs(vals2[i]) : max * 0.8
+        const tx = lx + (tw * Math.min(target, max)) / max
         const bar = id === 'bullet'
-          ? `<rect x="118" y="${y - rh * 0.32}" width="${w - 160}" height="${rh * 0.64}" rx="4" fill="rgba(100,116,139,.18)"/><rect class="fade" x="118" y="${y - rh * 0.2}" width="${x2 - 118}" height="${rh * 0.4}" rx="3" fill="${PAL[i % 10]}"/><line x1="${tx}" y1="${y - rh * 0.42}" x2="${tx}" y2="${y + rh * 0.42}" stroke="#173f5f" stroke-width="3"/>`
-          : `<line x1="118" y1="${y}" x2="${x2}" y2="${y}" stroke="${PAL[i % 10]}" stroke-width="3"/><circle class="pop" cx="${x2}" cy="${y}" r="7" fill="${PAL[i % 10]}"/>`
-        return `<text x="110" y="${y + 3}" text-anchor="end" class="l">${esc(String(labels[i] ?? '').slice(0, 15))}</text>${bar}<text x="${w - 12}" y="${y + 3}" text-anchor="end" class="l">${compact(v)}</text>`
-      }).join('')
+          ? `<rect x="${lx}" y="${y - rh * 0.32}" width="${tw}" height="${Math.max(2, rh * 0.64)}" rx="4" fill="rgba(100,116,139,.18)"/><rect class="fade" x="${lx}" y="${y - rh * 0.2}" width="${Math.max(1, x2 - lx)}" height="${Math.max(2, rh * 0.4)}" rx="3" fill="${PAL[i % 10]}"/><line x1="${tx}" y1="${y - rh * 0.42}" x2="${tx}" y2="${y + rh * 0.42}" stroke="#173f5f" stroke-width="3"/>`
+          : `<line x1="${lx}" y1="${y}" x2="${x2}" y2="${y}" stroke="${PAL[i % 10]}" stroke-width="3"/><circle class="pop" cx="${x2}" cy="${y}" r="7" fill="${PAL[i % 10]}"/>`
+        return `<text x="${lx - 8}" y="${y + 3}" text-anchor="end" class="l">${esc(String(labels[i] ?? '').slice(0, 15))}</text>${bar}<text x="${w - 12}" y="${y + 3}" text-anchor="end" class="l">${compact(v)}</text>`
+      }).join('') + moreNote(shown)
     }
     case 'calendar': {
       const cols = 14, rows = Math.ceil(vals.length / cols)
       const cw = (w - 24) / cols, ch = Math.min(cw, (h - top - 20) / Math.max(rows, 1))
-      return vals.map((v, i) => `<rect class="fade" style="animation-delay:${i * 25}ms" x="${12 + (i % cols) * cw + 1.5}" y="${top + 10 + Math.floor(i / cols) * ch + 1.5}" width="${cw - 3}" height="${ch - 3}" rx="3" fill="${PAL[6]}" opacity="${0.12 + 0.88 * (v / max)}"><title>${esc(String(labels[i] ?? ''))}: ${compact(v)}</title></rect>`).join('')
+      return vals.map((v, i) => `<rect class="fade" style="animation-delay:${i * 25}ms" x="${12 + (i % cols) * cw + 1.5}" y="${top + 10 + Math.floor(i / cols) * ch + 1.5}" width="${Math.max(1, cw - 3)}" height="${Math.max(1, ch - 3)}" rx="3" fill="${PAL[6]}" opacity="${0.12 + 0.88 * (Math.abs(v) / max)}"><title>${esc(String(labels[i] ?? ''))}: ${compact(v)}</title></rect>`).join('')
         + legend(labels, vals, w, h)
     }
     case 'wordcloud': {
       return vals.map((v, i) => {
-        const fs = 11 + 30 * (v / max)
+        const fs = 11 + 30 * (Math.abs(v) / max)
         const x = 30 + ((i * 173) % Math.max(w - 140, 60))
         const y = top + 34 + ((i * 67) % Math.max(h - top - 50, 40))
         return `<text class="pop" style="animation-delay:${i * 70}ms" x="${x}" y="${y}" font-size="${fs}" font-weight="800" fill="${PAL[i % 10]}" opacity=".9">${esc(String(labels[i] ?? '').slice(0, 16))}</text>`
@@ -659,7 +766,10 @@ ${delta !== null ? `<text x="24" y="${top + 80}" font-size="13" font-weight="700
       const ax = (c: number) => 50 + ((w - 100) * c) / (axesN - 1)
       let s = d.series.map((sr, c) => `<line x1="${ax(c)}" y1="${top + 18}" x2="${ax(c)}" y2="${h - 34}" stroke="rgba(100,116,139,.4)"/><text x="${ax(c)}" y="${h - 16}" text-anchor="middle" class="l">${esc(sr.name.slice(0, 12))}</text>`).join('')
       s += labels.map((lab, i) => {
-        const p = d.series.map((sr, c) => [ax(c), top + 18 + (h - top - 52) * (1 - (sr.values[i] ?? 0) / Math.max(...sr.values, 1))] as const)
+        const p = d.series.map((sr, c) => {
+          const smin = Math.min(...sr.values), smax = Math.max(...sr.values)
+          return [ax(c), top + 18 + Math.max(10, h - top - 52) * (1 - ((sr.values[i] ?? 0) - smin) / ((smax - smin) || 1))] as const
+        })
         return `<path class="fade" style="animation-delay:${i * 50}ms" d="${pathOf(p as [number, number][])}" fill="none" stroke="${PAL[i % 10]}" stroke-width="2" opacity=".75"><title>${esc(String(lab))}</title></path>`
       }).join('')
       return s
@@ -667,26 +777,26 @@ ${delta !== null ? `<text x="24" y="${top + 80}" font-size="13" font-weight="700
     case 'stream': case 'horizon': case 'ridge': {
       const a = axes(w, h, top, max, labels)
       if (id === 'stream') {
-        const layers = d.series.length > 1 ? d.series : [d.series[0], { name: 'b', values: vals.map((v) => v * 0.55) }, { name: 'c', values: vals.map((v) => v * 0.3) }]
+        const layers = d.series.map((sr) => ({ name: sr.name, values: sr.values.map(Math.abs) }))
         return a.s + layers.map((sr, li) => {
           const topP = pts(sr.values.map((v, i) => v + layers.slice(0, li).reduce((acc, x) => acc + (x.values[i] ?? 0), 0)), a.L, a.pw, a.T, a.ph, max * 1.9)
           const botP = pts(layers.slice(0, li).reduce((acc, x) => acc.map((v, i) => v + (x.values[i] ?? 0)), vals.map(() => 0)), a.L, a.pw, a.T, a.ph, max * 1.9).reverse()
           return `<path class="fade" style="animation-delay:${li * 90}ms" d="${pathOf(topP)} ${botP.map((q) => `L${q[0].toFixed(1)},${q[1].toFixed(1)}`).join(' ')} Z" fill="${PAL[li % 10]}" opacity=".75"/>`
         }).join('')
       }
-      const bands = id === 'horizon' ? 3 : Math.min(vals.length, 6)
-      const bh = (h - top - 30) / bands
+      const bands = id === 'horizon' ? 3 : Math.min(d.series.length, 6)
+      const bh = Math.max(12, (h - top - 30) / bands)
       return Array.from({ length: bands }, (_, b) => {
-        const slice = id === 'ridge' ? vals.map((v, i) => v * (0.35 + ((i + b * 3) % 7) / 9)) : vals.map((v) => Math.max(0, v - (max * b) / bands))
+        const slice = id === 'ridge' ? (d.series[b]?.values ?? vals).map(Math.abs) : mag.map((v) => Math.max(0, v - (max * b) / bands))
         const p = pts(slice, 52, w - 70, top + 8 + b * bh, bh - 6, max / (id === 'horizon' ? bands : 1))
-        return `<path class="fade" style="animation-delay:${b * 80}ms" d="${pathOf(p)} L${w - 18},${top + 8 + (b + 1) * bh} L52,${top + 8 + (b + 1) * bh} Z" fill="${PAL[b % 10]}" opacity="${0.35 + b * 0.18}"/><text x="46" y="${top + 8 + b * bh + bh / 2}" text-anchor="end" class="l">${id === 'ridge' ? esc(String(labels[b] ?? '').slice(0, 8)) : `band ${b + 1}`}</text>`
+        return `<path class="fade" style="animation-delay:${b * 80}ms" d="${pathOf(p)} L${w - 18},${top + 8 + (b + 1) * bh} L52,${top + 8 + (b + 1) * bh} Z" fill="${PAL[b % 10]}" opacity="${0.35 + b * 0.18}"/><text x="46" y="${top + 8 + b * bh + bh / 2}" text-anchor="end" class="l">${id === 'ridge' ? esc(String(d.series[b]?.name ?? '').slice(0, 8)) : `band ${b + 1}`}</text>`
       }).join('')
     }
     case 'rose': {
       const n = vals.length
       return vals.map((v, i) => {
         const a0 = (i / n) * Math.PI * 2 - Math.PI / 2, a1 = ((i + 1) / n) * Math.PI * 2 - Math.PI / 2
-        const r = R * (0.25 + 0.75 * (v / max))
+        const r = R * (0.25 + 0.75 * (Math.abs(v) / max))
         return `<path class="pop" style="animation-delay:${i * 60}ms" d="M${cx},${cy} L${cx + r * Math.cos(a0)},${cy + r * Math.sin(a0)} A${r},${r} 0 0 1 ${cx + r * Math.cos(a1)},${cy + r * Math.sin(a1)} Z" fill="${PAL[i % 10]}" opacity=".88" stroke="#fff" stroke-width="2"><title>${esc(String(labels[i] ?? ''))}: ${compact(v)}</title></path>`
       }).join('') + legend(labels, vals, w, h)
     }
@@ -694,28 +804,30 @@ ${delta !== null ? `<text x="24" y="${top + 80}" font-size="13" font-weight="700
       const semi = DESIGN === 'Semi', sweep = DESIGN === '270°' ? 0.75 : semi ? 0.5 : 1
       return vals.slice(0, 6).map((v, i) => {
         const r = R * (1 - i * 0.15), c = 2 * Math.PI * r
-        return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="rgba(100,116,139,.18)" stroke-width="11" stroke-dasharray="${c * sweep} ${c}" transform="rotate(${semi ? 180 : -90} ${cx} ${cy})"/><circle class="fade" cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${PAL[i % 10]}" stroke-width="11" stroke-linecap="round" stroke-dasharray="${DESIGN === 'Pattern fill' ? '3 7' : `${c * sweep * (v / max)} ${c}`}" transform="rotate(${semi ? 180 : -90} ${cx} ${cy})"><title>${esc(String(labels[i] ?? ''))}: ${compact(v)}</title></circle>`
+        return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="rgba(100,116,139,.18)" stroke-width="11" stroke-dasharray="${c * sweep} ${c}" transform="rotate(${semi ? 180 : -90} ${cx} ${cy})"/><circle class="fade" cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${PAL[i % 10]}" stroke-width="11" stroke-linecap="round" stroke-dasharray="${DESIGN === 'Pattern fill' ? '3 7' : `${c * sweep * (Math.abs(v) / max)} ${c}`}" transform="rotate(${semi ? 180 : -90} ${cx} ${cy})"><title>${esc(String(labels[i] ?? ''))}: ${compact(v)}</title></circle>`
       }).join('') + legend(labels, vals, w, h)
     }
     case 'linear': {
       const vertical = (DESIGN ?? '').includes('Vertical')
-      const rh = (h - top - 14) / Math.max(vals.length, 1)
-      return vals.map((v, i) => {
-        const f = v / max
+      const shown = vertical ? vals.length : Math.min(vals.length, fitRows(18))
+      const rh = (h - top - 14) / Math.max(shown, 1)
+      const lx = Math.min(118, w * 0.32), tw = Math.max(20, w - lx - 52)
+      return vals.slice(0, shown).map((v, i) => {
+        const f = Math.abs(v) / max
         if (vertical) {
-          const bw = (w - 40) / vals.length, x = 20 + i * bw, bh = h - top - 44
-          return `<rect x="${x + 6}" y="${top + 8}" width="${bw - 14}" height="${bh}" rx="8" fill="rgba(100,116,139,.18)"/><rect class="fade" x="${x + 6}" y="${top + 8 + bh * (1 - f)}" width="${bw - 14}" height="${bh * f}" rx="8" fill="${PAL[i % 10]}"/><text x="${x + bw / 2}" y="${h - 12}" text-anchor="middle" class="l">${esc(String(labels[i] ?? '').slice(0, 9))}</text>`
+          const bw = Math.max(14, (w - 40) / vals.length), x = 20 + i * bw, bh = Math.max(20, h - top - 44)
+          return `<rect x="${x + 4}" y="${top + 8}" width="${Math.max(4, bw - 10)}" height="${bh}" rx="8" fill="rgba(100,116,139,.18)"/><rect class="fade" x="${x + 4}" y="${top + 8 + bh * (1 - f)}" width="${Math.max(4, bw - 10)}" height="${Math.max(1, bh * f)}" rx="8" fill="${PAL[i % 10]}"/><text x="${x + bw / 2}" y="${h - 12}" text-anchor="middle" class="l">${esc(String(labels[i] ?? '').slice(0, 9))}</text>`
         }
         const y = top + 8 + i * rh
         const inner = DESIGN === 'Bar in Bar'
-          ? `<rect x="118" y="${y + rh * 0.18}" width="${w - 170}" height="${rh * 0.64}" rx="6" fill="rgba(100,116,139,.2)"/><rect class="fade" x="118" y="${y + rh * 0.3}" width="${(w - 170) * f}" height="${rh * 0.4}" rx="4" fill="${PAL[i % 10]}"/>`
+          ? `<rect x="${lx}" y="${y + rh * 0.18}" width="${tw}" height="${Math.max(2, rh * 0.64)}" rx="6" fill="rgba(100,116,139,.2)"/><rect class="fade" x="${lx}" y="${y + rh * 0.3}" width="${Math.max(1, tw * f)}" height="${Math.max(2, rh * 0.4)}" rx="4" fill="${PAL[i % 10]}"/>`
           : DESIGN === 'Thermometer'
-            ? `<circle cx="132" cy="${y + rh / 2}" r="${rh * 0.34}" fill="${PAL[i % 10]}"/><rect x="132" y="${y + rh * 0.34}" width="${w - 190}" height="${rh * 0.32}" rx="${rh * 0.16}" fill="rgba(100,116,139,.2)"/><rect class="fade" x="132" y="${y + rh * 0.34}" width="${(w - 190) * f}" height="${rh * 0.32}" rx="${rh * 0.16}" fill="${PAL[i % 10]}"/>`
+            ? `<circle cx="${lx + 14}" cy="${y + rh / 2}" r="${Math.max(3, rh * 0.34)}" fill="${PAL[i % 10]}"/><rect x="${lx + 14}" y="${y + rh * 0.34}" width="${Math.max(10, tw - 14)}" height="${Math.max(2, rh * 0.32)}" rx="${rh * 0.16}" fill="rgba(100,116,139,.2)"/><rect class="fade" x="${lx + 14}" y="${y + rh * 0.34}" width="${Math.max(1, (tw - 14) * f)}" height="${Math.max(2, rh * 0.32)}" rx="${rh * 0.16}" fill="${PAL[i % 10]}"/>`
             : DESIGN === 'Cylinder'
-              ? `<rect x="118" y="${y + rh * 0.16}" width="${w - 170}" height="${rh * 0.68}" rx="${rh * 0.34}" fill="rgba(100,116,139,.2)"/><rect class="fade" x="118" y="${y + rh * 0.16}" width="${(w - 170) * f}" height="${rh * 0.68}" rx="${rh * 0.34}" fill="${PAL[i % 10]}" opacity=".85"/><ellipse cx="${118 + (w - 170) * f}" cy="${y + rh / 2}" rx="6" ry="${rh * 0.34}" fill="${PAL[i % 10]}"/>`
-              : `<rect x="118" y="${y + rh * 0.24}" width="${w - 170}" height="${rh * 0.52}" rx="7" fill="rgba(100,116,139,.18)"/><rect class="fade" x="118" y="${y + rh * 0.24}" width="${(w - 170) * f}" height="${rh * 0.52}" rx="7" fill="${PAL[i % 10]}"/>`
-        return `<text x="110" y="${y + rh / 2 + 3}" text-anchor="end" class="l">${esc(String(labels[i] ?? '').slice(0, 15))}</text>${inner}<text x="${w - 12}" y="${y + rh / 2 + 3}" text-anchor="end" class="l">${compact(v)}</text>`
-      }).join('')
+              ? `<rect x="${lx}" y="${y + rh * 0.16}" width="${tw}" height="${Math.max(2, rh * 0.68)}" rx="${rh * 0.34}" fill="rgba(100,116,139,.2)"/><rect class="fade" x="${lx}" y="${y + rh * 0.16}" width="${Math.max(1, tw * f)}" height="${Math.max(2, rh * 0.68)}" rx="${rh * 0.34}" fill="${PAL[i % 10]}" opacity=".85"/><ellipse cx="${lx + tw * f}" cy="${y + rh / 2}" rx="6" ry="${Math.max(2, rh * 0.34)}" fill="${PAL[i % 10]}"/>`
+              : `<rect x="${lx}" y="${y + rh * 0.24}" width="${tw}" height="${Math.max(2, rh * 0.52)}" rx="7" fill="rgba(100,116,139,.18)"/><rect class="fade" x="${lx}" y="${y + rh * 0.24}" width="${Math.max(1, tw * f)}" height="${Math.max(2, rh * 0.52)}" rx="7" fill="${PAL[i % 10]}"/>`
+        return `<text x="${lx - 8}" y="${y + rh / 2 + 3}" text-anchor="end" class="l">${esc(String(labels[i] ?? '').slice(0, 15))}</text>${inner}<text x="${w - 12}" y="${y + rh / 2 + 3}" text-anchor="end" class="l">${compact(v)}</text>`
+      }).join('') + (vertical ? '' : moreNote(shown))
     }
     case 'datepicker': case 'slicerpanel': {
       const presets = id === 'datepicker' ? ['Last 12M', 'Last 6M', 'Last 3M', 'All'] : labels.slice(0, 8).map(String)
@@ -723,11 +835,11 @@ ${delta !== null ? `<text x="24" y="${top + 80}" font-size="13" font-weight="700
       const bw = (w - 40 - (cols - 1) * 8) / cols
       let s = presets.map((p, i) => {
         const x = 20 + (i % cols) * (bw + 8), y = top + 14 + Math.floor(i / cols) * 40
-        return `<rect class="fade" x="${x}" y="${y}" width="${bw}" height="32" rx="16" fill="${i === 0 ? PAL[0] : 'rgba(100,116,139,.14)'}"/><text x="${x + bw / 2}" y="${y + 20}" text-anchor="middle" font-size="11" font-weight="700" fill="${i === 0 ? '#fff' : '#64748b'}">${esc(p.slice(0, 18))}</text>`
+        return `<rect class="fade" x="${x}" y="${y}" width="${Math.max(10, bw)}" height="32" rx="16" fill="${i === 0 ? PAL[0] : 'rgba(100,116,139,.14)'}"/><text x="${x + bw / 2}" y="${y + 20}" text-anchor="middle" font-size="11" font-weight="700" fill="${i === 0 ? '#fff' : '#64748b'}">${esc(p.slice(0, 18))}</text>`
       }).join('')
       if (id === 'datepicker') {
-        const a = axes(w, h, top + 66, max, labels)
-        s += a.s + `<path class="line" d="${pathOf(pts(vals, a.L, a.pw, a.T, a.ph, max))}" fill="none" stroke="${PAL[0]}" stroke-width="2.5"/>`
+        const a = axes(w, h, top + 66, hi || 1, labels, lo)
+        s += a.s + `<path class="line" d="${pathOf(pts(vals, a.L, a.pw, a.T, a.ph, hi || 1, lo))}" fill="none" stroke="${PAL[0]}" stroke-width="2.5"/>`
         s += `<text x="20" y="${top + 62}" class="l">${esc(String(labels[0] ?? ''))} – ${esc(String(labels[labels.length - 1] ?? ''))}</text>`
       } else {
         s += `<text x="20" y="${h - 14}" class="l">Multi-select panel — filtering stays with the fidelity slicer</text>`
@@ -735,7 +847,7 @@ ${delta !== null ? `<text x="24" y="${top + 80}" font-size="13" font-weight="700
       return s
     }
     case 'pictogram': {
-      const share = vals[0] / total
+      const share = magTotal > 0 ? Math.abs(vals[0]) / magTotal : 0
       const filled = Math.round(share * 100)
       return Array.from({ length: 100 }, (_, i) => {
         const x = 24 + (i % 10) * ((w - 48) / 10), y = top + 16 + Math.floor(i / 10) * ((h - top - 60) / 10)
@@ -756,8 +868,8 @@ function legend(labels: string[], vals: number[], w: number, h: number): string 
   }).join('')
 }
 
-function gauge(value: number, max: number, cx: number, cy: number, R: number, variant: string, name: string): string {
-  const f = Math.max(0, Math.min(1, value / (max || 1)))
+function gauge(value: number, max: number, cx: number, cy: number, R: number, variant: string, name: string, min = 0): string {
+  const f = Math.max(0, Math.min(1, (value - min) / ((max - min) || 1)))
   const arc = (frac: number, r: number, color: string, width: number) => {
     const a0 = Math.PI, a1 = Math.PI + frac * Math.PI
     return `<path d="M${cx + r * Math.cos(a0)},${cy + r * Math.sin(a0)} A${r},${r} 0 0 1 ${cx + r * Math.cos(a1)},${cy + r * Math.sin(a1)}" fill="none" stroke="${color}" stroke-width="${width}" stroke-linecap="round"/>`

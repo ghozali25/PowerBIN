@@ -46,9 +46,16 @@ pub fn render(cc: &ChartCtx<'_>) -> Group {
         .filter(|(_, s)| s.secondary)
         .map(|(i, _)| i)
         .collect();
-    let stacked = cc.kind == ChartKind::StackedArea;
+    let percent = cc.kind == ChartKind::PercentStackedArea;
+    let stacked = percent || cc.kind == ChartKind::StackedArea;
     let fill = cc.kind != ChartKind::Line;
-    let domain = line_domain(cc, &primary, stacked, fill);
+    let domain = if percent {
+        let segs = super::bar::segments(data, &primary, 0..data.len(), super::Stacking::Percent);
+        let lo = segs.iter().map(|s| s.from.min(s.to)).fold(0.0f64, f64::min);
+        (lo.clamp(-1.0, 0.0), 1.0)
+    } else {
+        line_domain(cc, &primary, stacked, fill)
+    };
     let domain2 = (!secondary.is_empty()).then(|| line_domain(cc, &secondary, false, false));
     let culture = cc.culture();
     let fmt = |idx: &[usize]| {
@@ -62,7 +69,14 @@ pub fn render(cc: &ChartCtx<'_>) -> Group {
     let spec = Spec {
         domain,
         domain2,
-        style: fmt(&primary),
+        style: if percent {
+            NumberStyle {
+                percent: true,
+                ..NumberStyle::default()
+            }
+        } else {
+            fmt(&primary)
+        },
         style2: fmt(&secondary),
         allow_continuous: true,
         bars: false,
@@ -175,6 +189,16 @@ pub fn draw_series(
     // Running stacks per category (positive, negative).
     let mut stack_pos = vec![0.0; data.len()];
     let mut stack_neg = vec![0.0; data.len()];
+    let percent = cc.kind == ChartKind::PercentStackedArea;
+    // Per-category absolute totals for 100% shares (same rule as bars).
+    let totals: Vec<f64> = (0..data.len())
+        .map(|i| {
+            idx.iter()
+                .filter_map(|s| data.series.get(*s)?.value(i))
+                .map(f64::abs)
+                .sum()
+        })
+        .collect();
     let mut placed_labels: Vec<Rect> = Vec::new();
     let max_abs = idx
         .iter()
@@ -197,6 +221,12 @@ pub fn draw_series(
                     runs.push(Vec::new());
                 }
                 continue;
+            };
+            let v = if percent {
+                let total = totals.get(i).copied().unwrap_or(0.0);
+                if total > 0.0 { v / total } else { 0.0 }
+            } else {
+                v
             };
             let (top, base) = if stacked {
                 let slot = if v >= 0.0 {

@@ -37,6 +37,13 @@ pub enum FieldExpr {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         variation: Option<PropertyVariation>,
     },
+    /// A sparkline column (`SparklineData`): `measure` evaluated per
+    /// value of each grouping field (usually one date hierarchy level),
+    /// drawn as a mini chart in a matrix/table cell.
+    Sparkline {
+        measure: Box<FieldExpr>,
+        groupings: Vec<FieldExpr>,
+    },
     /// A constant.
     Literal(Literal),
     /// Any other semantic-query expression, verbatim.
@@ -81,13 +88,17 @@ impl FieldExpr {
         }
     }
 
-    /// The innermost expression below any aggregations.
+    /// The innermost expression below any aggregations (a sparkline's
+    /// measure).
     pub fn base(&self) -> &FieldExpr {
         let mut e = self;
-        while let FieldExpr::Aggregation { expr, .. } = e {
-            e = expr;
+        loop {
+            match e {
+                FieldExpr::Aggregation { expr, .. } => e = expr,
+                FieldExpr::Sparkline { measure, .. } => e = measure,
+                _ => return e,
+            }
         }
-        e
     }
 
     /// Table the expression refers to.
@@ -136,6 +147,27 @@ impl FieldExpr {
                 Some(v) => format!("{entity}.{}.{hierarchy}.{level}", v.property),
                 None => format!("{entity}.{hierarchy}.{level}"),
             }),
+            FieldExpr::Sparkline { measure, groupings } => {
+                let inner = measure.query_ref()?;
+                let groups: Vec<String> = groupings
+                    .iter()
+                    .map(|g| match g {
+                        // Legacy query refs name the variation:
+                        // `Sales.Date.Variation.Date Hierarchy.Month`.
+                        FieldExpr::HierarchyLevel {
+                            entity,
+                            hierarchy,
+                            level,
+                            variation: Some(v),
+                        } => Some(format!(
+                            "{entity}.{}.{}.{hierarchy}.{level}",
+                            v.property, v.name
+                        )),
+                        other => other.query_ref(),
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                Some(format!("SparklineData({inner}_[{}])", groups.join(", ")))
+            }
             FieldExpr::Literal(_) | FieldExpr::Unknown(_) => None,
         }
     }

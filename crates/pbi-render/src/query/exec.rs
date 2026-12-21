@@ -485,6 +485,114 @@ impl Exec<'_> {
             .collect()
     }
 
+    /// Sort-by values of one column (see [`Exec::level_orders`]).
+    fn column_order(&self, col: &ColumnRef) -> Option<HashMap<ValueKey, Value>> {
+        let sb = self.sort_by_column(col)?;
+        let rows = self
+            .env
+            .summarize(&self.filters.context, &[col, &sb], &[], self.limits)
+            .ok()?;
+        let mut order = HashMap::with_capacity(rows.len());
+        for row in rows {
+            if let [v, by, ..] = row.as_slice() {
+                order
+                    .entry(ValueKey::from(v))
+                    .and_modify(|o: &mut Value| {
+                        if by.total_cmp(o).is_lt() {
+                            *o = by.clone();
+                        }
+                    })
+                    .or_insert_with(|| by.clone());
+            }
+        }
+        Some(order)
+    }
+
+    /// Sparkline points of value field `field` per group key: the field's
+    /// measure evaluated per sparkline grouping value, grouped by
+    /// `group_fields` (the cell's row/column path fields). Points are
+    /// aligned on the grouping values present anywhere in the visual, in
+    /// grouping order (sort-by column first, so date hierarchy months run
+    /// January…December); a grouping value a cell has no data for is a
+    /// BLANK point. `None` when the field is not a sparkline or the query
+    /// fails (the cell then shows its total only).
+    fn sparkline_series(
+        &self,
+        field: usize,
+        group_fields: &[usize],
+    ) -> Option<HashMap<Vec<ValueKey>, Vec<Option<f64>>>> {
+        let planned = self.fields.get(field)?;
+        let groupings = planned.sparkline.as_ref()?;
+        if groupings.is_empty() {
+            return None;
+        }
+        let measure = planned.value()?;
+        let mut groups: Vec<ColumnRef> = group_fields
+            .iter()
+            .filter_map(|&i| self.fields.get(i).and_then(PlannedField::group).cloned())
+            .collect();
+        let n_path = groups.len();
+        groups.extend(groupings.iter().cloned());
+        let refs: Vec<&ColumnRef> = groups.iter().collect();
+        let rows = self
+            .env
+            .summarize(
+                &self.filters.context,
+                &refs,
+                &[measure.dax.as_str()],
+                self.limits,
+            )
+            .ok()?;
+        let orders: Vec<Option<HashMap<ValueKey, Value>>> =
+            groupings.iter().map(|c| self.column_order(c)).collect();
+        // The grouping tuples present, in grouping order.
+        let mut tuples: Vec<Row> = Vec::new();
+        for row in &rows {
+            let tuple: Row = row
+                .get(n_path..n_path + groupings.len())
+                .unwrap_or_default()
+                .to_vec();
+            if !tuples.contains(&tuple) {
+                tuples.push(tuple);
+            }
+        }
+        tuples.sort_by(|a, b| {
+            for (i, order) in orders.iter().enumerate() {
+                let (x, y) = (
+                    a.get(i).unwrap_or(&Value::Blank),
+                    b.get(i).unwrap_or(&Value::Blank),
+                );
+                let o = level_cmp(order.as_ref(), x, y);
+                if o.is_ne() {
+                    return o;
+                }
+            }
+            std::cmp::Ordering::Equal
+        });
+        tuples.truncate(512);
+        let mut out: HashMap<Vec<ValueKey>, Vec<Option<f64>>> = HashMap::new();
+        for row in &rows {
+            let path: Vec<ValueKey> = keys_of(row.get(..n_path).unwrap_or_default());
+            let tuple: Row = row
+                .get(n_path..n_path + groupings.len())
+                .unwrap_or_default()
+                .to_vec();
+            let Some(pos) = tuples.iter().position(|t| *t == tuple) else {
+                continue;
+            };
+            let point = row
+                .get(n_path + groupings.len())
+                .filter(|v| v.is_numeric())
+                .and_then(Value::as_f64)
+                .filter(|v| v.is_finite());
+            let points = out.entry(path).or_insert_with(|| vec![None; tuples.len()]);
+            if let Some(slot) = points.get_mut(pos) {
+                *slot = point;
+            }
+        }
+        Some(out)
+    }
+
     fn layout(
         &self,
         group_fields: &[usize],
@@ -900,12 +1008,37 @@ impl Exec<'_> {
         self.infer_types(&rows, &layout);
         self.truncate(&mut rows, self.limits.max_rows);
         let order: Vec<usize> = (0..self.visible).collect();
+        // Sparkline points per sparkline value field, by group key.
+        let sparklines: Vec<Option<HashMap<Vec<ValueKey>, Vec<Option<f64>>>>> = order
+            .iter()
+            .map(|&f| self.sparkline_series(f, &groups))
+            .collect();
+        let sparkline_totals: Vec<Option<Vec<Option<f64>>>> = order
+            .iter()
+            .map(|&f| {
+                self.sparkline_series(f, &[])
+                    .and_then(|m| m.into_values().next())
+            })
+            .collect();
         let cells: Vec<Vec<CellValue>> = rows
             .iter()
             .map(|r| {
+                let path = keys_of(r.get(..groups.len()).unwrap_or_default());
                 order
                     .iter()
-                    .map(|&f| self.cell_at(r, &layout, f, false))
+                    .enumerate()
+                    .map(|(i, &f)| {
+                        let mut cell = self.cell_at(r, &layout, f, false);
+                        if let Some(points) = sparklines
+                            .get(i)
+                            .and_then(Option::as_ref)
+                            .and_then(|m| m.get(&path))
+                        {
+                            cell.sparkline = Some(points.clone());
+                            cell.formatted = String::new();
+                        }
+                        cell
+                    })
                     .collect()
             })
             .collect();
@@ -925,9 +1058,17 @@ impl Exec<'_> {
         let totals = total.as_ref().map(|(row, l)| {
             order
                 .iter()
-                .map(|&f| match l.value_pos(f) {
-                    Some(_) => self.cell_at(row, l, f, false),
-                    None => CellValue::blank(),
+                .enumerate()
+                .map(|(i, &f)| {
+                    let mut cell = match l.value_pos(f) {
+                        Some(_) => self.cell_at(row, l, f, false),
+                        None => CellValue::blank(),
+                    };
+                    if let Some(points) = sparkline_totals.get(i).and_then(Option::as_ref) {
+                        cell.sparkline = Some(points.clone());
+                        cell.formatted = String::new();
+                    }
+                    cell
                 })
                 .collect()
         });
@@ -1261,7 +1402,33 @@ impl Exec<'_> {
             }
         }
 
+        // Sparkline points per value field, keyed by (row depth, column
+        // path length, cell path).
+        let mut sparklines: Vec<HashMap<(usize, usize, Vec<ValueKey>), Vec<Option<f64>>>> =
+            Vec::with_capacity(vals_all.len());
+        for &f in &vals_all {
+            let mut map = HashMap::new();
+            if self.fields.get(f).is_some_and(|pf| pf.sparkline.is_some()) {
+                for i in 0..=r {
+                    for j in 0..=c {
+                        let groups: Vec<usize> = rows_f
+                            .iter()
+                            .take(i)
+                            .chain(cols_f.iter().take(j))
+                            .copied()
+                            .collect();
+                        if let Some(series) = self.sparkline_series(f, &groups) {
+                            for (path, points) in series {
+                                map.insert((i, j, path), points);
+                            }
+                        }
+                    }
+                }
+            }
+            sparklines.push(map);
+        }
         let ctx = MatrixCtx {
+            sparklines: &sparklines,
             grid: &grid,
             columns: &columns,
             rows_f: &rows_f,
@@ -1375,7 +1542,16 @@ impl Exec<'_> {
                 let format = level
                     .and_then(|l| l.formats.get(q).copied().flatten())
                     .and_then(|p| found.and_then(|vals| vals.get(p)));
-                let cell = self.cell_formatted(v, f, false, format);
+                let mut cell = self.cell_formatted(v, f, false, format);
+                if let Some(points) = ctx
+                    .sparklines
+                    .get(q)
+                    .and_then(|m| m.get(&(d, path.len(), key.clone())))
+                {
+                    cell.sparkline = Some(points.clone());
+                    // A sparkline cell shows the mini chart, not its total.
+                    cell.formatted = String::new();
+                }
                 if q < nvals {
                     cells.push(cell);
                 } else {
@@ -1446,6 +1622,9 @@ struct Level {
 }
 
 struct MatrixCtx<'a> {
+    /// Sparkline points per value field (`vals_all` order), keyed by
+    /// (row depth, column path length, cell path).
+    sparklines: &'a [HashMap<(usize, usize, Vec<ValueKey>), Vec<Option<f64>>>],
     grid: &'a [Vec<Level>],
     columns: &'a [(Vec<Value>, bool)],
     rows_f: &'a [usize],

@@ -120,3 +120,37 @@ Power Apps and Power Automate visuals need Microsoft AI/service
 backends; they stay fidelity with honest explanations in the
 ribbon audit, not silently dropped. Map/filled map/azure map
 convert to Globe/Choropleth (no world geometry shipped).
+
+## Chart-support matrix (verified 21 Dec 2026)
+
+Automated matrix in `app/tests/animated.test.ts` ("matrix: …"): all 48
+Animated charts + 7 effects × 13 data shapes (normal, single point,
+negative, all-negative, zero, text-only, slicer text, numeric year
+labels, card, gauge Y/Min/Max/Target, parenthesised negatives, blanks,
+60 categories, tiny values) × 3 sizes (420×300, 160×100, 80×60), plus
+every design × every theme on signed data, plus every fidelity
+`visualType` in `FIDELITY_VISUAL_TYPES` mapped through `animatedFor`.
+Pass bar: SVG renders with no "No data", no NaN/Infinity, no negative
+geometry, and real labels/values present (slicer values, text-table
+cells, year axis, gauge value, third measure in bar/line).
+
+Fidelity side (`pbi-render`): every built-in visual type has a renderer.
+`hundredPercentStackedAreaChart` renders as a 100% stacked area (percent
+axis); `listSlicer`/`textSlicer` use the slicer renderer; types without a
+dedicated renderer (decomposition tree, key influencers, scorecard, Q&A,
+narrative, paginated report, R/Python, Power Apps/Automate, custom
+visuals) render their summarized data as a table — placeholder only when
+there is no table data, embedded content never executed. See
+[VISUALS.md](VISUALS.md).
+
+Honest limits that remain (not "unsupported"): globe/choropleth have no
+world geometry (stylised/tile forms); sankey/sunburst/chord/network/
+decomposition use the one category level in summarized data (hub-and-
+spoke, no invented pair edges); candlestick derives O/H/L/C from the
+value series when only one measure is bound; bklit React islands cover
+24 of the 48 catalog ids and take at most two numeric series — the rest,
+text-only data, and 3+ measures render in the SVG renderer so no data is
+dropped; row-heavy charts cap visible rows to the card height and show
+"+N more". In the editor, an Animated visual whose summarized data is
+empty/failed leaves the fidelity visual visible instead of covering it
+with a "No data" card; Dashboard shows the visual title card instead.

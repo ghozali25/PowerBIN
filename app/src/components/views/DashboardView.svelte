@@ -1,6 +1,6 @@
 <script lang="ts">
   import AnimatedVisual from '../AnimatedVisual.svelte'
-  import { chartData } from '../../lib/animated'
+  import { parseCsv } from '../../lib/animated'
   import * as backend from '../../lib/backend'
   import type { PageDto, ReportDto, VisualDto } from '../../lib/bindings'
 
@@ -29,7 +29,7 @@
   const visuals = $derived(page.visuals.filter((v) => !v.hidden && !v.isGroup))
   const pct = (v: number, total: number) => `${(v / Math.max(total, 1)) * 100}%`
   const isSlicer = (v: VisualDto) => v.visualType.toLowerCase().includes('slicer')
-  const isText = (v: VisualDto) => ['textbox', 'shape', 'basicShape'].includes(v.visualType)
+  const isText = (v: VisualDto) => ['textbox', 'shape', 'basicShape', 'image', 'actionButton', 'pageNavigator', 'bookmarkNavigator', 'group'].includes(v.visualType)
 
   // Slicer dropdown options from the visual's own summarized data.
   let slicerOptions = $state<Record<string, string[]>>({})
@@ -37,7 +37,7 @@
     void generation
     for (const v of visuals.filter(isSlicer)) {
       void backend.visualDataCsv(report.id, page.id, v.name).then((r) => {
-        if (r.ok) slicerOptions = { ...slicerOptions, [v.name]: chartData(r.value).labels }
+        if (r.ok) slicerOptions = { ...slicerOptions, [v.name]: parseCsv(r.value).slice(1).map((row) => row[0] ?? '').filter(Boolean) }
       })
     }
   })

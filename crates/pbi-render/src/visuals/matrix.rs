@@ -58,7 +58,7 @@ use super::table::grid::{
     EXPANDER_LEAD, Grid, GridCell, GridColumn, GridMetrics, GridModel, GridRow, GridScroll,
     GridStyle, HeaderCell, PreparedGrid, RowKind,
 };
-use super::table::{dataview, env, parse_align, set_style};
+use super::table::{dataview, env, parse_align, set_style, sparkline_cell};
 
 /// Label of subtotal and grand-total rows and columns.
 pub const TOTAL_LABEL: &str = "Total";
@@ -267,7 +267,7 @@ fn build(
             .text("columnHeaders", "alignment")
             .and_then(|a| parse_align(&a)),
     };
-    let (mut model, refs, nodes) = model(dv, m, &settings);
+    let (mut model, refs, nodes) = model(ctx, dv, m, &settings);
     apply_conditional(ctx, dv, m, &mut model, &nodes);
     Some((model, style, refs))
 }
@@ -284,6 +284,7 @@ struct Settings {
 /// The grid model, the body rows' identities and the node each body row
 /// (then the grand-total row) shows values of (`None`: empty cells).
 fn model<'m>(
+    ctx: &VisualCtx<'_>,
     dv: &DataView,
     m: &'m Matrix,
     s: &Settings,
@@ -400,6 +401,9 @@ fn model<'m>(
 
     // Body rows.
     let mut b = RowBuilder {
+        ctx,
+        dv,
+        m,
         s,
         row_cols,
         value_cols,
@@ -416,13 +420,20 @@ fn model<'m>(
             first.row_header = true;
         }
         cells.extend((0..value_cols).map(|k| {
-            GridCell::text(
-                m.rows
-                    .cells
-                    .get(k)
-                    .map(|c| c.formatted.clone())
-                    .unwrap_or_default(),
-            )
+            let cell = m.rows.cells.get(k);
+            let sparkline = cell.and_then(|c| {
+                let v = k % m.values.len().max(1);
+                let query_ref = m
+                    .values
+                    .get(v)
+                    .and_then(|&mi| dv.meta(mi))
+                    .map_or("", |meta| meta.query_ref.as_str());
+                sparkline_cell(ctx, query_ref, c)
+            });
+            GridCell {
+                sparkline,
+                ..GridCell::text(cell.map(|c| c.formatted.clone()).unwrap_or_default())
+            }
         }));
         GridRow {
             cells,
@@ -559,6 +570,9 @@ fn apply_conditional(
 
 /// Flattens the row hierarchy into grid rows.
 struct RowBuilder<'a, 'm> {
+    ctx: &'a VisualCtx<'a>,
+    dv: &'a DataView,
+    m: &'m Matrix,
     s: &'a Settings,
     row_cols: usize,
     value_cols: usize,
@@ -589,15 +603,30 @@ impl<'m> RowBuilder<'_, 'm> {
     fn value_cells(&self, node: &MatrixNode, blank: bool) -> Vec<GridCell> {
         (0..self.value_cols)
             .map(|k| {
+                let cell = node.cells.get(k);
                 let text = if blank {
                     String::new()
                 } else {
-                    node.cells
-                        .get(k)
-                        .map(|c| c.formatted.clone())
-                        .unwrap_or_default()
+                    cell.map(|c| c.formatted.clone()).unwrap_or_default()
                 };
-                GridCell::text(text)
+                let sparkline = if blank {
+                    None
+                } else {
+                    cell.and_then(|c| {
+                        let v = k % self.m.values.len().max(1);
+                        let query_ref = self
+                            .m
+                            .values
+                            .get(v)
+                            .and_then(|&mi| self.dv.meta(mi))
+                            .map_or("", |meta| meta.query_ref.as_str());
+                        sparkline_cell(self.ctx, query_ref, c)
+                    })
+                };
+                GridCell {
+                    sparkline,
+                    ..GridCell::text(text)
+                }
             })
             .collect()
     }

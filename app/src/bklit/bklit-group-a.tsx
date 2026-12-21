@@ -89,9 +89,15 @@ const matcher = (design: string) => {
   return (...words: string[]) => words.some((w) => s.includes(w));
 };
 
-const parseMonth = (label: string) => {
+const MONTH_NAMES = ["january","february","march","april","may","june","july","august","september","october","november","december"];
+const parseMonth = (label: string, index = 0) => {
+  const named = MONTH_NAMES.findIndex((n) => n.startsWith(label.trim().toLowerCase().slice(0, 3)) && label.trim().length >= 3);
+  if (named >= 0) return new Date(2025, named, 1);
   const [y, m] = label.split("-").map(Number);
-  return new Date(y || 2025, (m || 1) - 1, 1);
+  if (y && m) return new Date(y, m - 1, 1);
+  // Non-date categories: spread rows over consecutive months so bars
+  // do not all stack on one x position.
+  return new Date(2025, index, 1);
 };
 
 interface MonthRow {
@@ -104,7 +110,7 @@ interface MonthRow {
 const monthRows = (d: Data): MonthRow[] =>
   (d.months || [])
     .map(([label, revenue, invoice], i, arr) => ({
-      date: parseMonth(label),
+      date: parseMonth(label, i),
       label,
       revenue,
       invoice,
@@ -118,7 +124,11 @@ const fmtMonth = (date: Date) =>
   date.toLocaleDateString("en-US", { month: "short" }) +
   " " +
   String(date.getFullYear()).slice(-2);
-const xLabels = (rows: MonthRow[]) => rows.map((r) => fmtMonth(r.date));
+/** Real category labels; only YYYY-MM labels are reformatted as MMM YY.
+ * (Non-date categories used to all render as "Jan 25".) */
+const fmtLabel = (label: string) =>
+  /^\d{4}-\d{1,2}/.test(label) ? fmtMonth(parseMonth(label)) : shortCat(label);
+const xLabels = (rows: MonthRow[]) => rows.map((r) => fmtLabel(r.label));
 /** all-zero invoice = flat line + useless 0-100 right axis: hide both */
 const hasInvoice = (rows: MonthRow[]) => rows.some((r) => r.invoice !== 0);
 
@@ -226,7 +236,7 @@ function renderBar(d: Data, design: string): React.ReactNode {
           .slice(-LAST_MONTHS)
           .map(
             ([label, revenue]) =>
-              [fmtMonth(parseMonth(label)), revenue] as [string, number],
+              [fmtLabel(label), revenue] as [string, number],
           );
   const rows = top6Other(source).map(([name, value], i) => ({
     // horizontal destination names stay full (BarYAxis truncates visually);
@@ -657,7 +667,7 @@ function renderLive(d: Data, design: string): React.ReactNode {
     );
     const label =
       months[Math.min(months.length - 1, Math.max(0, idx))]?.[0] ?? "";
-    return label ? fmtMonth(parseMonth(label)) : "";
+    return label ? fmtLabel(label) : "";
   };
   return (
     <div className="bklit-group-a-live" style={{ ...FILL, position: "relative", ["--popover" as any]: "var(--chart-tooltip-background,#111827)", ["--popover-foreground" as any]: "var(--chart-tooltip-foreground,#f9fafb)" }}>

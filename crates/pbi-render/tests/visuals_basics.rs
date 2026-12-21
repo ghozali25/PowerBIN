@@ -1160,6 +1160,58 @@ fn placeholder_lists_type_and_bound_fields() {
 }
 
 #[test]
+fn types_without_a_renderer_show_their_data_as_a_table() {
+    // Decomposition / key influencers / scorecard / Q&A / narrative /
+    // paginated / R / Python / Power Apps / Automate / custom visuals:
+    // with summarized table data they render the real values, not the
+    // placeholder (and nothing embedded is executed).
+    let table = DataView {
+        kind: DataViewKind::Table,
+        metadata: vec![
+            meta("Region", "Values", false),
+            meta("Sales", "Values", true),
+        ],
+        table: Some(TableData {
+            columns: vec![0, 1],
+            rows: vec![
+                vec![
+                    CellValue::new(Value::String("North".into()), "North"),
+                    int(42),
+                ],
+                vec![
+                    CellValue::new(Value::String("South".into()), "South"),
+                    int(17),
+                ],
+            ],
+            totals: None,
+            hidden: Vec::new(),
+        }),
+        ..DataView::default()
+    };
+    for t in [
+        "decompositionTreeVisual",
+        "keyDriversVisual",
+        "scorecard",
+        "qnaVisual",
+        "narrativeVisual",
+        "aiNarratives",
+        "paginatedReportVisual",
+        "pythonVisual",
+        "scriptVisual",
+        "powerApps",
+        "powerAutomate",
+        "someCustomVisual",
+    ] {
+        let v = visual("x", t, (0.0, 0.0, 400.0, 200.0));
+        let (g, _) = render_one(&v, Some(&Ok(table.clone())));
+        assert_ne!(g.class.as_deref(), Some("pbi-placeholder"), "{t}");
+        let all: Vec<String> = texts(&g).into_iter().map(|x| x.1.text).collect();
+        assert!(all.iter().any(|x| x == "North"), "{t}: {all:?}");
+        assert!(all.iter().any(|x| x == "42"), "{t}: {all:?}");
+    }
+}
+
+#[test]
 fn svg_of_basic_visuals_is_deterministic() {
     let visuals = vec![
         textbox(

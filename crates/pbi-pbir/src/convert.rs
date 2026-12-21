@@ -21,7 +21,7 @@ use crate::pbir::{
 };
 use crate::query::{
     AggregationExpr, ExprKind, FieldExprJson, HierarchyExpr, HierarchyLevelExpr,
-    PropertyVariationSourceExpr, QueryExpr, SourceAliases,
+    PropertyVariationSourceExpr, QueryExpr, SourceAliases, SparklineDataExpr,
 };
 use crate::reader::{DEFINITION_PBIR, PbirPage, PbirReport, PbirVisual, REPORT_JSON, VERSION_JSON};
 
@@ -128,6 +128,18 @@ pub(crate) fn field_expr(
         ExprKind::HierarchyLevel(hl) => {
             hierarchy_level(hl, aliases, origin, ctx).unwrap_or_else(unknown)
         }
+        ExprKind::SparklineData(sp) => match &sp.measure {
+            Some(measure) => FieldExpr::Sparkline {
+                measure: Box::new(field_expr(measure, aliases, origin, ctx)),
+                groupings: sp
+                    .groupings
+                    .iter()
+                    .flatten()
+                    .map(|g| field_expr(g, aliases, origin, ctx))
+                    .collect(),
+            },
+            None => unknown(),
+        },
         ExprKind::Literal(l) => match &l.value {
             Some(v) => FieldExpr::Literal(Literal::new(v.clone())),
             None => unknown(),
@@ -804,6 +816,14 @@ pub fn field_expr_to_pbir(expr: &FieldExpr) -> FieldExprJson {
                 ..QueryExpr::default()
             }
         }
+        FieldExpr::Sparkline { measure, groupings } => QueryExpr {
+            sparkline_data: Some(SparklineDataExpr {
+                measure: Some(Box::new(field_expr_to_pbir(measure))),
+                groupings: Some(groupings.iter().map(field_expr_to_pbir).collect()),
+                ..SparklineDataExpr::default()
+            }),
+            ..QueryExpr::default()
+        },
         FieldExpr::Literal(lit) => QueryExpr::literal(&lit.raw),
         FieldExpr::Unknown(val) => serde_json::from_value(val.clone()).unwrap_or_default(),
     }

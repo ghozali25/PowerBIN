@@ -1568,6 +1568,7 @@ pub fn field_ref_out(e: &FieldExpr) -> FieldRefOut {
         FieldExpr::HierarchyLevel { hierarchy, .. } => {
             ("hierarchyLevel", None, Some(hierarchy.clone()))
         }
+        FieldExpr::Sparkline { .. } => ("sparkline", None, None),
         FieldExpr::Literal(_) => ("literal", None, None),
         FieldExpr::Unknown(_) => ("unknown", None, None),
     };
@@ -1686,6 +1687,15 @@ pub fn field_display(e: &FieldExpr) -> String {
             dax_table_ref(entity),
             hierarchy.replace(']', "]]"),
             level.replace(']', "]]")
+        ),
+        FieldExpr::Sparkline { measure, groupings } => format!(
+            "Sparkline({} by {})",
+            field_display(measure),
+            groupings
+                .iter()
+                .map(field_display)
+                .collect::<Vec<_>>()
+                .join(", ")
         ),
         FieldExpr::Literal(l) => literal_display(l),
         FieldExpr::Unknown(_) => "?".to_owned(),

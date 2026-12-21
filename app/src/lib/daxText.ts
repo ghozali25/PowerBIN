@@ -1,0 +1,159 @@
+// DAX editor text commands (Home → Format / Find / Replace in the DAX view):
+// a token-preserving formatter (only whitespace outside strings, quoted names
+// and comments changes) plus find/replace over the query text.
+
+interface Token {
+  text: string
+  /** String literal, quoted table name, bracketed name or comment: verbatim. */
+  verbatim: boolean
+}
+
+function tokenize(text: string): Token[] {
+  const out: Token[] = []
+  let i = 0
+  while (i < text.length) {
+    const c = text[i]
+    if (/\s/.test(c)) {
+      i++
+      continue
+    }
+    if (c === '/' && text[i + 1] === '/') {
+      const end = text.indexOf('\n', i)
+      const stop = end < 0 ? text.length : end
+      out.push({ text: text.slice(i, stop).trimEnd(), verbatim: true })
+      i = stop
+      continue
+    }
+    if (c === '/' && text[i + 1] === '*') {
+      const end = text.indexOf('*/', i + 2)
+      const stop = end < 0 ? text.length : end + 2
+      out.push({ text: text.slice(i, stop), verbatim: true })
+      i = stop
+      continue
+    }
+    if (c === '"' || c === "'" || c === '[') {
+      const close = c === '[' ? ']' : c
+      let j = i + 1
+      while (j < text.length) {
+        if (text[j] === close) {
+          if (text[j + 1] === close) {
+            j += 2
+            continue
+          }
+          j++
+          break
+        }
+        j++
+      }
+      out.push({ text: text.slice(i, j), verbatim: true })
+      i = j
+      continue
+    }
+    const word = /^[A-Za-z_][A-Za-z0-9_.]*/.exec(text.slice(i))
+    if (word) {
+      out.push({ text: word[0], verbatim: false })
+      i += word[0].length
+      continue
+    }
+    const number = /^[0-9]+(\.[0-9]+)?/.exec(text.slice(i))
+    if (number) {
+      out.push({ text: number[0], verbatim: false })
+      i += number[0].length
+      continue
+    }
+    const op = /^(<=|>=|<>|&&|\|\||:=)/.exec(text.slice(i))
+    out.push({ text: op ? op[0] : c, verbatim: false })
+    i += op ? op[0].length : 1
+  }
+  return out
+}
+
+const KEYWORDS = new Set([
+  'DEFINE', 'MEASURE', 'COLUMN', 'TABLE', 'VAR', 'RETURN', 'EVALUATE', 'ORDER', 'BY', 'START',
+  'AT', 'TRUE', 'FALSE', 'BLANK', 'IN', 'NOT', 'AND', 'OR',
+])
+
+/**
+ * Formats DAX: keywords upper-cased, one argument per line inside parentheses
+ * (indented by depth), `VAR`/`RETURN`/`EVALUATE`/`DEFINE` at line starts.
+ * Idempotent; tokens (and therefore the meaning) are preserved exactly.
+ */
+export function formatDax(text: string): string {
+  const tokens = tokenize(text)
+  if (tokens.length === 0) return text
+  const lines: string[] = []
+  let line = ''
+  let depth = 0
+  const flush = () => {
+    if (line.trim()) lines.push(line.trimEnd())
+    line = ''
+  }
+  const indent = () => '    '.repeat(depth)
+  for (let k = 0; k < tokens.length; k++) {
+    const tok = tokens[k]
+    const upper = tok.verbatim ? tok.text : tok.text.toUpperCase()
+    const isKeyword = !tok.verbatim && KEYWORDS.has(upper)
+    const shown = isKeyword ? upper : tok.text
+    if (shown === '(' || shown === '{') {
+      line += shown
+      depth++
+      flush()
+      line = indent()
+      continue
+    }
+    if (shown === ')' || shown === '}') {
+      flush()
+      depth = Math.max(0, depth - 1)
+      line = indent() + shown
+      continue
+    }
+    if (shown === ',') {
+      line += ','
+      flush()
+      line = indent()
+      continue
+    }
+    if (isKeyword && ['VAR', 'RETURN', 'EVALUATE', 'DEFINE', 'ORDER'].includes(upper) && line.trim()) {
+      flush()
+      line = indent()
+    }
+    if (line.trim() && !line.endsWith(' ') && shown !== '[' && !line.endsWith('[')) line += ' '
+    line += shown
+    if (tok.verbatim && tok.text.startsWith('//')) {
+      flush()
+      line = indent()
+    }
+  }
+  flush()
+  return lines.join('\n')
+}
+
+/** All match ranges of `needle` in `text` (case-insensitive unless told). */
+export function findAll(text: string, needle: string, caseSensitive = false): { start: number; end: number }[] {
+  if (!needle) return []
+  const hay = caseSensitive ? text : text.toLowerCase()
+  const pin = caseSensitive ? needle : needle.toLowerCase()
+  const out: { start: number; end: number }[] = []
+  for (let i = hay.indexOf(pin); i >= 0; i = hay.indexOf(pin, i + Math.max(1, pin.length))) {
+    out.push({ start: i, end: i + pin.length })
+  }
+  return out
+}
+
+/** The next match at or after `from`, wrapping to the first; `null` if none. */
+export function findNext(text: string, needle: string, from: number, caseSensitive = false): { start: number; end: number } | null {
+  const all = findAll(text, needle, caseSensitive)
+  return all.find((m) => m.start >= from) ?? all[0] ?? null
+}
+
+/** Replaces every match; returns the new text and how many were replaced. */
+export function replaceAll(text: string, needle: string, replacement: string, caseSensitive = false): { text: string; count: number } {
+  const matches = findAll(text, needle, caseSensitive)
+  let out = ''
+  let last = 0
+  for (const m of matches) {
+    out += text.slice(last, m.start) + replacement
+    last = m.end
+  }
+  return { text: out + text.slice(last), count: matches.length }
+}

@@ -557,6 +557,7 @@ fn field_kind(e: &FieldExpr) -> FieldKindDto {
         FieldExpr::Measure { .. } => FieldKindDto::Measure,
         FieldExpr::Aggregation { .. } => FieldKindDto::Aggregation,
         FieldExpr::HierarchyLevel { .. } => FieldKindDto::HierarchyLevel,
+        FieldExpr::Sparkline { .. } => FieldKindDto::Measure,
         FieldExpr::Literal(_) => FieldKindDto::Literal,
         FieldExpr::Unknown(_) => FieldKindDto::Unknown,
     }
@@ -616,6 +617,9 @@ fn format_field_at(e: &FieldExpr, depth: usize) -> String {
             dax_measure_ref(hierarchy),
             dax_measure_ref(level)
         ),
+        FieldExpr::Sparkline { measure, .. } => {
+            format!("Sparkline({})", format_field_at(measure, depth + 1))
+        }
         FieldExpr::Literal(l) => format_literal(l),
         FieldExpr::Unknown(_) => "(expression)".to_owned(),
     }

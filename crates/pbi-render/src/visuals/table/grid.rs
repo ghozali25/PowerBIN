@@ -362,7 +362,22 @@ pub(crate) struct GridCell {
     pub hit: Option<(usize, usize)>,
     /// Conditional formatting (background, font color, data bar, icon).
     pub cf: Option<Box<CellStyle>>,
+    /// Sparkline mini chart instead of text (a `SparklineData` column).
+    pub sparkline: Option<Box<SparklineCell>>,
 }
+
+/// A sparkline in a grid cell: points in grouping order (`None` = BLANK),
+/// drawn as mini columns (default) or a line.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SparklineCell {
+    pub points: Vec<Option<f64>>,
+    pub line: bool,
+    pub color: Color,
+}
+
+/// Auto width of a sparkline column (the service's default sparkline
+/// column is about this wide; `columnWidth` overrides it).
+pub(crate) const SPARKLINE_WIDTH: f64 = 120.0;
 
 impl GridCell {
     pub(crate) fn text(text: impl Into<String>) -> Self {
@@ -665,6 +680,7 @@ fn layout_fingerprint(model: &GridModel, style: &GridStyle, viewport_width: f64)
         (row.kind as u8, row.cells.len()).hash(h);
         for c in &row.cells {
             c.text.hash(h);
+            c.sparkline.is_some().hash(h);
             c.indent.to_bits().hash(h);
             c.expander.hash(h);
             c.row_header.hash(h);
@@ -931,10 +947,14 @@ impl<'m, 'f> Grid<'m, 'f> {
                 if let Some(cell) = row.cells.get(i) {
                     let id = Self::cell_style(row.kind, cell);
                     let (before, after) = self.icon_space(row.kind, cell);
-                    let w = self.m.width(id, style.text(id), &cell.text)
-                        + Self::cell_lead(cell)
-                        + before
-                        + after;
+                    let w = if cell.sparkline.is_some() {
+                        SPARKLINE_WIDTH
+                    } else {
+                        self.m.width(id, style.text(id), &cell.text)
+                            + Self::cell_lead(cell)
+                            + before
+                            + after
+                    };
                     natural = natural.max(w);
                 }
             }
@@ -1328,6 +1348,9 @@ impl<'m, 'f> Grid<'m, 'f> {
             if let Some(bar) = cf.and_then(|s| s.bar) {
                 data_bar(&mut cg, cell_rect, &bar);
             }
+            if let Some(spark) = &cell.sparkline {
+                sparkline(&mut cg, cell_rect, spark);
+            }
             let (lh, ascent) = line_metrics(&text_style);
             let max_lines = if lh > 0.0 {
                 ((h - 2.0 * pad_v) / lh).round().max(1.0) as usize
@@ -1424,6 +1447,71 @@ impl<'m, 'f> Grid<'m, 'f> {
             g.push(scrollbar_thumb(rect));
         }
     }
+}
+
+/// A sparkline mini chart in `cell`: columns from the baseline (or a
+/// polyline), scaled to the cell's own point range including zero, as
+/// the service scales each sparkline to its row.
+fn sparkline(g: &mut Group, cell: Rect, spark: &SparklineCell) {
+    let area = Rect::new(
+        cell.x + CELL_PAD_LEFT,
+        cell.y + 3.0,
+        (cell.width - CELL_PAD_LEFT - CELL_PAD_RIGHT).max(0.0),
+        (cell.height - 6.0).max(0.0),
+    );
+    let n = spark.points.len();
+    if area.is_empty() || n == 0 {
+        return;
+    }
+    let mut lo = 0.0f64;
+    let mut hi = 0.0f64;
+    for v in spark.points.iter().flatten() {
+        lo = lo.min(*v);
+        hi = hi.max(*v);
+    }
+    if hi - lo <= 0.0 {
+        hi = lo + 1.0;
+    }
+    let y = |v: f64| area.bottom() - (v - lo) / (hi - lo) * area.height;
+    let mut grp = Group::new().with_class("pbi-sparkline");
+    if spark.line {
+        let mut path = PathBuilder::new();
+        let mut pen = false;
+        for (i, point) in spark.points.iter().enumerate() {
+            let x = if n == 1 {
+                area.x + area.width / 2.0
+            } else {
+                area.x + area.width * i as f64 / (n - 1) as f64
+            };
+            match point {
+                Some(v) if pen => {
+                    path.line_to(x, y(*v));
+                }
+                Some(v) => {
+                    path.move_to(x, y(*v));
+                    pen = true;
+                }
+                None => pen = false,
+            }
+        }
+        grp.push(PathNode::new(path.build()).stroke(Stroke::new(spark.color, 1.5)));
+    } else {
+        let slot = area.width / n as f64;
+        let w = (slot * 0.7).max(1.0);
+        let base = y(0.0f64.clamp(lo, hi));
+        for (i, point) in spark.points.iter().enumerate() {
+            let Some(v) = point else { continue };
+            let top = y(*v);
+            let rect = Rect::new(
+                area.x + slot * i as f64 + (slot - w) / 2.0,
+                top.min(base),
+                w,
+                (base - top).abs().max(1.0),
+            );
+            grp.push(RectNode::new(rect).fill(Paint::solid(spark.color)));
+        }
+    }
+    g.push(grp);
 }
 
 /// A conditional-formatting data bar in `cell` (see [`BAR_INSET`]).

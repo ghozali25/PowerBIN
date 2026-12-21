@@ -82,7 +82,7 @@ Levels: **Supported** (called Full in VISUALS.md): the common formatting objects
 | `pivotTable`, `matrix` | Supported | Stepped or tabular rows, subtotals, grand total, column hierarchies, `+`/`−` buttons, sort-by columns; conditional formatting | Row click cross-filters (row path); expand/collapse; scroll; tooltips |
 | `pieChart`, `donutChart` | Supported | Leader-line labels with the service's placement and truncation, legend, `dataPoint` colors, inner radius | Slice click cross-filters; tooltips |
 | Bar and column charts (clustered, stacked, 100% stacked) | Supported | Axes with nice ticks, gridlines, titles, data labels, legend, category scrolling | Bar click cross-filters; tooltips |
-| `lineChart`, `areaChart`, `stackedAreaChart` | Supported | Categorical or continuous (date/number) axis, markers, line styles | Point click cross-filters; tooltips |
+| `lineChart`, `areaChart`, `stackedAreaChart`, `hundredPercentStackedAreaChart` | Supported | Categorical or continuous (date/number) axis, markers, line styles | Point click cross-filters; tooltips |
 | `lineClusteredColumnComboChart`, `lineStackedColumnComboChart` | Supported | Columns on `Y`, lines on `Y2` with a secondary axis | Bar and point clicks cross-filter |
 | `scatterChart` | Partial | Points per Details × Legend value, numeric axes, bubbles sized by `Size`, marker shapes, labels; first play-axis frame only, no Analytics pane | Point click cross-filters; tooltips (Details, Legend, X, Y, Size) |
 | `funnel` | Supported | Centred bars in query order, data labels, conversion-rate labels | Bar click cross-filters; tooltips |
@@ -91,7 +91,7 @@ Levels: **Supported** (called Full in VISUALS.md): the common formatting objects
 | `waterfallChart` | Supported | Increase/decrease/total colors, connectors, total column, breakdown top N + Other | Column click cross-filters; tooltips |
 | `ribbonChart` | Supported | Value-ranked stacked columns per category connected by smooth cubic Bézier ribbons, series legend, highlights, data labels | Segment click cross-filters; tooltips |
 | `map`, `filledMap`, `shapeMap`, `azureMap` | Partial | Offline Natural Earth countries, US states (including Albers USA AK/HI insets), 7,341 populated places, lat/lon coordinates, bubble sizing, gradient & conditional fills | Point/region click cross-filters; tooltips |
-| Anything else (AI visuals, R/Python, custom `.pbiviz`, …) | Placeholder | Visual type and bound fields | None |
+| Anything else (decomposition tree, key influencers, scorecard, Q&A, narrative, paginated report, R/Python, Power Apps/Automate, custom `.pbiviz`, …) | Partial | Summarized data rendered as a table; placeholder only with no table data; embedded content never executed, no service backend | Table row click cross-filters |
 
 **Conditional formatting** (tables, matrices, and the colors of bar, column, pie, donut, treemap, scatter and funnel charts without a legend field): color scales with 2 or 3 colors, rules, field values, data bars and built-in icons. Unsupported variants (headers, titles, cards, per-legend chart colors, URL icons, …) render unformatted with a warning ([details](VISUALS.md#conditional-formatting)). Measures with dynamic format strings (calculation items, `formatStringDefinition`) format each value with its own format string. A visual whose query fails draws "Can't display this visual" with a warning icon; the app's tooltip shows the message and the failing measure's DAX. Rendering never panics.
 

@@ -349,6 +349,13 @@ impl Rename {
                 set_if_different(level, new)
             }
             (_, FieldExpr::Aggregation { expr, .. }) => self.apply_to_field(expr),
+            (_, FieldExpr::Sparkline { measure, groupings }) => {
+                let mut changed = self.apply_to_field(measure);
+                for g in groupings {
+                    changed |= self.apply_to_field(g);
+                }
+                changed
+            }
             (_, FieldExpr::Unknown(value)) => self.apply_to_json(value),
             _ => false,
         }

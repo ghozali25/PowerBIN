@@ -148,3 +148,87 @@ test('DashboardView coverage: every fidelity type + all 48 charts render, no fal
   // globe renders markers + legend
   assert.ok(renderAnimated('globe', data, { width: 420, height: 320 }).includes('Jan'))
 })
+
+// ---------------------------------------------------------------------------
+// Chart-support matrix (21 Dec 2026): every fidelity type and all 48
+// Animated charts + 7 effects render real data — no "No data", no NaN /
+// Infinity, no negative geometry — across the data shapes real visuals
+// produce (signed, zero, single point, text-only slicer/table, numeric
+// year labels, blanks, many categories, small cards).
+const MATRIX_DATASETS: Record<string, string> = {
+  normal: 'Cat,Sales,Qty\nAlpha,100,10\nBeta,160,14\nGamma,90,8\nDelta,220,20\n',
+  single: 'Cat,Sales\nAlpha,100\n',
+  negative: 'Cat,Sales\nAlpha,-100\nBeta,160\nGamma,-90\nDelta,220\n',
+  allNegative: 'Cat,Sales\nAlpha,-100\nBeta,-160\n',
+  zero: 'Cat,Sales\nAlpha,0\nBeta,0\n',
+  textOnly: 'Name,City\nAlpha,Jakarta\nBeta,Bandung\n',
+  slicerText: 'Region\nNorth\nSouth\nEast\n',
+  numericYear: 'Year,Sales\n2023,100\n2024,160\n2025,90\n',
+  card: 'Sales\n1234567\n',
+  gauge: 'Value,Min,Max,Target\n42,0,100,80\n',
+  parenNegative: 'Cat,Sales\nAlpha,"(1,234)"\nBeta,"2,500"\nGamma,12\n',
+  blanks: 'Cat,Sales\nAlpha,\nBeta,160\nGamma,(Blank)\n',
+  many: 'Cat,Sales\n' + Array.from({ length: 60 }, (_, i) => `C${i},${(i * 37) % 500 + 10}`).join('\n') + '\n',
+  tiny: 'Cat,Sales\nAlpha,0.001\nBeta,0.002\n',
+}
+
+function assertCleanSvg(svg: string, what: string) {
+  assert.ok(svg.startsWith('<svg'), what)
+  assert.ok(!svg.includes('No data'), `${what}: No data`)
+  assert.ok(!/NaN|Infinity|undefined/.test(svg), `${what}: NaN/Infinity`)
+  assert.ok(!/(width|height|r)="-\d/.test(svg), `${what}: negative geometry`)
+}
+
+test('matrix: 48 animated + 7 effects x every data shape x sizes render clean', () => {
+  for (const [name, csv] of Object.entries(MATRIX_DATASETS)) {
+    const d = chartData(csv)
+    for (const id of [...ANIMATED_CHARTS.map((c) => c.id), ...ANIMATED_EFFECTS.map((e) => e.id)])
+      for (const [w, h] of [[420, 300], [160, 100], [80, 60]] as const)
+        assertCleanSvg(renderAnimated(id, d, { width: w, height: h, title: id }), `${name}/${id}@${w}x${h}`)
+  }
+})
+
+test('matrix: every fidelity visualType maps to a chart that renders its data', () => {
+  for (const t of FIDELITY_VISUAL_TYPES) {
+    const id = animatedFor(t)
+    assert.ok(ANIMATED_CHARTS.some((c) => c.id === id), `${t} -> ${id}`)
+    for (const csv of [MATRIX_DATASETS.normal, MATRIX_DATASETS.textOnly, MATRIX_DATASETS.negative])
+      assertCleanSvg(renderAnimated(id, chartData(csv), { width: 420, height: 300, title: t }), `${t}->${id}`)
+  }
+  // Types that used to fall through to a generic bar chart.
+  assert.equal(animatedFor('powerApps'), 'table')
+  assert.equal(animatedFor('powerAutomate'), 'table')
+  assert.equal(animatedFor('aiNarratives'), 'table')
+  assert.equal(animatedFor('hundredPercentStackedAreaChart'), 'area')
+  assert.equal(animatedFor('listSlicer'), 'slicerpanel')
+  assert.equal(animatedFor('textSlicer'), 'slicerpanel')
+  assert.equal(animatedFor('scorecard'), 'kpi')
+})
+
+test('matrix: real labels/values survive (text, year, gauge min/max, multi-series)', () => {
+  const slicer = renderAnimated('slicerpanel', chartData(MATRIX_DATASETS.slicerText), { width: 420, height: 300 })
+  assert.ok(slicer.includes('North') && slicer.includes('South'), 'slicer labels')
+  const table = renderAnimated('table', chartData(MATRIX_DATASETS.textOnly), { width: 420, height: 300 })
+  assert.ok(table.includes('Jakarta') && table.includes('Bandung'), 'text table cells')
+  const year = chartData(MATRIX_DATASETS.numericYear)
+  assert.deepEqual(year.labels, ['2023', '2024', '2025'])
+  assert.equal(year.series.length, 1)
+  assert.ok(renderAnimated('bar', year, { width: 420, height: 300 }).includes('2024'), 'year axis label')
+  const gauge = renderAnimated('gauge', chartData(MATRIX_DATASETS.gauge), { width: 420, height: 300 })
+  assert.ok(gauge.includes('42'), 'gauge value')
+  const paren = chartData(MATRIX_DATASETS.parenNegative)
+  assert.deepEqual(paren.series[0].values, [-1234, 2500, 12])
+  // Multi-series bar/line keep every measure (grouped bars, extra lines).
+  const multi = chartData('Cat,A,B,C\nX,10,20,30\nY,15,25,35\n')
+  assert.ok(renderAnimated('bar', multi, { width: 420, height: 300 }).includes('C: 30'), 'bar 3rd series')
+  assert.ok(renderAnimated('line', multi, { width: 420, height: 300 }).includes('<title>C</title>'), 'line 3rd series')
+  // Designs that change geometry, not just the corner label.
+  assert.ok(renderAnimated('bar', data, { width: 420, height: 300, design: 'Horizontal' }).includes('Jan'))
+  for (const c of ANIMATED_CHARTS)
+    for (const design of designsFor(c.id))
+      for (const theme of Object.keys(ANIMATED_THEMES))
+        assertCleanSvg(
+          renderAnimated(c.id, chartData(MATRIX_DATASETS.negative), { width: 420, height: 300, design, theme }),
+          `${c.id}/${design}/${theme}`,
+        )
+})

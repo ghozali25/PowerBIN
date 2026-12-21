@@ -3,9 +3,13 @@
 //! Every visual renders into the content box of its [`VisualFrame`] (page
 //! units); container chrome (background, title, border, shadow, hit area) is
 //! drawn by [`crate::layout::frame_group`]. [`render_visual`] dispatches on
-//! `visualType`; unknown types fall back to [`placeholder::render`] (type
-//! label + bound fields). A failed query renders as `⚠` + message (with the
-//! DAX text in a tooltip), never as a panic.
+//! `visualType`. Types without a dedicated renderer (decomposition tree,
+//! key influencers, scorecard, Q&A, narrative, paginated report, R/Python,
+//! Power Apps/Automate, custom visuals) render their summarized data as a
+//! table — the query still runs and no embedded content is executed — and
+//! only fall back to [`placeholder::render`] (type label + bound fields)
+//! when there is no table data to show. A failed query renders as `⚠` +
+//! message (with the DAX text in a tooltip), never as a panic.
 //!
 //! Ownership (parallel development):
 //! - `common`, `textbox`, `shape`, `button`, `navigator`, `card`,
@@ -81,11 +85,14 @@ pub fn render_visual(ctx: &VisualCtx<'_>) -> Option<Group> {
         "image" => image_visual::render(ctx),
         "pageNavigator" | "bookmarkNavigator" => navigator::render(ctx),
         "cardVisual" | "card" | "multiRowCard" | "kpi" => card::render(ctx),
-        "slicer" | "advancedSlicerVisual" => slicer::render(ctx),
+        "slicer" | "advancedSlicerVisual" | "listSlicer" | "textSlicer" => slicer::render(ctx),
         "tableEx" | "table" => table::render(ctx),
         "pivotTable" | "matrix" => matrix::render(ctx),
         t if charts::handles(t) => charts::render(ctx),
-        _ => placeholder::render(ctx),
+        // No dedicated renderer: show the real summarized data as a table
+        // (table::render itself falls back to the placeholder when the
+        // DataView carries no table). Never executes embedded content.
+        _ => table::render(ctx),
     }
 }
 
@@ -100,7 +107,9 @@ pub fn render_visual_with(ctx: &VisualCtx<'_>, view: Option<&VisualViewState>) -
         return Some(common::error_content(ctx, err));
     }
     match ctx.visual.visual_type.as_str() {
-        "slicer" | "advancedSlicerVisual" => slicer::render_with(ctx, &view.slicer),
+        "slicer" | "advancedSlicerVisual" | "listSlicer" | "textSlicer" => {
+            slicer::render_with(ctx, &view.slicer)
+        }
         "tableEx" | "table" => table::render_with(ctx, &view.table),
         "pivotTable" | "matrix" => matrix::render_with(ctx, &view.matrix),
         _ => render_visual(ctx),

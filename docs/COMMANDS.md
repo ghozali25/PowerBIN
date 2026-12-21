@@ -199,6 +199,10 @@ Flags: **M** mutates an open document (ordered per document) · **L** long-runni
 | [`report.page.add`](#reportpageadd) | Adds a new blank page to a report as one undoable edit. | M A |
 | [`report.page.rename`](#reportpagerename) | Changes a report page's display name as one undoable edit. | M A |
 | [`report.page.delete`](#reportpagedelete) | Removes a page from a report as one undoable edit. | M A |
+| [`report.visual.duplicate`](#reportvisualduplicate) | Copies a visual (fields, filters and formatting) onto a page as one undoable edit; visual groups cannot be duplicated. | M A |
+| [`report.visual.copyFormat`](#reportvisualcopyformat) | Format painter: copies a visual's formatting objects onto another visual as one undoable edit. | M A |
+| [`report.visual.setSyncGroup`](#reportvisualsetsyncgroup) | Puts every slicer over the same field(s) into one sync group (or removes the group), so a selection on one page applies on all, as one undoable edit. | M A |
+| [`report.page.update`](#reportpageupdate) | Sets a page's size, background color and wallpaper color as one undoable edit. | M A |
 | [`report.state.persist`](#reportstatepersist) | Writes the applied slicer selections and changed filters into the report as one undoable edit, so a save keeps them; refused when persistent filters are off. | M A |
 | [`doc.applyEdits`](#docapplyedits) | Applies a group of document edits atomically as one undoable history step. | M A |
 | [`doc.undo`](#docundo) | Undoes the latest document edit. | M A |
@@ -5803,6 +5807,8 @@ Parameters:
 | `width` (optional) | number \| null |  |
 | `height` (optional) | number \| null |  |
 | `name` (optional) | string \| null | Optional explicit folder ID; defaults to a fresh 20-hex identifier. |
+| `objects` (optional) | any | Optional `visual.objects` verbatim (e.g. a shape's `tileShape`, an image's `general.imageUrl` data URI, a button's `visualLink`); at most 8 MiB of JSON. |
+| `containerObjects` (optional) | any | Optional `visual.visualContainerObjects` verbatim (title, background, …). |
 
 Result:
 
@@ -6214,6 +6220,140 @@ Result:
 Examples:
 
 - Delete page 2: `{"docId":"d1","page":"2"}`
+
+### `report.visual.duplicate`
+
+**Duplicate a visual.** Copies a visual (fields, filters and formatting) onto a page as one undoable edit; visual groups cannot be duplicated.
+
+_mutates the document, agent-safe; since 0.6.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `report` (optional) | string \| null |  |
+| `page` (optional) | string \| null | Source page (default: the active page). |
+| `visual` | string | Name of the visual to copy (fields, filters and formatting included). |
+| `targetPage` (optional) | string \| null | Page to paste on (default: the source page). |
+| `x` (optional) | number \| null | Paste position (default: the source position offset by 24, clamped to the page). |
+| `y` (optional) | number \| null |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `page` | string |  |
+| `visual` | string |  |
+| `visualType` | string |  |
+| `fields` | BoundFieldOut[] |  |
+
+Examples:
+
+- Paste a copy of a card: `{"docId":"d1","page":"1","visual":"card1"}`
+
+### `report.visual.copyFormat`
+
+**Copy visual formatting.** Format painter: copies a visual's formatting objects onto another visual as one undoable edit.
+
+_mutates the document, agent-safe; since 0.6.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `report` (optional) | string \| null |  |
+| `page` (optional) | string \| null | Page of the target visual (default: the active page). |
+| `sourcePage` (optional) | string \| null | Page of the source visual (default: `page`). |
+| `source` | string | Visual whose formatting (`objects` + `visualContainerObjects`) is copied. |
+| `target` | string | Visual that receives the formatting (its fields and position stay). |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `page` | string |  |
+| `visual` | string |  |
+| `visualType` | string |  |
+| `fields` | BoundFieldOut[] |  |
+
+Examples:
+
+- Paint a card's format onto another: `{"docId":"d1","page":"1","source":"card1","target":"card2"}`
+
+### `report.visual.setSyncGroup`
+
+**Sync slicers across pages.** Puts every slicer over the same field(s) into one sync group (or removes the group), so a selection on one page applies on all, as one undoable edit.
+
+_mutates the document, agent-safe; since 0.6.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `report` (optional) | string \| null |  |
+| `page` (optional) | string \| null |  |
+| `visual` | string | A slicer visual; every slicer of the report over the same field(s) follows. |
+| `enabled` | boolean | `true`: sync the selections across pages; `false`: stop syncing. |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `synced` | integer | Slicers in the sync group after the edit (0 when unsynced). |
+| `groupName` | string \| null | The sync group name (`Table[Column]`), or `null` when unsynced. |
+
+Examples:
+
+- Sync the Region slicers: `{"docId":"d1","page":"1","visual":"regionSlicer","enabled":true}`
+
+### `report.page.update`
+
+**Update page size and background.** Sets a page's size, background color and wallpaper color as one undoable edit.
+
+_mutates the document, agent-safe; since 0.6.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `report` (optional) | string \| null |  |
+| `page` (optional) | string \| null |  |
+| `width` (optional) | number \| null | New page width in page units (100–10000). |
+| `height` (optional) | number \| null | New page height in page units (100–10000). |
+| `backgroundColor` (optional) | string \| null | Page background color `#RRGGBB`; an empty string removes it. |
+| `wallpaperColor` (optional) | string \| null | Wallpaper (canvas around the page) color `#RRGGBB`; empty removes it. |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `page` | string |  |
+| `width` | number |  |
+| `height` | number |  |
+
+Examples:
+
+- 16:9 page with a light background: `{"docId":"d1","page":"1","width":1280,"height":720,"backgroundColor":"#F7F5EF"}`
 
 ### `report.state.persist`
 

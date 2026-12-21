@@ -1311,3 +1311,59 @@ fn page_query_matches_individual_visuals_with_shared_page_filter_base() {
         assert_eq!(res, &single, "mismatch for visual {name}");
     }
 }
+
+#[test]
+fn matrix_sparkline_points_follow_the_grouping_sort_by() {
+    let env = env();
+    let mut page = page();
+    page.visuals.push(visual(
+        "spark",
+        "pivotTable",
+        vec![
+            projection("Rows", col("Stores", "Region")),
+            projection("Values", measure("Staff Sum")),
+            projection(
+                "Values",
+                FieldExpr::Sparkline {
+                    measure: Box::new(measure("Staff Sum")),
+                    groupings: vec![col("Stores", "Size")],
+                },
+            ),
+        ],
+    ));
+    page.visuals.push(visual(
+        "combo",
+        "lineStackedColumnComboChart",
+        vec![
+            projection("Category", col("Stores", "Size")),
+            projection("Y", measure("Store Count")),
+        ],
+    ));
+    let report = report(page);
+    let none = InteractionState::new();
+    let dv = query(&env, &report, "spark", &none);
+    let m = dv.matrix.as_ref().unwrap();
+    // Grand total sparkline: Small 20, Medium 30, Large 10 (Size Order,
+    // not alphabetical); the cell text is empty (mini chart instead).
+    assert_eq!(m.rows.cells[1].formatted, "");
+    assert_eq!(
+        m.rows.cells[1].sparkline,
+        Some(vec![Some(20.0), Some(30.0), Some(10.0)])
+    );
+    let east = m
+        .rows
+        .children
+        .iter()
+        .find(|n| n.value.as_ref().unwrap().formatted == "East")
+        .unwrap();
+    assert_eq!(east.cells[1].sparkline, Some(vec![None, None, Some(10.0)]));
+    // A combo chart without an explicit sort keeps category order
+    // (Small, Medium, Large), not value-descending order.
+    let dv = query(&env, &report, "combo", &none);
+    let cats: Vec<String> = dv.categorical.as_ref().unwrap().categories[0]
+        .values
+        .iter()
+        .map(|c| c.formatted.clone())
+        .collect();
+    assert_eq!(cats, ["Small", "Medium", "Large"]);
+}

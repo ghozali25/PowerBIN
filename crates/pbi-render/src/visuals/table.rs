@@ -48,7 +48,7 @@ pub(crate) mod grid;
 use serde::{Deserialize, Serialize};
 
 use crate::conditional::{CellSource, CellStyle, CfSpec, Input, evaluate_cells, find_input};
-use crate::dataview::{DataView, TableData};
+use crate::dataview::{CellValue, DataView, TableData};
 use crate::layout::TextAlign;
 use crate::scene::Group;
 use crate::theme::{as_number, as_text};
@@ -56,7 +56,7 @@ use crate::theme::{as_number, as_text};
 use super::VisualCtx;
 use grid::{
     Grid, GridCell, GridColumn, GridEnv, GridModel, GridRow, GridStyle, HeaderCell, PreparedGrid,
-    RowKind, column_property,
+    RowKind, SparklineCell, column_property,
 };
 
 pub use grid::{GridMetrics, GridScroll, line_metrics};
@@ -192,6 +192,15 @@ fn model(ctx: &VisualCtx<'_>, dv: &DataView, table: &TableData) -> GridModel {
                 .enumerate()
                 .map(|(ci, cell)| GridCell {
                     hit: Some((ci, ri)),
+                    sparkline: sparkline_cell(
+                        ctx,
+                        table
+                            .columns
+                            .get(ci)
+                            .and_then(|&mi| dv.meta(mi))
+                            .map_or("", |m| m.query_ref.as_str()),
+                        cell,
+                    ),
                     ..GridCell::text(cell.formatted.clone())
                 })
                 .collect(),
@@ -201,7 +210,19 @@ fn model(ctx: &VisualCtx<'_>, dv: &DataView, table: &TableData) -> GridModel {
     let total = table.totals.as_ref().map(|cells| {
         let mut cells: Vec<GridCell> = cells
             .iter()
-            .map(|c| GridCell::text(c.formatted.clone()))
+            .enumerate()
+            .map(|(ci, c)| GridCell {
+                sparkline: sparkline_cell(
+                    ctx,
+                    table
+                        .columns
+                        .get(ci)
+                        .and_then(|&mi| dv.meta(mi))
+                        .map_or("", |m| m.query_ref.as_str()),
+                    c,
+                ),
+                ..GridCell::text(c.formatted.clone())
+            })
             .collect();
         if let Some(first) = cells.first_mut()
             && first.text.is_empty()
@@ -317,4 +338,28 @@ pub(crate) fn set_style(cell: &mut GridCell, style: CellStyle) {
         cell.text.clear();
     }
     cell.cf = Some(Box::new(style));
+}
+
+/// The sparkline mini chart of a `SparklineData` cell, styled by the
+/// `sparklines` object of its column (`chartType` `column`/`line`,
+/// `dataColor`; selector `metadata` = the column's query ref).
+pub(crate) fn sparkline_cell(
+    ctx: &VisualCtx<'_>,
+    query_ref: &str,
+    cell: &CellValue,
+) -> Option<Box<SparklineCell>> {
+    let points = cell.sparkline.as_ref()?;
+    let objects = &ctx.visual.objects;
+    let prop = |name: &str| column_property(objects, "sparklines", name, query_ref);
+    let line = prop("chartType")
+        .and_then(as_text)
+        .is_some_and(|t| t.eq_ignore_ascii_case("line"));
+    let color = prop("dataColor")
+        .and_then(|v| ctx.theme.color(v))
+        .unwrap_or_else(|| ctx.theme.data_color(0));
+    Some(Box::new(SparklineCell {
+        points: points.clone(),
+        line,
+        color,
+    }))
 }

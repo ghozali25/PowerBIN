@@ -246,3 +246,166 @@ async fn resize_from_the_top_left_is_one_undo_step() {
     runner.run("doc.undo", json!({ "docId": doc_id })).await;
     assert_eq!(position(&runner.run("report.visuals", query).await), before);
 }
+
+/// Ribbon wave: Clipboard (duplicate), Format painter (copyFormat), Sync slicers
+/// (setSyncGroup), Design page size/background (page.update) and Insert
+/// shapes/buttons/images (visual.add with objects).
+#[tokio::test]
+async fn ribbon_wave_commands_work_and_undo() {
+    let dir = tmp_dir("ops-ribbon-wave-");
+    let pbip = mini_pbip(dir.path());
+    let runner = Runner::new();
+    let doc_id = runner.open(json!({ "path": pbip.to_string_lossy() })).await;
+    let visuals = |page: &'static str| {
+        let runner = &runner;
+        let doc_id = doc_id.clone();
+        async move {
+            runner
+                .run("report.visuals", json!({ "docId": doc_id, "page": page }))
+                .await["visuals"]
+                .as_array()
+                .unwrap()
+                .clone()
+        }
+    };
+
+    // Insert a shape with objects (tileShape) — the shape kind round-trips.
+    let shape = runner
+        .run(
+            "report.visual.add",
+            json!({ "docId": doc_id, "page": "Overview", "visualType": "basicShape",
+                    "x": 0, "y": 0, "width": 120, "height": 80,
+                    "objects": { "shape": [{ "properties": {
+                        "tileShape": { "expr": { "Literal": { "Value": "'oval'" } } }
+                    } }] } }),
+        )
+        .await;
+    assert_eq!(shape["visualType"], "basicShape");
+    let shape_name = shape["visual"].as_str().unwrap().to_owned();
+
+    // Copy + Paste: duplicate the card; fields come along, position offsets.
+    let dup = runner
+        .run(
+            "report.visual.duplicate",
+            json!({ "docId": doc_id, "page": "Overview", "visual": "total" }),
+        )
+        .await;
+    assert_eq!(dup["visualType"], "cardVisual");
+    assert_eq!(dup["fields"].as_array().unwrap().len(), 1);
+    let dup_name = dup["visual"].as_str().unwrap().to_owned();
+    assert_ne!(dup_name, "total");
+    let page_visuals = visuals("Overview").await;
+    let dup_v = page_visuals.iter().find(|v| v["name"] == dup_name).unwrap();
+    assert_eq!(dup_v["position"]["x"], 34.0);
+    assert_eq!(dup_v["position"]["y"], 84.0);
+
+    // Paste onto another page (Cut + Paste moves the same way, then deletes).
+    let pasted = runner
+        .run(
+            "report.visual.duplicate",
+            json!({ "docId": doc_id, "page": "Overview", "visual": "total",
+                    "targetPage": "Details", "x": 5, "y": 6 }),
+        )
+        .await;
+    assert_eq!(pasted["page"], "details");
+
+    // Format painter: the shape's formatting lands on the duplicate card.
+    let painted = runner
+        .run(
+            "report.visual.copyFormat",
+            json!({ "docId": doc_id, "page": "Overview",
+                    "source": shape_name, "target": dup_name }),
+        )
+        .await;
+    assert_eq!(painted["changed"], true);
+    let err = runner
+        .try_run(
+            "report.visual.copyFormat",
+            json!({ "docId": doc_id, "page": "Overview",
+                    "source": dup_name, "target": dup_name }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, OpErrorCode::InvalidParams);
+
+    // Sync slicers: a second Region slicer on Details joins the group.
+    let slicer2 = runner
+        .run(
+            "report.visual.add",
+            json!({ "docId": doc_id, "page": "Details", "visualType": "slicer",
+                    "x": 320, "y": 10, "width": 190, "height": 90 }),
+        )
+        .await;
+    let slicer2_name = slicer2["visual"].as_str().unwrap().to_owned();
+    runner
+        .run(
+            "report.visual.addField",
+            json!({ "docId": doc_id, "page": "Details", "visual": slicer2_name,
+                    "role": "Values", "field": "Sales[Region]" }),
+        )
+        .await;
+    let synced = runner
+        .run(
+            "report.visual.setSyncGroup",
+            json!({ "docId": doc_id, "page": "Overview", "visual": "region",
+                    "enabled": true }),
+        )
+        .await;
+    assert_eq!(synced["synced"], 2);
+    assert_eq!(synced["groupName"], "Sales[Region]");
+    let unsynced = runner
+        .run(
+            "report.visual.setSyncGroup",
+            json!({ "docId": doc_id, "page": "Overview", "visual": "region",
+                    "enabled": false }),
+        )
+        .await;
+    assert_eq!(unsynced["synced"], 0);
+    // A non-slicer cannot sync.
+    let err = runner
+        .try_run(
+            "report.visual.setSyncGroup",
+            json!({ "docId": doc_id, "page": "Overview", "visual": "total",
+                    "enabled": true }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, OpErrorCode::InvalidParams);
+
+    // Page size + background + wallpaper, then undo restores the size.
+    let updated = runner
+        .run(
+            "report.page.update",
+            json!({ "docId": doc_id, "page": "Overview", "width": 1280,
+                    "height": 720, "backgroundColor": "#F7F5EF",
+                    "wallpaperColor": "#E8E2D4" }),
+        )
+        .await;
+    assert_eq!(updated["width"], 1280.0);
+    let pages = runner.run("report.pages", json!({ "docId": doc_id })).await;
+    let overview = pages["pages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "overview")
+        .unwrap();
+    assert_eq!(overview["width"], 1280.0);
+    let err = runner
+        .try_run(
+            "report.page.update",
+            json!({ "docId": doc_id, "page": "Overview",
+                    "backgroundColor": "red" }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, OpErrorCode::InvalidParams);
+    runner.run("doc.undo", json!({ "docId": doc_id })).await;
+    let pages = runner.run("report.pages", json!({ "docId": doc_id })).await;
+    let overview = pages["pages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "overview")
+        .unwrap();
+    assert_eq!(overview["width"], 640.0);
+}

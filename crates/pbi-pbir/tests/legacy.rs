@@ -314,3 +314,92 @@ fn legacy_bookmarks_come_from_the_config() {
     assert_eq!(west.options["targetVisualNames"][0], SLICER);
     assert_eq!(west.exploration_state["activeSection"], PERFORMANCE);
 }
+
+#[test]
+fn legacy_executed_query_sort_display_names_and_sparkline() {
+    // A combo chart whose prototypeQuery has no OrderBy: the executed
+    // query's OrderBy (date hierarchy month, ascending) is the sort, and
+    // the hierarchy level's label is the dataTransforms display name
+    // ("Month"), not the native reference ("Date Month"). A matrix
+    // sparkline select converts to a Sparkline field, and its
+    // expansionStates reach the AST extra bag.
+    let hierarchy_level = serde_json::json!({"HierarchyLevel": {
+        "Expression": {"Hierarchy": {
+            "Expression": {"PropertyVariationSource": {
+                "Expression": {"SourceRef": {"Source": "o"}},
+                "Name": "Variation", "Property": "OrderDate"}},
+            "Hierarchy": "Date Hierarchy"}},
+        "Level": "Month"}});
+    let mut month = hierarchy_level.clone();
+    month["Name"] = "Orders.OrderDate.Variation.Date Hierarchy.Month".into();
+    month["NativeReferenceName"] = "Date Month".into();
+    let sales = serde_json::json!({"Aggregation": {
+        "Expression": {"Column": {
+            "Expression": {"SourceRef": {"Source": "o"}}, "Property": "Sales"}},
+        "Function": 0}, "Name": "Sum(Orders.Sales)",
+        "NativeReferenceName": "Sum of Sales"});
+    let combo_config = serde_json::json!({
+        "name": "combo",
+        "singleVisual": {
+            "visualType": "lineStackedColumnComboChart",
+            "projections": {
+                "Category": [{"queryRef": "Orders.OrderDate.Variation.Date Hierarchy.Month"}],
+                "Y": [{"queryRef": "Sum(Orders.Sales)"}]},
+            "prototypeQuery": {
+                "Version": 2,
+                "From": [{"Name": "o", "Entity": "Orders", "Type": 0}],
+                "Select": [month, sales]}}});
+    let combo_query = serde_json::json!({"Commands": [
+        {"SemanticQueryDataShapeCommand": {"Query": {
+            "Version": 2,
+            "From": [{"Name": "o", "Entity": "Orders", "Type": 0}],
+            "Select": [],
+            "OrderBy": [{"Direction": 1, "Expression": hierarchy_level}]}}}]});
+    let combo_transforms = serde_json::json!({"selects": [
+        {"displayName": "Month",
+         "queryName": "Orders.OrderDate.Variation.Date Hierarchy.Month"},
+        {"displayName": "Sales", "queryName": "Sum(Orders.Sales)"}]});
+    let sparkline = serde_json::json!({"SparklineData": {
+        "Measure": {"Aggregation": {
+            "Expression": {"Column": {
+                "Expression": {"SourceRef": {"Source": "o"}}, "Property": "Sales"}},
+            "Function": 0}},
+        "Groupings": [hierarchy_level]},
+        "Name": "SparklineData(Sum(Orders.Sales)_[Orders.OrderDate.Variation.Date Hierarchy.Month])",
+        "NativeReferenceName": "Sales By Month"});
+    let matrix_config = serde_json::json!({
+        "name": "matrix",
+        "singleVisual": {
+            "visualType": "pivotTable",
+            "projections": {"Values": [
+                {"queryRef": "SparklineData(Sum(Orders.Sales)_[Orders.OrderDate.Variation.Date Hierarchy.Month])"}]},
+            "prototypeQuery": {
+                "Version": 2,
+                "From": [{"Name": "o", "Entity": "Orders", "Type": 0}],
+                "Select": [sparkline]},
+            "expansionStates": [{"roles": ["Rows"], "levels": []}]}});
+    let doc = serde_json::json!({"sections": [{
+        "name": "p1", "displayName": "Page", "width": 1280, "height": 720,
+        "visualContainers": [
+            {"x": 0, "y": 0, "z": 0, "width": 600, "height": 300,
+             "config": combo_config.to_string(),
+             "query": combo_query.to_string(),
+             "dataTransforms": combo_transforms.to_string()},
+            {"x": 0, "y": 320, "z": 1, "width": 600, "height": 300,
+             "config": matrix_config.to_string()}]}]});
+    let report = convert(&read_legacy_layout(doc.to_string().as_bytes()).unwrap());
+    let combo = report.pages[0].visual("combo").unwrap();
+    assert_eq!(combo.sort.len(), 1);
+    assert_eq!(combo.sort[0].direction, SortDirection::Ascending);
+    assert!(matches!(
+        combo.sort[0].field,
+        FieldExpr::HierarchyLevel { ref level, .. } if level == "Month"
+    ));
+    assert_eq!(combo.projections[0].label(), "Month");
+    let matrix = report.pages[0].visual("matrix").unwrap();
+    assert!(matches!(
+        matrix.projections[0].field,
+        FieldExpr::Sparkline { .. }
+    ));
+    assert!(matrix.extra.contains_key("expansionStates"));
+}

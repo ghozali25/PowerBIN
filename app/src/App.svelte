@@ -90,6 +90,8 @@
   import { ops, type AiPreviewParams, type AiStatusOut, type CalcGroupOut, type CreateWhatIfParams, type CultureEditOut, type DateTableValidationOut, type DependentOut, type DiagramOperation, type FieldParameterFieldParam, type FieldParameterOut, type GroupGetOut, type KpiGetOut, type KpiSetParams, type ModelCulturesOut, type ModelDiagramOut, type ModelSynonymsOut, type PerspectiveEditOut, type PerspectiveOut, type RelationshipEditParam, type RoleEditOut } from './lib/ops'
   import { buildRibbon, type FormatTarget, type RibbonSelection } from './lib/ribbon'
   import { convertPage } from './lib/animated'
+  import { uniqueMeasureName, type QuickMeasure } from './lib/quickMeasure'
+  import { imageSpec, type InsertSpec } from './lib/insertVisual'
   import { tabButtons, type MenuItem, type ViewId, type ZoomMode } from './lib/shell'
 
   // ---------------------------------------------------------------------------------------------
@@ -139,8 +141,20 @@
     if (info.path) await openPath(info.path, true)
   }
   let recent = $state.raw<RecentFileDto[]>([])
-  let panes = $state({ filters: true, bookmarks: false, selection: false, properties: false })
-  let collapsed = $state({ filters: false, viz: false, data: false, bookmarks: false, selection: false, properties: false, explain: false })
+  let gridlines = $state(false)
+  // Ribbon wave state: clipboard visual, format painter, view toggles, pause,
+  // and the performance analyzer's render log.
+  let clipboardVisual = $state<{ report: string; page: string; visual: string; label: string; cut: boolean } | null>(null)
+  let formatPainterSource = $state<{ page: string; visual: string; label: string } | null>(null)
+  let snapToGrid = $state(false)
+  let lockObjects = $state(false)
+  let mobileLayout = $state(false)
+  let visualsPaused = $state(false)
+  let pausedDataVersion = $state(0)
+  let renderLog = $state<{ page: string; ms: number; visuals: number; at: string }[]>([])
+  let renderStartedAt = 0
+  let panes = $state({ filters: true, bookmarks: false, selection: false, properties: false, performance: false, syncSlicers: false })
+  let collapsed = $state({ filters: false, viz: false, data: false, bookmarks: false, selection: false, properties: false, explain: false, performance: false, syncSlicers: false })
 
   // Data session: table statuses, a version bumped on every data change, the refresh run.
   let statuses = $state.raw<TableStatus[]>([])
@@ -537,6 +551,15 @@
       theme: report?.theme ?? null,
       zoomMode,
       panes,
+      visual: selectedVisual ? { name: selectedVisual.name, title: selectedVisual.title ?? selectedVisual.visualType, isGroup: selectedVisual.isGroup, visualType: selectedVisual.visualType } : null,
+      clipboard: clipboardVisual ? { label: clipboardVisual.label, cut: clipboardVisual.cut } : null,
+      formatPainter: formatPainterSource?.visual ?? null,
+      pages: (report?.pages ?? []).map((pg) => ({ name: pg.name, displayName: pg.displayName })),
+      gridlines,
+      snap: snapToGrid,
+      lockObjects,
+      mobileLayout,
+      paused: visualsPaused,
       canvasMode,
       canReset: canvasInfo !== null && !canvasInfo.isDefault,
       selection,
@@ -621,12 +644,36 @@
         addVisual: (visualType) => void addVisualFromRibbon(visualType),
         openLink: (url) => window.open(url, '_blank', 'noopener'),
         commandPalette: () => document.querySelector<HTMLInputElement>('.title-bar .search input')?.focus(),
-        refreshVisuals: () => { dataVersion += 1; toast('info', 'Visuals refreshed') },
+        refreshVisuals: () => { visualsPaused = false; dataVersion += 1; renderStartedAt = performance.now(); status = { message: 'Visuals refreshed', isError: false } },
         downloadTheme: () => {
           const blob = new Blob([JSON.stringify(report?.theme ?? {}, null, 2)], { type: 'application/json' })
           const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'powerbin-theme.json'; a.click(); URL.revokeObjectURL(a.href)
         },
-        toggleGridlines: () => { gridlines = !gridlines; toast('info', gridlines ? 'Gridlines on' : 'Gridlines off') },
+        toggleGridlines: () => (gridlines = !gridlines),
+        copyVisual: () => copyCutVisual(false),
+        cutVisual: () => copyCutVisual(true),
+        pasteVisual: () => void pasteVisual(),
+        formatPainter: () => void formatPainter(),
+        quickMeasure: (qm) => void createQuickMeasure(qm),
+        insertSpec: (spec, label) => void insertSpec(spec, label),
+        insertImage: () => insertImage(),
+        pageSize: (width, height) => void updatePage({ width, height }, `Page size ${width} × ${height}`),
+        pageColor: (kind, color) =>
+          void updatePage(
+            kind === 'background' ? { backgroundColor: color } : { wallpaperColor: color },
+            color ? `${kind === 'background' ? 'Page background' : 'Wallpaper'} ${color}` : `${kind === 'background' ? 'Page background' : 'Wallpaper'} cleared`,
+          ),
+        toggleSnap: () => (snapToGrid = !snapToGrid),
+        toggleLock: () => (lockObjects = !lockObjects),
+        toggleMobile: () => (mobileLayout = !mobileLayout),
+        togglePause: () => {
+          visualsPaused = !visualsPaused
+          if (visualsPaused) pausedDataVersion = dataVersion
+          status = { message: visualsPaused ? 'Visuals paused: refreshes wait for Refresh visuals' : 'Visuals resumed', isError: false }
+        },
+        daxFormat: () => daxView?.format(),
+        daxFind: () => daxView?.openFind(false),
+        daxReplace: () => daxView?.openFind(true),
       },
     }),
   )
@@ -1155,7 +1202,6 @@
   // back to the server (/data volume) after a short debounce.
   let autosaveTimer: ReturnType<typeof setTimeout> | null = null
   let savedAt = $state('')
-  let gridlines = $state(false)
   function scheduleAutosave() {
     if (!isWeb || !publishedSlug || viewMode) return
     if (autosaveTimer) clearTimeout(autosaveTimer)
@@ -1947,6 +1993,7 @@
   }
 
   async function moveVisual(visualId: number, x: number, y: number) {
+    if (lockObjects) { status = { message: 'Objects are locked (View → Lock objects)', isError: true }; return }
     const v = findVisualById(visualId)
     if (!canEdit || !doc || !report || !page || !v) return
     const r = await ops.reportVisualMove({ docId: doc.summary.docId, report: report.name, page: page.name, visual: v.name, x, y })
@@ -1959,6 +2006,7 @@
   }
 
   async function resizeVisual(visualId: number, x: number, y: number, width: number, height: number) {
+    if (lockObjects) { status = { message: 'Objects are locked (View → Lock objects)', isError: true }; return }
     const v = findVisualById(visualId)
     if (!canEdit || !doc || !report || !page || !v) return
     const docId = doc.summary.docId
@@ -1984,6 +2032,7 @@
   }
 
   async function deleteVisual(visualId: number) {
+    if (lockObjects) { status = { message: 'Objects are locked (View → Lock objects)', isError: true }; return }
     const v = findVisualById(visualId)
     if (!canEdit || !doc || !report || !page || !v) return
     const r = await ops.reportVisualDelete({ docId: doc.summary.docId, report: report.name, page: page.name, visual: v.name })
@@ -2016,6 +2065,151 @@
       return
     }
     status = { message: `Added ${visualType} visual — add fields in the Visualizations pane`, isError: false }
+    await afterEdit()
+  }
+
+  // --- Ribbon wave: Clipboard, Format painter, Quick measure, Insert, Design ---
+
+  function copyCutVisual(cut: boolean) {
+    if (!report || !page || !selectedVisual) return
+    const label = selectedVisual.title ?? selectedVisual.visualType
+    clipboardVisual = { report: report.name, page: page.name, visual: selectedVisual.name, label, cut }
+    status = { message: `${cut ? 'Cut' : 'Copied'} ${label}: Paste ${cut ? 'moves' : 'copies'} it onto the current page`, isError: false }
+  }
+
+  async function pasteVisual() {
+    const clip = clipboardVisual
+    if (!canEdit || !doc || !report || !page || !clip) return
+    const r = await ops.reportVisualDuplicate({
+      docId: doc.summary.docId,
+      report: clip.report,
+      page: clip.page,
+      visual: clip.visual,
+      targetPage: page.name,
+    })
+    if (!r.ok) {
+      fail(r.error)
+      clipboardVisual = null
+      return
+    }
+    if (clip.cut) {
+      const del = await ops.reportVisualDelete({ docId: doc.summary.docId, report: clip.report, page: clip.page, visual: clip.visual })
+      if (!del.ok) fail(del.error)
+      clipboardVisual = null
+    }
+    status = { message: `Pasted ${clip.label}`, isError: false }
+    await afterEdit()
+    selectVisualByName(r.value.visual)
+  }
+
+  async function formatPainter() {
+    if (!canEdit || !doc || !report || !page || !selectedVisual) return
+    const armed = formatPainterSource
+    if (!armed) {
+      formatPainterSource = { page: page.name, visual: selectedVisual.name, label: selectedVisual.title ?? selectedVisual.visualType }
+      status = { message: `Format painter armed from ${formatPainterSource.label}: select another visual and click Format painter again`, isError: false }
+      return
+    }
+    if (armed.visual === selectedVisual.name && armed.page === page.name) {
+      formatPainterSource = null
+      status = { message: 'Format painter cancelled', isError: false }
+      return
+    }
+    const r = await ops.reportVisualCopyFormat({
+      docId: doc.summary.docId,
+      report: report.name,
+      page: page.name,
+      sourcePage: armed.page,
+      source: armed.visual,
+      target: selectedVisual.name,
+    })
+    formatPainterSource = null
+    if (!r.ok) {
+      fail(r.error)
+      return
+    }
+    status = { message: `Painted the formatting of ${armed.label} onto ${selectedVisual.title ?? selectedVisual.visualType}`, isError: false }
+    await afterEdit()
+  }
+
+  async function createQuickMeasure(qm: QuickMeasure) {
+    if (!canEdit || !doc) return
+    const name = uniqueMeasureName(qm.name, doc.tree.tables)
+    const r = await ops.modelMeasureCreate({ docId: doc.summary.docId, table: qm.table, name, expression: qm.expression })
+    if (!r.ok) {
+      fail(r.error)
+      return
+    }
+    status = { message: `Created measure '${name}' = ${qm.expression}`, isError: false }
+    selected = r.value.measureId
+    await afterEdit()
+  }
+
+  async function insertSpec(spec: InsertSpec, label: string) {
+    if (!canEdit || !doc || !report || !page) return
+    const r = await ops.reportVisualAdd({
+      docId: doc.summary.docId,
+      report: report.name,
+      page: page.name,
+      visualType: spec.visualType,
+      x: 24,
+      y: 24,
+      width: spec.width,
+      height: spec.height,
+      ...(spec.objects ? { objects: spec.objects } : {}),
+      ...(spec.containerObjects ? { containerObjects: spec.containerObjects } : {}),
+    })
+    if (!r.ok) {
+      fail(r.error)
+      return
+    }
+    status = { message: `Inserted ${label}`, isError: false }
+    await afterEdit()
+    selectVisualByName(r.value.visual)
+  }
+
+  function insertImage() {
+    const input = document.createElement('input')
+    input.type = 'file'
+    input.accept = 'image/png,image/jpeg,image/gif,image/webp,image/bmp,image/svg+xml'
+    input.onchange = () => {
+      const file = input.files?.[0]
+      if (!file) return
+      if (file.size > 8 * 1024 * 1024) {
+        fail('Image is larger than 8 MiB; pick a smaller image.')
+        return
+      }
+      const reader = new FileReader()
+      reader.onload = () => void insertSpec(imageSpec(String(reader.result)), file.name)
+      reader.onerror = () => fail('Could not read the image file.')
+      reader.readAsDataURL(file)
+    }
+    input.click()
+  }
+
+  async function updatePage(patch: { width?: number; height?: number; backgroundColor?: string; wallpaperColor?: string }, label: string) {
+    if (!canEdit || !doc || !report || !page) return
+    const r = await ops.reportPageUpdate({ docId: doc.summary.docId, report: report.name, page: page.name, ...patch })
+    if (!r.ok) {
+      fail(r.error)
+      return
+    }
+    status = { message: label, isError: false }
+    await afterEdit()
+  }
+
+  /** Sync slicers pane: sync/unsync every slicer over the selected slicer's field. */
+  async function setSlicerSync(visualName: string, pageName: string, enabled: boolean) {
+    if (!canEdit || !doc || !report) return
+    const r = await ops.reportVisualSetSyncGroup({ docId: doc.summary.docId, report: report.name, page: pageName, visual: visualName, enabled })
+    if (!r.ok) {
+      fail(r.error)
+      return
+    }
+    status = {
+      message: enabled ? `Synced ${r.value.synced} slicer(s) for ${r.value.groupName} across pages` : 'Slicers unsynced',
+      isError: false,
+    }
     await afterEdit()
   }
 
@@ -2500,6 +2694,11 @@
 
   function canvasRendered(dto: RenderedPage) {
     if (dto.report !== report?.name || dto.page !== page?.name) return
+    if (renderStartedAt > 0) {
+      const ms = Math.round(performance.now() - renderStartedAt)
+      renderStartedAt = 0
+      renderLog = [{ page: page.displayName, ms, visuals: page.visuals.length, at: new Date().toLocaleTimeString() }, ...renderLog].slice(0, 20)
+    }
     if (!canvasInfo && dto.warnings.length > 0) toast('warning', `Saved slicer selection not applied: ${dto.warnings[0]}`)
     canvasInfo = dto
     // Only a changed filter context re-evaluates the Measures panel (not every scroll).
@@ -3487,7 +3686,11 @@
               }}
               {canvasMode}
               filters={pageFilters}
-              {dataVersion}
+              dataVersion={visualsPaused ? pausedDataVersion : dataVersion}
+              {gridlines}
+              {snapToGrid}
+              locked={lockObjects}
+              mobile={mobileLayout}
               {dataLoaded}
               {hasMeasures}
               onmeasures={onMeasures}
@@ -3603,6 +3806,39 @@
         {#if panes.selection}
           <Pane title="Selection" icon="selection" collapsed={collapsed.selection} ontogglecollapse={() => (collapsed = { ...collapsed, selection: !collapsed.selection })} onclose={() => (panes = { ...panes, selection: false })}>
             <SelectionPane {page} selectedId={selectedVisualId} onselect={(id) => selectVisual(id)} />
+          </Pane>
+        {/if}
+        {#if panes.performance}
+          <Pane title="Performance analyzer" icon="performance" collapsed={collapsed.performance} ontogglecollapse={() => (collapsed = { ...collapsed, performance: !collapsed.performance })} onclose={() => (panes = { ...panes, performance: false })} width={260}>
+            <div class="ribbon-pane">
+              <p class="muted small">Page: {page?.displayName ?? '—'} · {page?.visuals.length ?? 0} visuals · {page?.width ?? 0} × {page?.height ?? 0}</p>
+              <button onclick={() => { visualsPaused = false; dataVersion += 1; renderStartedAt = performance.now() }}>Refresh visuals &amp; measure</button>
+              {#if renderLog.length === 0}
+                <p class="muted small">No measured render yet. Refresh visuals to time a full page render.</p>
+              {:else}
+                <table class="ribbon-table"><thead><tr><th>Page</th><th>Render</th><th>Visuals</th><th>At</th></tr></thead>
+                <tbody>{#each renderLog as r}<tr><td>{r.page}</td><td>{r.ms} ms</td><td>{r.visuals}</td><td>{r.at}</td></tr>{/each}</tbody></table>
+              {/if}
+            </div>
+          </Pane>
+        {/if}
+        {#if panes.syncSlicers}
+          <Pane title="Sync slicers" icon="syncSlicers" collapsed={collapsed.syncSlicers} ontogglecollapse={() => (collapsed = { ...collapsed, syncSlicers: !collapsed.syncSlicers })} onclose={() => (panes = { ...panes, syncSlicers: false })} width={260}>
+            <div class="ribbon-pane">
+              <p class="muted small">Sync keeps the selection of slicers over the same field in step across pages.</p>
+              {#each report?.pages ?? [] as pg}
+                {#each pg.visuals.filter((v) => v.visualType === 'slicer' || v.visualType === 'advancedSlicerVisual') as v}
+                  <div class="ribbon-row">
+                    <span>{pg.displayName}: {v.title ?? v.fields[0]?.field ?? 'Slicer'}</span>
+                    <button disabled={!canEdit} onclick={() => void setSlicerSync(v.name, pg.name, true)}>Sync</button>
+                    <button disabled={!canEdit} onclick={() => void setSlicerSync(v.name, pg.name, false)}>Unsync</button>
+                  </div>
+                {/each}
+              {/each}
+              {#if !(report?.pages ?? []).some((pg) => pg.visuals.some((v) => v.visualType === 'slicer'))}
+                <p class="muted small">No slicers in this report yet. Insert → New visual → Slicer first.</p>
+              {/if}
+            </div>
           </Pane>
         {/if}
         {#if panes.filters}
@@ -4296,4 +4532,9 @@
     color: var(--color-text);
     font-weight: 600;
   }
+  .ribbon-pane { padding: 8px; display: flex; flex-direction: column; gap: 8px; }
+  .ribbon-row { display: flex; align-items: center; gap: 6px; }
+  .ribbon-row span { flex: 1; }
+  .ribbon-table { border-collapse: collapse; font-size: 12px; }
+  .ribbon-table th, .ribbon-table td { padding: 2px 6px; text-align: left; }
 </style>

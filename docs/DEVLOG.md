@@ -5,6 +5,25 @@ every wave or merged change ([AGENTS.md §9](../AGENTS.md#9-dev-log)); details l
 the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by short hash
 (`git show <hash>`) once it is known; the entries below predate the current history and carry none.
 
+## 2026-12-21
+
+### Ribbon wave: inactive menus activated (enabled-by-state)
+
+- **What**: 21 report-ribbon ids + DAX Format/Find/Replace activated with real
+  implementations (no toast-only buttons): Clipboard/Format painter, Quick
+  measure, Insert Buttons/Shapes/Image/Sparklines, Page size/background/
+  wallpaper, Gridlines (now really drawn)/Snap/Lock/Mobile layout, Sync
+  slicers + Performance analyzer panes, Pause visuals, Apply all slicers
+  button. New registry commands `report.visual.duplicate`,
+  `report.visual.copyFormat`, `report.visual.setSyncGroup`,
+  `report.page.update`; `report.visual.add` takes verbatim
+  `objects`/`containerObjects`; `Snapshot::PageProperties` in pbi-model.
+  Pattern: BIcraft's enabled-by-state command scheme (NOTICE attribution).
+- **Numbers**: report ribbon unique buttons enabled 48 → 69 of 91 (rich
+  state, `app/tests/ribbon.test.ts`); DAX view 11 → 14 of 18. Remaining
+  disabled explain themselves (Microsoft-service features, theme
+  apply/import/customize, optimization presets, publish on desktop).
+
 ## 2026-12-19
 
 ### M11 acceptance: advanced modeling and security complete

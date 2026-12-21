@@ -223,6 +223,15 @@ impl Aliases {
                     "Level": level
                 }})
             }
+            FieldExpr::Sparkline { measure, groupings } => {
+                let groupings = groupings
+                    .iter()
+                    .map(|g| self.field(g))
+                    .collect::<Result<Vec<_>, _>>()?;
+                json!({"SparklineData": {
+                    "Measure": self.field(measure)?, "Groupings": groupings
+                }})
+            }
             FieldExpr::Literal(l) => lit(l),
             FieldExpr::Unknown(j) => verbatim(j)?,
         })

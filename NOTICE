@@ -6,6 +6,10 @@ PowerBIN is based on DashCraft (https://github.com/Jxck-S/dashcraft),
 Copyright (c) 2026 Jack Sweeney and the DashCraft contributors, used under
 the same MIT / Apache-2.0 licenses.
 
+Some PowerBIN features are ported from BIcraft
+(https://github.com/digorpeptra/BIcraft), Copyright (c) 2026 the BIcraft
+contributors, used under the same MIT / Apache-2.0 licenses.
+
 PowerBIN is an independent project that opens Power BI files offline. It is
 not affiliated with, endorsed by or sponsored by Microsoft Corporation.
 

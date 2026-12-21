@@ -186,7 +186,7 @@ The conditional color replaces the column's background (`columnFormatting.backCo
 
 ### `pivotTable`, `matrix` — Full
 
-- **Honoured**: the table's objects (shared grid engine) plus `rowHeaders.stepped` (stepped layout with `steppedLayoutIndentation`, default 10 px; or one column per level), `subTotals.rowSubtotals`, `rowHeaders.showExpandCollapseButtons`, persisted `expansionStates`.
+- **Honoured**: the table's objects (shared grid engine) plus `rowHeaders.stepped` (stepped layout with `steppedLayoutIndentation`, default 10 px; or one column per level), `subTotals.rowSubtotals`, `rowHeaders.showExpandCollapseButtons`, persisted `expansionStates`, and sparkline columns (`SparklineData` values, also in tables): mini column/line charts per cell (`sparklines.chartType`/`dataColor` per column), points in grouping order following the grouping column's sort-by (date hierarchy months January…December), each cell scaled to its own range.
 - **Behaviour**: only the first row level shows unless expanded; expanded parents show their subtotals in bold (stepped) or a bold "Total" row follows the group (tabular); the grand total row is pinned at the bottom; one header row per column level with cells spanning their leaf columns, a value-name row when there are several values, "Total" subtotal and grand-total columns.
 - **Conditional formatting**: as tables, per value field; "values" are the cells of the lowest visible level, "totals" the subtotal and grand-total rows and columns ([above](#conditional-formatting)). Cells under a calculation item use the item's format string.
 - **Interaction**: click a row to cross-filter by its row path; double-click or `+`/`−` to expand or collapse; scroll; hover shows the row path and cell.
@@ -211,7 +211,7 @@ Types: `clusteredBarChart`, `barChart`/`stackedBarChart`, `hundredPercentStacked
 
 ### Line, area and combo charts — Full
 
-Types: `lineChart`, `areaChart`, `stackedAreaChart`, `lineClusteredColumnComboChart`, `lineStackedColumnComboChart`.
+Types: `lineChart`, `areaChart`, `stackedAreaChart`, `hundredPercentStackedAreaChart` (per-category shares stacked to a 100% axis, same absolute-total rule as 100% bars), `lineClusteredColumnComboChart`, `lineStackedColumnComboChart`.
 
 - **Honoured**: the bar/column options above; `lineStyles` (`strokeWidth` (theme 3), `lineStyle`, `showMarker`, `markerSize`); `y2Axis` for combo lines (`Y2` role, secondary axis on the right).
 - **Behaviour**: one polyline per series through category centres, or a continuous x scale for dates and numbers (day/week/month/quarter/year ticks) unless `categoryAxis.axisType` is `Categorical`; lines break at BLANK; areas fill to 0, stacked areas to the series below (separate positive and negative stacks).
@@ -288,9 +288,9 @@ Types: `lineChart`, `areaChart`, `stackedAreaChart`, `lineClusteredColumnComboCh
 - **Not drawn**: images from web URLs (never fetched) and data-bound images (`imageData`) show the placeholder; so do missing and refused files.
 - **Page images**: `background.image` is drawn over the page at the background's transparency (Desktop's default page transparency is 100 %, so set it lower to see the image) and `outspace.image` over the wallpaper; buttons draw `fill.image` over their fill and `icon.image` in place of the icon shape. The scaling names are Desktop's; how each one positions the image is an approximation, not checked against Desktop.
 
-### Placeholders
+### Types without a dedicated renderer — data table
 
-Every other type renders as a placeholder box with the type and bound fields: `decompositionTreeVisual`, `keyDriversVisual`, `qnaVisual`, R and Python visuals, Power Apps and Power Automate visuals, and custom visuals (`.pbiviz` packages are never executed). The query still runs, so a broken field reference in a placeholder visual is still reported.
+`decompositionTreeVisual`, `keyDriversVisual`, `scorecard`, `qnaVisual`, `narrativeVisual`/`aiNarratives`, `paginatedReportVisual`, R and Python visuals, Power Apps and Power Automate visuals, and custom visuals render their summarized data as a table (the query runs as a table over the bound fields; `.pbiviz` packages and R/Python scripts are never executed, and no Microsoft AI/service backend is contacted). The placeholder box (type + bound fields) remains only when the visual has no table data to show. `listSlicer` and `textSlicer` render through the slicer renderer.
 
 ## Format pane properties (M19 slice 1)
 

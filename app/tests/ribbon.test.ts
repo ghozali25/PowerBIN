@@ -17,20 +17,33 @@ function ctx(view: RibbonContext['view']): RibbonContext {
     csvTables: [],
     hasParameters: false,
     hasReport: true,
-    theme: null,
+    theme: { baseTheme: null, customTheme: null, name: 'T', dataColors: [], background: null, foreground: null, tableAccent: null },
     zoomMode: 'fitPage',
-    panes: { filters: false, bookmarks: false, selection: false, properties: false },
+    panes: { filters: false, bookmarks: false, selection: false, properties: false, performance: false, syncSlicers: false },
+    visual: { name: 'card1', title: 'Total', isGroup: false, visualType: 'cardVisual' },
+    clipboard: { label: 'Total', cut: false },
+    formatPainter: null,
+    pages: [{ name: 'p1', displayName: 'Overview' }],
+    gridlines: false,
+    snap: false,
+    lockObjects: false,
+    mobileLayout: false,
+    paused: false,
     canvasMode: 'wireframe',
-    canReset: false,
-    selection: null,
-    tables: [],
+    canReset: true,
+    selection: {
+      kind: 'measure',
+      measure: { id: 3, name: 'Total', expression: '1', formatString: null, formatStringDefinition: null, displayFolder: null, hasKpi: false, format: { kind: 'general' } },
+      table: { id: 1, name: 'Sales', kind: 'regular', dataCategory: null, columns: [], measures: [] },
+    } as never,
+    tables: [{ id: 1, name: 'Sales', kind: 'regular', dataCategory: null, columns: [], measures: [{ id: 3, name: 'Total' }] }] as never,
     table: null,
     tableCanLoadCsv: false,
     tableMode: 'grid',
     column: null,
-    ai: { ready: false, reason: 'AI is off' },
+    ai: { ready: true, reason: null },
     formatCatalog: null,
-    security: { roles: 0, perspectives: 0, cultures: 0, active: false, label: '' },
+    security: { roles: 1, perspectives: 1, cultures: 1, active: false, label: '' },
     fieldParameter: null,
     act: new Proxy({}, { get: () => noop }) as RibbonContext['act'],
   }
@@ -60,4 +73,48 @@ test('Microsoft-service commands explain themselves honestly', () => {
     assert.match(UNAVAILABLE_REASONS[id], /PowerBIN|Microsoft|offline/)
     assert.ok(UNAVAILABLE_REASONS[id].length > 60, id)
   }
+})
+
+/** Unique button ids of a view and how many are enabled in a rich state. */
+function counts(view: RibbonContext['view']) {
+  const seen = new Map<string, boolean>()
+  let instances = 0
+  let enabledInstances = 0
+  for (const tab of buildRibbon(ctx(view))) {
+    for (const b of tabButtons(tab)) {
+      instances++
+      if (b.enabled) enabledInstances++
+      seen.set(b.id, (seen.get(b.id) ?? false) || b.enabled)
+    }
+  }
+  return { instances, enabledInstances, unique: seen.size, enabled: [...seen.values()].filter(Boolean).length, seen }
+}
+
+test('ribbon wave counts: report 48 -> 69 of 91 unique enabled, dax 11 -> 14 of 18', () => {
+  // Rich state (measure selected, visual selected, clipboard full, theme set):
+  // before this wave report was 101 instances / 55 enabled, 91 unique / 48
+  // enabled; dax 18 / 11. The wave activates 21 report ids + format/find/replace.
+  const report = counts('report')
+  assert.equal(report.unique, 91)
+  assert.equal(report.enabled, 69, [...report.seen].filter(([, v]) => !v).map(([k]) => k).join(' '))
+  const dax = counts('dax')
+  assert.equal(dax.unique, 18)
+  assert.equal(dax.enabled, 14)
+  for (const id of ['paste', 'cut', 'copy', 'format-painter', 'quick-measure', 'buttons', 'shapes', 'image', 'add-sparkline', 'page-size', 'page-background', 'wallpaper', 'theme-help', 'mobile-layout', 'snap-to-grid', 'lock-objects', 'pane-performance', 'pane-sync-slicers', 'pause-visuals', 'performance-analyzer', 'apply-all-slicers']) {
+    assert.equal(report.seen.get(id), true, id)
+  }
+})
+
+test('enabled-by-state: clipboard/quick-measure explain missing state', () => {
+  const bare = ctx('report')
+  bare.visual = null
+  bare.clipboard = null
+  bare.selection = null
+  const buttons = new Map(buildRibbon(bare).flatMap((t) => tabButtons(t)).map((b) => [b.id, b]))
+  for (const id of ['paste', 'cut', 'copy', 'format-painter', 'quick-measure']) {
+    assert.equal(buttons.get(id)?.enabled, false, id)
+    assert.ok(buttons.get(id)?.unavailable, id)
+  }
+  assert.match(buttons.get('paste')!.unavailable!, /Copy or Cut/)
+  assert.match(buttons.get('quick-measure')!.unavailable!, /Select a measure/)
 })

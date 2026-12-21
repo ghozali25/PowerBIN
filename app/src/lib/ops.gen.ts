@@ -41,6 +41,13 @@ export interface AddVisualParams {
   height?: number | null
   /** Optional explicit folder ID; defaults to a fresh 20-hex identifier. */
   name?: string | null
+  /**
+   * Optional `visual.objects` verbatim (e.g. a shape's `tileShape`, an image's
+   * `general.imageUrl` data URI, a button's `visualLink`); at most 8 MiB of JSON.
+   */
+  objects?: JsonValue
+  /** Optional `visual.visualContainerObjects` verbatim (title, background, …). */
+  containerObjects?: JsonValue
 }
 
 export interface AiPreviewOut {
@@ -1385,6 +1392,19 @@ export interface ConvertPbitParams {
   report?: string | null
   /** Replace an existing file. */
   overwrite?: boolean
+}
+
+export interface CopyFormatParams {
+  docId: string
+  report?: string | null
+  /** Page of the target visual (default: the active page). */
+  page?: string | null
+  /** Page of the source visual (default: `page`). */
+  sourcePage?: string | null
+  /** Visual whose formatting (`objects` + `visualContainerObjects`) is copied. */
+  source: string
+  /** Visual that receives the formatting (its fields and position stay). */
+  target: string
 }
 
 /** Totals over `model`, `extraModels` and `reports`. */
@@ -3118,6 +3138,20 @@ export interface DrillthroughTargetsOut {
    * order; empty for other hits.
    */
   targets: DrillthroughTargetOut[]
+}
+
+export interface DuplicateVisualParams {
+  docId: string
+  report?: string | null
+  /** Source page (default: the active page). */
+  page?: string | null
+  /** Name of the visual to copy (fields, filters and formatting included). */
+  visual: string
+  /** Page to paste on (default: the source page). */
+  targetPage?: string | null
+  /** Paste position (default: the source position offset by 24, clamped to the page). */
+  x?: number | null
+  y?: number | null
 }
 
 /** One reversible edit accepted by `doc.applyEdits`. */
@@ -5637,6 +5671,17 @@ export interface PageParams {
   page?: string | null
 }
 
+/** Result of `report.page.update`. */
+export interface PageUpdateOut {
+  changed: boolean
+  revision: number
+  dirty: boolean
+  changedObjectIds: number[]
+  page: string
+  width: number
+  height: number
+}
+
 export interface PaginatedReportOut {
   /** RDL schema, e.g. `2016/01`. */
   schema?: string | null
@@ -6904,6 +6949,16 @@ export interface SetPropertyParams {
   selector?: JsonValue
 }
 
+export interface SetSyncGroupParams {
+  docId: string
+  report?: string | null
+  page?: string | null
+  /** A slicer visual; every slicer of the report over the same field(s) follows. */
+  visual: string
+  /** `true`: sync the selections across pages; `false`: stop syncing. */
+  enabled: boolean
+}
+
 export interface SetTablePermissionParams {
   /** The document id from `doc.open` (`d1`, …). */
   docId: string
@@ -7120,6 +7175,18 @@ export interface SuggestionValue {
  * Average, Count (Distinct)).
  */
 export type SummarizeByParam = 'none' | 'sum' | 'min' | 'max' | 'count' | 'average' | 'distinctCount'
+
+/** Result of `report.visual.setSyncGroup`. */
+export interface SyncGroupOut {
+  changed: boolean
+  revision: number
+  dirty: boolean
+  changedObjectIds: number[]
+  /** Slicers in the sync group after the edit (0 when unsynced). */
+  synced: number
+  /** The sync group name (`Table[Column]`), or `null` when unsynced. */
+  groupName: string | null
+}
 
 /** The linguistic schema of a culture. */
 export interface SynonymCultureOut {
@@ -7913,6 +7980,20 @@ export interface UpdateMeasureParams {
   isHidden?: boolean | null
 }
 
+export interface UpdatePageParams {
+  docId: string
+  report?: string | null
+  page?: string | null
+  /** New page width in page units (100–10000). */
+  width?: number | null
+  /** New page height in page units (100–10000). */
+  height?: number | null
+  /** Page background color `#RRGGBB`; an empty string removes it. */
+  backgroundColor?: string | null
+  /** Wallpaper (canvas around the page) color `#RRGGBB`; empty removes it. */
+  wallpaperColor?: string | null
+}
+
 export interface UpdateRelationshipParams {
   /** The document id from `doc.open` (`d1`, …). */
   docId: string
@@ -8561,6 +8642,14 @@ export interface OpsCommands {
   'report.page.rename': { params: RenamePageParams; output: PageEditOut }
   /** Removes a page from a report as one undoable edit. */
   'report.page.delete': { params: DeletePageParams; output: DocumentEditOut }
+  /** Copies a visual (fields, filters and formatting) onto a page as one undoable edit; visual groups cannot be duplicated. */
+  'report.visual.duplicate': { params: DuplicateVisualParams; output: VisualEditOut }
+  /** Format painter: copies a visual's formatting objects onto another visual as one undoable edit. */
+  'report.visual.copyFormat': { params: CopyFormatParams; output: VisualEditOut }
+  /** Puts every slicer over the same field(s) into one sync group (or removes the group), so a selection on one page applies on all, as one undoable edit. */
+  'report.visual.setSyncGroup': { params: SetSyncGroupParams; output: SyncGroupOut }
+  /** Sets a page's size, background color and wallpaper color as one undoable edit. */
+  'report.page.update': { params: UpdatePageParams; output: PageUpdateOut }
   /** Writes the applied slicer selections and changed filters into the report as one undoable edit, so a save keeps them; refused when persistent filters are off. */
   'report.state.persist': { params: PersistStateParams; output: PersistStateOut }
   /** Applies a group of document edits atomically as one undoable history step. */
@@ -8845,6 +8934,10 @@ export const OPS_META = {
   'report.page.add': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'report.page.rename': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'report.page.delete': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.visual.duplicate': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.visual.copyFormat': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.visual.setSyncGroup': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.page.update': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'report.state.persist': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'doc.applyEdits': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'doc.undo': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
@@ -9165,6 +9258,14 @@ export function makeOps<O = undefined>(run: OpsRunner<O>) {
     reportPageRename: (params: RenamePageParams, options?: O) => run('report.page.rename', params, options),
     /** Removes a page from a report as one undoable edit. */
     reportPageDelete: (params: DeletePageParams, options?: O) => run('report.page.delete', params, options),
+    /** Copies a visual (fields, filters and formatting) onto a page as one undoable edit; visual groups cannot be duplicated. */
+    reportVisualDuplicate: (params: DuplicateVisualParams, options?: O) => run('report.visual.duplicate', params, options),
+    /** Format painter: copies a visual's formatting objects onto another visual as one undoable edit. */
+    reportVisualCopyFormat: (params: CopyFormatParams, options?: O) => run('report.visual.copyFormat', params, options),
+    /** Puts every slicer over the same field(s) into one sync group (or removes the group), so a selection on one page applies on all, as one undoable edit. */
+    reportVisualSetSyncGroup: (params: SetSyncGroupParams, options?: O) => run('report.visual.setSyncGroup', params, options),
+    /** Sets a page's size, background color and wallpaper color as one undoable edit. */
+    reportPageUpdate: (params: UpdatePageParams, options?: O) => run('report.page.update', params, options),
     /** Writes the applied slicer selections and changed filters into the report as one undoable edit, so a save keeps them; refused when persistent filters are off. */
     reportStatePersist: (params: PersistStateParams, options?: O) => run('report.state.persist', params, options),
     /** Applies a group of document edits atomically as one undoable history step. */

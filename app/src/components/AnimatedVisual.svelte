@@ -161,14 +161,26 @@
     let stopFx: (() => void) | null = null
     void backend.visualDataCsv(reportId, pageId, visualName).then((r) => {
       if (mine !== seq) return
-      const data: ChartData | null = r.ok ? chartData(r.value) : null
-      svg = renderAnimated(chart, data ?? { labels: [], series: [] }, { width, height, title, effect, gaugeVariant: variant, design, theme })
-      if (!data) return
+      const data: ChartData | null = r.ok && r.value.trim() ? chartData(r.value) : null
+      if (!data || (!data.labels.length && !data.series.length)) {
+        // No summarized data (textbox/image/button, or query failed):
+        // in the editor leave the fidelity visual visible instead of
+        // covering it with an opaque "No data" card. Dashboard
+        // (forceAnimated) shows the visual title as a card.
+        reactMode = false
+        svg = forceAnimated
+          ? renderAnimated('card', { labels: [title ?? visualType], series: [], headers: [title ?? visualType], rows: [[title ?? visualType]] }, { width, height, title: null, effect: null, gaugeVariant: null, design, theme })
+          : null
+        return
+      }
+      svg = renderAnimated(chart, data, { width, height, title, effect, gaugeVariant: variant, design, theme })
       // Real bklit React island first (PowerBA stack: React + motion + d3 +
       // Tailwind CSS), exactly as PowerBA renders its catalog. Charts bklit
       // has no component for fall back to the SVG renderer + canvas effects.
       const fxChart = (FX_IDS as readonly string[]).includes(chart)
-      if (!svgOnly && !fxChart && !effect) {
+      // bklit catalog takes at most two numeric series; text-only data
+      // and 3+ measures render in SVG so no real data is dropped.
+      if (!svgOnly && !fxChart && !effect && data.series.length >= 1 && data.series.length <= 2) {
         void (async () => {
           try {
             await import('../bklit/bklit.css')
@@ -177,7 +189,11 @@
             const api = (window as unknown as { PowerBABklit?: { renderCatalog: (el: Element, t: string, d: unknown, design: string) => boolean } }).PowerBABklit
             const pal = (ANIMATED_THEMES[theme ?? 'Default'] ?? ANIMATED_THEMES.Default).pal
             pal.slice(0, 5).forEach((c, i) => reactHost?.style.setProperty('--chart-' + (i + 1), c))
-            const months = data.labels.map((l, i) => [l, data.series[0]?.values[i] ?? 0, data.series[1]?.values[i] ?? 0])
+            // Combo: bars carry the large-magnitude series, line the small
+            // one (PowerBA Total Revenue), whatever the export column order.
+            const mag = (s?: { values: number[] }) => Math.max(...(s?.values ?? [0]).map(Math.abs), 0)
+            const swap = chart === 'composed' && mag(data.series[1]) > mag(data.series[0]) * 10
+            const months = data.labels.map((l, i) => [l, data.series[swap ? 1 : 0]?.values[i] ?? 0, data.series[swap ? 0 : 1]?.values[i] ?? 0])
             const cats = data.labels.map((l, i) => [l, data.series[0]?.values[i] ?? 0])
             if (api?.renderCatalog(reactHost, chart, { months, cats, dests: cats }, design ?? 'Default')) {
               reactMode = true

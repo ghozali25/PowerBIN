@@ -49,6 +49,8 @@ import {
   type FormatState,
 } from './formatString.ts'
 import { button, field, group, row, small, stack, type MenuItem, type RibbonControl, type RibbonGroup, type RibbonTab, type ViewId, type ZoomMode } from './shell.ts'
+import { quickMeasureBlocker, quickMeasures, type QuickMeasure } from './quickMeasure.ts'
+import { PAGE_COLORS, PAGE_SIZES, SHAPES, buttonSpec, shapeSpec, sparklineSpec, type InsertSpec } from './insertVisual.ts'
 
 /** The model object selected in the Data pane, for the contextual tabs. */
 export type RibbonSelection =
@@ -68,7 +70,7 @@ export interface RibbonActions {
   loadCsv: (table: string) => void
   manageRelationships: () => void
   setZoomMode: (mode: ZoomMode) => void
-  togglePane: (pane: 'filters' | 'bookmarks' | 'selection' | 'properties') => void
+  togglePane: (pane: 'filters' | 'bookmarks' | 'selection' | 'properties' | 'performance' | 'syncSlicers') => void
   setCanvasMode: (mode: 'wireframe' | 'outline') => void
   /** "Reset to default": the report's saved slicer selections, no cross-filter. */
   resetToDefault: () => void
@@ -144,6 +146,31 @@ export interface RibbonActions {
   downloadTheme: () => void
   /** View → Gridlines toggle. */
   toggleGridlines: () => void
+  /** Clipboard: copy / cut the selected visual; paste the clipboard visual. */
+  copyVisual: () => void
+  cutVisual: () => void
+  pasteVisual: () => void
+  /** Format painter: arm with the selected visual, or paint onto it when armed. */
+  formatPainter: () => void
+  /** Quick measure: create the templated measure. */
+  quickMeasure: (qm: QuickMeasure) => void
+  /** Insert → Buttons / Shapes / Sparklines, Optimize → Apply all slicers button. */
+  insertSpec: (spec: InsertSpec, label: string) => void
+  /** Insert → Image: pick an image file and insert it. */
+  insertImage: () => void
+  /** Design → Page size / Page background / Wallpaper. */
+  pageSize: (width: number, height: number) => void
+  pageColor: (kind: 'background' | 'wallpaper', color: string) => void
+  /** View → Snap to grid / Lock objects / Mobile layout toggles. */
+  toggleSnap: () => void
+  toggleLock: () => void
+  toggleMobile: () => void
+  /** Optimize → Pause visuals toggle. */
+  togglePause: () => void
+  /** DAX view → Format / Find / Replace. */
+  daxFormat: () => void
+  daxFind: () => void
+  daxReplace: () => void
 }
 
 export interface RibbonContext {
@@ -163,7 +190,22 @@ export interface RibbonContext {
   hasReport: boolean
   theme: ReportThemeDto | null
   zoomMode: ZoomMode
-  panes: { filters: boolean; bookmarks: boolean; selection: boolean; properties: boolean }
+  panes: { filters: boolean; bookmarks: boolean; selection: boolean; properties: boolean; performance: boolean; syncSlicers: boolean }
+  /** The visual selected on the canvas (Clipboard / Format painter state). */
+  visual: { name: string; title: string; isGroup: boolean; visualType: string } | null
+  /** A copied/cut visual waiting for Paste. */
+  clipboard: { label: string; cut: boolean } | null
+  /** Format painter source visual name while armed. */
+  formatPainter: string | null
+  /** Pages of the report (Insert → Buttons → Page navigation). */
+  pages: { name: string; displayName: string }[]
+  /** View toggles: gridlines, snap to grid, lock objects, mobile layout. */
+  gridlines: boolean
+  snap: boolean
+  lockObjects: boolean
+  mobileLayout: boolean
+  /** Optimize → Pause visuals is on. */
+  paused: boolean
   canvasMode: 'wireframe' | 'outline'
   /** The canvas has slicer selections or a cross-filter that differ from the report's saved state. */
   canReset: boolean
@@ -192,15 +234,10 @@ export interface RibbonContext {
 
 /** Honest explanations for commands PowerBIN cannot run; clicking the button shows this. */
 export const UNAVAILABLE_REASONS: Record<string, string> = {
-  paste: 'Paste is not available in PowerBIN yet: visuals cannot be pasted between pages. Alternative: add the visual again from Insert → New visual or the Visualizations pane.',
-  cut: 'Cut is not available in PowerBIN yet. Alternative: delete the visual (Delete key) and add it again where you want it.',
-  copy: 'Copy is not available in PowerBIN yet. Alternative: use Share → Publish to share the whole dashboard URL.',
-  'format-painter': 'Format painter is not available in PowerBIN yet. Alternative: set formatting in the Format pane of each visual.',
   excel: 'Excel workbook import is not available in PowerBIN: it opens Power BI files (PBIX/PBIP/PBIT/TMDL) offline. Alternative: load a CSV via Transform data → Load CSV manually, or Enter data for a small table.',
   onelake: 'OneLake catalog needs a Microsoft Fabric account and network access; PowerBIN is offline/self-hosted and cannot connect to OneLake. Alternative: download the file and open it with Get data.',
   'sql-server': 'Live SQL Server connections are not available in PowerBIN (offline engine, no network database access). Alternative: export the data to CSV and use Transform data → Load CSV manually, or refresh through a blob map.',
   dataverse: 'Dataverse needs a Microsoft Power Platform account and network access; PowerBIN cannot connect to it. Alternative: export to CSV/PBIX and open it with Get data.',
-  'quick-measure': 'Quick measure templates are not available in PowerBIN yet. Alternative: New measure and write the DAX, or AI → Suggest a measure.',
   sensitivity: 'Sensitivity labels are a Microsoft 365 / Purview feature; PowerBIN has no M365 account to apply them. Your file stays unlabelled and fully usable offline.',
   publish: 'Publish needs the PowerBIN web server: open this dashboard on your PowerBIN site, then Share → Publish gives it a shareable URL. The desktop app has no server to publish to.',
   'more-visuals': 'The AppSource custom-visual marketplace needs a Microsoft account; PowerBIN cannot install custom visuals. Alternative: the built-in gallery plus Animated charts (PowerBA) in the Visualizations pane.',
@@ -211,56 +248,88 @@ export const UNAVAILABLE_REASONS: Record<string, string> = {
   paginated: 'Paginated reports need Power BI Report Builder / the Microsoft service; PowerBIN opens PBIX/PBIP reports only.',
   'power-apps': 'Power Apps needs a Microsoft Power Platform account; PowerBIN cannot embed or run Power Apps.',
   'power-automate': 'Power Automate needs a Microsoft Power Platform account; PowerBIN cannot run flows.',
-  buttons: 'Inserting action buttons is not available in PowerBIN yet. Existing buttons in a report still render and navigate.',
-  shapes: 'Inserting shapes is not available in PowerBIN yet. Existing shapes in a report still render.',
-  image: 'Inserting images is not available in PowerBIN yet. Existing images in a report still render.',
-  'add-sparkline': 'Adding sparklines is not available in PowerBIN yet. Alternative: a small line chart visual, or Animated → Sparkline in the Visualizations pane.',
   'change-detection': 'Page refresh / change detection needs a DirectQuery connection to a live source; PowerBIN models are offline imports.',
   'qna-setup': 'Q&A setup needs the Microsoft Power BI service; PowerBIN has no Q&A engine.',
   language: 'Q&A language settings need the Microsoft Power BI service. For model translations use Modeling → Translations.',
   'linguistic-schema': 'The linguistic schema is for Power BI Q&A, which needs the Microsoft service; PowerBIN cannot use it.',
-  'theme-gallery': 'The theme gallery is read-only in PowerBIN: the current report theme is shown on the left. Applying another theme is not available yet.',
-  'customize-theme': 'Customize theme is not available in PowerBIN yet. The report keeps the theme saved in the file.',
-  'download-theme': 'Download theme is not available in PowerBIN yet.',
-  'import-theme': 'Import theme is not available in PowerBIN yet. A theme already saved in the file is applied as-is.',
-  'page-size': 'Page size editing is not available in PowerBIN yet. The page keeps the size saved in the file; use View → Page view to fit it on screen.',
-  'page-background': 'Page background editing is not available in PowerBIN yet.',
-  wallpaper: 'Wallpaper editing is not available in PowerBIN yet.',
-  'theme-help': 'Theme help opens Microsoft documentation in Desktop. In PowerBIN the Design tab shows the current theme read-only.',
-  'mobile-layout': 'Mobile layout editing is not available in PowerBIN yet. The report page itself is responsive in the browser.',
-  gridlines: 'Gridlines are not available in PowerBIN yet.',
-  'snap-to-grid': 'Snap to grid is not available in PowerBIN yet.',
-  'lock-objects': 'Lock objects is not available in PowerBIN yet.',
-  'pane-performance': 'Performance analyzer is not available in PowerBIN yet. Alternative: Refresh shows per-table timing in the status bar.',
-  'sync-slicers': 'Sync slicers pane is not available in PowerBIN yet. Slicers saved as synced in the file still apply.',
-  'pause-visuals': 'Pause visuals is not available in PowerBIN: visuals only recompute when filters or data change.',
-  'refresh-visuals': 'Refresh visuals is not needed in PowerBIN: visuals recompute automatically when filters change. Use Home → Refresh to reload data.',
+  'theme-gallery': 'Applying another theme is not available in PowerBIN yet: the current report theme is shown on the left and Download theme saves it as JSON. Page background and wallpaper colors next to it do work.',
+  'customize-theme': 'Customize theme is not available in PowerBIN yet. The report keeps the theme saved in the file; Download theme exports it for editing elsewhere.',
+  'import-theme': 'Import theme is not available in PowerBIN yet. A theme already saved in the file is applied as-is; Download theme exports the current one.',
   'optimization-presets': 'Optimization presets are not available in PowerBIN yet.',
-  'performance-analyzer': 'Performance analyzer is not available in PowerBIN yet. Alternative: Refresh shows per-table timing in the status bar.',
-  'apply-all-slicers': 'Apply all slicers button is not available in PowerBIN yet: slicers apply immediately when changed.',
-  'guided-learning': 'Guided learning is Microsoft training content; PowerBIN does not bundle it. See Help → About for version and licenses.',
-  documentation: 'PowerBIN documentation lives in the GitHub repository (README and docs/). This button does not open external sites.',
-  'training-videos': 'Training videos are Microsoft content; PowerBIN does not bundle them.',
-  support: 'Support for PowerBIN is via its GitHub repository issues. This button does not open external sites.',
-  blog: 'The Power BI blog is Microsoft content; PowerBIN does not open external sites.',
-  community: 'The Power BI community forum is a Microsoft service; PowerBIN does not open external sites.',
-  'submit-idea': 'Submit ideas for PowerBIN via its GitHub repository issues. This button does not open external sites.',
-  format: 'DAX Format is not available in PowerBIN yet. Comment/Uncomment next to it work.',
-  find: 'Find in the DAX editor: use your browser/desktop find (Ctrl+F) for now.',
-  replace: 'Replace in the DAX editor is not available in PowerBIN yet.',
-  'command-palette': 'The command palette is not available in PowerBIN yet. Every command is on the ribbon tabs.',
 }
 const reason = (id: string) => UNAVAILABLE_REASONS[id] ?? 'Not available in PowerBIN (yet).'
 const off = (id: string, label: string, icon: Parameters<typeof button>[2]) => button(id, label, icon, { title: reason(id), unavailable: reason(id) })
 const offSmall = (id: string, label: string, icon: Parameters<typeof button>[2]) => small(id, label, icon, { title: reason(id), unavailable: reason(id) })
 
-function clipboard(): RibbonGroup {
+/**
+ * Clipboard, enabled by state (BIcraft's command scheme): Copy/Cut/Format
+ * painter need a selected visual on an editable page; Paste needs a copied
+ * or cut visual. Disabled buttons say exactly what is missing.
+ */
+function clipboard(ctx: RibbonContext): RibbonGroup {
+  const v = ctx.visual
+  const editable = ctx.view === 'report' && ctx.hasReport && ctx.canEdit
+  const noVisual = ctx.view !== 'report'
+    ? 'Clipboard works on visuals in the Report view.'
+    : !ctx.hasReport
+    ? 'Open a report page first, then select a visual.'
+    : !ctx.canEdit
+      ? 'Clipboard needs an editable document with a local model.'
+      : 'Select a visual on the canvas first.'
+  const groupBlocker = v?.isGroup ? 'Visual groups cannot be copied; ungroup first (right-click the group).' : null
+  const painterArmed = ctx.formatPainter !== null
+  const painterTarget = painterArmed && v !== null && v.name !== ctx.formatPainter
   return group(
     'clipboard',
     'Clipboard',
-    button('paste', 'Paste', 'paste'),
-    stack('clip-stack', offSmall('cut', 'Cut', 'cut'), offSmall('copy', 'Copy', 'copy'), offSmall('format-painter', 'Format painter', 'formatPainter')),
+    button('paste', 'Paste', 'paste', {
+      enabled: editable && ctx.clipboard !== null,
+      title: ctx.clipboard ? `Paste ${ctx.clipboard.label}${ctx.clipboard.cut ? ' (move)' : ''} onto this page` : undefined,
+      unavailable: !editable ? noVisual : 'Nothing to paste yet: Copy or Cut a visual first.',
+      onclick: ctx.act.pasteVisual,
+    }),
+    stack(
+      'clip-stack',
+      small('cut', 'Cut', 'cut', {
+        enabled: editable && v !== null && !v.isGroup,
+        title: v ? `Cut ${v.title}: Paste moves it to the page you paste on` : undefined,
+        unavailable: groupBlocker ?? noVisual,
+        onclick: ctx.act.cutVisual,
+      }),
+      small('copy', 'Copy', 'copy', {
+        enabled: editable && v !== null && !v.isGroup,
+        title: v ? `Copy ${v.title} (fields, filters and formatting)` : undefined,
+        unavailable: groupBlocker ?? noVisual,
+        onclick: ctx.act.copyVisual,
+      }),
+      small('format-painter', 'Format painter', 'formatPainter', {
+        enabled: editable && v !== null,
+        pressed: painterArmed,
+        title: painterTarget
+          ? `Paint the copied formatting onto ${v.title}`
+          : painterArmed
+            ? 'Format painter is armed: select another visual, then click Format painter again to paint it (click with the source selected to cancel)'
+            : v
+              ? `Copy the formatting of ${v.title}, then paint it onto another visual`
+              : undefined,
+        unavailable: noVisual,
+        onclick: ctx.act.formatPainter,
+      }),
+    ),
   )
+}
+
+/** Quick measure: templates the current selection can feed (menu), else why not. */
+function quickMeasure(ctx: RibbonContext) {
+  const editable = ctx.hasBackend && ctx.localModel && ctx.canEdit
+  const blocker = quickMeasureBlocker(ctx.selection, ctx.tables, editable)
+  const items = blocker === null ? quickMeasures(ctx.selection, ctx.tables) : []
+  return button('quick-measure', 'Quick measure', 'quickMeasure', {
+    enabled: blocker === null,
+    title: blocker ?? 'Quick measure: a templated measure from the selected measure or numeric column',
+    unavailable: blocker ?? undefined,
+    menu: items.map((qm): MenuItem => ({ label: qm.label, title: qm.expression, onclick: () => ctx.act.quickMeasure(qm) })),
+  })
 }
 
 function data(ctx: RibbonContext): RibbonGroup {
@@ -310,7 +379,7 @@ function queries(ctx: RibbonContext): RibbonGroup {
 
 /** Home → Calculations: New measure and Quick measure (not available). */
 function calculations(ctx: RibbonContext): RibbonGroup {
-  const quick = off('quick-measure', 'Quick measure', 'quickMeasure')
+  const quick = quickMeasure(ctx)
   return ctx.view === 'model' ? group('calculations', 'Calculations', newMeasure(ctx), quick, calcGroup(ctx)) : group('calculations', 'Calculations', newMeasure(ctx), quick)
 }
 
@@ -560,7 +629,7 @@ function share(ctx: RibbonContext): RibbonGroup[] {
 }
 
 function homeTab(ctx: RibbonContext): RibbonTab {
-  const groups: RibbonGroup[] = [clipboard()]
+  const groups: RibbonGroup[] = [clipboard(ctx)]
   switch (ctx.view) {
     case 'report':
       groups.push(
@@ -607,11 +676,11 @@ function homeTab(ctx: RibbonContext): RibbonTab {
         group(
           'editing',
           'Editing',
-          off('format', 'Format', 'format'),
+          button('format', 'Format', 'format', { enabled: editable, title: editable ? 'Format the DAX query (indent, keywords)' : 'Format works in the DAX view', unavailable: editable ? undefined : 'Format works in the DAX view; TMDL is read-only here.', onclick: ctx.act.daxFormat }),
           button('comment', 'Comment', 'comment', { enabled: editable, title: editable ? 'Comment the selected lines (Ctrl+/)' : undefined, onclick: () => ctx.act.daxComment(true) }),
           button('uncomment', 'Uncomment', 'uncomment', { enabled: editable, title: editable ? 'Uncomment the selected lines (Ctrl+/)' : undefined, onclick: () => ctx.act.daxComment(false) }),
-          off('find', 'Find', 'find'),
-          off('replace', 'Replace', 'replace'),
+          button('find', 'Find', 'find', { enabled: editable, title: editable ? 'Find in the DAX query (Ctrl+F)' : 'Find works in the DAX view', unavailable: editable ? undefined : 'Find works in the DAX view; TMDL is read-only here.', onclick: ctx.act.daxFind }),
+          button('replace', 'Replace', 'replace', { enabled: editable, title: editable ? 'Find and replace in the DAX query' : 'Replace works in the DAX view', unavailable: editable ? undefined : 'Replace works in the DAX view; TMDL is read-only here.', onclick: ctx.act.daxReplace }),
           button('command-palette', 'Command palette', 'commandPalette', { enabled: true, title: 'Search commands (Alt+Q)', onclick: ctx.act.commandPalette }),
         ),
       )
@@ -640,6 +709,66 @@ function textBox(ctx: RibbonContext) {
   })
 }
 
+const insertBlocker = (ctx: RibbonContext, what: string) =>
+  ctx.hasReport && ctx.canEdit ? null : ctx.hasReport ? `${what} needs an editable document with a local model.` : `Open a report first, then insert ${what.toLowerCase()} on its page.`
+
+function insertButtons(ctx: RibbonContext) {
+  const blocker = insertBlocker(ctx, 'Buttons')
+  const item = (label: string, spec: ReturnType<typeof buttonSpec>): MenuItem => ({
+    label,
+    enabled: blocker === null,
+    unavailable: blocker ?? undefined,
+    onclick: () => ctx.act.insertSpec(spec, label),
+  })
+  return button('buttons', 'Buttons', 'buttons', {
+    enabled: blocker === null,
+    title: blocker ?? 'Buttons: Back, page navigation, apply/clear slicers, or a blank button',
+    unavailable: blocker ?? undefined,
+    menu: [
+      item('Back', buttonSpec({ kind: 'back' })),
+      ...ctx.pages.map((pg) => item(`Go to ${pg.displayName}`, buttonSpec({ kind: 'page', pageName: pg.name, label: pg.displayName }))),
+      item('Apply all slicers', buttonSpec({ kind: 'applyAllSlicers' })),
+      item('Clear all slicers', buttonSpec({ kind: 'clearAllSlicers' })),
+      item('Blank', buttonSpec({ kind: 'blank' })),
+    ],
+  })
+}
+
+function insertShapes(ctx: RibbonContext) {
+  const blocker = insertBlocker(ctx, 'Shapes')
+  return button('shapes', 'Shapes', 'shapes', {
+    enabled: blocker === null,
+    title: blocker ?? 'Shapes: insert a shape; format it in the Format pane',
+    unavailable: blocker ?? undefined,
+    menu: SHAPES.map((sh): MenuItem => ({
+      label: sh.label,
+      enabled: blocker === null,
+      unavailable: blocker ?? undefined,
+      onclick: () => ctx.act.insertSpec(shapeSpec(sh.id), sh.label),
+    })),
+  })
+}
+
+function insertImage(ctx: RibbonContext) {
+  const blocker = insertBlocker(ctx, 'Image')
+  return button('image', 'Image', 'image', {
+    enabled: blocker === null,
+    title: blocker ?? 'Image: pick an image file from disk and insert it on this page',
+    unavailable: blocker ?? undefined,
+    onclick: ctx.act.insertImage,
+  })
+}
+
+function insertSparkline(ctx: RibbonContext) {
+  const blocker = insertBlocker(ctx, 'Sparkline')
+  return button('add-sparkline', 'Add', 'sparklines', {
+    enabled: blocker === null,
+    title: blocker ?? 'Add a sparkline: a small line chart without title or axes; add fields in the Visualizations pane',
+    unavailable: blocker ?? undefined,
+    onclick: () => ctx.act.insertSpec(sparklineSpec(), 'Sparkline'),
+  })
+}
+
 function insertTab(ctx: RibbonContext): RibbonTab {
   return {
     id: 'insert',
@@ -656,8 +785,8 @@ function insertTab(ctx: RibbonContext): RibbonTab {
         off('narrative', 'Narrative', 'narrative'),
       ),
       group('power-platform', 'Power Platform', off('paginated', 'Paginated report', 'paginated'), off('power-apps', 'Power Apps', 'powerApps'), off('power-automate', 'Power Automate', 'powerAutomate')),
-      group('elements', 'Elements', textBox(ctx), off('buttons', 'Buttons', 'buttons'), off('shapes', 'Shapes', 'shapes'), off('image', 'Image', 'image')),
-      group('sparklines', 'Sparklines', off('add-sparkline', 'Add', 'sparklines')),
+      group('elements', 'Elements', textBox(ctx), insertButtons(ctx), insertShapes(ctx), insertImage(ctx)),
+      group('sparklines', 'Sparklines', insertSparkline(ctx)),
     ],
   }
 }
@@ -672,7 +801,7 @@ function modelingTab(ctx: RibbonContext): RibbonTab {
         'calculations',
         'Calculations',
         newMeasure(ctx),
-        off('quick-measure', 'Quick measure', 'quickMeasure'),
+        quickMeasure(ctx),
         newColumn(ctx),
         newTable(ctx),
         calcGroup(ctx),
@@ -691,6 +820,37 @@ function modelingTab(ctx: RibbonContext): RibbonTab {
   }
 }
 
+function pageSize(ctx: RibbonContext) {
+  const blocker = insertBlocker(ctx, 'Page size')
+  return button('page-size', 'Page size', 'pageSize', {
+    enabled: blocker === null,
+    title: blocker ?? 'Page size: resize this page (visuals keep their positions)',
+    unavailable: blocker ?? undefined,
+    menu: PAGE_SIZES.map((ps): MenuItem => ({
+      label: ps.label,
+      enabled: blocker === null,
+      unavailable: blocker ?? undefined,
+      onclick: () => ctx.act.pageSize(ps.width, ps.height),
+    })),
+  })
+}
+
+function pageColor(ctx: RibbonContext, kind: 'background' | 'wallpaper') {
+  const label = kind === 'background' ? 'Page background' : 'Wallpaper'
+  const blocker = insertBlocker(ctx, label)
+  return button(kind === 'background' ? 'page-background' : 'wallpaper', label, kind === 'background' ? 'pageBackground' : 'wallpaper', {
+    enabled: blocker === null,
+    title: blocker ?? (kind === 'background' ? 'Page background color of this page' : 'Wallpaper: the canvas color around this page'),
+    unavailable: blocker ?? undefined,
+    menu: PAGE_COLORS.map((c): MenuItem => ({
+      label: c.label,
+      enabled: blocker === null,
+      unavailable: blocker ?? undefined,
+      onclick: () => ctx.act.pageColor(kind, c.color),
+    })),
+  })
+}
+
 function designTab(ctx: RibbonContext): RibbonTab {
   return {
     id: 'design',
@@ -703,8 +863,16 @@ function designTab(ctx: RibbonContext): RibbonTab {
         off('theme-gallery', 'Theme gallery', 'themeGallery'),
         stack('theme-stack', offSmall('customize-theme', 'Customize theme', 'customizeTheme'), small('download-theme', 'Download theme', 'downloadTheme', { enabled: ctx.theme !== null, title: 'Download the current report theme as JSON', unavailable: 'Open a report with a theme first.', onclick: ctx.act.downloadTheme }), offSmall('import-theme', 'Import theme', 'importTheme')),
       ),
-      group('customize-page', 'Customize page', off('page-size', 'Page size', 'pageSize'), off('page-background', 'Page background', 'pageBackground'), off('wallpaper', 'Wallpaper', 'wallpaper')),
-      group('design-help', 'Help', off('theme-help', 'How to create a theme', 'help')),
+      group('customize-page', 'Customize page', pageSize(ctx), pageColor(ctx, 'background'), pageColor(ctx, 'wallpaper')),
+      group(
+        'design-help',
+        'Help',
+        button('theme-help', 'How to create a theme', 'help', {
+          enabled: true,
+          title: 'PowerBIN designs gallery: themes and page designs',
+          onclick: () => ctx.act.openLink('/designs'),
+        }),
+      ),
     ],
   }
 }
@@ -725,16 +893,47 @@ function viewTab(ctx: RibbonContext): RibbonTab {
           menu: [mode('fitPage', 'Fit to page'), mode('fitWidth', 'Fit to width'), mode('actual', 'Actual size')],
         }),
       ),
-      group('mobile', 'Mobile', off('mobile-layout', 'Mobile layout', 'mobileLayout')),
-      group('page-options', 'Page options', stack('page-options-stack', small('gridlines', 'Gridlines', 'gridlines', { enabled: true, title: 'Show or hide canvas gridlines', onclick: ctx.act.toggleGridlines }), offSmall('snap-to-grid', 'Snap to grid', 'snapToGrid'), offSmall('lock-objects', 'Lock objects', 'lockObjects'))),
+      group(
+        'mobile',
+        'Mobile',
+        button('mobile-layout', 'Mobile layout', 'mobileLayout', {
+          enabled: ctx.hasReport,
+          pressed: ctx.mobileLayout,
+          title: 'Mobile layout: preview this page at phone width (420 px); click again for the full canvas',
+          unavailable: 'Open a report page first.',
+          onclick: ctx.act.toggleMobile,
+        }),
+      ),
+      group(
+        'page-options',
+        'Page options',
+        stack(
+          'page-options-stack',
+          small('gridlines', 'Gridlines', 'gridlines', { enabled: ctx.hasReport, pressed: ctx.gridlines, title: 'Show or hide canvas gridlines', unavailable: 'Open a report page first.', onclick: ctx.act.toggleGridlines }),
+          small('snap-to-grid', 'Snap to grid', 'snapToGrid', { enabled: ctx.hasReport, pressed: ctx.snap, title: 'Snap moved/resized visuals to an 8 px grid', unavailable: 'Open a report page first.', onclick: ctx.act.toggleSnap }),
+          small('lock-objects', 'Lock objects', 'lockObjects', { enabled: ctx.hasReport, pressed: ctx.lockObjects, title: 'Lock objects: visuals cannot be moved, resized or deleted until unlocked', unavailable: 'Open a report page first.', onclick: ctx.act.toggleLock }),
+        ),
+      ),
       group(
         'show-panes',
         'Show panes',
         button('pane-filters', 'Filters', 'filter', { enabled: ctx.hasReport, pressed: ctx.panes.filters, title: 'Show or hide the Filters pane', onclick: () => act.togglePane('filters') }),
         button('pane-bookmarks', 'Bookmarks', 'bookmarks', { enabled: ctx.hasReport, pressed: ctx.panes.bookmarks, title: 'Show or hide the Bookmarks pane', onclick: () => act.togglePane('bookmarks') }),
         button('pane-selection', 'Selection', 'selection', { enabled: ctx.hasReport, pressed: ctx.panes.selection, title: 'Show or hide the Selection pane', onclick: () => act.togglePane('selection') }),
-        off('pane-performance', 'Performance analyzer', 'performance'),
-        off('pane-sync-slicers', 'Sync slicers', 'syncSlicers'),
+        button('pane-performance', 'Performance analyzer', 'performance', {
+          enabled: ctx.hasReport,
+          pressed: ctx.panes.performance,
+          title: 'Performance analyzer: page render timings and visual counts',
+          unavailable: 'Open a report page first.',
+          onclick: () => act.togglePane('performance'),
+        }),
+        button('pane-sync-slicers', 'Sync slicers', 'syncSlicers', {
+          enabled: ctx.hasReport,
+          pressed: ctx.panes.syncSlicers,
+          title: 'Sync slicers: keep slicer selections in sync across pages',
+          unavailable: 'Open a report page first.',
+          onclick: () => act.togglePane('syncSlicers'),
+        }),
       ),
       group(
         'dashcraft-canvas',
@@ -768,10 +967,40 @@ function optimizeTab(ctx: RibbonContext): RibbonTab {
     id: 'optimize',
     label: 'Optimize',
     groups: [
-      group('optimize-queries', 'Queries', off('pause-visuals', 'Pause visuals', 'pause'), button('refresh-visuals', 'Refresh visuals', 'refresh', { enabled: ctx.hasReport, title: 'Recompute all visuals now', unavailable: 'Open a report first.', onclick: ctx.act.refreshVisuals })),
+      group(
+        'optimize-queries',
+        'Queries',
+        button('pause-visuals', 'Pause visuals', 'pause', {
+          enabled: ctx.hasReport,
+          pressed: ctx.paused,
+          title: ctx.paused ? 'Visuals are paused: data/filter refreshes wait until Refresh visuals' : 'Pause visuals: hold data/filter refreshes until Refresh visuals',
+          unavailable: 'Open a report first.',
+          onclick: ctx.act.togglePause,
+        }),
+        button('refresh-visuals', 'Refresh visuals', 'refresh', { enabled: ctx.hasReport, title: 'Recompute all visuals now (also unpauses)', unavailable: 'Open a report first.', onclick: ctx.act.refreshVisuals }),
+      ),
       group('optimize-report', 'Report', off('optimization-presets', 'Optimization presets', 'optimizationPresets')),
-      group('review', 'Review', off('performance-analyzer', 'Performance analyzer', 'performance')),
-      group('apply', 'Apply', off('apply-all-slicers', 'Apply all slicers button', 'applySlicers')),
+      group(
+        'review',
+        'Review',
+        button('performance-analyzer', 'Performance analyzer', 'performance', {
+          enabled: ctx.hasReport,
+          pressed: ctx.panes.performance,
+          title: 'Performance analyzer: page render timings and visual counts',
+          unavailable: 'Open a report page first.',
+          onclick: () => ctx.act.togglePane('performance'),
+        }),
+      ),
+      group(
+        'apply',
+        'Apply',
+        button('apply-all-slicers', 'Apply all slicers button', 'applySlicers', {
+          enabled: ctx.hasReport && ctx.canEdit,
+          title: 'Insert an Apply all slicers button on this page (slicers with Apply buttons wait for it)',
+          unavailable: insertBlocker(ctx, 'Apply all slicers button') ?? undefined,
+          onclick: () => ctx.act.insertSpec(buttonSpec({ kind: 'applyAllSlicers' }), 'Apply all slicers'),
+        }),
+      ),
     ],
   }
 }
@@ -859,7 +1088,7 @@ function measureTools(ctx: RibbonContext, m: MeasureDto, t: TableDto): RibbonTab
     groups: [
       group('structure', 'Structure', field('name', 'Name', m.name, { icon: 'tag', width: 170 }), homeTable(ctx, m, t)),
       group('formatting', 'Formatting', ...formatControls(ctx, { kind: 'measure', measure: m }, state, reason), field('display-folder', 'Display folder', m.displayFolder ?? '', { width: 150 })),
-      group('calculations', 'Calculations', newMeasure(ctx, t), off('quick-measure', 'Quick measure', 'quickMeasure')),
+      group('calculations', 'Calculations', newMeasure(ctx, t), quickMeasure(ctx)),
       group(
         'dashcraft-kpi',
         'PowerBIN',
@@ -978,7 +1207,7 @@ function tableTools(ctx: RibbonContext, t: TableDto): RibbonTab {
     ),
     group('calendars', 'Calendars', markDateTable(ctx, t)),
     group('relationships', 'Relationships', manageRelationships(ctx)),
-    group('calculations', 'Calculations', newMeasure(ctx, t), off('quick-measure', 'Quick measure', 'quickMeasure'), newColumn(ctx, t), newTable(ctx)),
+    group('calculations', 'Calculations', newMeasure(ctx, t), quickMeasure(ctx), newColumn(ctx, t), newTable(ctx)),
   ]
   const fp = ctx.fieldParameter
   if (fp && fp.tableId === t.id) {

@@ -550,7 +550,9 @@ fn classify(c: &Condition) -> Operands {
     }
     c.visit_fields(&mut |f| match f {
         FieldExpr::Column { .. } | FieldExpr::HierarchyLevel { .. } => columns = true,
-        FieldExpr::Measure { .. } | FieldExpr::Aggregation { .. } => values = true,
+        FieldExpr::Measure { .. } | FieldExpr::Aggregation { .. } | FieldExpr::Sparkline { .. } => {
+            values = true
+        }
         FieldExpr::Literal(_) => {}
         FieldExpr::Unknown(_) => {
             unknown.get_or_insert_with(|| "unsupported expression in a filter condition".into());

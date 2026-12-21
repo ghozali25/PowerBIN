@@ -2,16 +2,16 @@
 
 use pbi_model::{
     AddPage, AddVisual, AddVisualField, ChangeVisualType, DeletePage, DeleteVisual, FieldExpr,
-    HistoryResult, MoveVisualField, ObjectId, Page, Position, RemoveVisualField, RenamePage,
-    Report, SetPageVisuals, Visual, VisualKind, has_series_y_exclusion, names_eq,
-    well_summarizes_columns, wells_for_visual_type,
+    HistoryResult, MoveVisualField, ObjectId, Page, Position, PropValue, RemoveVisualField,
+    RenamePage, ReplaceObjects, Report, SetPageVisuals, Snapshot, Visual, VisualKind,
+    has_series_y_exclusion, names_eq, well_summarizes_columns, wells_for_visual_type,
 };
 use pbi_session::Session;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::edit::{DocumentEditOut, visual_target};
-use super::{BASE, SINCE_0_4_0, doc};
+use super::{BASE, SINCE_0_4_0, SINCE_0_6_0, doc};
 use crate::command::{Category, Command, CommandMeta};
 use crate::ctx::Ctx;
 use crate::error::OpError;
@@ -340,6 +340,13 @@ pub struct AddVisualParams {
     /// Optional explicit folder ID; defaults to a fresh 20-hex identifier.
     #[serde(default)]
     pub name: Option<String>,
+    /// Optional `visual.objects` verbatim (e.g. a shape's `tileShape`, an image's
+    /// `general.imageUrl` data URI, a button's `visualLink`); at most 8 MiB of JSON.
+    #[serde(default)]
+    pub objects: Option<serde_json::Value>,
+    /// Optional `visual.visualContainerObjects` verbatim (title, background, …).
+    #[serde(default)]
+    pub container_objects: Option<serde_json::Value>,
 }
 
 impl Command for ReportVisualAdd {
@@ -389,6 +396,16 @@ impl Command for ReportVisualAdd {
             .fold(0.0_f64, f64::max)
             + 1000.0;
         let schema = pg.visuals.iter().find_map(|v| v.schema.clone());
+        for bag in [&p.objects, &p.container_objects].into_iter().flatten() {
+            if !bag.is_object() {
+                return Err(OpError::invalid_params(
+                    "objects and containerObjects must be JSON objects",
+                ));
+            }
+            if bag.to_string().len() > 8 * 1024 * 1024 {
+                return Err(OpError::invalid_params("objects JSON is larger than 8 MiB"));
+            }
+        }
         let visual = Visual {
             id: ObjectId::UNASSIGNED,
             name: name.clone(),
@@ -402,6 +419,11 @@ impl Command for ReportVisualAdd {
                 height,
                 ..Position::default()
             },
+            objects: p.objects.clone().unwrap_or(serde_json::Value::Null),
+            container_objects: p
+                .container_objects
+                .clone()
+                .unwrap_or(serde_json::Value::Null),
             ..Visual::default()
         };
         let result = session
@@ -1064,5 +1086,507 @@ impl Command for ReportPageDelete {
             .execute_document_command(DeletePage { page: pg.id })
             .await?;
         Ok(DocumentEditOut::committed(ctx, &entry, &result))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// report.visual.duplicate, report.visual.copyFormat,
+// report.visual.setSyncGroup, report.page.update
+// (the ribbon's Clipboard, Format painter, Sync slicers and Design commands;
+// enabled-by-state in the app, as in BIcraft's command scheme)
+// ---------------------------------------------------------------------------
+
+/// `report.visual.duplicate` (Copy + Paste, and Cut + Paste as a move).
+#[derive(Debug)]
+pub struct ReportVisualDuplicate;
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DuplicateVisualParams {
+    pub doc_id: String,
+    #[serde(default)]
+    pub report: Option<String>,
+    /// Source page (default: the active page).
+    #[serde(default)]
+    pub page: Option<String>,
+    /// Name of the visual to copy (fields, filters and formatting included).
+    pub visual: String,
+    /// Page to paste on (default: the source page).
+    #[serde(default)]
+    pub target_page: Option<String>,
+    /// Paste position (default: the source position offset by 24, clamped to the page).
+    #[serde(default)]
+    pub x: Option<f64>,
+    #[serde(default)]
+    pub y: Option<f64>,
+}
+
+impl Command for ReportVisualDuplicate {
+    type Params = DuplicateVisualParams;
+    type Output = VisualEditOut;
+
+    fn meta() -> CommandMeta {
+        CommandMeta {
+            id: "report.visual.duplicate",
+            title: "Duplicate a visual",
+            summary: "Copies a visual (fields, filters and formatting) onto a page as one undoable edit; visual groups cannot be duplicated.",
+            category: Category::Edit,
+            mutates_document: true,
+            examples: &[(
+                "Paste a copy of a card",
+                r#"{"docId": "d1", "page": "1", "visual": "card1"}"#,
+            )],
+            since: SINCE_0_6_0,
+            ..BASE
+        }
+    }
+
+    async fn run(ws: &Workspace, p: Self::Params, ctx: &Ctx) -> Result<Self::Output, OpError> {
+        let entry = doc(ws, &p.doc_id)?;
+        let session = entry.session();
+        let (pg, idx) = visual_target(session, p.report.as_deref(), p.page.as_deref(), &p.visual)?;
+        let source = pg
+            .visuals
+            .get(idx)
+            .ok_or_else(|| OpError::not_found("no such visual"))?;
+        if source.is_group() {
+            return Err(OpError::invalid_params(
+                "visual groups cannot be duplicated; ungroup first",
+            ));
+        }
+        let (_, _, target) = page_target(
+            session,
+            p.report.as_deref(),
+            p.target_page.as_deref().or(Some(&pg.name)),
+        )?;
+        let mut visual = source.clone();
+        visual.id = ObjectId::UNASSIGNED;
+        visual.name = session.new_pbir_id(|id| target.visual(id).is_some());
+        visual.parent_group_name = None;
+        visual.origin = None;
+        visual.position.z = target
+            .visuals
+            .iter()
+            .map(|v| v.position.z)
+            .fold(0.0_f64, f64::max)
+            + 1000.0;
+        visual.position.x =
+            p.x.unwrap_or(source.position.x + 24.0)
+                .clamp(0.0, (target.width - visual.position.width).max(0.0));
+        visual.position.y =
+            p.y.unwrap_or(source.position.y + 24.0)
+                .clamp(0.0, (target.height - visual.position.height).max(0.0));
+        check_rect(
+            visual.position.x,
+            visual.position.y,
+            visual.position.width,
+            visual.position.height,
+        )?;
+        let name = visual.name.clone();
+        let result = session
+            .execute_document_command(AddVisual {
+                page: target.id,
+                visual,
+                index: None,
+            })
+            .await?;
+        visual_edit_out(
+            ctx,
+            &entry,
+            &result,
+            p.report.as_deref(),
+            Some(&target.name),
+            &name,
+        )
+    }
+}
+
+/// `report.visual.copyFormat` (Format painter).
+#[derive(Debug)]
+pub struct ReportVisualCopyFormat;
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CopyFormatParams {
+    pub doc_id: String,
+    #[serde(default)]
+    pub report: Option<String>,
+    /// Page of the target visual (default: the active page).
+    #[serde(default)]
+    pub page: Option<String>,
+    /// Page of the source visual (default: `page`).
+    #[serde(default)]
+    pub source_page: Option<String>,
+    /// Visual whose formatting (`objects` + `visualContainerObjects`) is copied.
+    pub source: String,
+    /// Visual that receives the formatting (its fields and position stay).
+    pub target: String,
+}
+
+impl Command for ReportVisualCopyFormat {
+    type Params = CopyFormatParams;
+    type Output = VisualEditOut;
+
+    fn meta() -> CommandMeta {
+        CommandMeta {
+            id: "report.visual.copyFormat",
+            title: "Copy visual formatting",
+            summary: "Format painter: copies a visual's formatting objects onto another visual as one undoable edit.",
+            category: Category::Edit,
+            mutates_document: true,
+            examples: &[(
+                "Paint a card's format onto another",
+                r#"{"docId": "d1", "page": "1", "source": "card1", "target": "card2"}"#,
+            )],
+            since: SINCE_0_6_0,
+            ..BASE
+        }
+    }
+
+    async fn run(ws: &Workspace, p: Self::Params, ctx: &Ctx) -> Result<Self::Output, OpError> {
+        let entry = doc(ws, &p.doc_id)?;
+        let session = entry.session();
+        let (spg, sidx) = visual_target(
+            session,
+            p.report.as_deref(),
+            p.source_page.as_deref().or(p.page.as_deref()),
+            &p.source,
+        )?;
+        let source = spg
+            .visuals
+            .get(sidx)
+            .ok_or_else(|| OpError::not_found("no such source visual"))?
+            .clone();
+        let (pg, idx) = visual_target(session, p.report.as_deref(), p.page.as_deref(), &p.target)?;
+        let mut next = pg
+            .visuals
+            .get(idx)
+            .ok_or_else(|| OpError::not_found("no such target visual"))?
+            .clone();
+        if next.id == source.id {
+            return Err(OpError::invalid_params(
+                "format painter source and target are the same visual",
+            ));
+        }
+        next.objects = source.objects;
+        next.container_objects = source.container_objects;
+        let name = next.name.clone();
+        let result = session
+            .execute_document_command(ReplaceObjects {
+                label: "Copy visual formatting".to_owned(),
+                items: vec![Snapshot::Visual(next)],
+            })
+            .await?;
+        visual_edit_out(
+            ctx,
+            &entry,
+            &result,
+            p.report.as_deref(),
+            Some(&pg.name),
+            &name,
+        )
+    }
+}
+
+/// Result of `report.visual.setSyncGroup`.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncGroupOut {
+    pub changed: bool,
+    pub revision: u64,
+    pub dirty: bool,
+    pub changed_object_ids: Vec<u64>,
+    /// Slicers in the sync group after the edit (0 when unsynced).
+    pub synced: usize,
+    /// The sync group name (`Table[Column]`), or `null` when unsynced.
+    pub group_name: Option<String>,
+}
+
+/// `report.visual.setSyncGroup` (View → Sync slicers).
+#[derive(Debug)]
+pub struct ReportVisualSetSyncGroup;
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SetSyncGroupParams {
+    pub doc_id: String,
+    #[serde(default)]
+    pub report: Option<String>,
+    #[serde(default)]
+    pub page: Option<String>,
+    /// A slicer visual; every slicer of the report over the same field(s) follows.
+    pub visual: String,
+    /// `true`: sync the selections across pages; `false`: stop syncing.
+    pub enabled: bool,
+}
+
+fn slicer_field_keys(v: &Visual) -> Vec<String> {
+    v.projections_for("Values")
+        .map(|p| {
+            format!(
+                "{}[{}]",
+                p.field.entity().unwrap_or_default(),
+                p.field.property().unwrap_or_default()
+            )
+        })
+        .collect()
+}
+
+impl Command for ReportVisualSetSyncGroup {
+    type Params = SetSyncGroupParams;
+    type Output = SyncGroupOut;
+
+    fn meta() -> CommandMeta {
+        CommandMeta {
+            id: "report.visual.setSyncGroup",
+            title: "Sync slicers across pages",
+            summary: "Puts every slicer over the same field(s) into one sync group (or removes the group), so a selection on one page applies on all, as one undoable edit.",
+            category: Category::Edit,
+            mutates_document: true,
+            examples: &[(
+                "Sync the Region slicers",
+                r#"{"docId": "d1", "page": "1", "visual": "regionSlicer", "enabled": true}"#,
+            )],
+            since: SINCE_0_6_0,
+            ..BASE
+        }
+    }
+
+    async fn run(ws: &Workspace, p: Self::Params, ctx: &Ctx) -> Result<Self::Output, OpError> {
+        let entry = doc(ws, &p.doc_id)?;
+        let session = entry.session();
+        let (rep, _, pg) = page_target(session, p.report.as_deref(), p.page.as_deref())?;
+        let source = pg
+            .visual(&p.visual)
+            .ok_or_else(|| OpError::not_found(format!("no visual '{}'", p.visual)))?;
+        if !matches!(
+            source.visual_type.as_str(),
+            "slicer" | "advancedSlicerVisual"
+        ) {
+            return Err(OpError::invalid_params(
+                "only slicers can be synced across pages",
+            ));
+        }
+        let fields = slicer_field_keys(source);
+        if fields.is_empty() {
+            return Err(OpError::invalid_params(
+                "the slicer has no field yet; add one in the Visualizations pane first",
+            ));
+        }
+        let group_name = fields.join(", ");
+        let mut items = Vec::new();
+        for page in &rep.pages {
+            for v in &page.visuals {
+                if !matches!(v.visual_type.as_str(), "slicer" | "advancedSlicerVisual")
+                    || slicer_field_keys(v) != fields
+                {
+                    continue;
+                }
+                let mut next = v.clone();
+                if p.enabled {
+                    next.extra.insert(
+                        "syncGroup".to_owned(),
+                        PropValue::Json(serde_json::json!({
+                            "groupName": group_name,
+                            "fieldChanges": true,
+                            "filterChanges": true,
+                        })),
+                    );
+                } else {
+                    next.extra.shift_remove("syncGroup");
+                    next.extra.shift_remove("singleVisual.syncGroup");
+                }
+                if next != *v {
+                    items.push(Snapshot::Visual(next));
+                }
+            }
+        }
+        let synced = if p.enabled {
+            rep.pages
+                .iter()
+                .flat_map(|page| &page.visuals)
+                .filter(|v| {
+                    matches!(v.visual_type.as_str(), "slicer" | "advancedSlicerVisual")
+                        && slicer_field_keys(v) == fields
+                })
+                .count()
+        } else {
+            0
+        };
+        let result = session
+            .execute_document_command(ReplaceObjects {
+                label: if p.enabled {
+                    format!("Sync slicers '{group_name}'")
+                } else {
+                    format!("Stop syncing slicers '{group_name}'")
+                },
+                items,
+            })
+            .await?;
+        let edit = DocumentEditOut::committed(ctx, &entry, &result);
+        Ok(SyncGroupOut {
+            changed: edit.changed,
+            revision: edit.revision,
+            dirty: edit.dirty,
+            changed_object_ids: edit.changed_object_ids,
+            synced,
+            group_name: p.enabled.then_some(group_name),
+        })
+    }
+}
+
+/// `report.page.update` (Design → Page size / Page background / Wallpaper).
+#[derive(Debug)]
+pub struct ReportPageUpdate;
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UpdatePageParams {
+    pub doc_id: String,
+    #[serde(default)]
+    pub report: Option<String>,
+    #[serde(default)]
+    pub page: Option<String>,
+    /// New page width in page units (100–10000).
+    #[serde(default)]
+    pub width: Option<f64>,
+    /// New page height in page units (100–10000).
+    #[serde(default)]
+    pub height: Option<f64>,
+    /// Page background color `#RRGGBB`; an empty string removes it.
+    #[serde(default)]
+    pub background_color: Option<String>,
+    /// Wallpaper (canvas around the page) color `#RRGGBB`; empty removes it.
+    #[serde(default)]
+    pub wallpaper_color: Option<String>,
+}
+
+/// Result of `report.page.update`.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PageUpdateOut {
+    pub changed: bool,
+    pub revision: u64,
+    pub dirty: bool,
+    pub changed_object_ids: Vec<u64>,
+    pub page: String,
+    pub width: f64,
+    pub height: f64,
+}
+
+fn literal(value: &str) -> serde_json::Value {
+    serde_json::json!({ "expr": { "Literal": { "Value": value } } })
+}
+
+/// Sets (`#RRGGBB`) or removes (empty) one page color object (`background` / `outspace`),
+/// keeping the page's other objects.
+fn set_page_color(
+    objects: &mut serde_json::Value,
+    object: &str,
+    color: &str,
+) -> Result<(), OpError> {
+    if !objects.is_object() {
+        *objects = serde_json::json!({});
+    }
+    let map = objects
+        .as_object_mut()
+        .ok_or_else(|| OpError::invalid_params("page objects are not a JSON object"))?;
+    if color.is_empty() {
+        map.remove(object);
+        return Ok(());
+    }
+    let valid = color.len() == 7
+        && color.starts_with('#')
+        && color[1..].chars().all(|c| c.is_ascii_hexdigit());
+    if !valid {
+        return Err(OpError::invalid_params(format!(
+            "color '{color}' is not #RRGGBB"
+        )));
+    }
+    map.insert(
+        object.to_owned(),
+        serde_json::json!([{
+            "properties": {
+                "color": { "solid": { "color": literal(&format!("'{color}'")) } },
+                "transparency": literal("0L"),
+            }
+        }]),
+    );
+    Ok(())
+}
+
+impl Command for ReportPageUpdate {
+    type Params = UpdatePageParams;
+    type Output = PageUpdateOut;
+
+    fn meta() -> CommandMeta {
+        CommandMeta {
+            id: "report.page.update",
+            title: "Update page size and background",
+            summary: "Sets a page's size, background color and wallpaper color as one undoable edit.",
+            category: Category::Edit,
+            mutates_document: true,
+            examples: &[(
+                "16:9 page with a light background",
+                r##"{"docId": "d1", "page": "1", "width": 1280, "height": 720, "backgroundColor": "#F7F5EF"}"##,
+            )],
+            since: SINCE_0_6_0,
+            ..BASE
+        }
+    }
+
+    async fn run(ws: &Workspace, p: Self::Params, ctx: &Ctx) -> Result<Self::Output, OpError> {
+        if p.width.is_none()
+            && p.height.is_none()
+            && p.background_color.is_none()
+            && p.wallpaper_color.is_none()
+        {
+            return Err(OpError::invalid_params(
+                "nothing to update: give width, height, backgroundColor or wallpaperColor",
+            ));
+        }
+        for (label, v) in [("width", p.width), ("height", p.height)] {
+            if let Some(v) = v
+                && !(v.is_finite() && (100.0..=10000.0).contains(&v))
+            {
+                return Err(OpError::invalid_params(format!(
+                    "{label} must be between 100 and 10000 page units"
+                )));
+            }
+        }
+        let entry = doc(ws, &p.doc_id)?;
+        let session = entry.session();
+        let (_, _, pg) = page_target(session, p.report.as_deref(), p.page.as_deref())?;
+        let width = p.width.unwrap_or(pg.width);
+        let height = p.height.unwrap_or(pg.height);
+        let mut objects = pg.objects.clone();
+        if let Some(color) = &p.background_color {
+            set_page_color(&mut objects, "background", color.trim())?;
+        }
+        if let Some(color) = &p.wallpaper_color {
+            set_page_color(&mut objects, "outspace", color.trim())?;
+        }
+        let result = session
+            .execute_document_command(ReplaceObjects {
+                label: "Update page".to_owned(),
+                items: vec![Snapshot::PageProperties {
+                    page: pg.id,
+                    width,
+                    height,
+                    display_option: pg.display_option,
+                    objects,
+                }],
+            })
+            .await?;
+        let edit = DocumentEditOut::committed(ctx, &entry, &result);
+        Ok(PageUpdateOut {
+            changed: edit.changed,
+            revision: edit.revision,
+            dirty: edit.dirty,
+            changed_object_ids: edit.changed_object_ids,
+            page: pg.name,
+            width,
+            height,
+        })
     }
 }

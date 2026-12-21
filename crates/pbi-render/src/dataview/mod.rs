@@ -74,6 +74,11 @@ pub struct CellValue {
     /// calculation items and measures; `""`: no format string).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub format: Option<String>,
+    /// Sparkline points of a `SparklineData` cell (the measure per
+    /// grouping value, in grouping order; `None` = BLANK point). The
+    /// cell's own value is the measure over the whole cell context.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sparkline: Option<Vec<Option<f64>>>,
 }
 
 impl CellValue {
@@ -82,6 +87,7 @@ impl CellValue {
             raw,
             formatted: formatted.into(),
             format: None,
+            sparkline: None,
         }
     }
 
@@ -122,6 +128,8 @@ pub enum FieldRefKind {
     /// column summarized by default in a value role.
     Aggregation,
     HierarchyLevel,
+    /// A sparkline column (`SparklineData`).
+    Sparkline,
     Other,
 }
 

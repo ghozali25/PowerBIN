@@ -8,7 +8,7 @@ use crate::document::{Document, ObjectKind, ObjectPath};
 use crate::ids::ObjectId;
 use crate::props::Annotation;
 use crate::query::Filter;
-use crate::report::{ReportMeasure, Visual};
+use crate::report::{DisplayOption, ReportMeasure, Visual};
 use crate::semantic::{
     Column, Culture, Function, Hierarchy, Measure, NamedExpression, Perspective, Relationship,
     Role, Table,
@@ -40,6 +40,14 @@ pub enum Snapshot {
         report: ObjectId,
         measures: Vec<ReportMeasure>,
     },
+    /// Page size, display option and `objects` (background, wallpaper) of a page.
+    PageProperties {
+        page: ObjectId,
+        width: f64,
+        height: f64,
+        display_option: DisplayOption,
+        objects: serde_json::Value,
+    },
     /// Page-level filter list of the page with this ID.
     PageFilters {
         page: ObjectId,
@@ -70,7 +78,7 @@ impl Snapshot {
             Snapshot::ReportFilters { report, .. } | Snapshot::ReportMeasures { report, .. } => {
                 *report
             }
-            Snapshot::PageFilters { page, .. } => *page,
+            Snapshot::PageFilters { page, .. } | Snapshot::PageProperties { page, .. } => *page,
             Snapshot::ModelAnnotations { model, .. } => *model,
         }
     }
@@ -89,7 +97,7 @@ impl Snapshot {
             Snapshot::Function(_) => ObjectKind::Function,
             Snapshot::Visual(_) => ObjectKind::Visual,
             Snapshot::ReportFilters { .. } | Snapshot::ReportMeasures { .. } => ObjectKind::Report,
-            Snapshot::PageFilters { .. } => ObjectKind::Page,
+            Snapshot::PageFilters { .. } | Snapshot::PageProperties { .. } => ObjectKind::Page,
             Snapshot::ModelAnnotations { .. } => ObjectKind::Model,
         }
     }
@@ -231,6 +239,26 @@ fn swap_in(doc: &mut Document, value: &mut Snapshot) -> Result<(), CommandError>
                 .and_then(|r| r.pages.get_mut(page))
                 .ok_or_else(missing)?;
             mem::swap(&mut p.filters, filters);
+        }
+        (
+            ObjectPath::Page { report, page },
+            Snapshot::PageProperties {
+                width,
+                height,
+                display_option,
+                objects,
+                ..
+            },
+        ) => {
+            let p = doc
+                .reports
+                .get_mut(report)
+                .and_then(|r| r.pages.get_mut(page))
+                .ok_or_else(missing)?;
+            mem::swap(&mut p.width, width);
+            mem::swap(&mut p.height, height);
+            mem::swap(&mut p.display_option, display_option);
+            mem::swap(&mut p.objects, objects);
         }
         (ObjectPath::Model, Snapshot::ModelAnnotations { annotations, .. }) => {
             mem::swap(&mut model_mut(doc)?.annotations, annotations);

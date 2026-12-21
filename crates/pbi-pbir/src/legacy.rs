@@ -203,6 +203,8 @@ json_object! {
         "display" => display: Value,
         "drillFilterOtherVisuals" => drill_filter_other_visuals: bool,
         "hasDefaultSort" => has_default_sort: bool,
+        /// Matrix row/column expansion state (as in PBIR).
+        "expansionStates" => expansion_states: Value,
     }
 }
 
@@ -717,6 +719,19 @@ fn legacy_visual(
             "isDefaultSort",
             sv.has_default_sort.as_ref(),
         );
+        // The renderer reads the matrix expansion state from
+        // `extra["expansionStates"]` (the PBIR key), not the prefixed
+        // legacy bag key.
+        put_opt(
+            &mut out.extra,
+            "expansionStates",
+            sv.expansion_states.as_ref().or_else(|| {
+                parts
+                    .data_transforms
+                    .as_ref()
+                    .and_then(|d| d.get("expansionStates"))
+            }),
+        );
         put_extra(&mut out.extra, "singleVisual.", &sv.extra);
 
         let query = sv.prototype_query.as_ref();
@@ -743,11 +758,16 @@ fn legacy_visual(
                         FieldExpr::default()
                     }
                 };
+                // `columnProperties` renames win; otherwise the name the
+                // service itself shows is `dataTransforms.selects[].
+                // displayName` (e.g. a date hierarchy level shows as
+                // "Month", not its native reference "Date Month").
                 let display_name = sv
                     .column_properties
                     .as_ref()
                     .and_then(|c| c.get(&query_ref))
-                    .and_then(|c| c.display_name.clone());
+                    .and_then(|c| c.display_name.clone())
+                    .or_else(|| transform_display_name(parts, &query_ref));
                 let mut extra = PropertyBag::new();
                 put_extra(&mut extra, "", &p.extra);
                 out.projections.push(Projection {
@@ -779,8 +799,62 @@ fn legacy_visual(
                 },
             });
         }
+        if out.sort.is_empty() {
+            // The prototype query often carries no `OrderBy` (the sort is
+            // the visual's default); the executed data query in the
+            // container's `query` does. Without it a combo/column chart
+            // falls back to sorting categories by value, scrambling a
+            // date hierarchy's months.
+            if let Some(executed) = executed_query(parts) {
+                let aliases = executed.aliases();
+                for clause in executed.order_by.iter().flatten() {
+                    let Some(expr) = &clause.expression else {
+                        continue;
+                    };
+                    let descending = clause.direction.as_ref().and_then(num_i64) == Some(2);
+                    out.sort.push(SortItem {
+                        field: field_expr(expr, &aliases, &origin, ctx),
+                        direction: if descending {
+                            SortDirection::Descending
+                        } else {
+                            SortDirection::Ascending
+                        },
+                    });
+                }
+            }
+        }
     }
     out
+}
+
+/// `dataTransforms.selects[]` display name of `query_ref`.
+fn transform_display_name(parts: &LegacyVisualParts, query_ref: &str) -> Option<String> {
+    parts
+        .data_transforms
+        .as_ref()?
+        .get("selects")?
+        .as_array()?
+        .iter()
+        .find(|s| s.get("queryName").and_then(Value::as_str) == Some(query_ref))?
+        .get("displayName")?
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+/// The executed semantic query of a visual container:
+/// `query.Commands[0].SemanticQueryDataShapeCommand.Query`.
+fn executed_query(parts: &LegacyVisualParts) -> Option<QueryDefinitionJson> {
+    let query = parts
+        .query
+        .as_ref()?
+        .get("Commands")?
+        .as_array()?
+        .first()?
+        .get("SemanticQueryDataShapeCommand")?
+        .get("Query")?
+        .clone();
+    serde_json::from_value(query).ok()
 }
 
 #[cfg(test)]

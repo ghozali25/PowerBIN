@@ -160,6 +160,7 @@ fn cell(h: &mut Buffer, c: &CellValue) {
         raw,
         formatted,
         format,
+        sparkline,
     } = c;
     value(h, raw);
     formatted.hash(h);
@@ -169,6 +170,22 @@ fn cell(h: &mut Buffer, c: &CellValue) {
         Some(f) => {
             h.write_u8(1);
             f.hash(h);
+        }
+    }
+    match sparkline {
+        None => h.write_u8(0),
+        Some(points) => {
+            h.write_u8(1);
+            points.len().hash(h);
+            for point in points {
+                match point {
+                    None => h.write_u8(0),
+                    Some(v) => {
+                        h.write_u8(1);
+                        v.to_bits().hash(h);
+                    }
+                }
+            }
         }
     }
 }

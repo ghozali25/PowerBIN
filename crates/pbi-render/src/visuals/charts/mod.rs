@@ -117,6 +117,8 @@ pub enum ChartKind {
     Line,
     Area,
     StackedArea,
+    /// 100% stacked area: per-category shares stacked to 100%.
+    PercentStackedArea,
     /// Columns (`Y`) + lines (`Y2`).
     Combo(Stacking),
     /// Scatter / bubble chart (`X`, `Y`, `Size`).
@@ -149,6 +151,7 @@ impl ChartKind {
             "lineChart" => ChartKind::Line,
             "areaChart" => ChartKind::Area,
             "stackedAreaChart" => ChartKind::StackedArea,
+            "hundredPercentStackedAreaChart" => ChartKind::PercentStackedArea,
             "lineClusteredColumnComboChart" => ChartKind::Combo(Clustered),
             "lineStackedColumnComboChart" => ChartKind::Combo(Stacked),
             "scatterChart" => ChartKind::Scatter,
@@ -692,7 +695,10 @@ pub fn render(ctx: &VisualCtx<'_>) -> Option<Group> {
         ChartKind::Bar(stacking) => bar::render_bar(&cc, stacking),
         ChartKind::Column(stacking) => bar::render_column(&cc, stacking, false),
         ChartKind::Combo(stacking) => bar::render_column(&cc, stacking, true),
-        ChartKind::Line | ChartKind::Area | ChartKind::StackedArea => line::render(&cc),
+        ChartKind::Line
+        | ChartKind::Area
+        | ChartKind::StackedArea
+        | ChartKind::PercentStackedArea => line::render(&cc),
         ChartKind::Scatter => scatter::render(&cc),
         ChartKind::Funnel => funnel::render(&cc),
         ChartKind::Gauge => gauge::render(&cc),

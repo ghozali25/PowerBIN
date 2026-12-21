@@ -182,3 +182,21 @@ export interface HeaderFormat {
 export function headerShown(header: HeaderFormat | null | undefined, canEdit: boolean): boolean {
   return !header || header.show || canEdit
 }
+
+/** Snap step of View → Snap to grid (page units). */
+export const SNAP_STEP = 8
+
+/** Snaps a moved/resized rect to the grid (position and size), inside `page`. */
+export function snapRect(rect: VisualRect, page?: PageBounds, step: number = SNAP_STEP): VisualRect {
+  const snap = (v: number) => Math.round(v / step) * step
+  const width = Math.max(MIN_VISUAL_SIZE, snap(rect.width))
+  const height = Math.max(MIN_VISUAL_SIZE, snap(rect.height))
+  const maxX = page ? Math.max(0, page.width - width) : Number.POSITIVE_INFINITY
+  const maxY = page ? Math.max(0, page.height - height) : Number.POSITIVE_INFINITY
+  return {
+    x: clamp(snap(rect.x), 0, maxX),
+    y: clamp(snap(rect.y), 0, maxY),
+    width,
+    height,
+  }
+}

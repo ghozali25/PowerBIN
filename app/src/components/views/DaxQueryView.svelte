@@ -21,6 +21,7 @@
 <script lang="ts">
   import Icon from '../Icon.svelte'
   import * as backend from '../../lib/backend'
+  import { findAll, findNext, formatDax, replaceAll } from '../../lib/daxText'
 
   // DAX query view: a query editor (line numbers, Ctrl/⌘ + / to comment), the command bar
   // (Run = F5 or Ctrl/⌘ + Enter, Cancel), the results grid ("Result n of m", copy as TSV) and
@@ -42,6 +43,11 @@
   let editor = $state<HTMLTextAreaElement | null>(null)
   let gutter = $state<HTMLDivElement | null>(null)
   let copied = $state(false)
+  let findOpen = $state(false)
+  let findText = $state('')
+  let replaceText = $state('')
+  let findStatus = $state('')
+  let findInput = $state<HTMLInputElement | null>(null)
 
   const tab = $derived(tabs.find((t) => t.id === active) ?? tabs[0])
   const lineCount = $derived((tab?.text.match(/\n/g)?.length ?? 0) + 1)
@@ -82,6 +88,57 @@
     queueMicrotask(() => editor?.setSelectionRange(start, start + changed.length))
   }
 
+  /** Format (Home → Format): token-preserving reindent of the query. */
+  export function format() {
+    const t = tab
+    if (!t) return
+    update(t.id, { text: formatDax(t.text) })
+  }
+
+  /** Find / Replace (Home → Find / Replace): opens the find bar. */
+  export function openFind(withReplace: boolean) {
+    findOpen = true
+    if (editor && editor.selectionStart !== editor.selectionEnd) {
+      findText = tab?.text.slice(editor.selectionStart, editor.selectionEnd) ?? findText
+    }
+    queueMicrotask(() => findInput?.select())
+    if (withReplace) findStatus = ''
+  }
+
+  function findStep() {
+    const t = tab
+    if (!t || !editor || !findText) return
+    const from = editor.selectionEnd
+    const match = findNext(t.text, findText, from)
+    const total = findAll(t.text, findText).length
+    if (!match) {
+      findStatus = 'No matches'
+      return
+    }
+    editor.focus()
+    editor.setSelectionRange(match.start, match.end)
+    findStatus = `${total} match${total === 1 ? '' : 'es'}`
+  }
+
+  function replaceStep(all: boolean) {
+    const t = tab
+    if (!t || !editor || !findText) return
+    if (all) {
+      const r = replaceAll(t.text, findText, replaceText)
+      update(t.id, { text: r.text })
+      findStatus = `Replaced ${r.count}`
+      return
+    }
+    const { selectionStart: s0, selectionEnd: e0 } = editor
+    if (t.text.slice(s0, e0).toLowerCase() === findText.toLowerCase()) {
+      update(t.id, { text: t.text.slice(0, s0) + replaceText + t.text.slice(e0) })
+      queueMicrotask(() => {
+        editor?.setSelectionRange(s0 + replaceText.length, s0 + replaceText.length)
+        findStep()
+      })
+    } else findStep()
+  }
+
   /** Opens `text` in a new query tab (Quick queries) and optionally runs it. */
   export function addQuery(text: string, runNow: boolean) {
     const t = newTab(nextId(), text)
@@ -103,6 +160,9 @@
       event.preventDefault()
       event.stopPropagation()
       void run()
+    } else if (mod && event.key.toLowerCase() === 'f') {
+      event.preventDefault()
+      openFind(false)
     } else if (mod && event.key === '/') {
       event.preventDefault()
       const t = tab
@@ -154,6 +214,18 @@
       {:else}Read-only: queries never change the model.{/if}
     </span>
   </div>
+
+  {#if findOpen}
+    <div class="find-bar" role="search">
+      <input bind:this={findInput} bind:value={findText} placeholder="Find" aria-label="Find" onkeydown={(e) => e.key === 'Enter' && findStep()} />
+      <button onclick={findStep}>Find next</button>
+      <input bind:value={replaceText} placeholder="Replace with" aria-label="Replace with" />
+      <button onclick={() => replaceStep(false)}>Replace</button>
+      <button onclick={() => replaceStep(true)}>Replace all</button>
+      <span class="muted">{findStatus}</span>
+      <button onclick={() => (findOpen = false)} aria-label="Close find">✕</button>
+    </div>
+  {/if}
 
   <div class="editor-wrap">
     <div class="gutter" bind:this={gutter} aria-hidden="true">
@@ -514,4 +586,6 @@
       transform: rotate(360deg);
     }
   }
+  .find-bar { display: flex; gap: 6px; align-items: center; padding: 6px 8px; border-bottom: 1px solid var(--border, #ddd); }
+  .find-bar input { padding: 3px 6px; }
 </style>

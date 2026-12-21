@@ -37,6 +37,10 @@
     onresizevisual,
     ondeletevisual,
     onungroupvisual,
+    gridlines = false,
+    snapToGrid = false,
+    locked = false,
+    mobile = false,
   }: {
     report: ReportDto | null
     page: PageDto | null
@@ -69,6 +73,11 @@
     onresizevisual?: (visualId: number, x: number, y: number, width: number, height: number) => void
     ondeletevisual?: (visualId: number) => void
     onungroupvisual?: (visualName: string) => void
+    gridlines?: boolean
+    snapToGrid?: boolean
+    locked?: boolean
+    /** Mobile layout preview: fit the page into a 420 px phone width. */
+    mobile?: boolean
   } = $props()
 
   const PAD = 24
@@ -78,7 +87,7 @@
 
   const zoom = $derived.by(() => {
     if (!page || page.width <= 0 || page.height <= 0) return 1
-    const w = Math.max(50, viewportWidth - 2 * PAD)
+    const w = Math.max(50, (mobile ? Math.min(viewportWidth, 420 + 2 * PAD) : viewportWidth) - 2 * PAD)
     const h = Math.max(50, viewportHeight - 2 * PAD)
     switch (zoomMode) {
       case 'fitPage':
@@ -142,6 +151,9 @@
           {onresizevisual}
           {ondeletevisual}
           {onungroupvisual}
+          {gridlines}
+          {snapToGrid}
+          {locked}
         />
       </div>
     </div>

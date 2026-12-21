@@ -95,6 +95,8 @@ const MAX_ROWS: usize = 500;
 pub struct CardTile {
     pub value: String,
     pub label: String,
+    /// Query ref of the value field (per-field formatting selectors).
+    pub query_ref: String,
     /// Small-multiple header (category values), if any.
     pub header: Option<String>,
     /// Reference labels: `(title, value)`.
@@ -115,6 +117,12 @@ fn is_reference_role(role: &str) -> bool {
     role.to_ascii_lowercase().contains("reference")
 }
 
+fn query_ref_of(dv: &DataView, idx: usize) -> String {
+    dv.meta(idx)
+        .map(|m| m.query_ref.clone())
+        .unwrap_or_default()
+}
+
 fn label_of(dv: &DataView, idx: usize) -> String {
     dv.meta(idx)
         .map(|m| m.display_name.clone())
@@ -130,6 +138,28 @@ struct ValueUnits {
 }
 
 impl ValueUnits {
+    /// Units of one field: its `selector.metadata` entry of `object`,
+    /// else the default-selector entry.
+    fn for_field(
+        objects: &serde_json::Value,
+        o: &PropLookup<'_>,
+        object: &str,
+        query_ref: &str,
+    ) -> Option<Self> {
+        let prop = |name: &str| {
+            super::table::grid::column_property(objects, object, name, query_ref)
+                .and_then(crate::theme::as_number)
+        };
+        if let Some(unit) = DisplayUnit::from_setting(prop("labelDisplayUnits")) {
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let precision = prop("labelPrecision")
+                .filter(|p| p.is_finite())
+                .map(|p| p.clamp(0.0, 10.0) as usize);
+            return Some(Self { unit, precision });
+        }
+        Self::from_objects(o, object)
+    }
+
     fn from_objects(o: &PropLookup<'_>, object: &str) -> Option<Self> {
         let unit = DisplayUnit::from_setting(o.number(object, "labelDisplayUnits"))?;
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -175,21 +205,26 @@ fn value_text(dv: &DataView, meta: usize, cell: &CellValue, units: Option<ValueU
 /// The tiles of a card's DataView (single value, one-row table, table with
 /// category columns, or categorical data).
 pub fn card_tiles(dv: &DataView) -> Vec<CardTile> {
-    card_tiles_in(dv, None)
+    card_tiles_in(dv, &|_| None)
 }
 
-fn card_tiles_in(dv: &DataView, units: Option<ValueUnits>) -> Vec<CardTile> {
+/// Display units per value field, by query ref: a field's own
+/// `value.labelDisplayUnits` (selector `metadata`) wins over the
+/// default-selector one.
+fn card_tiles_in(dv: &DataView, units: &dyn Fn(&str) -> Option<ValueUnits>) -> Vec<CardTile> {
+    let units_for = |dv: &DataView, meta: usize| units(&query_ref_of(dv, meta));
     let mut out = Vec::new();
     match dv.kind {
         DataViewKind::Single => {
             let idx = dv.metadata.iter().position(|m| m.is_measure).unwrap_or(0);
             let value = dv.single.as_ref().map_or_else(
                 || crate::dataview::BLANK_LABEL.to_owned(),
-                |c| value_text(dv, idx, c, units),
+                |c| value_text(dv, idx, c, units_for(dv, idx)),
             );
             out.push(CardTile {
                 value,
                 label: label_of(dv, idx),
+                query_ref: query_ref_of(dv, idx),
                 ..CardTile::default()
             });
         }
@@ -228,6 +263,7 @@ fn card_tiles_in(dv: &DataView, units: Option<ValueUnits>) -> Vec<CardTile> {
                     out.push(CardTile {
                         value: crate::dataview::BLANK_LABEL.to_owned(),
                         label: label_of(dv, *m),
+                        query_ref: query_ref_of(dv, *m),
                         ..CardTile::default()
                     });
                 }
@@ -254,6 +290,11 @@ fn card_tiles_in(dv: &DataView, units: Option<ValueUnits>) -> Vec<CardTile> {
                                 .get(*i)
                                 .map(|m| label_of(dv, *m))
                                 .unwrap_or_default(),
+                            query_ref: t
+                                .columns
+                                .get(*i)
+                                .map(|m| query_ref_of(dv, *m))
+                                .unwrap_or_default(),
                             header: None,
                             references: references.clone(),
                         });
@@ -262,8 +303,9 @@ fn card_tiles_in(dv: &DataView, units: Option<ValueUnits>) -> Vec<CardTile> {
                 for (i, m) in &vals {
                     if let Some(c) = row.get(*i) {
                         out.push(CardTile {
-                            value: value_text(dv, *m, c, units),
+                            value: value_text(dv, *m, c, units_for(dv, *m)),
                             label: label_of(dv, *m),
+                            query_ref: query_ref_of(dv, *m),
                             header: header.clone(),
                             references: references.clone(),
                         });
@@ -289,8 +331,9 @@ fn card_tiles_in(dv: &DataView, units: Option<ValueUnits>) -> Vec<CardTile> {
                 for v in &cat.values {
                     if let Some(c) = v.values.get(row) {
                         out.push(CardTile {
-                            value: value_text(dv, v.meta_idx, c, units),
+                            value: value_text(dv, v.meta_idx, c, units_for(dv, v.meta_idx)),
                             label: label_of(dv, v.meta_idx),
+                            query_ref: query_ref_of(dv, v.meta_idx),
                             header: header.clone(),
                             references: Vec::new(),
                         });
@@ -362,7 +405,10 @@ fn line_at(
 fn new_card(ctx: &VisualCtx<'_>) -> Option<Group> {
     let dv = data_view(ctx)?;
     let o = ctx.theme.visual(ctx.visual).objects();
-    let tiles = card_tiles_in(dv, ValueUnits::from_objects(&o, "value"));
+    let objects = &ctx.visual.objects;
+    let tiles = card_tiles_in(dv, &|query_ref| {
+        ValueUnits::for_field(objects, &o, "value", query_ref)
+    });
     let area = ctx.frame.content;
     if tiles.is_empty() || area.width <= 0.0 || area.height <= 0.0 {
         return None;
@@ -588,7 +634,73 @@ fn draw_tile(ctx: &VisualCtx<'_>, g: &mut Group, tile: &CardTile, rect: Rect, s:
         );
         body = Rect::new(rect.x + w, rect.y, rect.width - w, rect.height);
     }
-    let inner = body.inset(s.padding);
+    let mut inner = body.inset(s.padding);
+    // Per-field tile image (`image` object, selector `metadata`): the
+    // image sits at `position` (left by default), `size` square, with
+    // `padding` between it and the text.
+    if let Some((image, scaling, position, size, pad)) = tile_image(ctx, tile) {
+        let size = size.min(inner.width).min(inner.height).max(0.0);
+        if size > 0.0 {
+            let (img_rect, text_rect) = match position.as_str() {
+                "right" => (
+                    Rect::new(
+                        inner.right() - size,
+                        inner.y + (inner.height - size) / 2.0,
+                        size,
+                        size,
+                    ),
+                    Rect::new(
+                        inner.x,
+                        inner.y,
+                        (inner.width - size - pad).max(0.0),
+                        inner.height,
+                    ),
+                ),
+                "top" => (
+                    Rect::new(inner.x + (inner.width - size) / 2.0, inner.y, size, size),
+                    Rect::new(
+                        inner.x,
+                        inner.y + size + pad,
+                        inner.width,
+                        (inner.height - size - pad).max(0.0),
+                    ),
+                ),
+                "bottom" => (
+                    Rect::new(
+                        inner.x + (inner.width - size) / 2.0,
+                        inner.bottom() - size,
+                        size,
+                        size,
+                    ),
+                    Rect::new(
+                        inner.x,
+                        inner.y,
+                        inner.width,
+                        (inner.height - size - pad).max(0.0),
+                    ),
+                ),
+                _ => (
+                    Rect::new(inner.x, inner.y + (inner.height - size) / 2.0, size, size),
+                    Rect::new(
+                        inner.x + size + pad,
+                        inner.y,
+                        (inner.width - size - pad).max(0.0),
+                        inner.height,
+                    ),
+                ),
+            };
+            let mut layer = Group::new().with_clip(Clip::rect(img_rect));
+            for node in crate::images::place(
+                &image,
+                img_rect,
+                scaling.unwrap_or(crate::images::ImageScaling::Fit),
+            ) {
+                layer.push(node);
+            }
+            g.push(layer);
+            inner = text_rect;
+        }
+    }
     if inner.width > 0.0 && inner.height > 0.0 {
         let mut text = Group::new().with_clip(Clip::rect(inner));
         tile_text(ctx, &mut text, tile, inner, s);
@@ -712,9 +824,8 @@ fn tile_text(ctx: &VisualCtx<'_>, g: &mut Group, tile: &CardTile, inner: Rect, s
 fn legacy_card(ctx: &VisualCtx<'_>) -> Option<Group> {
     let dv = data_view(ctx)?;
     let o = ctx.theme.visual(ctx.visual).objects();
-    let tile = card_tiles_in(dv, ValueUnits::from_objects(&o, "labels"))
-        .into_iter()
-        .next()?;
+    let units = ValueUnits::from_objects(&o, "labels");
+    let tile = card_tiles_in(dv, &|_| units).into_iter().next()?;
     let c = ctx.frame.content;
     if c.width <= 0.0 || c.height <= 0.0 {
         return None;
@@ -1049,4 +1160,43 @@ mod tests {
         let b = d.bounds().unwrap();
         assert!(r.contains_rect(&b, 1e-6));
     }
+}
+
+/// A tile's image: `(resource, scaling, position, size, padding)` from
+/// the `image` object entry of the tile's field (selector `metadata`),
+/// falling back to the default entry's `show`/`position`/`size`/
+/// `padding`. `None` when hidden or unresolvable (web URLs never load).
+fn tile_image(
+    ctx: &VisualCtx<'_>,
+    tile: &CardTile,
+) -> Option<(
+    std::sync::Arc<crate::images::ImageResource>,
+    Option<crate::images::ImageScaling>,
+    String,
+    f64,
+    f64,
+)> {
+    let objects = &ctx.visual.objects;
+    let field =
+        |name: &str| super::table::grid::column_property(objects, "image", name, &tile.query_ref);
+    let default = |name: &str| pbi_pbir::objects::property(objects, "image", name);
+    let prop = |name: &str| field(name).or_else(|| default(name));
+    if prop("show").and_then(crate::theme::as_bool) == Some(false) {
+        return None;
+    }
+    let image = prop("image").and_then(crate::images::image_ref)?;
+    let resource = ctx.theme.image(&image)?;
+    let position = prop("position")
+        .and_then(crate::theme::as_text)
+        .unwrap_or_else(|| "left".to_owned())
+        .to_ascii_lowercase();
+    let size = prop("size")
+        .and_then(crate::theme::as_number)
+        .filter(|n| *n > 0.0)
+        .unwrap_or(50.0);
+    let pad = prop("padding")
+        .and_then(crate::theme::as_number)
+        .filter(|n| *n >= 0.0)
+        .unwrap_or(10.0);
+    Some((resource, image.scaling, position, size, pad))
 }

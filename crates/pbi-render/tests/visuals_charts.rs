@@ -725,6 +725,13 @@ fn lines_areas_and_combos() {
     );
     let g = render("stackedAreaChart", &stacked);
     assert_eq!(class_group(&g, "pbi-areas").unwrap().children.len(), 2);
+    // 100% stacked area: same stacked areas, percent axis to 100%.
+    assert!(charts::handles("hundredPercentStackedAreaChart"));
+    let g = render("hundredPercentStackedAreaChart", &stacked);
+    assert_eq!(g.class.as_deref(), Some("pbi-chart"));
+    assert_eq!(class_group(&g, "pbi-areas").unwrap().children.len(), 2);
+    let t = texts(&g);
+    assert!(t.iter().any(|s| s.contains("100%")), "percent axis {t:?}");
 }
 
 #[test]

@@ -75,7 +75,10 @@ pub(crate) enum RoleKind {
 fn role_kind(shape: Shape, role: &str, field: &FieldExpr, summarized: bool) -> RoleKind {
     let is_value_field = summarized
         || matches!(field.base(), FieldExpr::Measure { .. })
-        || matches!(field, FieldExpr::Aggregation { .. });
+        || matches!(
+            field,
+            FieldExpr::Aggregation { .. } | FieldExpr::Sparkline { .. }
+        );
     match shape {
         Shape::Card => RoleKind::Value,
         Shape::Empty | Shape::Slicer => RoleKind::Category,
@@ -123,6 +126,9 @@ pub(crate) struct PlannedField {
     pub plan: FieldPlan,
     /// The projection's field (for sort matching and cross-filtering).
     pub field: FieldExpr,
+    /// Sparkline grouping columns (a `SparklineData` value field): the
+    /// cell shows the measure per grouping value as a mini chart.
+    pub sparkline: Option<Vec<ColumnRef>>,
 }
 
 impl PlannedField {
@@ -218,6 +224,16 @@ pub(crate) fn plan_fields(
                 value_field_with(model, builder, &p.field, shape == Shape::Card, hint)
                     .map_err(err)?;
             expr.label.clone_from(&label);
+            let sparkline = match &p.field {
+                FieldExpr::Sparkline { groupings, .. } => Some(
+                    groupings
+                        .iter()
+                        .map(|g| builder.resolve_column(g))
+                        .collect::<Result<Vec<_>, _>>()
+                        .map_err(err)?,
+                ),
+                _ => None,
+            };
             PlannedField {
                 meta: ColumnMeta {
                     roles: vec![p.role.clone()],
@@ -228,6 +244,7 @@ pub(crate) fn plan_fields(
                 kind,
                 plan: FieldPlan::Value(expr),
                 field: p.field.clone(),
+                sparkline,
             }
         } else {
             let col = builder.resolve_column(&p.field).map_err(err)?;
@@ -249,6 +266,7 @@ pub(crate) fn plan_fields(
                 kind,
                 plan: FieldPlan::Group(col),
                 field: p.field.clone(),
+                sparkline: None,
             }
         };
         out.push(planned);
@@ -294,6 +312,7 @@ pub(crate) fn plan_cf_inputs(
                     kind: RoleKind::Value,
                     plan: FieldPlan::Value(expr),
                     field: input.clone(),
+                    sparkline: None,
                 });
             }
             Err(e) => problems.push(format!(
@@ -316,6 +335,7 @@ fn field_ref(
         FieldExpr::HierarchyLevel { hierarchy, .. } => {
             (FieldRefKind::HierarchyLevel, Some(hierarchy.clone()))
         }
+        FieldExpr::Sparkline { .. } => (FieldRefKind::Sparkline, None),
         FieldExpr::Literal(_) | FieldExpr::Unknown(_) => (FieldRefKind::Other, None),
     };
     let kind = if aggregation.is_some() {
@@ -415,6 +435,9 @@ pub(crate) fn value_field_with(
             let function = hint
                 .unwrap_or_else(|| default_aggregation(&col.data_type, summarize.as_ref(), card));
             aggregation_field(model, field, &col, function, &blank_meta)
+        }
+        FieldExpr::Sparkline { measure, .. } => {
+            value_field_with(model, builder, measure, card, hint)
         }
         FieldExpr::Literal(l) => Err(format!("literal {l} cannot be used as a value")),
         FieldExpr::Unknown(_) => Err("unsupported field expression".into()),
@@ -587,9 +610,14 @@ pub(crate) fn sort_keys(visual: &Visual, fields: &[PlannedField]) -> (Vec<SortKe
 
 /// Visual types whose default order is by the first value, descending.
 /// Waterfalls are not: the service shows their categories in ascending
-/// (chronological) order.
+/// (chronological) order. Line + column combos are not either: like line
+/// charts they keep category (chronological) order, despite "column" in
+/// the type name.
 pub(crate) fn sorts_by_value_by_default(visual_type: &str) -> bool {
     let t = visual_type.to_ascii_lowercase();
+    if t.contains("combo") {
+        return false;
+    }
     t.contains("bar")
         || t.contains("column")
         || t.contains("pie")
@@ -690,6 +718,8 @@ mod tests {
         assert!(sorts_by_value_by_default("pieChart"));
         assert!(sorts_by_value_by_default("funnel"));
         assert!(!sorts_by_value_by_default("lineChart"));
+        assert!(!sorts_by_value_by_default("lineStackedColumnComboChart"));
+        assert!(!sorts_by_value_by_default("lineClusteredColumnComboChart"));
         assert!(!sorts_by_value_by_default("waterfallChart"));
         assert!(!sorts_by_value_by_default("scatterChart"));
     }

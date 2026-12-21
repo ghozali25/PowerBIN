@@ -12,7 +12,7 @@
   import type { IconName } from '../../lib/icons'
   import type { MenuItem } from '../../lib/shell'
   import { visualKind } from '../../lib/visuals'
-  import { applyMoveDelta, applyResizeDelta, headerShown, keyboardEdit, nudgeDeltaForKey, type ResizeHandle, type VisualRect } from '../../lib/canvasEdit'
+  import { applyMoveDelta, applyResizeDelta, headerShown, keyboardEdit, nudgeDeltaForKey, snapRect, SNAP_STEP, type ResizeHandle, type VisualRect } from '../../lib/canvasEdit'
   import { handleX, parseRangeInput, periodFor, rangeBound, rangeText, relativePeriods, snap, step, valueAt } from '../../lib/slicerRange'
   import type { RangeBound, RangeOut, RelativeAnchorArg, RelativeOut, RelativePeriodArg } from '../../lib/ops'
 
@@ -72,6 +72,9 @@
     onresizevisual,
     ondeletevisual,
     onungroupvisual,
+    gridlines = false,
+    snapToGrid = false,
+    locked = false,
   }: {
     report: ReportDto
     page: PageDto
@@ -90,6 +93,9 @@
     onresizevisual?: (visualId: number, x: number, y: number, width: number, height: number) => void
     ondeletevisual?: (visualId: number) => void
     onungroupvisual?: (visualName: string) => void
+    gridlines?: boolean
+    snapToGrid?: boolean
+    locked?: boolean
   } = $props()
   const uid = $props.id()
   const editHelpId = `${uid}-edit-help`
@@ -139,7 +145,7 @@
   }
 
   function beginDrag(e: PointerEvent, mode: 'move' | ResizeHandle) {
-    if (!canEdit || !selectedDto || !selectedRect || e.button !== 0) return
+    if (!canEdit || locked || !selectedDto || !selectedRect || e.button !== 0) return
     e.preventDefault()
     e.stopPropagation()
     ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
@@ -159,10 +165,11 @@
     const dx = (e.clientX - dragState.startX) * scale
     const dy = (e.clientY - dragState.startY) * scale
     const bounds = { width, height }
-    const next =
+    const raw =
       dragState.mode === 'move'
         ? applyMoveDelta(dragState.orig, dx, dy, bounds)
         : applyResizeDelta(dragState.orig, dragState.mode, dx, dy, bounds)
+    const next = snapToGrid ? snapRect(raw, bounds) : raw
     dragState = { ...dragState, current: next }
   }
 
@@ -947,7 +954,7 @@
       onselectvisual(v.id)
       return
     }
-    if (!canEdit) return
+    if (!canEdit || locked) return
     if (event.key === 'Delete' || event.key === 'Backspace') {
       event.preventDefault()
       ondeletevisual?.(v.id)
@@ -1007,6 +1014,9 @@
   {onpointermove}
   onpointerleave={onpointerleave}
 >
+  {#if gridlines}
+    <div class="gridlines" style:background-size={`${SNAP_STEP * zoom}px ${SNAP_STEP * zoom}px`} aria-hidden="true"></div>
+  {/if}
   {#if wireframe}
     {#each page.visuals.filter((v) => !v.isGroup && !v.hidden) as v (v.id)}
       <button
@@ -1853,5 +1863,14 @@
     overflow: hidden;
     clip-path: inset(50%);
     white-space: nowrap;
+  }
+  .gridlines {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background-image:
+      linear-gradient(to right, rgba(29, 78, 121, 0.18) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(29, 78, 121, 0.18) 1px, transparent 1px);
+    z-index: 5;
   }
 </style>

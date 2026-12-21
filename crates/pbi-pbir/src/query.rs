@@ -41,6 +41,7 @@ json_object! {
         "Between" => between: BetweenExpr,
         "Exists" => exists: UnaryExpr,
         "ThemeDataColor" => theme_data_color: ThemeDataColorExpr,
+        "SparklineData" => sparkline_data: SparklineDataExpr,
     }
 }
 
@@ -159,6 +160,16 @@ json_object! {
     }
 }
 
+json_object! {
+    /// `SparklineData`: `{Measure, Groupings}` — a measure evaluated per
+    /// grouping value (a matrix/table sparkline column). `PointsPerSparkline`,
+    /// `ScalarKey` and friends stay in `extra`.
+    pub struct SparklineDataExpr {
+        "Measure" => measure: Box<QueryExpr>,
+        "Groupings" => groupings: Vec<QueryExpr>,
+    }
+}
+
 /// Enum view of a [`QueryExpr`] (the first populated member).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ExprKind<'a> {
@@ -180,6 +191,7 @@ pub enum ExprKind<'a> {
     Between(&'a BetweenExpr),
     Exists(&'a UnaryExpr),
     ThemeDataColor(&'a ThemeDataColorExpr),
+    SparklineData(&'a SparklineDataExpr),
     /// A member this crate does not model (`DateSpan`, `Now`, …), verbatim.
     Other(&'a str, &'a Value),
     /// No expression member.
@@ -213,6 +225,7 @@ impl QueryExpr {
             between => Between,
             exists => Exists,
             theme_data_color => ThemeDataColor,
+            sparkline_data => SparklineData,
         );
         self.extra
             .iter()

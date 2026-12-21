@@ -111,6 +111,21 @@ pub(crate) fn field(expr: &Json, aliases: &Aliases) -> FieldExpr {
             _ => unknown(),
         };
     }
+    if let Some(sp) = expr.get("SparklineData") {
+        return match sp.get("Measure") {
+            Some(measure) => FieldExpr::Sparkline {
+                measure: Box::new(field(measure, aliases)),
+                groupings: sp
+                    .get("Groupings")
+                    .and_then(Json::as_array)
+                    .into_iter()
+                    .flatten()
+                    .map(|g| field(g, aliases))
+                    .collect(),
+            },
+            None => unknown(),
+        };
+    }
     if let Some(value) = expr
         .get("Literal")
         .and_then(|l| l.get("Value"))
