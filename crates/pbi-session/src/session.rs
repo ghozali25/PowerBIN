@@ -380,7 +380,7 @@ impl Session {
                 container: Arc::new(EmptyContainer),
                 model_source: None,
                 extra_models: Vec::new(),
-                report_sources: Vec::new(),
+                report_sources: vec![pbi_core::blank_report_source(name)],
                 parts: Vec::new(),
                 outline: None,
             },

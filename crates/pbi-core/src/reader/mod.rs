@@ -259,6 +259,39 @@ pub enum ReportSource {
     },
 }
 
+/// A minimal PBIR source for a blank report (File > New): one empty page,
+/// so Save As writes a real `*.Report` folder that reads back.
+#[must_use]
+pub fn blank_report_source(name: &str) -> ReportSource {
+    use pbi_pbir::{PageJson, PagesJson, PbirPage, ReportJson};
+    let page = PageJson {
+        name: Some("page1".to_owned()),
+        display_name: Some("Page 1".to_owned()),
+        display_option: Some("FitToPage".to_owned()),
+        height: Some(serde_json::Number::from(720)),
+        width: Some(serde_json::Number::from(1280)),
+        ..PageJson::default()
+    };
+    let pages_meta = PagesJson {
+        page_order: Some(vec!["page1".to_owned()]),
+        active_page_name: Some("page1".to_owned()),
+        ..PagesJson::default()
+    };
+    ReportSource::Pbir {
+        folder: format!("{name}.Report"),
+        report: Box::new(PbirReport {
+            report: Some(ReportJson::default()),
+            pages_meta: Some(pages_meta),
+            pages: vec![PbirPage {
+                dir: "page1".to_owned(),
+                page,
+                visuals: Vec::new(),
+            }],
+            ..PbirReport::default()
+        }),
+    }
+}
+
 impl ReportSource {
     /// Report folder in the container.
     #[must_use]

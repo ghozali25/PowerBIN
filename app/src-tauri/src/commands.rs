@@ -113,7 +113,19 @@ pub async fn document_views(
 ) -> Result<DocumentViewsDto, AppError> {
     let entry = document(&state, &doc_id)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let info = path_info(&entry.path())?;
+        // Blank (File > New) documents have no file yet; don't fail views.
+        let info = path_info(&entry.path()).unwrap_or_else(|_| {
+            let p = entry.path();
+            PathInfo {
+                file_name: p
+                    .file_name()
+                    .map_or_else(|| p.to_string_lossy(), |n| n.to_string_lossy())
+                    .into_owned(),
+                path: p.to_string_lossy().into_owned(),
+                entry_kind: EntryKind::File,
+                size_bytes: None,
+            }
+        });
         let session = entry.session();
         let opened = session.opened();
         let mut summary = mapping::summary(&opened, entry.id(), &info);

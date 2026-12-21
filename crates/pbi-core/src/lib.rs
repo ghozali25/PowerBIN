@@ -80,7 +80,7 @@ pub use lint::{Finding, LintOptions, LintReport, LintSummary, lint, lint_documen
 pub use pbi_tmdl::service as tmdl_service;
 pub use reader::{
     ExtraModel, FormatOutline, MetadataPart, ModelSource, OpenOptions, OpenedDocument,
-    REMOTE_DESCRIPTION, ReportSource, codes, open_bytes, open_path,
+    REMOTE_DESCRIPTION, ReportSource, blank_report_source, codes, open_bytes, open_path,
 };
 pub use save::{SaveOptions, export_pbit, pbip_files, pbit_bytes, save_as_pbip};
 pub use save_in_place::{

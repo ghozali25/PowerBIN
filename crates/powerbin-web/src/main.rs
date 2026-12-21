@@ -280,7 +280,13 @@ async fn ops_execute(
             .find(|spec| spec.meta.id == req.id)
             .is_some_and(|spec| spec.meta.mutates_document);
         let always_refused = matches!(req.id.as_str(), "doc.save" | "doc.saveAs");
-        if always_refused || (mutates && !req.edit) {
+        // Rendering a published dashboard needs data.refresh (loads the
+        // tables) and canvas.* (render, slicer, cross-filter, drill,
+        // tooltip): both are flagged mutates_document because they change
+        // session/interaction state, but they never edit the document or
+        // the published file, so view mode must allow them.
+        let view_safe = req.id == "data.refresh" || req.id.starts_with("canvas.");
+        if always_refused || (mutates && !req.edit && !view_safe) {
             lock(&state.requests).remove(&req.request_id);
             return Json(op_error_json(&OpError::invalid_params(
                 "this published dashboard is in view mode; click Edit to make changes (they are not saved)",
@@ -410,7 +416,21 @@ fn document_views(workspace: &Workspace, doc_id: &str) -> Result<Value, Value> {
     let entry = workspace
         .find(doc_id)
         .ok_or_else(|| app_error("noDocument", format!("no open document '{doc_id}'")))?;
-    let info = path_info(&entry.path())?;
+    // A blank (File > New) document has no file yet: its path is just the
+    // name ("Untitled"), so fall back to an unsaved-file summary instead
+    // of failing with "file not found".
+    let info = path_info(&entry.path()).unwrap_or_else(|_| {
+        let p = entry.path();
+        PathInfo {
+            file_name: p
+                .file_name()
+                .map_or_else(|| p.to_string_lossy(), |n| n.to_string_lossy())
+                .into_owned(),
+            path: p.to_string_lossy().into_owned(),
+            entry_kind: EntryKind::File,
+            size_bytes: None,
+        }
+    });
     let session = entry.session();
     let opened = session.opened();
     let mut summary = mapping::summary(&opened, entry.id(), &info);
