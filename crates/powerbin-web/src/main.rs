@@ -270,8 +270,9 @@ async fn ops_execute(
         }
     };
     // View mode: a published dashboard refuses mutating commands unless the
-    // visitor explicitly entered Edit mode; doc.save/saveAs are always
-    // refused so visitor edits can never reach the published file.
+    // visitor explicitly entered Edit mode. In Edit mode doc.save/saveAs
+    // are allowed: auto-save writes back to the published dashboard on
+    // this server (the /data volume).
     if req.slug.is_some() {
         let mutates = state
             .registry
@@ -279,7 +280,7 @@ async fn ops_execute(
             .iter()
             .find(|spec| spec.meta.id == req.id)
             .is_some_and(|spec| spec.meta.mutates_document);
-        let always_refused = matches!(req.id.as_str(), "doc.save" | "doc.saveAs");
+        let always_refused = matches!(req.id.as_str(), "doc.save" | "doc.saveAs") && !req.edit;
         // Rendering a published dashboard needs data.refresh (loads the
         // tables) and canvas.* (render, slicer, cross-filter, drill,
         // tooltip): both are flagged mutates_document because they change
@@ -877,6 +878,22 @@ async fn publish_from_path(
         } else if canon != dest.canonicalize().unwrap_or_default() {
             std::fs::copy(&canon, &dest)
                 .map_err(|e| app_error("io", format!("{}: {e}", dest.display())))?;
+            // A .pbip project is more than its file: copy the sibling
+            // .Report/.SemanticModel folders too, or the published
+            // dashboard cannot reopen.
+            if canon.extension().is_some_and(|e| e == "pbip") {
+                if let (Some(parent), Some(stem)) =
+                    (canon.parent(), canon.file_stem().and_then(|n| n.to_str()))
+                {
+                    for suffix in ["Report", "SemanticModel"] {
+                        let sibling = parent.join(format!("{stem}.{suffix}"));
+                        if sibling.is_dir() {
+                            copy_dir(&sibling, &dir.join(format!("{stem}.{suffix}")))
+                                .map_err(|e| app_error("io", e))?;
+                        }
+                    }
+                }
+            }
         }
         let dashboard = Dashboard {
             slug: req.slug.clone(),
@@ -919,6 +936,19 @@ fn copy_dir(src: &Path, dest: &Path) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Manual save target for a new, unpublished document: a fresh folder
+/// under `drafts/` in the data dir for `doc.saveAs`.
+async fn new_draft(State(state): State<Arc<AppState>>) -> Json<Value> {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    let dir = state.config.data_dir.join("drafts").join(stamp.to_string());
+    match std::fs::create_dir_all(&dir) {
+        Ok(()) => Json(ok(json!({"dir": dir.to_string_lossy()}))),
+        Err(e) => Json(app_error("io", format!("{}: {e}", dir.display()))),
+    }
 }
 
 async fn delete_dashboard(
@@ -981,6 +1011,42 @@ const LANDING_CSS: &str = include_str!("../landing/css/style.css");
 const LANDING_MAIN_JS: &str = include_str!("../landing/js/main.js");
 const LANDING_SCENE_JS: &str = include_str!("../landing/js/scene.js");
 const LANDING_SWAL_JS: &str = include_str!("../landing/js/sweetalert2.min.js");
+
+/// Documentation pages ported from ali's PowerBA (`visuals.html` /
+/// `designs.html`): live bklit chart catalog + design variants, embedded.
+const DOCS_VISUALS: &str = include_str!("../docs/visuals.html");
+const DOCS_DESIGNS: &str = include_str!("../docs/designs.html");
+
+async fn docs_asset(UrlPath(path): UrlPath<String>) -> Response {
+    let (content_type, body): (&str, &str) = match path.as_str() {
+        "js/bklit-charts.js" => (
+            "text/javascript; charset=utf-8",
+            include_str!("../docs/js/bklit-charts.js"),
+        ),
+        "js/bklit-catalog.js" => (
+            "text/javascript; charset=utf-8",
+            include_str!("../docs/js/bklit-catalog.js"),
+        ),
+        "js/powerba-anim.js" => (
+            "text/javascript; charset=utf-8",
+            include_str!("../docs/js/powerba-anim.js"),
+        ),
+        "js/powerba-ui.js" => (
+            "text/javascript; charset=utf-8",
+            include_str!("../docs/js/powerba-ui.js"),
+        ),
+        "css/bklit.css" => (
+            "text/css; charset=utf-8",
+            include_str!("../docs/css/bklit.css"),
+        ),
+        "css/powerba-ui.css" => (
+            "text/css; charset=utf-8",
+            include_str!("../docs/css/powerba-ui.css"),
+        ),
+        _ => return (StatusCode::NOT_FOUND, "not found").into_response(),
+    };
+    ([(header::CONTENT_TYPE, content_type)], body).into_response()
+}
 
 async fn landing() -> Html<&'static str> {
     Html(LANDING_HTML)
@@ -1109,6 +1175,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app = Router::new()
         .route("/", get(landing))
         .route("/landing/{*path}", get(landing_asset))
+        .route("/visuals", get(|| async { Html(DOCS_VISUALS) }))
+        .route("/designs", get(|| async { Html(DOCS_DESIGNS) }))
+        .route("/docs-assets/{*path}", get(docs_asset))
         .route(
             "/api/version",
             get(|| async {
@@ -1130,6 +1199,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             get(list_dashboards).post(publish_dashboard),
         )
         .route("/api/dashboards/from-path", post(publish_from_path))
+        .route("/api/drafts/new", post(new_draft))
         .route(
             "/api/dashboards/{slug}",
             get(get_dashboard)

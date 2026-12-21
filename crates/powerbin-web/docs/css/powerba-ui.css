@@ -1,0 +1,197 @@
+html,body{overflow-x:clip;max-width:100%}
+:root{--pba-nav:232px;--pba-bg:#fff;--pba-fg:#09090b;--pba-muted:#71717a;--pba-border:#e4e4e7;--pba-panel:#fafafa;--pba-hover:#f4f4f5}
+html[data-theme=dark]{--pba-bg:#09090b;--pba-fg:#fafafa;--pba-muted:#a1a1aa;--pba-border:#27272a;--pba-panel:#101012;--pba-hover:#1c1c1f;color-scheme:dark}
+body{padding-left:var(--pba-nav);transition:padding-left .15s}
+body.pba-collapsed{--pba-nav:56px}
+.pba-topbar{position:sticky;top:0;z-index:200;height:52px;display:flex;align-items:center;gap:10px;padding:0 16px;background:var(--pba-bg);color:var(--pba-fg);border-bottom:1px solid var(--pba-border);font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif}
+.pba-topbar .pba-brand{font-weight:600;font-size:15px}
+.pba-spacer{flex:1}
+.pba-btn{display:inline-flex;align-items:center;justify-content:center;height:34px;min-width:34px;padding:0 10px;border:1px solid var(--pba-border);border-radius:6px;background:var(--pba-bg);color:var(--pba-fg);font:500 13px Inter,system-ui,sans-serif;cursor:pointer}
+.pba-btn:hover{background:var(--pba-hover)}
+.pba-drawer{position:fixed;left:0;top:0;bottom:0;width:var(--pba-nav);z-index:210;background:var(--pba-panel);color:var(--pba-fg);border-right:1px solid var(--pba-border);padding:64px 10px 16px;box-sizing:border-box;transition:width .15s,transform .15s;font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden}
+.pba-drawer a{display:flex;align-items:center;gap:10px;color:var(--pba-fg);text-decoration:none;padding:8px;border-radius:6px;font-size:14px;white-space:nowrap}
+.pba-drawer a:hover,.pba-drawer a.active{background:var(--pba-hover)}
+.pba-drawer a.active{font-weight:500}
+.pba-ico{flex:0 0 22px;width:22px;height:22px;display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:600;border:1px solid var(--pba-border);border-radius:6px;background:var(--pba-bg)}
+body.pba-collapsed .pba-label{display:none}
+body.pba-collapsed .pba-drawer a{justify-content:center;padding:8px 0}
+.pba-overlay{display:none}
+aside{display:none!important}
+@media(max-width:820px){
+ body,body.pba-collapsed{--pba-nav:0px;padding-left:0}
+ .pba-drawer{width:260px;transform:translateX(-100%);padding-top:16px}
+ body.pba-open .pba-drawer{transform:none;box-shadow:0 10px 30px #0004}
+ body.pba-open .pba-label{display:inline}
+ body.pba-open .pba-drawer a{justify-content:flex-start;padding:8px}
+ .pba-overlay{position:fixed;inset:0;z-index:205;background:#0008}
+ body.pba-open .pba-overlay{display:block}
+ main{padding:14px!important}
+ .toolbar{align-items:stretch}.search{max-width:none;min-width:0}
+ table{min-width:760px}
+ dialog{width:calc(100vw - 24px)!important;max-width:calc(100vw - 24px)}
+ .dlg{padding:16px}
+ header{padding:18px 16px 4px!important}
+ .grid{grid-template-columns:minmax(0,1fr)!important;padding:14px 12px 32px!important}
+ main.grid,body>main{padding:14px 12px 32px!important}
+ .stage{padding:12px;overflow:auto}
+ .kpi .val{font-size:32px}
+}
+/* dark surfaces */
+html[data-theme=dark] body{background:#09090b!important;color:#fafafa}
+html[data-theme=dark] .card,html[data-theme=dark] .v,html[data-theme=dark] .slicer,html[data-theme=dark] dialog{background:#101012!important;border-color:#27272a!important;color:#fafafa}
+html[data-theme=dark] #page{background:#0c0c0e!important}
+html[data-theme=dark] h1,html[data-theme=dark] h2,html[data-theme=dark] h3,html[data-theme=dark] #title{color:#fafafa!important}
+html[data-theme=dark] .muted,html[data-theme=dark] .count,html[data-theme=dark] .card small,html[data-theme=dark] .card p,html[data-theme=dark] .sub,html[data-theme=dark] .dlg p,html[data-theme=dark] .status,html[data-theme=dark] .sample{color:#a1a1aa!important}
+html[data-theme=dark] th,html[data-theme=dark] td{border-color:#27272a!important}
+html[data-theme=dark] tr:hover td{background:#1c1c1f!important}
+html[data-theme=dark] .btn,html[data-theme=dark] .iconbtn,html[data-theme=dark] .search,html[data-theme=dark] .field select,html[data-theme=dark] .field input,html[data-theme=dark] .coltable input,html[data-theme=dark] .coltable select,html[data-theme=dark] .badge,html[data-theme=dark] .dd-btn,html[data-theme=dark] .dd-panel,html[data-theme=dark] .dd-search{background:#101012!important;border-color:#27272a!important;color:#fafafa!important}
+html[data-theme=dark] .btn.primary{background:#fafafa!important;border-color:#fafafa!important;color:#09090b!important}
+html[data-theme=dark] .toolbar,html[data-theme=dark] .srccard,html[data-theme=dark] .coltable,html[data-theme=dark] .drop{border-color:#27272a!important}
+html[data-theme=dark] .drop:hover{background:#1c1c1f!important}
+html[data-theme=dark] .stage{background:#0c0c0e;border-color:#27272a}
+html[data-theme=dark] .sel button{background:#101012;border-color:#27272a;color:#fafafa}
+html[data-theme=dark] .sel button.on{background:#fafafa;color:#09090b;border-color:#fafafa}
+html[data-theme=dark] .chart canvas,html[data-theme=dark] .v canvas{filter:invert(.92) hue-rotate(180deg)}
+html[data-theme=dark]{--track:#27272a}
+html[data-theme=dark] .urlcell a{color:#a1a1aa}
+@media(max-width:820px){
+ body{overflow-x:hidden}
+ .card{min-width:0;max-width:100%}
+ .chart{max-width:100%;overflow:hidden}
+ .stage{justify-content:flex-start!important}
+ .stage>*{max-width:100%!important;min-width:0}
+ .sel{flex-wrap:nowrap;overflow-x:auto;padding-bottom:6px}
+ .sel button{flex:0 0 auto}
+}
+html[data-theme=dark] .pagination{border-color:#27272a}
+html[data-theme=dark] .pagination .pagebtn{background:#101012;border-color:#27272a;color:#fafafa}
+html[data-theme=dark] .pagination .pagebtn.active{background:#fafafa;color:#09090b;border-color:#fafafa}
+
+/* Linear/Vercel admin + command palette */
+.pba-topbar{gap:8px}
+.pba-crumb{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--pba-muted);white-space:nowrap}
+.pba-crumb b{color:var(--pba-fg);font-weight:500}
+.pba-search{display:flex;align-items:center;gap:8px;height:34px;min-width:180px;padding:0 10px;border:1px solid var(--pba-border);border-radius:8px;background:var(--pba-bg);color:var(--pba-muted);font:400 13px Inter,system-ui,sans-serif;cursor:pointer}
+.pba-search:hover{background:var(--pba-hover)}
+.pba-search kbd{margin-left:auto;font:500 11px ui-monospace,monospace;border:1px solid var(--pba-border);border-radius:4px;padding:1px 5px;color:var(--pba-muted)}
+.pba-btn{border-radius:8px}
+.pba-btn svg,.iconbtn svg{display:block}
+#paletteDialog{width:min(560px,94vw);border-radius:12px;overflow:hidden;box-shadow:0 16px 48px #0003;padding:0}
+#paletteDialog .pal-input{width:100%;height:52px;border:0;border-bottom:1px solid var(--pba-border);padding:0 16px;font-size:15px;outline:none;background:transparent;color:inherit}
+#paletteList{max-height:360px;overflow:auto;padding:6px}
+.pal-item{display:flex;align-items:center;gap:10px;width:100%;text-align:left;border:0;background:transparent;color:inherit;padding:9px 10px;border-radius:8px;font-size:14px;cursor:pointer}
+.pal-item small{margin-left:auto;color:var(--pba-muted);font-family:ui-monospace,monospace;font-size:11px}
+.pal-item.active,.pal-item:hover{background:var(--pba-hover)}
+.pal-empty{padding:24px;text-align:center;color:var(--pba-muted);font-size:13px}
+table{font-size:13px}
+.btn,.iconbtn,.search,.field select,.field input,.pagination .pagebtn{border-radius:8px}
+@media(max-width:820px){.pba-crumb{display:none}.pba-search{min-width:0}.pba-search span{display:none}}
+
+body.pba-public{padding-left:0!important}
+body.pba-public .pba-topbar,body.pba-public .pba-drawer,body.pba-public .pba-overlay{display:none!important}
+
+/* Dark dashboard surfaces: KPI cards, tables, slicers, map tools.
+   Bklit charts theme themselves via --chart-* vars, so no invert filter. */
+html[data-theme=dark] #combo,html[data-theme=dark] #donut,html[data-theme=dark] .bklit-spark{filter:none!important}
+html[data-theme=dark] #kpis .kpi{background:#101012!important;border-color:#27272a!important;box-shadow:none}
+html[data-theme=dark] #kpis .kpi .n{color:#fafafa}
+html[data-theme=dark] #kpis .kpi .l{color:#a1a1aa}
+html[data-theme=dark] #kpis .delta.up{color:#34d399;background:rgba(52,211,153,.13)}
+html[data-theme=dark] #kpis .delta.down{color:#f87171;background:rgba(248,113,113,.13)}
+html[data-theme=dark] th{background:#1c1c1f!important;color:#fafafa!important}
+html[data-theme=dark] td{color:#e4e4e7}
+html[data-theme=dark] tbody tr:nth-child(even) td,html[data-theme=dark] tr:nth-child(even) td{background:#141416!important}
+html[data-theme=dark] .slicer b{color:#a1a1aa}
+html[data-theme=dark] .dd-item:hover{background:#1c1c1f}
+html[data-theme=dark] .dd-actions{border-color:#27272a}
+html[data-theme=dark] .seg{background:#1c1c1f}
+html[data-theme=dark] .seg button{color:#a1a1aa}
+html[data-theme=dark] .seg button.on{background:#fafafa;color:#09090b}
+html[data-theme=dark] .map-tools select,html[data-theme=dark] .map-tools .reset{background:#101012!important;border-color:#27272a!important;color:#fafafa!important}
+
+/* Audit dark/light + mobile scroll (20 Des 2026) */
+/* Vertical scroll must never lock: clip x only, no overflow-x:hidden on body
+   (that turns body into a scroll container and breaks touch scroll). */
+html,body{overflow-x:clip;overscroll-behavior-y:auto}
+@media(max-width:820px){
+ body{overflow-x:clip!important;overflow-y:visible!important}
+ canvas{touch-action:pan-y!important}
+ .scroll,.tablewrap,.coltable,.pscroll{overflow:auto;-webkit-overflow-scrolling:touch;touch-action:pan-x pan-y;overscroll-behavior:contain}
+ table{min-width:0}
+ .sel{flex-wrap:wrap;overflow:visible}
+}
+/* All tables incl. pivot Destination x Country: full dark cells */
+html[data-theme=dark] table{background:#101012}
+html[data-theme=dark] td{background:#101012!important;color:#e4e4e7}
+html[data-theme=dark] tbody tr:nth-child(even) td,html[data-theme=dark] tr:nth-child(even) td{background:#141416!important}
+html[data-theme=dark] tr:hover td{background:#1c1c1f!important}
+html[data-theme=dark] [data-vid="pivot"] td,html[data-theme=dark] #pivot td{background:#101012!important;color:#e4e4e7}
+html[data-theme=dark] [data-vid="pivot"] tr:nth-child(even) td,html[data-theme=dark] #pivot tr:nth-child(even) td{background:#141416!important}
+html[data-theme=dark] [data-vid="pivot"] th,html[data-theme=dark] #pivot th{background:#1c1c1f!important;color:#fafafa!important}
+/* KPI dark only for FMCG scorecards, not Designs KPI templates */
+html[data-theme=dark] .stage .kpi{background:revert!important;border-color:revert;box-shadow:revert}
+html[data-theme=dark] .stage .k-light{background:#fff!important;color:#173f5f}
+html[data-theme=dark] .stage .k-mint{background:linear-gradient(135deg,#d9f7ec,#eefcf6)!important;color:#065f46}
+html[data-theme=dark] .stage .k-glass{background:rgba(255,255,255,.65)!important;color:#173f5f}
+html[data-theme=dark] .stage .k-ibcs{background:#fff!important;color:#111}
+html[data-theme=dark] .stage .k-minimal{background:transparent!important;color:#fafafa}
+html[data-theme=dark] .stage .k-pastel{background:linear-gradient(135deg,#fde68a,#fbcfe8,#bfdbfe)!important;color:#4a2c6d}
+html[data-theme=dark] .stage .k-mono{background:#f8fafc!important;color:#173f5f}
+html[data-theme=dark] .stage .k-dark{background:#151a22!important;color:#f2f6fa}
+html[data-theme=dark] .stage .k-navy{background:linear-gradient(135deg,#0b2a4a,#0f5f8a)!important;color:#fff}
+html[data-theme=dark] .stage .k-sunset{background:linear-gradient(135deg,#ff8a5c,#e5484d)!important;color:#fff}
+html[data-theme=dark] .stage .k-neon{background:#0a0f1e!important;color:#7df9ff}
+html[data-theme=dark] .stage .k-forest{background:linear-gradient(135deg,#14532d,#166534)!important;color:#ecfdf5}
+html[data-theme=dark] .stage .kpi .n,html[data-theme=dark] .stage .kpi .l{color:inherit}
+html[data-theme=dark] .dp h3,html[data-theme=dark] .stage h3,html[data-theme=dark] .stage h4{color:inherit!important}
+html[data-theme=dark] .stage{background:#0c0c0e;border-color:#27272a;color:#e4e4e7}
+html[data-theme=dark] .stage svg text{fill:#e4e4e7}
+html[data-theme=dark] .legend{color:#d4d4d8}
+html[data-theme=dark] .panel select,html[data-theme=dark] .panel input[type=text]{background:#101012;color:#fafafa;border-color:#27272a}
+html[data-theme=dark] .p-light select,html[data-theme=dark] .p-light input[type=text],html[data-theme=dark] .p-mint select,html[data-theme=dark] .p-mint input[type=text]{background:#fff;color:#173f5f;border-color:#c8d6e2}
+/* Editor panels dark */
+html[data-theme=dark] #fieldsPanel,html[data-theme=dark] #propsPanel,html[data-theme=dark] #uxPanel{background:#101012!important;color:#fafafa;border-color:#27272a}
+html[data-theme=dark] .field-item{background:#18181b;color:#fafafa;border-color:#27272a}
+html[data-theme=dark] .field-item small{color:#a1a1aa}
+html[data-theme=dark] .well{border-color:#3f3f46;color:#a1a1aa}
+html[data-theme=dark] .well b{color:#fafafa}
+html[data-theme=dark] .well.dragover{background:#17263a}
+html[data-theme=dark] .well .chip{background:#17263a;color:#bfdbfe}
+html[data-theme=dark] .well .chip select,html[data-theme=dark] .well .chip button{color:#93c5fd}
+html[data-theme=dark] .prop-tabs button{background:#101012;border-color:#27272a;color:#fafafa}
+html[data-theme=dark] .prop-tabs button.on{background:#fafafa;color:#09090b;border-color:#fafafa}
+html[data-theme=dark] #propsPanel input[type=text],html[data-theme=dark] #propsPanel select,html[data-theme=dark] .fmt-row input[type=text],html[data-theme=dark] .fmt-row select,html[data-theme=dark] .fmt-row input[type=color]{background:#18181b;color:#fafafa;border-color:#27272a}
+html[data-theme=dark] .filter-box{border-color:#27272a;color:#e4e4e7}
+html[data-theme=dark] #uxTabs{background:#101012;border-color:#27272a}
+html[data-theme=dark] #uxTabs button{color:#d4d4d8}
+html[data-theme=dark] .parity-tabs{border-color:#27272a}
+html[data-theme=dark] .parity-tabs button{color:#a1a1aa}
+html[data-theme=dark] .parity-tabs button.on{color:#fafafa;background:#1c1c1f}
+html[data-theme=dark] .parity-head{border-color:#27272a}
+html[data-theme=dark] .parity-body label{color:#a1a1aa}
+html[data-theme=dark] #modelCanvas{background:radial-gradient(circle,#3f3f46 1px,transparent 1px) 0 0/18px 18px;border-color:#27272a}
+html[data-theme=dark] .mtable li small{color:#a1a1aa}
+html[data-theme=dark] .lineage .node{background:#18181b;border-color:#27272a;color:#fafafa}
+html[data-theme=dark] #tooltipPage{background:#18181b;color:#fafafa;border-color:#27272a}
+html[data-theme=dark] #daxSuggest .sug{background:#18181b;border-color:#27272a;color:#fafafa}
+html[data-theme=dark] #daxSuggest .sug button{color:#fafafa}
+html[data-theme=dark] #daxSuggest .sug button:hover{background:#1c1c1f}
+html[data-theme=dark] .listitem button{color:#d4d4d8}
+html[data-theme=dark] .textbox-v{color:#fafafa}
+#parityRail button{overflow:hidden;font-size:8.5px;letter-spacing:-.02em;padding:0 1px}
+@media(max-width:1100px){body.editing #editBar{justify-content:flex-start}}
+html[data-theme=dark] #kpipro,html[data-theme=dark] #linear,html[data-theme=dark] #slicerpanel,html[data-theme=dark] #pictogram{color:#e4e4e7}
+html[data-theme=dark] #kpipro div,html[data-theme=dark] #kpipro span,html[data-theme=dark] #linear div,html[data-theme=dark] #linear span,html[data-theme=dark] #slicerpanel label,html[data-theme=dark] #slicerpanel span,html[data-theme=dark] #slicerpanel div{color:#e4e4e7!important}
+html[data-theme=dark] .picto i{background:#27272a}
+html[data-theme=dark] .picto i.on{background:#118dff}
+.stage svg{max-width:100%;height:auto}
+@media(max-width:820px){.card label{max-width:100%;box-sizing:border-box}.grid{grid-template-columns:minmax(0,1fr)!important}}
+html[data-theme=dark] .swal2-popup{background:#101012;color:#fafafa}
+html[data-theme=dark] .swal2-title{color:#fafafa!important}
+html[data-theme=dark] .swal2-html-container{color:#a1a1aa}
+html[data-theme=dark] .swal2-toast{background:#101012!important;color:#fafafa}
+html[data-theme=dark] .cat-card{background:#101012!important;border-color:#27272a!important;color:#fafafa}
+html[data-theme=dark] .cat-card h3{color:#fafafa!important}
+html[data-theme=dark] .cat-card .sel button{background:#1c1c1f;border-color:#3f3f46;color:#e4e4e7}
+html[data-theme=dark] .cat-card .sel button.on{background:#fafafa;color:#09090b;border-color:#fafafa}
+.cat-chart{overflow:hidden}

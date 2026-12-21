@@ -97,3 +97,22 @@ export async function publishDashboard(
   if (result.status === 'ok') return result.data
   throw new Error(result.error.message)
 }
+
+
+/** Manual save target (web): fresh draft folder on the server for doc.saveAs. */
+export async function newDraftDir(): Promise<string> {
+  const result = await webPost<ApiResult<{ dir: string }>>('/api/drafts/new', {})
+  if (result.status === 'ok') return result.data.dir
+  throw new Error(result.error.message)
+}
+
+/** Rename a published dashboard's title (slug stays). */
+export async function renameDashboard(slug: string, title: string): Promise<void> {
+  const response = await fetch(`/api/dashboards/${slug}`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ title }),
+  })
+  const result = (await response.json()) as ApiResult<unknown>
+  if (result.status !== 'ok') throw new Error(result.error.message)
+}

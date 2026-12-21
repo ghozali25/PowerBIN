@@ -33,6 +33,7 @@
     width,
     height,
     generation,
+    forceAnimated = false,
   }: {
     reportId: number
     pageId: number
@@ -44,6 +45,7 @@
     width: number
     height: number
     generation: number
+    forceAnimated?: boolean
   } = $props()
 
   let styleVersion = $state(0)
@@ -143,7 +145,7 @@
   $effect(() => {
     const gen = generation
     void gen
-    if (style.mode !== 'animated' || !chartId) {
+    if ((!forceAnimated && style.mode !== 'animated') || !chartId) {
       svg = null
       reactMode = false
       return

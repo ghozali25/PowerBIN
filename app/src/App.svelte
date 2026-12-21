@@ -40,11 +40,12 @@
   import DaxQueryView, { newTab, type DaxTab } from './components/views/DaxQueryView.svelte'
   import ModelView from './components/views/ModelView.svelte'
   import ReportView from './components/views/ReportView.svelte'
+  import DashboardView from './components/views/DashboardView.svelte'
   import TableView, { type TableInfo } from './components/views/TableView.svelte'
   import TmdlView from './components/views/TmdlView.svelte'
   import * as ai from './lib/ai'
   import * as backend from './lib/backend'
-  import { dashboardSlug, publishDashboard, setEditMode } from './lib/web'
+  import { dashboardSlug, isWeb, newDraftDir, publishDashboard, renameDashboard, setEditMode } from './lib/web'
   import { swalInfo, swalPrompt, swalToast } from './lib/swal'
   import type {
     BlobMapDto,
@@ -124,7 +125,7 @@
   // Published /d/<slug>: view mode by default (portfolio visitors cannot
   // edit); explicit Edit enables the editor, changes are never saved back.
   const publishedSlug = dashboardSlug()
-  let viewMode = $state(publishedSlug !== null)
+  let viewMode = $state(publishedSlug !== null && !new URLSearchParams(location.search).has('edit'))
   function setViewMode(on: boolean) {
     viewMode = on
     setEditMode(!on && publishedSlug !== null)
@@ -784,28 +785,32 @@
     if (!title) return
     const slugify = (t: string) =>
       t.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'dashboard'
-    let slug = (await swalPrompt('Publish dashboard', slugify(title), 'URL slug (a-z, 0-9, -)'))?.trim().toLowerCase()
+    // The user chooses the slug; a taken slug is refused, never renamed silently.
+    const slug = (await swalPrompt('Publish dashboard', slugify(title), 'URL slug (a-z, 0-9, -)'))?.trim().toLowerCase()
     if (!slug) return
-    for (let attempt = 0; attempt < 20; attempt++) {
+    if (!/^[a-z0-9][a-z0-9-]*[a-z0-9]$|^[a-z0-9]$/.test(slug)) {
+      fail(`Slug "${slug}" is not valid: use lowercase letters, digits and dashes.`)
+      return
+    }
+    try {
+      // A new document may not exist on disk yet: save it as a draft first.
+      if (!(await saveDocument())) return
+      const published = await publishDashboard(slug, title, doc.summary.path)
+      const url = `${location.origin}${published.url}`
       try {
-        const published = await publishDashboard(slug, title, doc.summary.path)
-        const url = `${location.origin}${published.url}`
-        try {
-          await navigator.clipboard.writeText(url)
-          toast('info', `Published: ${url} (copied)`)
-        } catch {
-          toast('info', `Published: ${url}`)
-        }
-        return
-      } catch (e) {
-        const message = e instanceof Error ? e.message : String(e)
-        if (/already exists/i.test(message) && attempt < 19) {
-          slug = `${slug.replace(/-\d+$/, '')}-${attempt + 2}`
-          continue
-        }
-        fail(`Publish failed: ${message}`)
-        return
+        await navigator.clipboard.writeText(url)
+        toast('info', `Published: ${url} (copied)`)
+      } catch {
+        toast('info', `Published: ${url}`)
       }
+      location.href = `${published.url}?edit=1`
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e)
+      fail(
+        /already exists/i.test(message)
+          ? `Slug "${slug}" is already taken. Publish again and choose a different slug.`
+          : `Publish failed: ${message}`,
+      )
     }
   }
 
@@ -1130,6 +1135,69 @@
       ++detailsSeq
     } else if (selected != null) void select(selected)
     await Promise.all([refreshHistory(), dataChanged()])
+    scheduleAutosave()
+  }
+
+  // Auto-save (web, published dashboard in Edit mode): edits are written
+  // back to the server (/data volume) after a short debounce.
+  let autosaveTimer: ReturnType<typeof setTimeout> | null = null
+  let savedAt = $state('')
+  function scheduleAutosave() {
+    if (!isWeb || !publishedSlug || viewMode) return
+    if (autosaveTimer) clearTimeout(autosaveTimer)
+    autosaveTimer = setTimeout(() => void autosave(), 2000)
+  }
+  async function autosave() {
+    if (!doc || saving || !publishedSlug) return
+    saving = true
+    let okSaved = false
+    try {
+      await backend.persistState()
+      if (editing.canSaveInPlace(doc.summary.format)) {
+        const r = await backend.save(true)
+        okSaved = r.ok
+      } else {
+        // PBIX etc.: write the project into the published folder and
+        // point the registry at it, so reloads open the saved version.
+        const info = (await (await fetch(`/api/dashboards/${publishedSlug}`)).json()) as {
+          data?: { path?: string; title?: string }
+        }
+        const path = info.data?.path ?? ''
+        const dir = path.replace(/\/[^/]+$/, '')
+        const r = await backend.saveAs(dir, true)
+        if (r.ok) {
+          const pbip = `${r.value.projectDir.replace(/[\\/]+$/, '')}/${r.value.pbipFile}`
+          await publishDashboard(publishedSlug, info.data?.title ?? publishedSlug, pbip, true)
+          okSaved = true
+        }
+      }
+    } finally {
+      saving = false
+    }
+    if (okSaved) {
+      savedAt = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      status = { message: `Saved ${savedAt}`, isError: false }
+    }
+  }
+
+  /** Rename the dashboard/document title (slug unchanged). */
+  async function renameTitle() {
+    if (!doc) return
+    const current = doc.summary.fileName.replace(/\.[^.]+$/, '')
+    const title = (await swalPrompt('Rename dashboard', current, 'Dashboard title'))?.trim()
+    if (!title || title === current) return
+    if (publishedSlug) {
+      try {
+        await renameDashboard(publishedSlug, title)
+        toast('info', `Renamed to "${title}"`)
+        status = { message: `Renamed to ${title}`, isError: false }
+      } catch (e) {
+        fail(e instanceof Error ? e.message : String(e))
+      }
+    } else {
+      toast('info', `Title "${title}" will be used when you publish`)
+      status = { message: `Title: ${title} (publish to register it)`, isError: false }
+    }
   }
 
   /** Options → CURRENT FILE (Auto date/time) changed the document as one undo step. */
@@ -2099,7 +2167,7 @@
     }
     let folder: string | null
     try {
-      folder = await backend.pickFolder('Save as a Power BI project: choose an empty folder')
+      folder = isWeb ? await newDraftDir() : await backend.pickFolder('Save as a Power BI project: choose an empty folder')
     } catch (e) {
       fail(`Folder dialog failed: ${String(e)}`)
       return false
@@ -3262,7 +3330,8 @@
     <Ribbon tabs={ribbonTabs} active={ribbonTab} collapsed={ribbonCollapsed} onselect={(id) => (ribbonTab = id)} onfile={() => openBackstage()} ontogglecollapse={() => (ribbonCollapsed = !ribbonCollapsed)} onunavailable={(label, reason) => toast('warning', `${label}: ${reason}`)} />
     {#if publishedSlug}
       <div class="view-bar editing">
-        <span class="view-note">Editing a published dashboard — changes are not saved to /d/{publishedSlug}</span>
+        <span class="view-note">Editing /d/{publishedSlug} — auto-save on{savedAt ? ` · Saved ${savedAt}` : ''}</span>
+        <button class="view-edit" onclick={() => void renameTitle()}>Rename</button>
         <button class="view-edit" onclick={() => setViewMode(true)}>Done — back to view</button>
       </div>
     {/if}
@@ -3393,7 +3462,9 @@
         </div>
       {:else}
         {#key doc.summary.docId}
-          {#if activeView === 'report'}
+          {#if activeView === 'report' && viewMode && report && page}
+            <DashboardView {report} {page} title={doc.summary.fileName.replace(/\.[^.]+$/, '')} generation={dataVersion} />
+          {:else if activeView === 'report'}
             <ReportView
               {report}
               {page}
