@@ -84,6 +84,7 @@ import {
 } from './ops'
 import type { RefreshEvent } from './data'
 import type { DaxService } from './daxEditor'
+import { dashboardSlug, isWeb, pickAndUpload, webGet, webPost } from './web'
 
 export type * from './bindings'
 export { hasBackend } from './ops'
@@ -136,6 +137,11 @@ async function call<T>(invoke: () => Promise<Result<T>>): Promise<Outcome<T>> {
   }
 }
 
+/** An app-only command: Tauri IPC on desktop, `POST /api/app` on the web. */
+function appCall<T>(command: string, args: Record<string, unknown>, tauri: () => Promise<Result<T>>): Promise<Outcome<T>> {
+  return call(() => (isWeb ? webPost<Result<T>>('/api/app', { command, args }) : tauri()))
+}
+
 function map<T, U>(outcome: Outcome<T>, f: (value: T) => U): Outcome<U> {
   return outcome.ok ? { ok: true, value: f(outcome.value) } : outcome
 }
@@ -170,17 +176,34 @@ export function setCurrent(doc: LoadedDocument | null) {
 }
 
 export async function appVersion(): Promise<string> {
-  return hasBackend ? commands.appVersion() : 'dev'
+  if (!hasBackend) return 'dev'
+  if (isWeb) {
+    const r = await appCall<string>('appVersion', {}, () => commands.appVersion().then((data) => ({ status: 'ok' as const, data })))
+    return r.ok ? r.value : 'web'
+  }
+  return commands.appVersion()
 }
 
 /** Path passed on the command line (`powerbin-app <path>`), if any. */
 export async function startupPath(): Promise<string | null> {
-  return hasBackend ? commands.startupPath() : null
+  if (!hasBackend) return null
+  if (isWeb) {
+    // /d/<slug>: auto-open the published dashboard.
+    const slug = dashboardSlug()
+    if (!slug) return null
+    try {
+      const r = await webGet<{ status: string; data?: { path: string } }>(`/api/dashboards/${slug}`)
+      return r.status === 'ok' && r.data ? r.data.path : null
+    } catch {
+      return null
+    }
+  }
+  return commands.startupPath()
 }
 
 /** The panes' data of an open document (`document_views`). */
 export function loadViews(docId: string): Promise<Outcome<DocumentViewsDto>> {
-  return call(() => commands.documentViews(docId))
+  return appCall('documentViews', { docId }, () => commands.documentViews(docId))
 }
 
 /**
@@ -196,7 +219,7 @@ export async function openDocument(path: string): Promise<Outcome<LoadedDocument
     void ops.docClose({ docId: opened.value.docId })
     return views
   }
-  void call(() => commands.addRecentFile(path))
+  void appCall('addRecentFile', { path }, () => commands.addRecentFile(path))
   return views
 }
 
@@ -218,12 +241,12 @@ export type ReplayFailure = ReplayFailureOut
 
 /** File → Options → Auto recovery. */
 export function autoRecovery(): Promise<Outcome<AutoRecoveryDto>> {
-  return call(() => commands.autoRecovery())
+  return appCall('autoRecovery', {}, () => commands.autoRecovery())
 }
 
 /** Turns Auto recovery on or off (off deletes the journals of open documents). */
 export function setAutoRecovery(enabled: boolean): Promise<Outcome<AutoRecoveryDto>> {
-  return call(() => commands.setAutoRecovery(enabled))
+  return appCall('setAutoRecovery', { enabled }, () => commands.setAutoRecovery(enabled))
 }
 
 /** Unsaved edits left by a session that ended without saving (`doc.recovery.list`). */
@@ -248,7 +271,7 @@ export async function restoreRecovery(
     return views
   }
   const path = restored.value.document.path
-  if (path) void call(() => commands.addRecentFile(path))
+  if (path) void appCall('addRecentFile', { path }, () => commands.addRecentFile(path))
   return { ok: true, value: { views: views.value, failed: failed ?? null, replayed, edits } }
 }
 
@@ -319,19 +342,19 @@ export async function closeDocument(docId: string | null = current?.docId ?? nul
 /** Properties-pane details for one object of the current document. */
 export function objectDetails(id: number): Promise<Outcome<ObjectDetailsDto>> {
   const doc = current?.docId
-  return doc ? call(() => commands.objectDetails(doc, id)) : Promise.resolve(NO_DOCUMENT)
+  return doc ? appCall('objectDetails', { docId: doc, id }, () => commands.objectDetails(doc, id)) : Promise.resolve(NO_DOCUMENT)
 }
 
 /** TMDL view: the model as TMDL scripts (verbatim files or generated). */
 export function tmdlView(): Promise<Outcome<TmdlViewDto>> {
   const doc = current?.docId
-  return doc ? call(() => commands.tmdlView(doc)) : Promise.resolve(NO_DOCUMENT)
+  return doc ? appCall('tmdlView', { docId: doc }, () => commands.tmdlView(doc)) : Promise.resolve(NO_DOCUMENT)
 }
 
 /** Format pane: a visual's formatting objects as readable cards. */
 export function visualFormat(id: number): Promise<Outcome<VisualFormatDto>> {
   const doc = current?.docId
-  return doc ? call(() => commands.visualFormat(doc, id)) : Promise.resolve(NO_DOCUMENT)
+  return doc ? appCall('visualFormat', { docId: doc, id }, () => commands.visualFormat(doc, id)) : Promise.resolve(NO_DOCUMENT)
 }
 
 // ---------------------------------------------------------------------------
@@ -368,13 +391,13 @@ function treeTable(name: string) {
 
 /** The offline blob map used by `AzureStorage.Blobs` sources. */
 export async function blobMap(): Promise<BlobMapDto | null> {
-  const result = await call(() => commands.blobMap())
+  const result = await appCall('blobMap', {}, () => commands.blobMap())
   return result.ok ? result.value : null
 }
 
 /** Uses the `blob-map.json` at `path` for the next refresh (`null` = offline). */
 export function setBlobMap(path: string | null): Promise<Outcome<BlobMapDto>> {
-  return call(() => commands.setBlobMap(path))
+  return appCall('setBlobMap', { path }, () => commands.setBlobMap(path))
 }
 
 let refreshSeq = 0
@@ -983,14 +1006,14 @@ export async function exportPbit(outPath: string, reportId: number | null): Prom
 
 /** Native "Save" dialog for one file with the given extensions. `null` when cancelled. */
 export async function pickSavePath(title: string, defaultPath: string | undefined, filters: Array<{ name: string; extensions: string[] }>): Promise<string | null> {
-  if (!hasBackend) return null
+  if (!hasBackend || isWeb) return null // web: no local save dialog (exports degrade)
   const selected = await saveDialog({ title, defaultPath, filters })
   return typeof selected === 'string' ? selected : null
 }
 
 /** Native folder picker. `null` when cancelled. */
 export async function pickFolder(title: string): Promise<string | null> {
-  if (!hasBackend) return null
+  if (!hasBackend || isWeb) return null // web: no folder picker
   const selected = await open({ directory: true, multiple: false, title })
   return typeof selected === 'string' ? selected : null
 }
@@ -1073,7 +1096,7 @@ export async function saveAs(outDir: string, overwrite = false): Promise<Outcome
   if (saved.ok) {
     // `pbipFile` is relative to the project folder.
     const pbip = `${saved.value.projectDir.replace(/[\\/]+$/, '')}/${saved.value.pbipFile}`
-    void call(() => commands.addRecentFile(pbip))
+    void appCall('addRecentFile', { path: pbip }, () => commands.addRecentFile(pbip))
   }
   return saved
 }
@@ -1084,7 +1107,7 @@ export async function saveAs(outDir: string, overwrite = false): Promise<Outcome
  * Returns an unsubscribe function.
  */
 export async function onCloseRequested(confirm: () => Promise<boolean>): Promise<() => void> {
-  if (!hasBackend) return () => {}
+  if (!hasBackend || isWeb) return () => {}
   return getCurrentWindow().onCloseRequested(async (event) => {
     if (!(await confirm())) event.preventDefault()
   })
@@ -1096,20 +1119,20 @@ export async function onCloseRequested(confirm: () => Promise<boolean>): Promise
 
 /** File → Recent (newest first). Empty without a backend. */
 export async function recentFiles(): Promise<RecentFileDto[]> {
-  const result = await call(() => commands.recentFiles())
+  const result = await appCall('recentFiles', {}, () => commands.recentFiles())
   return result.ok ? result.value : []
 }
 
 /** Removes one recent entry (`null`: clears the list); returns the new list. */
 export async function removeRecentFile(path: string | null): Promise<RecentFileDto[]> {
-  const result = await call(() => commands.removeRecentFile(path))
+  const result = await appCall('removeRecentFile', { path }, () => commands.removeRecentFile(path))
   return result.ok ? result.value : []
 }
 
 /** Native window title (`<file> - DashCraft`); also the document title for the browser preview. */
 export async function setWindowTitle(title: string): Promise<void> {
   document.title = title
-  if (!hasBackend) return
+  if (!hasBackend || isWeb) return
   try {
     await getCurrentWindow().setTitle(title)
   } catch {
@@ -1119,13 +1142,14 @@ export async function setWindowTitle(title: string): Promise<void> {
 
 /** Subscribes to `open-file-requested` events (macOS Finder opens while running). Returns an unsubscribe function. */
 export async function onOpenFileRequested(handler: (path: string) => void): Promise<() => void> {
-  if (!hasBackend) return () => {}
+  if (!hasBackend || isWeb) return () => {}
   return events.openFileRequested.listen((event) => handler(event.payload.path))
 }
 
 /** Native "Open" dialog for one file with the given extensions. `null` when cancelled. */
 export async function pickFile(title: string, filters: Array<{ name: string; extensions: string[] }>): Promise<string | null> {
   if (!hasBackend) return null
+  if (isWeb) return pickAndUpload(filters.flatMap((f) => f.extensions))
   const selected = await open({ directory: false, multiple: false, title, filters: [...filters, { name: 'All files', extensions: ['*'] }] })
   return typeof selected === 'string' ? selected : null
 }
@@ -1133,6 +1157,8 @@ export async function pickFile(title: string, filters: Array<{ name: string; ext
 /** Native "Open" dialog. Returns `null` when cancelled or without a backend. */
 export async function pickPath(kind: 'file' | 'folder', title?: string): Promise<string | null> {
   if (!hasBackend) return null
+  // Web: no folder picker; a file upload stands in for both.
+  if (isWeb) return pickAndUpload(POWER_BI_EXTENSIONS)
   const selected = await open(
     kind === 'folder'
       ? { directory: true, multiple: false, title: title ?? 'Open PBIP / TMDL folder' }
@@ -1160,7 +1186,7 @@ export interface DragDropHandlers {
  * filesystem paths here; the HTML5 drop event does not). Returns an unsubscribe function.
  */
 export async function onFileDrop(handlers: DragDropHandlers): Promise<() => void> {
-  if (!hasBackend) return () => {}
+  if (!hasBackend || isWeb) return () => {}
   return getCurrentWebview().onDragDropEvent((event) => {
     switch (event.payload.type) {
       case 'enter':

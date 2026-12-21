@@ -76,12 +76,12 @@ pub const LAYERS: &[Layer] = &[
     Layer {
         level: 5,
         name: "operations",
-        crates: &["pbi-ops", "pbi-ai"],
+        crates: &["pbi-ops", "pbi-ai", "pbi-views"],
     },
     Layer {
         level: 6,
         name: "front ends",
-        crates: &["powerbin-cli", "powerbin-app"],
+        crates: &["powerbin-cli", "powerbin-app", "powerbin-web"],
     },
 ];
 
@@ -91,6 +91,11 @@ pub const INTRA_LAYER: &[Edge] = &[
         from: "pbi-core",
         to: "pbi-dax",
         why: "the linter and mashup readers parse DAX",
+    },
+    Edge {
+        from: "pbi-views",
+        to: "pbi-ops",
+        why: "number-format descriptions for the Properties pane",
     },
     Edge {
         from: "pbi-ai",
@@ -106,7 +111,9 @@ pub const EXCEPTIONS: &[Edge] = &[];
 pub const TOOLING: &[&str] = &["xtask"];
 
 /// The only crates allowed to use a UI toolkit.
-pub const UI_CRATES: &[&str] = &["powerbin-app"];
+// `powerbin-web` reaches specta only through pbi-views' optional `specta`
+// feature (all-features metadata); its own build leaves that feature off.
+pub const UI_CRATES: &[&str] = &["powerbin-app", "pbi-views", "powerbin-web"];
 
 /// UI-toolkit and webview crates (`*` matches any suffix).
 pub const UI_TOOLKIT: &[&str] = &[

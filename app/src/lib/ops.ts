@@ -7,11 +7,12 @@
 import { isTauri } from '@tauri-apps/api/core'
 import { commands, events, type Json, type OpErrorDto, type OpsProgress } from './bindings'
 import { makeOps, type OpErrorCode, type OpsId, type OpsOutput, type OpsParams, type OpsResult } from './ops.gen'
+import { isWeb, webPost } from './web'
 
 export type * from './ops.gen'
 export type { OpsProgress } from './bindings'
 
-export const hasBackend: boolean = isTauri()
+export const hasBackend: boolean = isTauri() || isWeb
 
 export const NO_BACKEND = 'No Rust backend: start the app with `npm run tauri dev`.'
 
@@ -79,11 +80,17 @@ export async function execute<K extends OpsId>(id: K, params: OpsParams<K>, opti
     latestRequests.set(options.latest, requestId)
   }
   try {
-    if (options.onProgress) {
+    if (options.onProgress && !isWeb) {
       await listenProgress()
       progressHandlers.set(requestId, options.onProgress)
     }
-    const result = await commands.opsExecute(requestId, id, params as unknown as Json)
+    const result = isWeb
+      ? await webPost<{ status: 'ok'; data: Json } | { status: 'error'; error: OpErrorDto }>('/api/ops', {
+          requestId,
+          id,
+          params,
+        })
+      : await commands.opsExecute(requestId, id, params as unknown as Json)
     return result.status === 'ok'
       ? { ok: true, value: result.data as unknown as OpsOutput<K> }
       : { ok: false, error: describeOpError(result.error), kind: result.error.code as OpErrorCode, data: result.error.data }
@@ -100,6 +107,10 @@ export async function execute<K extends OpsId>(id: K, params: OpsParams<K>, opti
 export async function cancel(requestId: string): Promise<boolean> {
   if (!hasBackend) return false
   try {
+    if (isWeb) {
+      const result = await webPost<{ cancelled: boolean }>('/api/ops/cancel', { requestId })
+      return result.cancelled
+    }
     return await commands.opsCancel(requestId)
   } catch {
     return false

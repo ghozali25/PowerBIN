@@ -22,14 +22,12 @@ mod ai;
 mod auto_recovery;
 mod blob;
 mod commands;
-pub mod dto;
+pub use pbi_views::dto;
 mod error;
 pub mod events;
-mod mapping;
 mod ops;
 mod recent;
 mod state;
-mod views;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};

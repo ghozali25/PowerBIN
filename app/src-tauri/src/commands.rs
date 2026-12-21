@@ -19,15 +19,15 @@ use pbi_session::{CacheInfo, Session};
 use tauri::State;
 
 use crate::blob::BlobMapSetting;
-use crate::dto::{
+use pbi_views::dto::{
     AutoRecoveryDto, BlobMapDto, CacheInfoDto, DocumentSummary, DocumentViewsDto, EntryKind,
     ModelAvailability, ObjectDetailsDto, ObjectIdDto, OpenLoad, RecentFileDto, TmdlViewDto,
     VisualFormatDto,
 };
 use crate::error::AppError;
-use crate::mapping::{self, PathInfo};
+use pbi_views::mapping::{self, PathInfo};
 use crate::state::AppState;
-use crate::views;
+use pbi_views::views;
 use crate::{PendingOpen, StartupPath};
 
 /// Version of the running app (the workspace version).

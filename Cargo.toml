@@ -39,6 +39,7 @@ pbi-session = { path = "crates/pbi-session" }
 pbi-render = { path = "crates/pbi-render" }
 pbi-ops = { path = "crates/pbi-ops" }
 pbi-ai = { path = "crates/pbi-ai" }
+pbi-views = { path = "crates/pbi-views" }
 # serialization / utils
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["preserve_order", "float_roundtrip", "arbitrary_precision"] }
@@ -80,6 +81,9 @@ usvg = { version = "0.51.0", default-features = false, features = ["text", "syst
 tiny-skia = "0.12"
 cosmic-text = "0.19"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "bmp"] }
+# web server (powerbin-web): HTTP front end over the same registry
+axum = { version = "0.8", features = ["multipart"] }
+tower-http = { version = "0.6", features = ["fs"] }
 # cli
 clap = { version = "4.6.7", features = ["derive"] }
 # command registry / automation

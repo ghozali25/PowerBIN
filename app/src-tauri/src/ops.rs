@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::State;
 
-use crate::dto::OpsCommandDto;
+use pbi_views::dto::OpsCommandDto;
 use crate::events::OpsProgress;
 use crate::state::AppState;
 

@@ -55,6 +55,8 @@ pbi-tmdl = { workspace = true }
 # config folder, keys in the OS keychain) and provider adapters. Off by default; nothing is sent
 # without enabling it and a recorded consent.
 pbi-ai = { workspace = true }
+# UI projections shared with the web server; `specta` for the TS binding export.
+pbi-views = { workspace = true, features = ["specta"] }
 
 [dev-dependencies]
 tauri = { version = "2.13", features = ["test"] }

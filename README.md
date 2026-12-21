@@ -29,6 +29,30 @@ cargo build --release -p powerbin-cli
 target/release/powerbin inspect path/to/report.pbix
 ```
 
+## Web version (desktop + web, one branch)
+
+The same Svelte UI also runs in a plain browser against `powerbin-web`, a
+small Rust HTTP server over the same command registry — for sharing
+published dashboards, each with its own URL (`/d/<slug>`), plus a gallery
+at `/`. The bundled Acme Outfitters sample is published by default at
+`/d/acme-outfitters`.
+
+```sh
+cd app && npm ci && npm run build && cd ..
+cargo run --release -p powerbin-web   # http://127.0.0.1:8080/
+# publish a dashboard:
+curl -F slug=my-report -F title="My Report" -F file=@report.pbix \
+  http://127.0.0.1:8080/api/dashboards
+```
+
+Or with Docker (arm64-friendly, e.g. a small ARM VPS next to other
+services): `docker build -t powerbin-web .` then run it with a memory cap
+and a data volume — see the `Dockerfile` header. Configuration is via
+`POWERBIN_BIND`, `POWERBIN_DATA_DIR`, `POWERBIN_STATIC_DIR`,
+`POWERBIN_SAMPLE_DIR` and `POWERBIN_MAX_UPLOAD_MB`. There is no auth yet;
+reads are confined to the data/sample dirs and writes to the data dir, but
+treat a public instance as a demo, not a vault.
+
 ## Status
 
 PowerBIN is mainly a **viewer** today, with a growing set of undoable

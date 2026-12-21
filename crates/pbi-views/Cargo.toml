@@ -1,0 +1,26 @@
+[package]
+name = "pbi-views"
+description = "UI projections of an open document (model tree, report outline, Properties/Format panes, TMDL view) shared by the desktop app and the web server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[features]
+# TypeScript binding export for the desktop app (tauri-specta); the web server
+# serializes the same DTOs as JSON and does not need it.
+specta = ["dep:specta"]
+
+[dependencies]
+pbi-core = { workspace = true }
+pbi-model = { workspace = true }
+pbi-tmdl = { workspace = true }
+pbi-ops = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+specta = { version = "=2.0.0-rc.26", features = ["derive", "serde_json"], optional = true }
+
+[lints]
+workspace = true

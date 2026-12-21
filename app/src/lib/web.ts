@@ -1,0 +1,68 @@
+// Web transport: when the UI runs in a plain browser served by
+// `powerbin-web` (not Tauri, not the Vite dev server), registry commands go
+// over HTTP to `/api/ops` and app commands to `/api/app` — the same shapes
+// as the desktop IPC. Published dashboards live at `/d/<slug>`; the SPA
+// reads the slug from the URL and auto-opens that dashboard.
+
+import { isTauri } from '@tauri-apps/api/core'
+
+/** True in a plain browser served by powerbin-web. */
+export const isWeb: boolean =
+  !isTauri() &&
+  typeof location !== 'undefined' &&
+  /^https?:$/.test(location.protocol) &&
+  location.port !== '1420' // Vite dev server: no Rust backend behind it
+
+/** The published-dashboard slug of `/d/<slug>`, if this page is one. */
+export function dashboardSlug(): string | null {
+  if (!isWeb) return null
+  const match = /^\/d\/([a-z0-9-]+)\/?$/.exec(location.pathname)
+  return match ? match[1] : null
+}
+
+/** POSTs JSON to a powerbin-web API route and parses the JSON answer. */
+export async function webPost<T>(path: string, body: unknown): Promise<T> {
+  const response = await fetch(path, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  return (await response.json()) as T
+}
+
+/** GETs a powerbin-web API route and parses the JSON answer. */
+export async function webGet<T>(path: string): Promise<T> {
+  const response = await fetch(path)
+  return (await response.json()) as T
+}
+
+type ApiResult<T> = { status: 'ok'; data: T } | { status: 'error'; error: { kind: string; message: string } }
+
+/**
+ * Web replacement for the native Open dialog: `<input type=file>`, upload to
+ * the server, and return the server path for `doc.open`. `null` when the
+ * visitor cancels.
+ */
+export function pickAndUpload(extensions: string[]): Promise<string | null> {
+  return new Promise((resolve, reject) => {
+    const input = document.createElement('input')
+    input.type = 'file'
+    input.accept = extensions.map((e) => `.${e}`).join(',')
+    input.oncancel = () => resolve(null)
+    input.onchange = async () => {
+      const file = input.files?.[0]
+      if (!file) return resolve(null)
+      try {
+        const form = new FormData()
+        form.append('file', file)
+        const response = await fetch('/api/upload', { method: 'POST', body: form })
+        const result = (await response.json()) as ApiResult<{ path: string }>
+        if (result.status === 'ok') resolve(result.data.path)
+        else reject(new Error(result.error.message))
+      } catch (e) {
+        reject(e instanceof Error ? e : new Error(String(e)))
+      }
+    }
+    input.click()
+  })
+}

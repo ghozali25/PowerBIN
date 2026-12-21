@@ -11,7 +11,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::dto::RecentFileDto;
+use pbi_views::dto::RecentFileDto;
 
 /// Entries kept in the list.
 pub const MAX_RECENT: usize = 20;

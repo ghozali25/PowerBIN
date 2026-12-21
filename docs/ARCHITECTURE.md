@@ -116,7 +116,9 @@ Taken from the crates' `Cargo.toml` files (normal dependencies). Every crate exc
 | `pbi-ops` | Command registry: every capability as a typed, JSON-Schema-described command (`doc.open`, `measures.values`, `render.page`, `canvas.click`, …) shared by the CLI, the RPC server, the app and agents; workspace of open documents, path policy, batches, JSON-lines RPC; the shared `inspect`/`detect` JSON schemas | `Registry`, `Command`, `Workspace`, `Ctx`, `OpError`, `PathPolicy`, `rpc::serve` |
 | `pbi-ai` | Opt-in AI layer ([ADR-0008](adr/0008-ai-layer.md)): `ai.*` registry commands, provider adapters (OpenAI-compatible, Azure OpenAI, Ollama), settings, per-provider consent, keychain-only keys; the only crate with network and keychain access | `register`, `ai_catalog`, `store_api_key` |
 | `powerbin-cli` | The `dashcraft` binary and its stable JSON schemas; `src/lib.rs` holds the program (`run_main`), `src/bin/dashcraft.rs` the entry point; `detect`, `inspect` and `lint` run registry commands through `src/ops.rs` | `inspect`, `lint`, `refresh`, `measures`, `export`, `render`, `commands`, `run`, `serve`, `mcp`, `lsp`, `ai`, … |
-| `powerbin-app` | Tauri back end (`powerbin-app`): the `ops_execute` / `ops_cancel` bridge to the registry, app-only views and DTOs, recent files, blob map | `ops.rs`, `commands.rs`, `views.rs` |
+| `pbi-views` | UI projections shared by both front ends: DTOs, model/report mapping, Properties/Format/TMDL panes (extracted from the Tauri shell; optional `specta` feature for TS bindings) | `dto`, `mapping`, `views` |
+| `powerbin-app` | Tauri back end (`powerbin-app`): the `ops_execute` / `ops_cancel` bridge to the registry, app-only commands, recent files, blob map | `ops.rs`, `commands.rs` |
+| `powerbin-web` | Web server (Axum): the same Svelte UI in a browser, registry over HTTP (`/api/ops`), published dashboards at `/d/<slug>` with a gallery at `/`, uploads confined to a data dir | `main.rs` |
 
 ## Command registry
 

@@ -7,6 +7,7 @@
 // request — and only an explicit "Allow and send" records the consent and retries once.
 
 import { commands } from './bindings'
+import { isWeb } from './web'
 import { execute, hasBackend, ops, type CallOptions } from './ops'
 import type { AiPreviewParams, AiStatusOut, Capability, ConsentGrantParams, DataExposure, OpsOutput, OpsParams, OpsResult, ProviderKind } from './ops'
 
@@ -39,7 +40,7 @@ export async function loadStatus(): Promise<AiStatusOut | null> {
 
 /** The debug-only demo provider answers (`DASHCRAFT_AI_MOCK=1`). */
 export async function demoMode(): Promise<boolean> {
-  if (!hasBackend) return false
+  if (!hasBackend || isWeb) return false
   try {
     return await commands.aiDemoMode()
   } catch {
