@@ -166,14 +166,30 @@ impl AppState {
         std::fs::write(self.dashboards_file(), text)
     }
 
+    /// The published slug matching `slug` case-insensitively, if any.
+    /// Slugs are stored lowercase (`valid_slug`), but a visitor typing
+    /// `/d/Acme-Outfitters` or an API client sending that slug should land
+    /// on the same dashboard — and, for the sample, on the same read-only
+    /// gate — instead of a 404 or, worse, an ungated workspace.
+    fn canonical_slug(&self, slug: &str) -> Option<String> {
+        self.list_dashboards()
+            .iter()
+            .find(|d| d.slug.eq_ignore_ascii_case(slug))
+            .map(|d| d.slug.clone())
+    }
+
     /// The workspace of one dashboard slug (created on first use), or the
     /// default workspace when no slug is given. Unknown slugs are refused
     /// so a typo cannot mint unbounded workspaces.
     fn workspace_for(&self, slug: Option<&str>) -> Result<Arc<Workspace>, Value> {
-        let key = slug.unwrap_or_default();
-        if !key.is_empty() && !self.list_dashboards().iter().any(|d| d.slug == key) {
-            return Err(app_error("notFound", format!("no dashboard '{key}'")));
-        }
+        let key = match slug {
+            None | Some("") => String::new(),
+            Some(s) => match self.canonical_slug(s) {
+                Some(canonical) => canonical,
+                None => return Err(app_error("notFound", format!("no dashboard '{s}'"))),
+            },
+        };
+        let key = key.as_str();
         let mut map = lock(&self.workspaces);
         if let Some(ws) = map.get(key) {
             return Ok(Arc::clone(ws));
@@ -191,45 +207,98 @@ impl AppState {
 /// The bundled sample's slug: read-only (no auto-save, no overwrite).
 const SAMPLE_SLUG: &str = "acme-outfitters";
 
-/// Canonical slug for a case-variant request (`/d/FMCG` → `fmcg`), so the
-/// page handler can redirect instead of 404ing a link someone typed or
-/// pasted with capitals. Slugs are stored lowercase-only (`valid_slug`).
-fn canonical_slug<'a>(dashboards: &'a [Dashboard], slug: &str) -> Option<&'a str> {
-    dashboards
-        .iter()
-        .find(|d| d.slug.eq_ignore_ascii_case(slug.trim_end_matches('/')))
-        .map(|d| d.slug.as_str())
-}
-
 /// Strips server filesystem paths from a message shown in the UI: any
-/// absolute Unix/Windows path collapses to its file name, so an error can
-/// never leak where files live on this server (`/srv/powerbin/…`).
+/// absolute Unix/Windows path (also quoted, after `=`, or with a trailing
+/// `:`/`,`/`.`) and any relative path ending in a document extension
+/// collapses to its file name, so an error can never leak where files
+/// live on this server (`/srv/powerbin/…`). URLs are left alone.
 fn sanitize_message(message: &str) -> String {
     let mut out = String::with_capacity(message.len());
     for token in message.split_inclusive(|c: char| c.is_whitespace()) {
         let trimmed = token.trim_end();
         let suffix = &token[trimmed.len()..];
-        let core = trimmed.trim_matches(|c| matches!(c, '"' | '\'' | '(' | ')' | '[' | ']'));
-        let is_unix_path = core.starts_with('/') && core[1..].contains('/');
-        let is_windows_path = core.len() > 3
-            && core.as_bytes()[1] == b':'
-            && (core.as_bytes()[2] == b'\\' || core.as_bytes()[2] == b'/');
-        if is_unix_path || is_windows_path {
-            let base = core
-                .rsplit(['/', '\\'])
-                .find(|part| !part.is_empty())
-                .unwrap_or("file");
-            out.push_str(base);
-            out.push_str(suffix);
-        } else {
-            out.push_str(token);
-        }
+        out.push_str(&sanitize_token(trimmed));
+        out.push_str(suffix);
     }
     out
 }
 
+fn sanitize_token(token: &str) -> String {
+    if token.contains("://") {
+        return token.to_owned();
+    }
+    // Find where a path starts inside the token: at the start, or right
+    // after a quote/bracket/`=` (`path=/srv/…`, `"/srv/…"`, `(/srv/…)`).
+    let bytes = token.as_bytes();
+    let mut start = None;
+    for i in 0..bytes.len() {
+        let prev_ok = i == 0 || matches!(bytes[i - 1], b'"' | b'\'' | b'(' | b'[' | b'=');
+        let unix = bytes[i] == b'/' && prev_ok;
+        let windows = prev_ok
+            && i + 2 < bytes.len()
+            && bytes[i].is_ascii_alphabetic()
+            && bytes[i + 1] == b':'
+            && (bytes[i + 2] == b'\\' || bytes[i + 2] == b'/');
+        if unix || windows {
+            start = Some(i);
+            break;
+        }
+    }
+    let Some(start) = start else {
+        // Relative server path (`published/x/report.pbix`): only collapse
+        // tokens that end in a document extension, so prose like
+        // `canvas/render` survives untouched.
+        let core = token
+            .trim_matches(|c| matches!(c, '"' | '\'' | '(' | ')' | '[' | ']'))
+            .trim_end_matches([':', ',', '.']);
+        let lower = core.to_ascii_lowercase();
+        let doc_ext = [".pbip", ".pbix", ".pbit", ".tmdl", ".json", ".csv", ".xlsx"]
+            .iter()
+            .any(|ext| lower.ends_with(ext));
+        if core.contains('/') && doc_ext {
+            let base = core.rsplit('/').next().unwrap_or("file");
+            return token.replacen(core, base, 1);
+        }
+        return token.to_owned();
+    };
+    // The path runs until a closing delimiter; trailing sentence
+    // punctuation (`/srv/x/report.pbix:`) is not part of it.
+    let rest = &token[start..];
+    let end = rest
+        .find(|c| matches!(c, '"' | '\'' | ')' | ']' | ',' | ';'))
+        .unwrap_or(rest.len());
+    let path = rest[..end].trim_end_matches([':', '.']);
+    let is_unix_path = path.starts_with('/') && path[1..].contains('/');
+    let is_windows_path = path.len() > 3
+        && path.as_bytes()[1] == b':'
+        && (path.as_bytes()[2] == b'\\' || path.as_bytes()[2] == b'/');
+    if !is_unix_path && !is_windows_path {
+        return token.to_owned();
+    }
+    let base = path
+        .rsplit(['/', '\\'])
+        .find(|part| !part.is_empty())
+        .unwrap_or("file");
+    format!("{}{base}{}", &token[..start], &rest[path.len()..])
+}
+
+/// `sanitize_message` over every string in an error's structured data, so
+/// a path cannot slip out beside the (already sanitised) message.
+fn sanitize_value(value: &Value) -> Value {
+    match value {
+        Value::String(s) => Value::String(sanitize_message(s)),
+        Value::Array(items) => Value::Array(items.iter().map(sanitize_value).collect()),
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(k, v)| (k.clone(), sanitize_value(v)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
 fn op_error_json(e: &OpError) -> Value {
-    json!({"status": "error", "error": {"code": e.code.as_str(), "message": sanitize_message(&e.message), "data": e.data}})
+    json!({"status": "error", "error": {"code": e.code.as_str(), "message": sanitize_message(&e.message), "data": e.data.as_ref().map(sanitize_value)}})
 }
 
 fn app_error(kind: &str, message: impl Into<String>) -> Value {
@@ -292,6 +361,46 @@ struct OpsRequest {
     params: Value,
 }
 
+/// Why a registry command on a published dashboard is refused, if it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OpsGate {
+    Allow,
+    /// The bundled sample is read-only, Edit mode or not.
+    SampleReadOnly,
+    /// A published dashboard in view mode (no explicit Edit).
+    ViewMode,
+}
+
+/// The read-only/view gate for `POST /api/ops` on a published slug.
+///
+/// Rendering needs `data.refresh` (loads the tables) and `canvas.*`
+/// (render, slicer, cross-filter, drill, tooltip): both are flagged
+/// `mutates_document` because they change session/interaction state, but
+/// they never edit the document or the published file, so they are always
+/// allowed. Every other mutating command — and `doc.save`/`doc.saveAs`
+/// whatever their metadata says — is refused on the bundled sample even
+/// with `edit: true` (the sample workspace is shared by every visitor, so
+/// in-memory edits would leak into the next visitor's view and auto-save
+/// would write to a read-only volume). On any other published dashboard
+/// the same commands need explicit Edit mode.
+fn ops_gate(is_sample: bool, edit: bool, id: &str, mutates_document: bool) -> OpsGate {
+    let view_safe = id == "data.refresh" || id.starts_with("canvas.");
+    if view_safe {
+        return OpsGate::Allow;
+    }
+    let writes = mutates_document || matches!(id, "doc.save" | "doc.saveAs");
+    if !writes {
+        return OpsGate::Allow;
+    }
+    if is_sample {
+        OpsGate::SampleReadOnly
+    } else if edit {
+        OpsGate::Allow
+    } else {
+        OpsGate::ViewMode
+    }
+}
+
 async fn ops_execute(
     State(state): State<Arc<AppState>>,
     Json(req): Json<OpsRequest>,
@@ -314,49 +423,50 @@ async fn ops_execute(
     }
     // Progress events have no HTTP channel yet (MVP): refresh still runs,
     // the UI just gets no per-table progress in web mode.
-    let workspace = match state.workspace_for(req.slug.as_deref()) {
+    // Canonicalise the slug first (case-insensitive), so the gate below
+    // sees the same slug the workspace lookup does: `ACME-OUTFITTERS`
+    // must hit the sample's read-only gate, not slip past it.
+    let slug = req
+        .slug
+        .as_deref()
+        .map(|s| state.canonical_slug(s).unwrap_or_else(|| s.to_owned()));
+    let workspace = match state.workspace_for(slug.as_deref()) {
         Ok(ws) => ws,
         Err(e) => {
             lock(&state.requests).remove(&req.request_id);
             return Json(e);
         }
     };
-    // View mode: a published dashboard refuses mutating commands unless the
-    // visitor explicitly entered Edit mode. In Edit mode doc.save/saveAs
-    // are allowed: auto-save writes back to the published dashboard on
-    // this server (the /data volume).
-    if req.slug.is_some() {
+    // Published dashboards are gated (see `ops_gate`): the sample refuses
+    // every mutating command even in Edit mode; any other published
+    // dashboard refuses them in view mode and allows them (auto-save
+    // included, writing back to the /data volume) in Edit mode.
+    if let Some(slug) = &slug {
         let mutates = state
             .registry
             .list()
             .iter()
             .find(|spec| spec.meta.id == req.id)
             .is_some_and(|spec| spec.meta.mutates_document);
-        // The bundled sample is read-only: edits explore in memory, but
-        // nothing is ever written back (auto-save included), so no
-        // read-only-volume error can surface either.
-        let is_sample = req.slug.as_deref() == Some(SAMPLE_SLUG)
+        // The sample is the bundled one only while no published dashboard
+        // overrides its slug (publishing that slug is refused, but a
+        // hand-edited registry could still contain it).
+        let is_sample = slug == SAMPLE_SLUG
             && !lock(&state.dashboards)
                 .iter()
                 .any(|d| d.slug == SAMPLE_SLUG);
-        if is_sample && matches!(req.id.as_str(), "doc.save" | "doc.saveAs") {
+        let refusal = match ops_gate(is_sample, req.edit, &req.id, mutates) {
+            OpsGate::Allow => None,
+            OpsGate::SampleReadOnly => {
+                Some("the bundled sample is read-only; publish your own copy to make changes")
+            }
+            OpsGate::ViewMode => {
+                Some("this published dashboard is in view mode; click Edit to make changes")
+            }
+        };
+        if let Some(message) = refusal {
             lock(&state.requests).remove(&req.request_id);
-            return Json(op_error_json(&OpError::invalid_params(
-                "the bundled sample is read-only; publish your own copy to save changes",
-            )));
-        }
-        let always_refused = matches!(req.id.as_str(), "doc.save" | "doc.saveAs") && !req.edit;
-        // Rendering a published dashboard needs data.refresh (loads the
-        // tables) and canvas.* (render, slicer, cross-filter, drill,
-        // tooltip): both are flagged mutates_document because they change
-        // session/interaction state, but they never edit the document or
-        // the published file, so view mode must allow them.
-        let view_safe = req.id == "data.refresh" || req.id.starts_with("canvas.");
-        if always_refused || (mutates && !req.edit && !view_safe) {
-            lock(&state.requests).remove(&req.request_id);
-            return Json(op_error_json(&OpError::invalid_params(
-                "this published dashboard is in view mode; click Edit to make changes",
-            )));
+            return Json(op_error_json(&OpError::invalid_params(message)));
         }
     }
     let ctx = Ctx::new(CallerKind::App).with_cancel(cancel);
@@ -645,6 +755,17 @@ fn valid_slug(slug: &str) -> bool {
         && !slug.ends_with('-')
 }
 
+/// Why a slug was refused, suggesting the lowercase form when that alone
+/// would make it valid (`Sales-2026` → try `sales-2026`).
+fn slug_error(slug: &str) -> String {
+    let lower = slug.to_ascii_lowercase();
+    if lower != slug && valid_slug(&lower) {
+        format!("slug must be lowercase letters, digits and dashes (max 64); try '{lower}'")
+    } else {
+        "slug must be lowercase letters, digits and dashes (max 64)".into()
+    }
+}
+
 fn safe_file_name(name: &str) -> String {
     let base = Path::new(name).file_name().map_or_else(
         || "upload.pbix".to_owned(),
@@ -751,7 +872,11 @@ async fn get_dashboard(
     State(state): State<Arc<AppState>>,
     UrlPath(slug): UrlPath<String>,
 ) -> Response {
-    match state.list_dashboards().iter().find(|d| d.slug == slug) {
+    match state
+        .list_dashboards()
+        .iter()
+        .find(|d| d.slug.eq_ignore_ascii_case(&slug))
+    {
         Some(d) => Json(ok(
             json!({"slug": d.slug, "title": d.title, "path": d.path, "source": d.source, "updated": d.updated.clone().or_else(|| file_mtime_iso(Path::new(&d.path))), "readOnly": d.slug == SAMPLE_SLUG}),
         ))
@@ -772,7 +897,11 @@ async fn export_dashboard(
     State(state): State<Arc<AppState>>,
     UrlPath(slug): UrlPath<String>,
 ) -> Response {
-    let Some(d) = state.list_dashboards().into_iter().find(|d| d.slug == slug) else {
+    let Some(d) = state
+        .list_dashboards()
+        .into_iter()
+        .find(|d| d.slug.eq_ignore_ascii_case(&slug))
+    else {
         return (
             StatusCode::NOT_FOUND,
             Json(app_error("notFound", format!("no dashboard '{slug}'"))),
@@ -799,7 +928,9 @@ async fn export_dashboard(
     if !is_pbip {
         return match std::fs::read(&path) {
             Ok(bytes) => download(
-                d.source.clone().unwrap_or_else(|| format!("{slug}.pbix")),
+                d.source
+                    .clone()
+                    .unwrap_or_else(|| format!("{}.pbix", d.slug)),
                 bytes,
             ),
             Err(e) => (
@@ -836,7 +967,7 @@ async fn export_dashboard(
         }
     }
     files.sort_by(|a, b| a.0.cmp(&b.0));
-    download(format!("{slug}.zip"), zip_stored(&files))
+    download(format!("{}.zip", d.slug), zip_stored(&files))
 }
 
 /// Minimal ZIP writer (stored entries, CRC-32): enough for a project
@@ -910,10 +1041,7 @@ async fn publish_dashboard(
         let (fields, file) = read_multipart(multipart, state.config.max_upload_bytes).await?;
         let slug = fields.get("slug").cloned().unwrap_or_default();
         if !valid_slug(&slug) {
-            return Err(app_error(
-                "invalidArgument",
-                "slug must be lowercase letters, digits and dashes (max 64)",
-            ));
+            return Err(app_error("invalidArgument", slug_error(&slug)));
         }
         if slug == SAMPLE_SLUG {
             return Err(app_error(
@@ -987,15 +1115,17 @@ async fn rename_dashboard(
         ))
         .into_response();
     }
-    let updated = {
+    // Case-insensitive like every other slug lookup; the bundled sample
+    // is not in the persisted list, so it still cannot be renamed.
+    let (slug, updated) = {
         let mut list = lock(&state.dashboards);
-        match list.iter_mut().find(|d| d.slug == slug) {
+        match list.iter_mut().find(|d| d.slug.eq_ignore_ascii_case(&slug)) {
             Some(d) => {
                 d.title = title.clone();
                 d.updated = Some(now_iso());
-                Some(d.updated.clone())
+                (d.slug.clone(), Some(d.updated.clone()))
             }
-            None => None,
+            None => (slug, None),
         }
     };
     match updated {
@@ -1036,10 +1166,7 @@ async fn publish_from_path(
 ) -> Json<Value> {
     let result = (|| -> Result<Value, Value> {
         if !valid_slug(&req.slug) {
-            return Err(app_error(
-                "invalidArgument",
-                "slug must be lowercase letters, digits and dashes (max 64)",
-            ));
+            return Err(app_error("invalidArgument", slug_error(&req.slug)));
         }
         if req.slug == SAMPLE_SLUG {
             return Err(app_error(
@@ -1169,22 +1296,34 @@ async fn delete_dashboard(
     State(state): State<Arc<AppState>>,
     UrlPath(slug): UrlPath<String>,
 ) -> Response {
-    let removed = {
+    // Resolve case-insensitively against the persisted list and delete by
+    // the canonical slug only: the raw URL segment never reaches the
+    // filesystem path below. The sample is not persisted, so it still
+    // cannot be deleted.
+    let slug = {
         let mut list = lock(&state.dashboards);
-        let before = list.len();
-        list.retain(|d| d.slug != slug);
-        before != list.len()
+        match list
+            .iter()
+            .find(|d| d.slug.eq_ignore_ascii_case(&slug))
+            .map(|d| d.slug.clone())
+        {
+            Some(canonical) => {
+                list.retain(|d| d.slug != canonical);
+                Some(canonical)
+            }
+            None => None,
+        }
     };
-    if !removed {
+    let Some(slug) = slug else {
         return (
             StatusCode::NOT_FOUND,
             Json(app_error(
                 "notFound",
-                format!("no published dashboard '{slug}' (the bundled sample cannot be deleted)"),
+                "no published dashboard with that slug (the bundled sample cannot be deleted)",
             )),
         )
             .into_response();
-    }
+    };
     if let Err(e) = state.save_dashboards() {
         return Json(app_error("io", format!("dashboards registry: {e}"))).into_response();
     }
@@ -1315,23 +1454,19 @@ async fn static_file(State(state): State<Arc<AppState>>, uri: Uri) -> Response {
     let file = if inside {
         candidate
     } else if let Some(slug) = path.strip_prefix("d/") {
-        // Case-variant slug (/d/FMCG): redirect to the canonical lowercase
-        // address (query kept, e.g. ?edit=1) instead of a 404.
-        let dashboards = state.list_dashboards();
-        if let Some(canonical) = canonical_slug(&dashboards, slug)
+        // Slugs are lowercase; a case-variant address redirects to the
+        // canonical one instead of 404ing.
+        if let Some(canonical) = state.canonical_slug(slug)
             && canonical != slug
         {
-            let location = match uri.query() {
-                Some(q) => format!("/d/{canonical}?{q}"),
-                None => format!("/d/{canonical}"),
-            };
+            let query = uri.query().map_or_else(String::new, |q| format!("?{q}"));
             return (
                 StatusCode::PERMANENT_REDIRECT,
-                [(header::LOCATION, location)],
+                [(header::LOCATION, format!("/d/{canonical}{query}"))],
             )
                 .into_response();
         }
-        if !dashboards.iter().any(|d| d.slug == slug) {
+        if !state.list_dashboards().iter().any(|d| d.slug == slug) {
             return (
                 StatusCode::NOT_FOUND,
                 Html(
@@ -1498,21 +1633,6 @@ mod tests {
     }
 
     #[test]
-    fn slug_case_variants_resolve_to_the_canonical_slug() {
-        let dashboards = vec![Dashboard {
-            slug: "fmcg".into(),
-            title: "FMCG".into(),
-            path: "x".into(),
-            source: None,
-            updated: None,
-        }];
-        assert_eq!(canonical_slug(&dashboards, "FMCG"), Some("fmcg"));
-        assert_eq!(canonical_slug(&dashboards, "Fmcg/"), Some("fmcg"));
-        assert_eq!(canonical_slug(&dashboards, "fmcg"), Some("fmcg"));
-        assert_eq!(canonical_slug(&dashboards, "nope"), None);
-    }
-
-    #[test]
     fn server_paths_never_reach_the_ui() {
         assert_eq!(
             sanitize_message("cannot write /srv/powerbin/sample/AcmeOutfitters.pbip: read-only"),
@@ -1523,8 +1643,101 @@ mod tests {
             "failed report.pbix today"
         );
         assert_eq!(sanitize_message("no dashboard 'x'"), "no dashboard 'x'");
+        // Quoted, assigned, colon-suffixed and relative paths collapse too.
+        assert_eq!(
+            sanitize_message("cannot open \"/srv/powerbin/sample/Acme.pbip\" today"),
+            "cannot open \"Acme.pbip\" today"
+        );
+        assert_eq!(
+            sanitize_message("write path=/srv/powerbin/data/published/x: denied"),
+            "write path=x: denied"
+        );
+        assert_eq!(
+            sanitize_message("failed published/sales-2026/report.pbix: denied"),
+            "failed report.pbix: denied"
+        );
+        // URLs and prose with slashes are not paths.
+        assert_eq!(
+            sanitize_message("see https://example.com/d/acme-outfitters for canvas/render"),
+            "see https://example.com/d/acme-outfitters for canvas/render"
+        );
+        // Structured error data is sanitised beside the message.
+        assert_eq!(
+            sanitize_value(&json!({"path": "/srv/powerbin/sample/Acme.pbip", "n": 1})),
+            json!({"path": "Acme.pbip", "n": 1})
+        );
         assert_eq!(iso_from_unix(0), "1970-01-01T00:00:00Z");
         assert_eq!(iso_from_unix(1_767_225_600), "2026-01-01T00:00:00Z");
+    }
+
+    #[test]
+    fn sample_gate_refuses_mutations_even_in_edit_mode() {
+        // Mutating commands: refused on the sample whatever `edit` says.
+        for edit in [false, true] {
+            for id in [
+                "model.measure.update",
+                "data.loadCsv",
+                "doc.applyEdits",
+                "doc.undo",
+                "doc.close",
+                "doc.save",
+                "doc.saveAs",
+            ] {
+                assert_eq!(
+                    ops_gate(true, edit, id, true),
+                    OpsGate::SampleReadOnly,
+                    "{id} edit={edit}"
+                );
+            }
+            // Rendering/interaction stays allowed on the sample.
+            for id in ["data.refresh", "canvas.render", "canvas.setSlicer"] {
+                assert_eq!(ops_gate(true, edit, id, true), OpsGate::Allow, "{id}");
+            }
+            // Reads stay allowed.
+            assert_eq!(ops_gate(true, edit, "doc.open", false), OpsGate::Allow);
+            assert_eq!(ops_gate(true, edit, "doc.inspect", false), OpsGate::Allow);
+        }
+        // Save is refused even if its metadata ever stops flagging it.
+        assert_eq!(
+            ops_gate(true, true, "doc.save", false),
+            OpsGate::SampleReadOnly
+        );
+    }
+
+    #[test]
+    fn published_gate_needs_edit_mode_for_mutations() {
+        // View mode: mutations and saves refused, rendering allowed.
+        assert_eq!(
+            ops_gate(false, false, "model.measure.update", true),
+            OpsGate::ViewMode
+        );
+        assert_eq!(ops_gate(false, false, "doc.save", true), OpsGate::ViewMode);
+        assert_eq!(
+            ops_gate(false, false, "doc.saveAs", false),
+            OpsGate::ViewMode
+        );
+        assert_eq!(ops_gate(false, false, "data.refresh", true), OpsGate::Allow);
+        assert_eq!(ops_gate(false, false, "canvas.click", true), OpsGate::Allow);
+        assert_eq!(ops_gate(false, false, "doc.open", false), OpsGate::Allow);
+        // Edit mode: everything allowed (auto-save writes back).
+        assert_eq!(
+            ops_gate(false, true, "model.measure.update", true),
+            OpsGate::Allow
+        );
+        assert_eq!(ops_gate(false, true, "doc.save", true), OpsGate::Allow);
+        assert_eq!(ops_gate(false, true, "doc.saveAs", true), OpsGate::Allow);
+    }
+
+    #[test]
+    fn slug_errors_suggest_the_lowercase_form() {
+        assert_eq!(
+            slug_error("Sales-2026"),
+            "slug must be lowercase letters, digits and dashes (max 64); try 'sales-2026'"
+        );
+        assert_eq!(
+            slug_error("a b"),
+            "slug must be lowercase letters, digits and dashes (max 64)"
+        );
     }
 
     #[test]
