@@ -103,16 +103,18 @@
   const checkSlug = () => {
     const v = slugEl.value.trim();
     const bad = v !== '' && !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(v);
-    slugEl.setCustomValidity(bad ? 'Use lowercase letters, numbers and single hyphens.' : '');
-    if (slugError) slugError.textContent = bad ? 'Use lowercase letters, numbers and single hyphens. No spaces or slashes.' : '';
+    slugEl.setCustomValidity(bad ? 'That slug is not valid.' : '');
+    if (bad) slugEl.setAttribute('aria-invalid', 'true'); else slugEl.removeAttribute('aria-invalid');
+    if (slugError) slugError.textContent = bad ? 'That slug is not valid. Remove spaces, slashes and symbols.' : '';
     return !bad;
   };
   titleEl.addEventListener('input', () => {
-    slugEl.placeholder = titleEl.value.trim() ? `auto: ${slugify(titleEl.value.trim())}` : 'auto: sales-overview';
+    titleEl.removeAttribute('aria-invalid');
+    slugEl.placeholder = titleEl.value.trim() ? `auto: ${slugify(titleEl.value.trim())}` : 'auto: sales-overview-2026';
   });
   slugEl.addEventListener('input', checkSlug);
   const dropZone = $('#dropZone'), dropLabel = $('#dropLabel'), fileEl = form.elements.file;
-  const showFile = () => { if (dropLabel) dropLabel.textContent = fileEl.files[0] ? fileEl.files[0].name : 'Drop the file here, or choose a file.'; };
+  const showFile = () => { fileEl.removeAttribute('aria-invalid'); if (dropLabel) dropLabel.textContent = fileEl.files[0] ? fileEl.files[0].name : 'Drop the file here, or choose a file.'; };
   fileEl.addEventListener('change', showFile);
   if (dropZone) {
     ['dragenter', 'dragover'].forEach((ev) => dropZone.addEventListener(ev, (e) => { e.preventDefault(); dropZone.classList.add('dragging'); }));
@@ -125,8 +127,10 @@
     });
   }
   form.addEventListener('submit', async (e) => {
-    if (!checkSlug()) { e.preventDefault(); slugEl.reportValidity(); slugEl.focus(); return; }
     e.preventDefault();
+    if (!titleEl.value.trim()) { titleEl.setAttribute('aria-invalid', 'true'); status.textContent = 'Add a dashboard title.'; titleEl.focus(); return; }
+    if (!checkSlug()) { slugEl.focus(); return; }
+    if (!fileEl.files[0]) { fileEl.setAttribute('aria-invalid', 'true'); status.textContent = 'Choose a .pbix or .pbit file.'; fileEl.focus(); return; }
     const btn = form.querySelector('button[type=submit]');
     btn.disabled = true;
     status.textContent = 'Publishing…';
@@ -147,7 +151,7 @@
       if (body && body.status === 'ok' && body.data && body.data.slug) {
         status.innerHTML = `Published: <a href="/d/${esc(body.data.slug)}">/d/${esc(body.data.slug)}</a> — it is added to the list above, nothing was overwritten.`;
         form.reset();
-        slugEl.placeholder = 'auto: sales-overview';
+        slugEl.placeholder = 'auto: sales-overview-2026';
         showFile();
         loadDashboards();
         toast('success', `Published /d/${body.data.slug}`);
