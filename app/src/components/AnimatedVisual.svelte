@@ -1,14 +1,21 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte'
   import * as backend from '../lib/backend'
   import {
     ANIMATED_THEMES,
     animatedFor,
+    bklitFits,
+    bklitHasTooltip,
     chartData,
     getStyle,
+    hoverIndexAt,
+    hoverLayout,
+    hoverPoints,
     onStyleChange,
     formatWithString,
     renderAnimated,
     type ChartData,
+    type HoverPoint,
   } from '../lib/animated'
   import { FX_IDS, startEffect } from '../lib/fx'
 
@@ -16,13 +23,21 @@
   // the engine's summarized visual data (filters/slicers applied), refetched
   // whenever the page re-renders (generation changes).
   //
-  // Motion is the real PowerBA motion, not static decoration:
-  // - entrance: bars grow, lines draw, slices pop with per-item stagger
-  //   (Web Animations API, cubic-bezier(.22,1,.36,1) like powerba-anim.js)
-  // - effects: live canvas requestAnimationFrame loops ported from
-  //   PowerBA's bklit-catalog.js (particle stream, light band sweep,
-  //   aurora strands, glitch tear, glyph rain, slice sparks, warm glow)
-  // - KPI/card numbers count up; hover lifts slices/bars.
+  // Hover is the bklit/PowerBA behaviour on every surface (editor Animated,
+  // Dashboard): a spring-follow tooltip with category + series + formatted
+  // values, a crosshair snapping to the datum, sibling marks dimmed, and
+  // slice/bar pop. Charts that run as bklit React islands keep the island's
+  // own ChartTooltip (spring panel, crosshair, dots); islands without a
+  // data panel (pie/ring/radial/radar/funnel/sparkline) and every SVG chart
+  // get the same tooltip from the shared hover model (lib/animated).
+  // Pointer events always reach the chart for hover; clicks bubble to the
+  // editor canvas (select / cross-filter / context menu) unless a Dashboard
+  // cross-filter handler consumes the datum click.
+  //
+  // Motion: entrance draw-in (bars grow, lines draw, slices pop, stagger),
+  // then data changes morph datum geometry old -> new instead of replaying
+  // from zero; bklit islands morph through motion because their React root
+  // is kept mounted across generations. Effects are live canvas rAF loops.
   let {
     reportId,
     pageId,
@@ -57,8 +72,8 @@
     svgOnly?: boolean
     /** Model fields of the visual (format strings for View/Edit parity). */
     fields?: { displayName: string; field: string | null; formatString: string | null }[]
-    /** Cross-highlight: a category point was clicked (viewer). */
-    onpointclick?: (index: number) => void
+    /** Cross-highlight: a category point was clicked (viewer / editor). */
+    onpointclick?: (index: number, mods?: { ctrl: boolean; shift: boolean }) => void
     selectedPoint?: number | null
   } = $props()
 
@@ -77,12 +92,16 @@
   let host = $state<HTMLDivElement | null>(null)
   let fxCanvas = $state<HTMLCanvasElement | null>(null)
   let loading = $state(forceAnimated)
-  let points = $state<{ label: string; detail: string; index: number | null }[]>([])
+  let points = $state<HoverPoint[]>([])
+  let pointsChart = $state('')
+  let pointsDesign = $state<string | null>(null)
   let loadError = $state<string | null>(null)
   let retrySeq = $state(0)
   let hoverPoint = $state<number | null>(null)
+  let tipPos = $state<{ x: number; y: number; flipX: boolean; flipY: boolean } | null>(null)
   let seq = 0
   let lastFetchKey = ''
+  let lastRenderedChart = ''
   const formats = $derived.by(() => {
     const map: Record<string, string | null> = {}
     for (const f of fields) {
@@ -91,19 +110,89 @@
     }
     return map
   })
+  const layout = $derived(hoverLayout(pointsChart || chartId, pointsDesign))
+  const islandOwnsTip = $derived(reactMode && bklitHasTooltip(pointsChart))
+  const selectedPos = $derived(
+    selectedPoint === null ? null : points.findIndex((p) => p.index === selectedPoint),
+  )
+  /** Crosshair centre (%) for the hovered slot; treemap follows tile share. */
+  const crossAt = $derived.by(() => {
+    if (hoverPoint === null || !points.length) return null
+    if (pointsChart === 'treemap' && points.every((p) => p.share !== null)) {
+      let acc = 0
+      for (let i = 0; i < hoverPoint; i++) acc += points[i].share ?? 0
+      return (acc + (points[hoverPoint].share ?? 0) / 2) * 100
+    }
+    return ((hoverPoint + 0.5) / points.length) * 100
+  })
 
   const reduced = () =>
     typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
 
+  /** Datum boxes of the current SVG, for morphing into the next render. */
+  function captureBoxes(): { x: number; y: number; w: number; h: number }[] {
+    if (!host || reactMode) return []
+    return [...host.querySelectorAll<SVGGraphicsElement>('svg .datum')].map((el) => {
+      try {
+        const b = el.getBBox()
+        return { x: b.x, y: b.y, w: b.width, h: b.height }
+      } catch {
+        return { x: 0, y: 0, w: 0, h: 0 }
+      }
+    })
+  }
+
+  /** Morph datum geometry from the previous render (slicer/filter change),
+   * bklit-style, instead of replaying the entrance from zero. */
+  let morphTimer: ReturnType<typeof setTimeout> | null = null
+  function playMorph(root: HTMLElement, prev: { x: number; y: number; w: number; h: number }[]) {
+    const els = [...root.querySelectorAll<SVGGraphicsElement>('svg .datum')]
+    if (reduced() || !prev.length || prev.length !== els.length) return false
+    // The fresh SVG's CSS draw-in (grow/fade/pop) would mask the morph
+    // and replay from zero on every slicer change.
+    root.classList.add('morphing')
+    if (morphTimer) clearTimeout(morphTimer)
+    morphTimer = setTimeout(() => root.classList.remove('morphing'), 720)
+    let moved = false
+    els.forEach((el, i) => {
+      let b: DOMRect
+      try {
+        b = el.getBBox() as unknown as DOMRect
+      } catch {
+        return
+      }
+      const p = prev[i]
+      if (!p.w || !p.h || !b.width || !b.height) return
+      const dx = p.x + p.w / 2 - (b.x + b.width / 2)
+      const dy = p.y + p.h / 2 - (b.y + b.height / 2)
+      const sx = Math.min(3, Math.max(0.05, p.w / b.width))
+      const sy = Math.min(3, Math.max(0.05, p.h / b.height))
+      if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5 && Math.abs(sx - 1) < 0.02 && Math.abs(sy - 1) < 0.02) return
+      moved = true
+      el.style.transformBox = 'fill-box'
+      el.style.transformOrigin = 'center'
+      el.animate(
+        [
+          { transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})` },
+          { transform: 'translate(0, 0) scale(1, 1)' },
+        ],
+        { duration: 650, easing: 'cubic-bezier(.22,1,.36,1)' },
+      )
+    })
+    return moved
+  }
+
   /** Entrance motion on the freshly injected SVG (powerba-anim timings). */
-  function playEntrance(root: HTMLElement) {
+  function playEntrance(root: HTMLElement, horizontal: boolean) {
     if (reduced()) return
     const ease = 'cubic-bezier(.22,1,.36,1)'
     root.querySelectorAll<SVGElement>('.bar').forEach((el, i) => {
       el.style.transformBox = 'fill-box'
-      el.style.transformOrigin = '50% 100%'
+      el.style.transformOrigin = horizontal ? '0% 50%' : '50% 100%'
       el.animate(
-        [{ transform: 'scaleY(0)' }, { transform: 'scaleY(1)' }],
+        horizontal
+          ? [{ transform: 'scaleX(0)' }, { transform: 'scaleX(1)' }]
+          : [{ transform: 'scaleY(0)' }, { transform: 'scaleY(1)' }],
         { duration: 900, delay: Math.min(i * 36, 540), easing: ease, fill: 'backwards' },
       )
     })
@@ -140,12 +229,6 @@
         fill: 'backwards',
       })
     })
-    // Hover lift on slices/bars (tooltip is the SVG <title>).
-    root.querySelectorAll<SVGElement>('.pop, .bar').forEach((el) => {
-      el.style.transition = 'filter .18s ease'
-      el.addEventListener('mouseenter', () => (el.style.filter = 'brightness(1.12)'))
-      el.addEventListener('mouseleave', () => (el.style.filter = ''))
-    })
   }
 
   /** KPI numbers settle immediately: a count-up reads as a wrong value
@@ -156,6 +239,47 @@
       el.textContent = formatWithString(Number(el.getAttribute('data-value') ?? 0), el.getAttribute('data-format') || null)
     })
   }
+
+  // Dim sibling marks while one datum is hovered (or cross-filter
+  // selected); the active mark lifts. Datum DOM order is point order,
+  // repeating per series on grouped bars.
+  $effect(() => {
+    void svg
+    const active = hoverPoint ?? (selectedPos !== null && selectedPos >= 0 ? selectedPos : null)
+    if (!host || reactMode || !points.length) return
+    host.querySelectorAll<SVGElement>('svg .datum').forEach((el, i) => {
+      const mine = i % points.length === active
+      el.style.opacity = active === null || mine ? '' : '0.3'
+      el.style.filter = active !== null && mine ? 'brightness(1.13) saturate(1.15)' : ''
+    })
+  })
+
+  function updateHover(e: PointerEvent) {
+    if (!host || !points.length) return
+    const r = host.getBoundingClientRect()
+    if (!r.width || !r.height) return
+    const xFrac = (e.clientX - r.left) / r.width
+    const yFrac = (e.clientY - r.top) / r.height
+    hoverPoint = hoverIndexAt(pointsChart || chartId, points, xFrac, yFrac, {
+      design: pointsDesign, width, height, title,
+    })
+    tipPos = {
+      x: e.clientX - r.left,
+      y: e.clientY - r.top,
+      flipX: xFrac > 0.62,
+      flipY: yFrac > 0.7,
+    }
+  }
+
+  function clearHover() {
+    hoverPoint = null
+    tipPos = null
+  }
+
+  onDestroy(() => {
+    const api = (window as unknown as { PowerBABklit?: { unmount?: (el: Element) => void } }).PowerBABklit
+    if (reactHost) api?.unmount?.(reactHost)
+  })
 
   $effect(() => {
     const gen = generation
@@ -172,10 +296,12 @@
       svg = null
       reactMode = false
       loading = false
+      points = []
+      clearHover()
       return
     }
-    // Skeleton while (re)loading: stale numbers must not stay on show
-    // during a filter/slicer change.
+    // First load shows a skeleton; a refetch keeps the current chart on
+    // screen (dimmed) so the new data morphs from it, bklit-style.
     loading = true
     loadError = null
     const mine = ++seq
@@ -211,35 +337,21 @@
         // covering it with an opaque "No data" card. Dashboard
         // (forceAnimated) shows the visual title as a card.
         reactMode = false
+        points = []
         svg = forceAnimated
           ? renderAnimated('card', { labels: [title ?? visualType], series: [], headers: [title ?? visualType], rows: [[title ?? visualType]] }, { width, height, title: null, effect: null, gaugeVariant: null, design, theme })
           : null
         return
       }
-      const categorical = ['bar', 'pie', 'ring', 'treemap', 'funnel', 'area', 'line', 'composed', 'radar', 'waterfall'].includes(chart)
-      // Hit columns follow the rendered order. Share charts render
-      // largest-first; treemap aggregates past 11 categories into
-      // "Other", which is not a data point and must not cross-filter.
-      // Blank categories keep their slot (dropping them shifted every
-      // later index onto its neighbour).
-      const timeLike = data.labels.some((l) => /^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/i.test(String(l).trim()) || /^\d{4}(-\d{1,2})?$/.test(String(l).trim()))
-      const sortedOrder = ['pie', 'ring', 'funnel', 'treemap'].includes(chart) && !timeLike
-        ? data.labels.map((_, i) => i).sort((a, b) => Math.abs(data.series[0]?.values[b] ?? 0) - Math.abs(data.series[0]?.values[a] ?? 0) || a - b)
-        : data.labels.map((_, i) => i)
-      const detailOf = (i: number) => data.series.map((sr) => `${sr.name}: ${formatWithString(sr.values[i] ?? 0, fmtMap[sr.name])}`).join(' · ')
-      const drawnCap = chart === 'funnel' ? Math.max(1, Math.floor((height - 40) / 18))
-        : chart === 'bar' && design === 'Horizontal' ? Math.max(1, Math.floor((height - 40) / 16))
-        : sortedOrder.length
-      points = categorical && data.labels.length > 1 && data.labels.length <= 40 && data.series.length
-        ? chart === 'treemap' && sortedOrder.length > 12
-          ? [
-              ...sortedOrder.slice(0, 11).map((i, pos) => ({ label: String(data.labels[i]).trim() || '(Blank)', detail: detailOf(i), index: pos })),
-              { label: 'Other', detail: `${sortedOrder.length - 11} categories`, index: null },
-            ]
-          : sortedOrder.slice(0, drawnCap).map((i, pos) => ({ label: String(data.labels[i]).trim() || '(Blank)', detail: detailOf(i), index: pos }))
-        : []
+      const pal = (ANIMATED_THEMES[theme ?? 'Default'] ?? ANIMATED_THEMES.Default).pal
+      points = hoverPoints(chart, data, { design, height, title, formats: fmtMap, palette: pal })
+      pointsChart = chart
+      pointsDesign = design
+      const prevBoxes = captureBoxes()
+      const sameChart = lastRenderedChart === chart
+      let svgStr: string
       try {
-        svg = renderAnimated(chart, data, { width, height, title, effect, gaugeVariant: variant, design, theme, formats: fmtMap })
+        svgStr = renderAnimated(chart, data, { width, height, title, effect, gaugeVariant: variant, design, theme, formats: fmtMap })
       } catch {
         reactMode = false
         svg = forceAnimated
@@ -248,67 +360,82 @@
         if (forceAnimated) loadError = 'This visual could not be drawn.'
         return
       }
+      lastRenderedChart = chart
       // Real bklit React island first (PowerBA stack: React + motion + d3 +
-      // Tailwind CSS), exactly as PowerBA renders its catalog. Charts bklit
-      // has no component for fall back to the SVG renderer + canvas effects.
+      // Tailwind CSS), exactly as PowerBA renders its catalog — but only
+      // when the island draws every category and measure (bklitFits);
+      // truncated/fabricated catalog compositions stay in SVG.
       const fxChart = (FX_IDS as readonly string[]).includes(chart)
-      // bklit catalog takes at most two numeric series; text-only data
-      // and 3+ measures render in SVG so no real data is dropped.
-      if (!svgOnly && !fxChart && !effect && data.series.length >= 1 && data.series.length <= 2) {
+      const drawSvg = () => {
+        svg = svgStr
+        requestAnimationFrame(() => {
+          if (mine !== seq || !host) return
+          // Data change on the same chart morphs; first draw / chart or
+          // design change plays the entrance.
+          if (!(sameChart && playMorph(host, prevBoxes)))
+            playEntrance(host, design === 'Horizontal')
+          playCountUp(host)
+          // Live effect loop: the chosen effect, or the chart itself when
+          // it is an effect chart (particle / fx-*), as PowerBA renders.
+          const fxId =
+            effect && (FX_IDS as readonly string[]).includes(effect)
+              ? effect
+              : (FX_IDS as readonly string[]).includes(chart)
+                ? chart
+                : design === 'Glow'
+                  ? 'fx-glow'
+                  : null
+          if (fxId && fxCanvas) stopFx = startEffect(fxCanvas, fxId, data, { width, height, title, pal })
+        })
+      }
+      if (!svgOnly && !fxChart && !effect && bklitFits(chart, data)) {
         void (async () => {
           try {
             await import('../bklit/bklit.css')
             await import('../bklit/bklit-entry')
             if (mine !== seq || !reactHost) return
             const api = (window as unknown as { PowerBABklit?: { renderCatalog: (el: Element, t: string, d: unknown, design: string) => boolean } }).PowerBABklit
-            const pal = (ANIMATED_THEMES[theme ?? 'Default'] ?? ANIMATED_THEMES.Default).pal
             pal.slice(0, 5).forEach((c, i) => reactHost?.style.setProperty('--chart-' + (i + 1), c))
             // Combo: bars carry the large-magnitude series, line the small
             // one (PowerBA Total Revenue), whatever the export column order.
             const mag = (s?: { values: number[] }) => Math.max(...(s?.values ?? [0]).map(Math.abs), 0)
             const swap = chart === 'composed' && mag(data.series[1]) > mag(data.series[0]) * 10
-            const months = data.labels.map((l, i) => [l, data.series[swap ? 1 : 0]?.values[i] ?? 0, data.series[swap ? 0 : 1]?.values[i] ?? 0])
+            const eff = swap ? [data.series[1], data.series[0]] : data.series
+            const months = data.labels.map((l, i) => [
+              l,
+              eff[0]?.values[i] ?? 0,
+              eff[1]?.values[i] ?? 0,
+              // qty slot: the line/small series, so Dual Axis and
+              // Area + Line draw it instead of an all-zero series.
+              eff[1]?.values[i] ?? 0,
+            ])
             const cats = data.labels.map((l, i) => [l, data.series[0]?.values[i] ?? 0])
-            if (api?.renderCatalog(reactHost, chart, { months, cats, dests: cats }, design ?? 'Default')) {
+            const seriesNames = eff.map((sr) => sr?.name ?? '')
+            const formatValue = (si: number, v: number) =>
+              formatWithString(v, fmtMap[seriesNames[si] ?? ''], true)
+            if (api?.renderCatalog(reactHost, chart, { months, cats, dests: cats, series: seriesNames, formatValue }, design ?? 'Default')) {
               reactMode = true
               svg = null
               return
             }
-          } catch { reactHost?.replaceChildren() /* fall through to SVG */ }
-          if (mine === seq) { reactMode = false; if (reactHost && !reactMode) reactHost.replaceChildren() }
+          } catch { /* fall through to SVG */ }
+          if (mine === seq && !reactMode) drawSvg()
         })()
-      } else reactMode = false
-      if (!svg) return
-      requestAnimationFrame(() => {
-        if (mine !== seq || !host) return
-        playEntrance(host)
-        playCountUp(host)
-        // Live effect loop: the chosen effect, or the chart itself when it
-        // is an effect chart (particle / fx-*), exactly as PowerBA renders.
-        const fxId =
-          effect && (FX_IDS as readonly string[]).includes(effect)
-            ? effect
-            : (FX_IDS as readonly string[]).includes(chart)
-              ? chart
-              : design === 'Glow'
-                ? 'fx-glow'
-                : null
-        if (fxId && fxCanvas) {
-          const pal = (ANIMATED_THEMES[theme ?? 'Default'] ?? ANIMATED_THEMES.Default).pal
-          stopFx = startEffect(fxCanvas, fxId, data, { width, height, title, pal })
-        }
-      })
+      } else {
+        reactMode = false
+        drawSvg()
+      }
     }) }
     if (resizeOnly) timer = setTimeout(start, 180)
     else start()
     return () => {
       if (timer) clearTimeout(timer)
-      // Unmount / supersede: invalidate in-flight work, stop the effect
-      // loop and unmount the React island so nothing keeps running or
-      // paints into a detached host.
+      // Supersede: invalidate in-flight work and stop the effect loop.
+      // The React island root stays mounted so the next generation
+      // morphs through motion instead of remounting (draw-in replay);
+      // onDestroy unmounts it for real.
       if (seq === mine) seq++
       stopFx?.()
-      if (reactHost) reactHost.replaceChildren()
     }
   })
 </script>
@@ -319,35 +446,90 @@
     class="animated-visual"
     class:hovering={hoverPoint !== null}
     class:interactive={!!onpointclick}
+    class:refreshing={loading && (!!svg || reactMode)}
     bind:this={host}
     aria-busy={loading}
+    onpointermove={updateHover}
+    onpointerdown={updateHover}
+    onpointerleave={clearHover}
     onclick={(e) => {
-      if (!reactMode || !onpointclick || !points.length || !host) return
+      if (!onpointclick || !points.length || !host) return
       const r = host.getBoundingClientRect()
-      const i = Math.min(points.length - 1, Math.max(0, Math.floor(((e.clientX - r.left) / r.width) * points.length)))
-      const idx = points[i]?.index
-      if (idx != null) onpointclick(idx)
+      const idx = hoverIndexAt(pointsChart || chartId, points,
+        (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height,
+        { design: pointsDesign, width, height, title })
+      const pt = idx === null ? null : points[idx]
+      if (pt && pt.index !== null) {
+        // Datum click consumed here (Dashboard cross-filter, editor
+        // cross-filter by animated geometry); other clicks bubble to
+        // the canvas for select / slicer / context menu.
+        e.stopPropagation()
+        onpointclick(pt.index, { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey })
+      }
     }}
-    onmousemove={(e) => {
-      if (!reactMode || !points.length || !host) return
-      const r = host.getBoundingClientRect()
-      hoverPoint = Math.min(points.length - 1, Math.max(0, Math.floor(((e.clientX - r.left) / r.width) * points.length)))
-    }}
-    onmouseleave={() => (hoverPoint = null)}
   >
-    <div class="react-island" bind:this={reactHost} hidden={!reactMode || loading}></div>
-    {#if !loading}
+    <div class="react-island" bind:this={reactHost} hidden={!reactMode}></div>
+    {#if svg}
       <!-- eslint-disable-next-line svelte/no-at-html-tags -- own generated SVG, text escaped in renderAnimated -->
       {@html svg}
     {/if}
     <canvas class="fx-layer" bind:this={fxCanvas}></canvas>
+
+    {#if selectedPos !== null && selectedPos >= 0 && points.length && (layout === 'x' || layout === 'y')}
+      <div
+        class="selected-band"
+        class:row={layout === 'y'}
+        style={layout === 'y'
+          ? `top:${(selectedPos / points.length) * 100}%;height:${100 / points.length}%`
+          : `left:${(selectedPos / points.length) * 100}%;width:${100 / points.length}%`}
+        aria-hidden="true"
+      ></div>
+    {/if}
+
+    {#if hoverPoint !== null && crossAt !== null && !islandOwnsTip && (layout === 'x' || layout === 'y')}
+      <div
+        class="crosshair"
+        class:row={layout === 'y'}
+        style={layout === 'y' ? `top:${crossAt}%` : `left:${crossAt}%`}
+        aria-hidden="true"
+      ></div>
+    {/if}
+
+    {#if points.length}
+      <!-- Keyboard access to every datum; pointer-events none so hover,
+           clicks, slicers and cross-filter are never blocked by it. -->
+      <div class="point-layer" role="group" aria-label="Chart data points">
+        {#each points as pt, i (i)}
+          <button
+            type="button"
+            class="point-hit"
+            disabled={pt.index === null}
+            aria-label={pt.index === null || !onpointclick ? `${pt.label}: ${pt.detail}` : `Filter by ${pt.label}: ${pt.detail}`}
+            aria-pressed={onpointclick && pt.index !== null ? selectedPoint === pt.index : undefined}
+            onclick={() => { if (pt.index !== null) onpointclick?.(pt.index) }}
+            onfocus={() => {
+              hoverPoint = i
+              if (host) {
+                const w = host.clientWidth
+                const h = host.clientHeight
+                tipPos = layout === 'y'
+                  ? { x: w * 0.55, y: ((i + 0.5) / points.length) * h, flipX: false, flipY: i / points.length > 0.7 }
+                  : { x: ((i + 0.5) / points.length) * w, y: h * 0.3, flipX: i / points.length > 0.62, flipY: false }
+              }
+            }}
+            onblur={clearHover}
+          ></button>
+        {/each}
+      </div>
+    {/if}
+
     {#if loadError && !loading}
       <div class="load-error" role="alert">
         <strong>{title ?? visualType}</strong>
         <span>{loadError}</span>
         <button type="button" onclick={() => retrySeq++}>Retry</button>
       </div>
-    {:else if loading}
+    {:else if loading && !svg && !reactMode}
       <div class="skeleton" role="status" aria-label="Loading visual">
         <div class="sk-bar" style="width:42%"></div>
         <div class="sk-chart">
@@ -355,37 +537,20 @@
         </div>
         <div class="sk-bar" style="width:68%"></div>
       </div>
-    {:else if onpointclick && points.length && !reactMode}
-      <!-- Cross-highlight hit columns + specific tooltip, over SVG and
-           bklit islands alike. -->
-      <div class="point-layer" role="group" aria-label="Cross-filter by category">
-        {#each points as pt, i (i)}
-          <button
-            type="button"
-            class="point-hit"
-            class:selected={pt.index !== null && selectedPoint === pt.index}
-            class:dimmed={selectedPoint !== null && pt.index !== selectedPoint}
-            disabled={pt.index === null}
-            aria-label={pt.index === null ? `${pt.label}: ${pt.detail}` : `Filter by ${pt.label}: ${pt.detail}`}
-            aria-pressed={pt.index !== null && selectedPoint === pt.index}
-            onclick={() => { if (pt.index !== null) onpointclick?.(pt.index) }}
-            onmouseenter={() => (hoverPoint = i)}
-            onmouseleave={() => (hoverPoint = null)}
-            onfocus={() => (hoverPoint = i)}
-            onblur={() => (hoverPoint = null)}
-          ></button>
-        {/each}
-      </div>
-      {#if hoverPoint !== null && points[hoverPoint]}
-        <div class="point-tip" style="left:{((hoverPoint + 0.5) / points.length) * 100}%">
-          <strong>{points[hoverPoint].label}</strong>
-          <span>{points[hoverPoint].detail}</span>
-        </div>
-      {/if}
-    {:else if reactMode && hoverPoint !== null && points[hoverPoint]}
-      <div class="point-tip" style="left:{((hoverPoint + 0.5) / points.length) * 100}%">
+    {:else if hoverPoint !== null && points[hoverPoint] && tipPos && !islandOwnsTip}
+      <div
+        class="point-tip"
+        role="tooltip"
+        style="transform:translate({tipPos.x}px,{tipPos.y}px) translate({tipPos.flipX ? 'calc(-100% - 14px)' : '14px'},{tipPos.flipY ? 'calc(-100% - 14px)' : '14px'})"
+      >
         <strong>{points[hoverPoint].label}</strong>
-        <span>{points[hoverPoint].detail}</span>
+        {#each points[hoverPoint].rows as row (row.name)}
+          <span class="tip-row">
+            <i style="background:{row.color}"></i>
+            <em>{row.name}</em>
+            <b>{row.value}</b>
+          </span>
+        {/each}
       </div>
     {/if}
   </div>
@@ -399,12 +564,20 @@
     border-radius: 4px;
     /* Opaque: Animated replaces the fidelity visual, never overlays it. */
     background: #fff;
-    /* Editor: clicks belong to the canvas underneath (select, drag,
-       slicer and cross-filter hit regions); only the dashboard's
-       cross-filter layer takes clicks. */
-    pointer-events: none;
+    /* Hover always reaches the chart (tooltip/crosshair/dim); clicks
+       bubble to the editor canvas unless a datum click is consumed. */
+    pointer-events: auto;
+    touch-action: pan-y;
   }
-  .animated-visual.interactive { pointer-events: auto; }
+  .animated-visual.interactive { cursor: pointer; }
+  .animated-visual.morphing :global(svg .bar),
+  .animated-visual.morphing :global(svg .fade),
+  .animated-visual.morphing :global(svg .pop),
+  .animated-visual.morphing :global(svg .line) { animation: none !important; }
+  .animated-visual.refreshing :global(svg),
+  .animated-visual.refreshing .react-island { opacity: 0.55; }
+  .animated-visual :global(svg),
+  .react-island { transition: opacity 0.2s ease; }
   .load-error {
     position: absolute; inset: 0; display: flex; flex-direction: column;
     align-items: flex-start; justify-content: center; gap: 6px; padding: 14px;
@@ -414,7 +587,6 @@
     border: 1px solid #cbd8e6; background: #eef3f9; color: #173a5e;
     border-radius: 8px; padding: 3px 12px; cursor: pointer; font-weight: 600;
   }
-  .point-hit:disabled { cursor: default; }
   .animated-visual :global(svg) {
     display: block;
     width: 100%;
@@ -423,14 +595,6 @@
   .react-island {
     position: absolute;
     inset: 0;
-    animation: island-in 0.65s cubic-bezier(.22,1,.36,1) both;
-  }
-  @keyframes island-in {
-    from { opacity: 0; transform: translateY(8px) scale(.99); }
-    to { opacity: 1; transform: none; }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .react-island { animation: none; }
   }
   .animated-visual :global(.text-chart-label),
   .animated-visual :global(svg text) {
@@ -478,47 +642,104 @@
   }
   @media (prefers-reduced-motion: reduce) {
     .sk-bar, .sk-chart span { animation: none; }
+    .point-tip, .crosshair { transition: none; }
   }
   .point-layer {
     position: absolute;
     inset: 0;
     display: flex;
+    pointer-events: none;
   }
   .point-hit {
     flex: 1;
     border: none;
     background: transparent;
-    cursor: pointer;
     padding: 0;
+    pointer-events: none;
   }
-  .point-hit:hover, .point-hit:focus-visible {
-    background: rgb(23 63 95 / 0.06);
-    outline: none;
+  .point-hit:focus-visible {
+    outline: 2px solid #f97316;
+    outline-offset: -2px;
   }
-  .point-hit.selected {
-    box-shadow: inset 0 0 0 2px #f97316;
+  .selected-band {
+    position: absolute;
+    top: 0;
+    bottom: 0;
     background: rgb(249 115 22 / 0.08);
+    box-shadow: inset 0 0 0 2px #f97316;
+    pointer-events: none;
+    transition: left 0.25s cubic-bezier(.22,1,.36,1), top 0.25s cubic-bezier(.22,1,.36,1);
+    z-index: 2;
   }
-  .point-hit.dimmed {
-    background: rgb(255 255 255 / 0.45);
+  .selected-band.row { left: 0; right: 0; bottom: auto; }
+  .crosshair {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 0;
+    border-left: 1px dashed rgb(23 63 95 / 0.45);
+    pointer-events: none;
+    transition: left 0.18s cubic-bezier(.22,1,.36,1), top 0.18s cubic-bezier(.22,1,.36,1);
+    z-index: 2;
+  }
+  .crosshair.row {
+    left: 0;
+    right: 0;
+    bottom: auto;
+    width: auto;
+    height: 0;
+    border-left: none;
+    border-top: 1px dashed rgb(23 63 95 / 0.45);
   }
   .point-tip {
     position: absolute;
-    top: 8px;
-    transform: translateX(-50%);
-    max-width: 90%;
-    padding: 6px 10px;
-    border-radius: 8px;
+    left: 0;
+    top: 0;
+    max-width: min(280px, 88%);
+    padding: 8px 11px;
+    border-radius: 10px;
     background: rgb(15 23 42 / 0.94);
     color: #f8fafc;
     font-size: 12px;
-    box-shadow: 0 10px 28px rgb(15 23 42 / 0.28);
+    line-height: 1.45;
+    box-shadow: 0 12px 32px rgb(15 23 42 / 0.3);
     backdrop-filter: blur(6px);
     pointer-events: none;
+    z-index: 4;
+    /* Spring-follow: the panel chases the cursor like bklit's
+       motion spring instead of jumping slot to slot. */
+    transition: transform 0.16s cubic-bezier(.22,1,.36,1);
+    animation: tip-in 0.18s cubic-bezier(.22,1,.36,1) both;
+    will-change: transform;
+  }
+  @keyframes tip-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+  .point-tip strong {
+    display: block;
+    margin-bottom: 3px;
+    font-size: 12.5px;
+    overflow-wrap: anywhere;
+  }
+  .tip-row {
+    display: flex;
+    align-items: center;
+    gap: 7px;
     white-space: nowrap;
+  }
+  .tip-row i {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex: none;
+  }
+  .tip-row em {
+    font-style: normal;
+    color: #cbd5e1;
     overflow: hidden;
     text-overflow: ellipsis;
-    z-index: 3;
+    max-width: 150px;
   }
-  .point-tip strong { margin-right: 8px; }
+  .tip-row b { margin-left: auto; font-variant-numeric: tabular-nums; }
 </style>

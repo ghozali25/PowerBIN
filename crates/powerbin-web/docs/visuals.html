@@ -9,7 +9,7 @@ header{padding:28px 32px 6px}h1{margin:0;font-size:30px;letter-spacing:-.02em}he
 .card h3{margin:0 0 2px;font-size:16px}.card small{color:#6b8a99}.chart{height:320px;margin-top:8px}
 .wc span{display:inline-block;margin:4px 8px;font-weight:700}
 .picto{display:flex;gap:6px}.picto i{width:24px;height:24px;border-radius:4px;background:#e2e8f0}.picto i.on{background:#118dff}
-</style><link rel="stylesheet" href="/docs-assets/css/powerba-ui.css"><script>document.documentElement.dataset.theme=localStorage.getItem("powerba-theme")||"light"</script><link rel="stylesheet" href="/docs-assets/css/bklit.css"><script src="/docs-assets/js/bklit-charts.js"></script><style>
+</style><link rel="stylesheet" href="/docs-assets/css/powerba-ui.css"><script>document.documentElement.dataset.theme=localStorage.getItem("powerba-theme")||"light"</script><link rel="stylesheet" href="/docs-assets/css/bklit.css"><script>window.process=window.process||{env:{NODE_ENV:"production"}}</script><script src="/docs-assets/js/bklit-charts.js"></script><style>
 .catalog-container{max-width:1440px;margin:0 auto;padding:8px 0 24px}
 .catalog-tabs{display:flex;gap:10px;padding:18px 32px 0}
 .catalog-tabs a{padding:8px 18px;border-radius:999px;background:#fff;color:#173a5e;font-weight:700;text-decoration:none;border:1px solid #dbe4ec}
@@ -129,7 +129,7 @@ const D={"cat": [["Category4", 627548043032.0], ["Category7", 518018821489.0], [
 const PAL=['#118dff','#12b5a5','#ff8a3d','#7c5cff','#e5488c','#f5b301','#22a06b','#4cc3ff','#8d6e63','#90a4ae'];
 const fmt=v=>v>=1e12?(v/1e12).toFixed(2)+'T':v>=1e9?(v/1e9).toFixed(1)+'B':v>=1e6?(v/1e6).toFixed(1)+'M':v>=1e3?(v/1e3).toFixed(1)+'K':Math.round(v);
 const cards=[
-['Globe Chart','Destination revenue, drag to rotate','globe'],['Globe Chart Bklit','Quantile buckets, hatch, fly to country','globebklit'],
+['Globe Chart PowerBA','Destination revenue, drag to rotate','globe'],['Globe Chart Bklit','Quantile buckets, hatch, fly to country','globebklit'],
 ['Choropleth Chart','Destination revenue by country','choropleth'],
 ['Live Line Chart','Monthly revenue, streaming','live'],
 ['Particle Line','Monthly revenue, particles','particle'],
@@ -142,7 +142,7 @@ const cards=[
 ['Glyph Rain','Effect, glyphs through slices','fx-glyph'],
 ['Slice Sparks','Effect, sparks trace slice edge','fx-sparks'],
 ['Warm Glow','Effect, glow from each point','fx-glow'],
-['Sankey','Category → Destination flow (QTY)','sankey'],
+['Sankey','Category → Destination flow (revenue share, no cross-tab)','sankey'],
 ['Chord','Category and destination','chord'],
 ['Sunburst','Category share of revenue','sunburst'],
 ['Treemap','Revenue by category','treemap'],
@@ -154,17 +154,17 @@ const cards=[
 ['Heatmap','Month × Category QTY','heatmap'],
 ['Calendar Heatmap','Daily QTY','calendar'],
 ['Word Cloud','Top product codes','wordcloud'],
-['Gantt','Category active months','gantt'],
+['Gantt','Illustrative schedule from category share','gantt'],
 ['Network Graph','Destinations network','network'],
 ['Boxplot','Price distribution by category','boxplot'],
-['Candlestick','Monthly price range','candle'],
+['Candlestick','Monthly revenue OHLC (derived)','candle'],
 ['Parallel Coordinates','Destination metrics','parallel'],
 ['Streamgraph','Revenue stream by year','stream'],
 ['Activity Gauge','Category share of revenue','activity'],
 ['Horizon Chart','Monthly revenue, folded bands','horizon'],
-['Ridgeline Plot','QTY distribution shape by category','ridge'],
+['Ridgeline Plot','Price distribution shape by category','ridge'],
 ['Lollipop Chart','Revenue by destination','lollipop'],
-['Rose Donut','QTY by category','rose'],
+['Rose Donut','Revenue by category','rose'],
 ['Linear Gauge','Bar-in-bar / cylinder / thermometer','linear'],
 ['Date Picker Slicer','Preset ranges filter monthly revenue','datepicker'],
 ['Slicer Panel','Category + destination multi-select','slicerpanel'],
@@ -386,7 +386,7 @@ const renderCards=()=>cards.map(c=>c[2]).forEach(t=>{
  let data=catData;
  if(t==='funnel')data={...catData,cats:D.destq.slice(0,4)};
  else if(t==='lollipop')data={...catData,cats:D.dest.slice(0,10)};
- else if(t==='rose')data={...catData,cats:D.catq.slice(0,8)};
+ else if(t==='rose')data={...catData,cats:D.cat.slice(0,8)};
  PowerBACatalog.render(el,alias[t]||t,data,'Default',design)});
 renderCards();
 addEventListener('powerba:replay',renderCards);

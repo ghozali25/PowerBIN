@@ -7,6 +7,20 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 
 ## 2026-12-22
 
+### Chart hover data + catalog dedupe (chart-bklit)
+
+- **What**: shared hover model in `app/src/lib/animated.ts` (48 types:
+  category + series + format-string values, share %, snap geometry) drives
+  spring-follow tooltips, crosshair and sibling dim in AnimatedVisual
+  (editor + dashboard) and Fidelity ReportCanvas; bklit island receives
+  series names + `formatValue`, roots persist across generations for
+  morph. Catalog: `process.env.NODE_ENV` shim fixes the bklit bundle
+  crash (Combo was empty), duplicate Composed card removed (Designs
+  39→38, Visuals 42 unique), subtitles/notes corrected to drawn data.
+- **Why**: king audit 2026-12-22: hover showed no data and movement did
+  not match PowerBA/bklit; Designs/Visuals doubled charts.
+- **Numbers**: animated tests 21/21 (5 new); catalog console errors 0.
+
 ### Backend read-only sample gate + slug case handling (chart-bklit)
 
 - **What**: `crates/powerbin-web/src/main.rs` only. New pure `ops_gate`:

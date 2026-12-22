@@ -319,3 +319,103 @@ test('style is per document and Back to Fidelity overrides a converted page', ()
     g.localStorage = orig
   }
 })
+
+// ---------------------------------------------------------------------------
+// Hover model (bklit parity): category + series + formatted values for
+// every chart type, geometry snapping, and the bklit island gate.
+import { bklitFits, bklitHasTooltip, hoverIndexAt, hoverLayout, hoverPoints } from '../src/lib/animated.ts'
+
+test('hover: every chart type exposes category + series + formatted value', () => {
+  const d = chartData('Cat,Sales,Qty\nAlpha,1234567,10\nBeta,160,14\nGamma,90,8\nDelta,220,20\n')
+  for (const c of ANIMATED_CHARTS) {
+    const pts = hoverPoints(c.id, d, { height: 300, title: c.label, formats: { Sales: '$#,0' } })
+    assert.ok(pts.length >= 1, `${c.id}: no hover points`)
+    for (const pt of pts) {
+      assert.ok(pt.label.length > 0, `${c.id}: empty label`)
+      assert.ok(pt.rows.length >= 1, `${c.id}/${pt.label}: no rows`)
+      assert.ok(pt.detail.includes(':'), `${c.id}/${pt.label}: detail`)
+    }
+  }
+  const bar = hoverPoints('bar', d, { formats: { Sales: '$#,0' } })
+  assert.equal(bar[0].label, 'Alpha')
+  assert.deepEqual(bar[0].rows.map((r) => [r.name, r.value]), [['Sales', '$1,234,567'], ['Qty', '10']])
+  // Percent measures format as percent, never 100x.
+  const pct = hoverPoints('bar', chartData('Cat,Margin %\nA,0.453\nB,0.2\n'), { formats: { 'Margin %': '0.0%' } })
+  assert.equal(pct[0].rows[0].value, '45.3%')
+  // Single category and >40 categories still hover (old cap dropped both).
+  assert.equal(hoverPoints('bar', chartData('Cat,Sales\nOnly,5\n')).length, 1)
+  const many = chartData('Cat,Sales\n' + Array.from({ length: 60 }, (_, i) => `C${i},${i + 1}`).join('\n'))
+  assert.equal(hoverPoints('line', many).length, 60)
+})
+
+test('hover: share charts sort largest-first with share row and cross-filter position', () => {
+  const d = chartData('Channel,Sales\nRetail,75\nOnline,200\nOutlet,25\n')
+  const pie = hoverPoints('pie', d)
+  assert.deepEqual(pie.map((p) => p.label), ['Online', 'Retail', 'Outlet'])
+  assert.deepEqual(pie.map((p) => p.index), [0, 1, 2])
+  assert.equal(pie[0].rows.at(-1)?.name, 'Share')
+  assert.equal(pie[0].rows.at(-1)?.value, '66.7%')
+  // Angle geometry: top slice is the first (largest), centre is no datum.
+  assert.equal(hoverIndexAt('pie', pie, 0.5, 0.15), 0)
+  assert.equal(hoverIndexAt('pie', pie, 0.5, 0.52), null)
+  // Treemap aggregates past 11 into a non-clickable Other.
+  const tm = hoverPoints('treemap', chartData('Cat,Sales\n' + Array.from({ length: 20 }, (_, i) => `C${i},${100 - i}`).join('\n')))
+  assert.equal(tm.length, 12)
+  assert.equal(tm.at(-1)?.label, 'Other')
+  assert.equal(tm.at(-1)?.index, null)
+})
+
+test('hover: time order, table drawn order, gauge and KPI points', () => {
+  const line = hoverPoints('line', chartData('Month,Sales\nDec,3\nJan,1\nApr,2\n'))
+  assert.deepEqual(line.map((p) => p.label), ['Jan', 'Apr', 'Dec'])
+  assert.deepEqual(line.map((p) => p.index), [1, 2, 0], 'cross-filter index stays the data position')
+  const table = hoverPoints('table', chartData('Product,Units,Sales\nA,9,100\nB,1,900\nC,5,300\n'), { height: 300 })
+  assert.deepEqual(table.map((p) => p.label), ['B', 'C', 'A'], 'tooltip names the drawn row')
+  assert.ok(table[0].rows.some((r) => r.name === 'Sales' && r.value === '900'))
+  const gauge = hoverPoints('gauge', chartData('Value,Min,Max,Target\n42,0,100,80\n'))
+  assert.equal(gauge.length, 1)
+  assert.deepEqual(gauge[0].rows.map((r) => r.value), ['42', '0', '100', '80'])
+  const kpi = hoverPoints('kpi', chartData('Sales,Qty\n100,5\n'))
+  assert.deepEqual(kpi.map((p) => p.label), ['Sales', 'Qty'])
+  const text = hoverPoints('table', chartData('Name,City\nAlpha,Jakarta\nBeta,Bandung\n'), { height: 300 })
+  assert.equal(text[0].rows[0].value, 'Jakarta')
+})
+
+test('hover: geometry snaps by layout (x slots, y rows, grid, ring)', () => {
+  const d = chartData('Cat,Sales\nA,10\nB,20\nC,30\nD,40\n')
+  const bar = hoverPoints('bar', d)
+  assert.equal(hoverLayout('bar', 'Horizontal'), 'y')
+  assert.equal(hoverLayout('funnel'), 'y')
+  assert.equal(hoverLayout('pie'), 'angle')
+  assert.equal(hoverIndexAt('bar', bar, 0.99, 0.5, { width: 420 }), 3)
+  assert.equal(hoverIndexAt('bar', bar, 0.2, 0.5, { width: 420 }), 0)
+  const funnel = hoverPoints('funnel', d, { height: 300 })
+  assert.equal(hoverIndexAt('funnel', funnel, 0.5, 0.95, { height: 300 }), funnel.length - 1)
+  const heat = hoverPoints('heatmap', chartData('Cat,Sales\n' + Array.from({ length: 16 }, (_, i) => `C${i},${i}`).join('\n')))
+  assert.equal(hoverIndexAt('heatmap', heat, 0.99, 0.99, { width: 400, height: 300 }), 15)
+  const radial = hoverPoints('radial', d)
+  assert.equal(hoverIndexAt('radial', radial, 0.5, 0.06), 0, 'outer ring first')
+  assert.equal(hoverIndexAt('radial', radial, 0.5, 0.52), radial.length - 1, 'centre is the innermost ring')
+})
+
+test('bklit gate: islands only when every category and measure is drawn', () => {
+  const two = chartData('Month,Sales,Qty\nJan,100,10\nFeb,160,14\n')
+  assert.ok(bklitFits('area', two) && bklitFits('line', two) && bklitFits('composed', two))
+  assert.ok(!bklitFits('bar', two), 'bar island drops the second measure')
+  assert.ok(!bklitFits('scatter', two), 'scatter island is time-scatter, not x/y')
+  const many = chartData('Cat,Sales\n' + Array.from({ length: 30 }, (_, i) => `C${i},${i + 1}`).join('\n'))
+  assert.ok(!bklitFits('line', many), 'monthRows truncates past 18')
+  assert.ok(!bklitFits('bar', many), 'bar island aggregates past 7')
+  assert.ok(bklitFits('bar', chartData('Cat,Sales\nA,1\nB,2\n')))
+  // Fabricated catalog compositions never run on real data.
+  for (const id of ['gauge', 'boxplot', 'waterfall', 'heatmap', 'gantt', 'choropleth', 'globebklit', 'sankey', 'sunburst', 'treemap', 'kpi', 'table'])
+    assert.ok(!bklitFits(id, two), id)
+  // Negative slices are filtered out of share islands.
+  assert.ok(!bklitFits('pie', chartData('Cat,Sales\nA,-5\nB,10\n')))
+  assert.ok(bklitFits('pie', chartData('Cat,Sales\nA,5\nB,10\n')))
+  // Islands with their own data panel vs Svelte-tooltip islands.
+  for (const id of ['area', 'bar', 'line', 'composed', 'candlestick', 'scatter', 'profitloss', 'live', 'particle'])
+    assert.ok(bklitHasTooltip(id), id)
+  for (const id of ['pie', 'ring', 'radial', 'radar', 'funnel', 'sparkline'])
+    assert.ok(!bklitHasTooltip(id), id)
+})

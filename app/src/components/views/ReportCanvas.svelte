@@ -6,7 +6,8 @@
   import * as backend from '../../lib/backend'
   import type { CanvasAction, FilterSpec, PageDto, RenderedPage, ReportDto, TooltipLine, TooltipPage, VisualDto } from '../../lib/backend'
   import type { CanvasInteractionOut } from '../../lib/ops'
-  import { contains, parseHit, sanitizeSvg, scrollableAt, wheelPixels, type Hit } from '../../lib/canvas'
+  import { contains, parseHit, regionAt, sanitizeSvg, scrollableAt, wheelPixels, type Hit } from '../../lib/canvas'
+  import { animatedFor, chartData, hoverIndexAt, hoverPoints, type HoverPoint } from '../../lib/animated'
   import { DRILL_COMMANDS, canDrill, drillMenu, drillthroughMenu } from '../../lib/drillthrough'
   import type { DrillActionParam } from '../../lib/ops'
   import type { IconName } from '../../lib/icons'
@@ -319,11 +320,34 @@
     return { x: ((event.clientX - box.left) * width) / box.width, y: ((event.clientY - box.top) * height) / box.height }
   }
 
+  const inAnimated = (event: Event) => !!(event.target as Element | null)?.closest?.('.animated-layer')
+
   function hitOf(event: Event): Hit | null {
     const target = event.target as Element | null
     const el = target?.closest?.('[data-hit]')
-    if (!el || !pageEl?.contains(el)) return null
-    return parseHit(el.getAttribute('data-hit') ?? '')
+    if (el && pageEl?.contains(el)) return parseHit(el.getAttribute('data-hit') ?? '')
+    // An Animated chart covers the fidelity SVG, so no data-hit ancestor
+    // exists: resolve the fidelity hit region geometrically instead of
+    // treating the click/hover as empty canvas (which deselected the
+    // visual and cleared the cross-filter).
+    if (rendered && inAnimated(event) && event instanceof MouseEvent) {
+      const point = toPage(event)
+      return regionAt(rendered.hitRegions, point.x, point.y)
+    }
+    return null
+  }
+
+  /** Datum click on an Animated chart: cross-filter the fidelity data
+   * point at the animated geometry's index (select when the visual has
+   * no data-point regions, e.g. a line chart). */
+  function animatedPointClick(visual: string, index: number, mods = { ctrl: false, shift: false }) {
+    selectVisual(visual)
+    if (!rendered) return
+    const ids = rendered.hitRegions.map((h) => h.id)
+    const hitId =
+      [`${visual}|dataPoint|0|${index}`, `${visual}|dataPoint|${index}|0`].find((id) => ids.includes(id)) ??
+      ids.find((id) => id.startsWith(`${visual}|dataPoint|`) && id.endsWith(`|${index}`))
+    if (hitId) void click(hitId, mods)
   }
 
   const inOverlay = (event: Event) => !!(event.target as Element | null)?.closest?.('.overlay-layer')
@@ -656,6 +680,8 @@
     warn: boolean
     /** A report-page tooltip shown instead of the lines. */
     page?: TooltipPage | null
+    /** Vertical crosshair segment (client coords) inside the visual. */
+    cross?: { top: number; height: number } | null
   }
 
   let tip = $state<Tip | null>(null)
@@ -680,6 +706,52 @@
     if (hit.kind === 'button' && info.tooltip) return { lines: [], text: info.tooltip, code: null, warn: false }
     if (info.truncated && hit.kind === 'visual') return { lines: [], text: 'Not all data is shown: the query was cut at the row limit.', code: null, warn: false }
     return null
+  }
+
+  // Local datum tooltip from the visual's summarized data: fidelity
+  // visuals whose backend tooltip is empty (or which have no data-point
+  // hit regions at all, e.g. line/area/scatter) still show category +
+  // series + formatted values on hover, like bklit.
+  const hoverCache = new Map<string, Promise<HoverPoint[] | null>>()
+  function localPoints(visual: string): Promise<HoverPoint[] | null> {
+    if (!rendered) return Promise.resolve(null)
+    const key = `${rendered.generation}|${visual}`
+    let cached = hoverCache.get(key)
+    if (!cached) {
+      const info = visualInfo.get(visual)
+      const dto = byName.get(visual)
+      const formats: Record<string, string | null> = {}
+      for (const f of dto?.fields ?? []) {
+        formats[f.displayName] = f.formatString
+        if (f.field) formats[f.field] = f.formatString
+      }
+      cached = backend.visualDataCsv(report.id, page.id, visual).then((r) => {
+        if (!r.ok || !r.value.trim()) return null
+        const data = chartData(r.value)
+        if (!data.labels.length && !data.series.length) return null
+        return hoverPoints(animatedFor(info?.visualType ?? ''), data, {
+          title: info?.title ?? null,
+          height: info?.rect?.height ?? 300,
+          formats,
+        })
+      }).catch(() => null)
+      hoverCache.set(key, cached)
+      if (hoverCache.size > 64) hoverCache.clear()
+    }
+    return cached
+  }
+  const tipLinesOf = (pt: HoverPoint): TooltipLine[] => [
+    { label: '', value: pt.label },
+    ...pt.rows.map((r) => ({ label: r.name, value: r.value })),
+  ]
+  /** Crosshair segment for cartesian fidelity charts. */
+  function crossOf(visual: string): Tip['cross'] {
+    const info = visualInfo.get(visual)
+    if (!info?.rect || !pageEl) return null
+    if (!/line|area|combo|scatter|column|waterfall|ribbon/i.test(info.visualType)) return null
+    const box = pageEl.getBoundingClientRect()
+    const scaleY = box.height / Math.max(height, 1)
+    return { top: box.top + info.rect.y * scaleY, height: info.rect.height * scaleY }
   }
 
   async function showTip(hit: Hit, x: number, y: number) {
@@ -714,13 +786,56 @@
       lines = result.value.lines
       tipCache.set(hit.id, lines)
     }
-    if (lines.length > 0 && hoverId === hit.id) tip = { lines, text: null, code: null, warn: false, x, y }
+    if (!lines.length) {
+      const pts = await localPoints(hit.visual)
+      if (hoverId !== hit.id || rendered?.generation !== generation) return
+      const pt = pts?.find((pt) => pt.index === hit.index) ?? (hit.index !== undefined ? pts?.[hit.index] : undefined)
+      if (pt) lines = tipLinesOf(pt)
+    }
+    if (lines.length > 0 && hoverId === hit.id)
+      tip = { lines, text: null, code: null, warn: false, x, y, cross: crossOf(hit.visual) }
   }
 
   function onpointermove(event: PointerEvent) {
     if (!rendered || (event.target as Element | null)?.closest?.('.chrome-control')) return
     const hit = hitOf(event)
     hoverVisual = hit?.visual ?? null
+    // Animated charts draw their own bklit tooltip/crosshair; the canvas
+    // only tracks which visual is hovered (header, drill, eraser).
+    if (inAnimated(event)) {
+      if (hoverId !== null) { hoverId = null; clearTimeout(tipTimer); tip = null }
+      return
+    }
+    // Fidelity visual without data-point regions: snap to the nearest
+    // datum from the summarized data and show its values.
+    if (hit?.kind === 'visual' && !visualTip(hit)) {
+      const info = visualInfo.get(hit.visual)
+      if (info?.rect && !/slicer|textbox|shape|image|button|navigator|group/i.test(info.visualType)) {
+        const point = toPage(event)
+        const xFrac = (point.x - info.rect.x) / Math.max(info.rect.width, 1)
+        const yFrac = (point.y - info.rect.y) / Math.max(info.rect.height, 1)
+        const { clientX, clientY } = event
+        void localPoints(hit.visual).then((pts) => {
+          if (!pts?.length || hoverVisual !== hit.visual) return
+          const idx = hoverIndexAt(animatedFor(info.visualType), pts, xFrac, yFrac, {
+            width: info.rect!.width, height: info.rect!.height, title: info.title,
+          })
+          if (idx === null) return
+          const key = `fallback|${hit.visual}|${idx}`
+          if (key !== hoverId) {
+            hoverId = key
+            clearTimeout(tipTimer)
+            tipTimer = setTimeout(() => {
+              if (hoverId === key)
+                tip = { lines: tipLinesOf(pts[idx]), text: null, code: null, warn: false, x: clientX, y: clientY, cross: crossOf(hit.visual) }
+            }, 60)
+          } else if (tip) {
+            tip = { ...tip, x: clientX, y: clientY }
+          }
+        })
+        return
+      }
+    }
     const key = hit?.id ?? null
     if (key !== hoverId) {
       hoverId = key
@@ -728,7 +843,8 @@
       tip = null
       if (hit) {
         const { clientX, clientY } = event
-        tipTimer = setTimeout(() => void showTip(hit, clientX, clientY), hit.kind === 'dataPoint' ? 250 : 500)
+        // bklit panels appear at once; a long delay reads as "no data".
+        tipTimer = setTimeout(() => void showTip(hit, clientX, clientY), hit.kind === 'dataPoint' ? 60 : 350)
       }
     } else if (tip) {
       tip = { ...tip, x: event.clientX, y: event.clientY }
@@ -1073,6 +1189,7 @@
               height={Math.max(60, Math.round(info.rect.height))}
               generation={rendered.generation}
               fields={byName.get(info.name)?.fields ?? []}
+              onpointclick={(index, mods) => animatedPointClick(info.name, index, mods)}
             />
           </div>
         {/if}
@@ -1395,6 +1512,9 @@
   {/if}
 </div>
 
+{#if tip?.cross}
+  <div class="tip-crosshair" style:left={`${tip.x}px`} style:top={`${tip.cross.top}px`} style:height={`${tip.cross.height}px`} aria-hidden="true"></div>
+{/if}
 {#if tip}
   <div class="tooltip" class:warn={tip.warn} class:page-tip={!!tip.page} role="tooltip" style:left={`${tipLeft}px`} style:top={`${tipTop}px`}>
     {#if tip.page}
@@ -1440,11 +1560,9 @@
     position: absolute;
     pointer-events: none;
   }
-  /* Animated charts take hover (bklit tooltip); clicks still bubble to
-     the page handler, which selects the visual underneath. */
-  .animated-layer :global(.animated-visual) {
-    pointer-events: auto;
-  }
+  /* Animated charts take hover (bklit tooltip/crosshair/dim inside
+     AnimatedVisual); datum clicks cross-filter by animated geometry,
+     other clicks bubble here and resolve through hit regions. */
   /* Fidelity hover: dim sibling visuals and non-hovered data points.
      Opacity/filter only, so Power BI geometry stays exact. */
   .svg-layer :global(svg:has([data-hit]:hover) [data-hit]:not(:hover)) {
@@ -1874,6 +1992,24 @@
     font-family: 'Segoe UI', Selawik, sans-serif;
     font-size: 12px;
     pointer-events: none;
+    /* Spring-follow the cursor (bklit panel motion), not slot jumps. */
+    transition: left 0.16s cubic-bezier(.22,1,.36,1), top 0.16s cubic-bezier(.22,1,.36,1);
+    animation: tip-in 0.18s cubic-bezier(.22,1,.36,1) both;
+  }
+  @keyframes tip-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .tooltip { transition: none; animation: none; }
+  }
+  .tip-crosshair {
+    position: fixed;
+    z-index: 299;
+    width: 0;
+    border-left: 1px dashed rgb(23 63 95 / 0.5);
+    pointer-events: none;
+    transition: left 0.16s cubic-bezier(.22,1,.36,1);
   }
 
   .tooltip.warn {
@@ -1905,6 +2041,12 @@
     font-weight: 600;
     text-align: right;
     overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
+  }
+  .tip-line:first-child .tip-label:empty + .tip-value {
+    text-align: left;
+    font-size: 12.5px;
+    margin-bottom: 2px;
   }
 
   .tip-text {
