@@ -81,7 +81,7 @@ export const SunburstLabels = memo(function SunburstLabels({
         );
         const angleSpan = g.a1 - g.a0;
         const r = geomCentroidRadius(g);
-        if (angleSpan * r < Math.max(26, arc.name.length * fontSize * 0.68 + 6) || g.outerR - g.innerR < fontSize + 7) {
+        if (angleSpan * r < 26 || g.outerR - g.innerR < 16) {
           return null;
         }
         if (!isRelated(arc)) {

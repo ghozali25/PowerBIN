@@ -337,9 +337,7 @@ export function startEffect(
   let stopped = false
   const step = (ts: number) => {
     if (stopped) return
-    const r = typeof canvas.getBoundingClientRect === 'function' ? canvas.getBoundingClientRect() : null
-    const near = !r || (typeof document === 'undefined' || !document.hidden) && r.bottom > -80 && r.top < innerHeight + 80
-    if (near) render(ts)
+    render(ts)
     raf = requestAnimationFrame(step)
   }
   raf = requestAnimationFrame(step)

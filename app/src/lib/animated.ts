@@ -38,10 +38,10 @@ export const ANIMATED_CHARTS: AnimatedChart[] = [
   { id: 'radar', label: 'Radar Chart', fidelity: [], isNew: true },
   { id: 'radial', label: 'Radial Chart', fidelity: [], isNew: true },
   { id: 'ring', label: 'Ring Chart', fidelity: ['donutChart'], isNew: false },
-  { id: 'sankey', label: 'Sankey Chart', fidelity: [], isNew: true, note: 'Cross-tab flow first dimension -> second dimension; one dimension: Total -> categories.' },
+  { id: 'sankey', label: 'Sankey Chart', fidelity: [], isNew: true, note: 'Two-stage flow: total -> categories (visual data has one category level).' },
   { id: 'scatter', label: 'Scatter Chart', fidelity: ['scatterChart'], isNew: false },
   { id: 'sparkline', label: 'Sparkline', fidelity: [], isNew: true },
-  { id: 'sunburst', label: 'Sunburst Chart', fidelity: [], isNew: false, note: 'Cross-tab two rings (dimension, sub-dimension); one dimension: total centre + category ring.' },
+  { id: 'sunburst', label: 'Sunburst Chart', fidelity: [], isNew: false, note: 'Single ring from one category level; inner ring is the total.' },
   { id: 'waterfall', label: 'Waterfall Chart', fidelity: ['waterfallChart'], isNew: false },
   // visuals.html cards not in bklit TYPES (ported from ali's PowerBA code)
   { id: 'chord', label: 'Chord', fidelity: [], isNew: true, note: 'Circular flow between categories (one category level: total hub).' },
@@ -342,10 +342,6 @@ export function chartData(csv: string): ChartData {
 let PAL = ANIMATED_THEMES.Default.pal
 /** Card background of the render in progress (heat-cell contrast). */
 let BG = '#ffffff'
-/** Gradient id prefix of the render in progress: unique per SVG, so two
- * visuals on one page never share (and steal) each other's gradients. */
-let GRAD = 'pba-g'
-let gradSeq = 0
 let DESIGN: string | null = null
 /** Format strings by series name for the render in progress (View/Edit parity). */
 let FORMATS: Record<string, string | null> = {}
@@ -408,23 +404,6 @@ const monthIndex = (s: string): number => {
   const iso = /^\d{4}[-/](\d{1,2})/.exec(t) ?? /^(\d{1,2})[-/]\d{4}$/.exec(t)
   if (iso) { const n = Number(iso[1]); if (n >= 1 && n <= 12) return n - 1 }
   return -1
-}
-/** Chronological sort key of a time label ("Jan", "Jan 2025", "2025-01",
- * "2025-01-15", "15/01/2025"); null when the label is not a time.
- * Whole-token month match (monthIndex), so "Juniper" is not June. */
-const timeKey = (s: string): number | null => {
-  const t = String(s).trim()
-  const iso = /^(\d{4})[-\/](\d{1,2})(?:[-\/](\d{1,2}))?$/.exec(t)
-  if (iso) return Number(iso[1]) * 372 + Number(iso[2]) * 31 + Number(iso[3] ?? 1)
-  const dmy = /^(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})$/.exec(t)
-  if (dmy) return Number(dmy[3]) * 372 + Number(dmy[2]) * 31 + Number(dmy[1])
-  const mi = monthIndex(t)
-  if (mi >= 0) {
-    const year = /(\d{4})/.exec(t)
-    return (year ? Number(year[1]) : 0) * 372 + (mi + 1) * 31
-  }
-  if (/^\d{4}$/.test(t)) return Number(t) * 372
-  return null
 }
 const compact = (v: number) =>
   Math.abs(v) >= 1e12 ? `${(v / 1e12).toFixed(2)}T` : Math.abs(v) >= 1e9 ? `${(v / 1e9).toFixed(1)}B` : Math.abs(v) >= 1e6 ? `${(v / 1e6).toFixed(1)}M`
@@ -532,21 +511,15 @@ export function renderAnimated(
   const bg = kpiTheme && !kpiTheme.bg.startsWith('linear') && kpiTheme.bg !== 'transparent' ? kpiTheme.bg
     : ['Dark', 'Neon'].includes(opts.design ?? '') ? '#09090b' : opts.design === 'Navy' ? '#0f2040' : theme.bg
   BG = bg
-  GRAD = `pba-g${++gradSeq}-`
-  // Order: time labels always chronological (summarized export is
-  // alphabetical: Apr, Aug, Dec…). Categorical charts keep the visual's
-  // saved order (a Top-10 already arrives largest-first; re-sorting by
-  // absolute value flipped ascending/negative saved sorts), except the
-  // share charts (pie/ring/funnel) and node charts that read largest-first.
-  const keys = data.labels.map((l) => timeKey(String(l)))
-  // Cross-tab charts aggregate/sort in renderBody and hover indexes the
-  // original rows: reordering here would break cell/flow indices.
-  const timeLike = keys.length > 1 && keys.every((k) => k !== null) && !['heatmap', 'sankey', 'sunburst'].includes(chartId)
-  const shareSort = ['pie', 'ring', 'funnel', 'chord', 'network', 'decomposition', 'fx-glyph', 'fx-sparks'].includes(chartId)
-  if (data.series.length >= 1 && data.labels.length > 1 && (timeLike || shareSort)) {
-    const order = data.labels.map((_, i) => i).sort((a, b) =>
-      timeLike ? (keys[a]! - keys[b]!) || a - b
-        : Math.abs(data.series[0].values[b] ?? 0) - Math.abs(data.series[0].values[a] ?? 0) || a - b)
+  // Top-N categorical charts read largest-first (labels were export order,
+  // so a Top-10 cut dropped the biggest categories). Time labels keep order.
+  // Majority, not any: one month-named category must not block the
+  // largest-first order of an otherwise categorical chart.
+  const timeLike = data.labels.length > 0
+    && data.labels.filter((l) => monthIndex(String(l)) >= 0 || /^\d{4}(-\d{1,2})?$/.test(String(l).trim())).length * 2 >= data.labels.length
+  const sortable = ['bar', 'pie', 'ring', 'funnel', 'bullet', 'lollipop', 'chord', 'network', 'decomposition', 'table', 'matrix'].includes(chartId)
+  if (sortable && !timeLike && data.series.length >= 1 && data.labels.length > 1) {
+    const order = data.labels.map((_, i) => i).sort((a, b) => Math.abs(data.series[0].values[b] ?? 0) - Math.abs(data.series[0].values[a] ?? 0))
     data = {
       ...data,
       labels: order.map((i) => data.labels[i]),
@@ -560,7 +533,6 @@ export function renderAnimated(
   const titleAsLabel = chartId === 'kpi' || chartId === 'card' || chartId === 'slicerpanel' || chartId === 'datepicker'
   const title = opts.title && !titleAsLabel ? `<text x="12" y="20" class="t">${esc(fitText(opts.title, w - 24, 13))}</text>` : ''
   const top = opts.title && !titleAsLabel ? 30 : 10
-  const grads = PAL.slice(0, 10).map((c, i) => `<linearGradient id="${GRAD}${i}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${c}"/><stop offset="1" stop-color="${c}" stop-opacity=".55"/></linearGradient>`).join('')
   const body = renderBody(chartId, data, w, h, top, opts.gaugeVariant ?? null)
   // Effects are live canvas loops (lib/fx.ts, ported from PowerBA), drawn
   // over this SVG by AnimatedVisual — no static SVG overlay dots.
@@ -579,12 +551,12 @@ export function renderAnimated(
 .fade{animation:fade .8s both}.pop{transform-origin:center;animation:pop .6s both}
 .line{stroke-dasharray:1200;animation:draw 1.1s ease both}
 @media (prefers-reduced-motion: reduce){*{animation:none!important}}
-</style><defs>${grads}</defs>
+</style>
 <rect width="${w}" height="${h}" fill="${bg}"/>${title}${body}${fx}</svg>`
   void vals; void labels
 }
 
-function axes(w: number, h: number, top: number, max: number, labels: string[], min = 0, centers = false, seriesName?: string): { s: string; L: number; pw: number; ph: number; T: number; y: (v: number) => number } {
+function axes(w: number, h: number, top: number, max: number, labels: string[], min = 0, centers = false): { s: string; L: number; pw: number; ph: number; T: number; y: (v: number) => number } {
   const L = Math.min(48, Math.max(30, w * 0.16)), R = 12, T = top + 6, pw = Math.max(10, w - L - R)
   // Rotated category labels drop below their anchor by ~len*sin(28°):
   // the old 24px bottom band clipped them at the card edge (Sales by
@@ -599,7 +571,7 @@ function axes(w: number, h: number, top: number, max: number, labels: string[], 
   let s = ''
   for (let i = 0; i <= 4; i++) {
     const yy = T + ph - (ph * i) / 4
-    s += `<line x1="${L}" y1="${yy}" x2="${w - R}" y2="${yy}" stroke="rgba(23,63,95,.1)"/><text x="${L - 5}" y="${yy + 3}" text-anchor="end" class="l">${esc(seriesName ? fmtSeries(seriesName, min + (span * i) / 4) : compact(min + (span * i) / 4))}</text>`
+    s += `<line x1="${L}" y1="${yy}" x2="${w - R}" y2="${yy}" stroke="rgba(23,63,95,.1)"/><text x="${L - 5}" y="${yy + 3}" text-anchor="end" class="l">${compact(min + (span * i) / 4)}</text>`
   }
   const step = Math.max(1, Math.ceil(labels.length / 8))
   const shownCount = Math.ceil(labels.length / step)
@@ -635,151 +607,6 @@ function seriesLegend(names: string[], colors: string[], w: number, y: number): 
   }).join('')
 }
 
-/** Two-dimension cross-tab from the raw summarized rows (Dim1, Dim2,
- * Value): sankey flows Dim1 -> Dim2, sunburst rings Dim1/Dim2 and the
- * heatmap matrix Dim1 x Dim2. chartData keeps only Dim1 as labels and
- * drops Dim2 from the series, so these charts read the rows directly.
- * Null when the visual has a single dimension. */
-export interface CrossTab {
-  rowName: string
-  colName: string
-  valueName: string
-  rows: string[]
-  cols: string[]
-  /** Aggregated value per "row\0col" (missing pair = no cell). */
-  cells: Map<string, number>
-  /** First source row index + row count per cell, for cross-filter. */
-  cellRows: Map<string, { first: number; count: number }>
-  rowTotals: Map<string, number>
-  colTotals: Map<string, number>
-  total: number
-}
-const cellKey = (r: string, c: string) => `${r}\0${c}`
-export function crossTab(d: ChartData): CrossTab | null {
-  const headers = d.headers ?? []
-  const body = d.rows ?? []
-  if (headers.length < 3 || !body.length) return null
-  const numericCol = headers.map((_, c) =>
-    body.some((r) => !Number.isNaN(num(r[c] ?? ''))) &&
-    body.every((r) => (r[c] ?? '').trim() === '' || !Number.isNaN(num(r[c] ?? ''))))
-  const textCols = headers.map((_, c) => c).filter((c) => !numericCol[c])
-  const valueCol = headers.findIndex((_, c) => numericCol[c] && c > (textCols[1] ?? -1))
-  if (textCols.length < 2 || valueCol < 0) return null
-  const [rc, cc] = textCols
-  const cells = new Map<string, number>()
-  const cellRows = new Map<string, { first: number; count: number }>()
-  const rowTotals = new Map<string, number>()
-  const colTotals = new Map<string, number>()
-  let total = 0
-  body.forEach((r, i) => {
-    const row = String(r[rc] ?? '').trim() || '(Blank)'
-    const col = String(r[cc] ?? '').trim() || '(Blank)'
-    const v = num(r[valueCol] ?? '')
-    const value = Number.isNaN(v) ? 0 : v
-    const k = cellKey(row, col)
-    cells.set(k, (cells.get(k) ?? 0) + value)
-    const seen = cellRows.get(k)
-    if (seen) seen.count++
-    else cellRows.set(k, { first: i, count: 1 })
-    rowTotals.set(row, (rowTotals.get(row) ?? 0) + value)
-    colTotals.set(col, (colTotals.get(col) ?? 0) + value)
-    total += value
-  })
-  const byTotal = (totals: Map<string, number>) =>
-    [...totals.keys()].sort((a, b) => Math.abs(totals.get(b) ?? 0) - Math.abs(totals.get(a) ?? 0) || a.localeCompare(b))
-  return {
-    rowName: headers[rc], colName: headers[cc], valueName: headers[valueCol],
-    rows: byTotal(rowTotals), cols: byTotal(colTotals),
-    cells, cellRows, rowTotals, colTotals, total,
-  }
-}
-
-/** Scatter geometry shared by render + hover: pure x/y from the first two
- * measures (third measure = bubble size), domains from the data with
- * padding, never forced through zero and never a time/index axis when
- * both measures exist. */
-function scatterLayout(d: ChartData, w: number, h: number, top: number) {
-  const vals = d.series[0]?.values ?? []
-  const vals2 = d.series[1]?.values ?? []
-  const labelNums = d.labels.map((l) => num(String(l)))
-  const xs = vals2.length ? vals : labelNums.every((v) => !Number.isNaN(v)) && labelNums.length ? labelNums : vals.map((_, i) => i + 1)
-  const ys = vals2.length ? vals2 : vals
-  const pad = (lo: number, hi: number) => {
-    const span = hi - lo || Math.abs(hi) || 1
-    return [lo - span * 0.06, hi + span * 0.06] as const
-  }
-  const [xlo, xhi] = pad(Math.min(...xs), Math.max(...xs))
-  const [ylo, yhi] = pad(Math.min(...ys), Math.max(...ys))
-  const a = axes(w, h, top + 14, yhi, [], ylo, false, vals2.length ? d.series[1]?.name : d.series[0]?.name)
-  const sizes = d.series[2]?.values ?? []
-  const sizeMax = Math.max(...sizes.map(Math.abs), 1e-9)
-  const points = xs.map((v, i) => ({
-    x: a.L + (a.pw * (v - xlo)) / (xhi - xlo || 1),
-    y: a.y(ys[i] ?? 0),
-    r: sizes.length ? 3.5 + 8.5 * Math.sqrt(Math.abs(sizes[i] ?? 0) / sizeMax) : 6,
-    xv: v, yv: ys[i] ?? 0,
-  }))
-  return { a, points, xlo, xhi, ylo, yhi, xs, ys }
-}
-
-/** Heatmap cells shared by render + hover: cross-tab matrix when two
- * dimensions exist, categories x measures when several measures exist,
- * else a one-series tile grid. Every cell carries its centre so hover
- * names the cell under the cursor, not a sqrt-grid guess. */
-interface HeatCell { row: string; col: string; value: number; index: number | null; x: number; y: number; cw: number; ch: number }
-function heatmapLayout(d: ChartData, w: number, h: number, top: number): { cells: HeatCell[]; rowLabels: string[]; colLabels: string[]; valueName: string; lx: number; ty: number } {
-  const ct = crossTab(d)
-  const vals = d.series[0]?.values ?? []
-  let rowLabels: string[], colLabels: string[], valueName: string
-  let valueAt: (r: string, c: string) => { value: number; index: number | null } | null
-  if (ct) {
-    rowLabels = ct.rows; colLabels = ct.cols; valueName = ct.valueName
-    valueAt = (r, c) => {
-      const k = cellKey(r, c)
-      if (!ct.cells.has(k)) return null
-      const seen = ct.cellRows.get(k)
-      return { value: ct.cells.get(k) ?? 0, index: seen && seen.count === 1 ? seen.first : null }
-    }
-  } else if (d.series.length > 1) {
-    rowLabels = d.labels.map(String); colLabels = d.series.map((sr) => sr.name); valueName = d.series[0]?.name ?? 'Value'
-    valueAt = (r, c) => {
-      const ri = rowLabels.indexOf(r), ci = colLabels.indexOf(c)
-      return { value: d.series[ci]?.values[ri] ?? 0, index: ri }
-    }
-  } else {
-    const cols = Math.max(1, Math.ceil(Math.sqrt(vals.length * (w / Math.max(h - top, 1)))))
-    rowLabels = Array.from({ length: Math.ceil(vals.length / cols) }, (_, i) => String(i + 1))
-    colLabels = Array.from({ length: cols }, (_, i) => String(i + 1))
-    valueName = d.series[0]?.name ?? 'Value'
-    valueAt = (r, c) => {
-      const i = (Number(r) - 1) * cols + (Number(c) - 1)
-      return i < vals.length ? { value: vals[i], index: i } : null
-    }
-    // One-series tiles keep their category as the row label for hover.
-    const lx = 12, ty = top + 8
-    const cw = (w - 24) / colLabels.length, ch = Math.max(8, (h - top - 30) / rowLabels.length)
-    const cells: HeatCell[] = []
-    rowLabels.forEach((r, ri) => colLabels.forEach((c, ci) => {
-      const got = valueAt(r, c)
-      if (got) cells.push({ row: String(d.labels[got.index ?? 0] ?? ''), col: valueName, value: got.value, index: got.index, x: lx + ci * cw, y: ty + ri * ch, cw, ch })
-    }))
-    return { cells, rowLabels: [], colLabels: [], valueName, lx, ty }
-  }
-  const lx = Math.min(118, Math.max(52, w * 0.24))
-  const ty = top + 22
-  const cw = Math.max(8, (w - lx - 14) / Math.max(colLabels.length, 1))
-  const ch = Math.max(8, (h - ty - 22) / Math.max(rowLabels.length, 1))
-  const cells: HeatCell[] = []
-  rowLabels.forEach((r, ri) => colLabels.forEach((c, ci) => {
-    const got = valueAt(r, c)
-    cells.push({
-      row: r, col: c, value: got?.value ?? 0, index: got?.index ?? null,
-      x: lx + ci * cw, y: ty + ri * ch, cw, ch,
-    })
-  }))
-  return { cells, rowLabels, colLabels, valueName, lx, ty }
-}
-
 function renderBody(id: string, d: ChartData, w: number, h: number, top: number, variant: string | null): string {
   const labels = d.labels
   // Text-only visuals (slicer values, narrative, text table): render the
@@ -813,31 +640,13 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       const all = d.series.flatMap((sr) => sr.values)
       const blo = Math.min(0, ...all), bhi = Math.max(0, ...all) || 1
       if (DESIGN === 'Horizontal' && id === 'bar') {
-        // Dimension on the y axis, one grouped bar per measure: a
-        // horizontal visual keeps its orientation and every measure.
-        const multi = d.series.length > 1
-        const rowH = Math.max(16, d.series.length * 11 + 6)
-        const shown = Math.min(vals.length, Math.max(1, Math.floor((h - top - 34) / rowH)))
-        const startY = top + 8 + (multi ? 16 : 0)
-        const rh = Math.max(rowH, (h - startY - 26) / Math.max(shown, 1))
-        const lx = Math.min(118, Math.max(64, w * 0.3)), tw = Math.max(20, w - lx - 62)
+        const shown = Math.min(vals.length, fitRows(16))
+        const rh = (h - top - 16) / shown
+        const lx = Math.min(110, w * 0.3), tw = Math.max(20, w - lx - 56)
         const x0 = lx + (tw * (0 - blo)) / (bhi - blo || 1)
-        const bh = Math.max(3, (rh - 6) / d.series.length)
-        const ticks = Array.from({ length: 5 }, (_, i) => {
-          const v = blo + ((bhi - blo) * i) / 4
-          const x = lx + (tw * (v - blo)) / (bhi - blo || 1)
-          return `<line x1="${x}" y1="${startY}" x2="${x}" y2="${startY + shown * rh}" stroke="rgba(23,63,95,.1)"/><text x="${x}" y="${h - 7}" text-anchor="middle" class="l">${esc(fmtSeries(d.series[0]?.name, v))}</text>`
-        }).join('')
-        return seriesLegend(d.series.map((sr) => sr.name), PAL, w, top + 10) + ticks + labels.slice(0, shown).map((lab, i) => {
-          const y = startY + i * rh
-          const bars = d.series.map((sr, si) => {
-            const v = sr.values[i] ?? 0
-            const x1 = lx + (tw * (v - blo)) / (bhi - blo || 1)
-            const by = y + 3 + si * bh
-            const label = `<text x="${Math.min(w - 8, Math.max(x0, x1) + 5)}" y="${by + bh / 2 + 3}" class="l">${esc(fmtSeries(sr.name, v))}</text>`
-            return `<rect class="fade datum" x="${Math.min(x0, x1)}" y="${by}" width="${Math.max(2, Math.abs(x1 - x0))}" height="${Math.max(2, bh - 2)}" rx="4" fill="url(#${GRAD}${(multi ? si : i) % 10})"><title>${esc(String(lab))} · ${esc(sr.name)}: ${fmtSeries(sr.name, v)}</title></rect>${label}`
-          }).join('')
-          return `<text x="${lx - 6}" y="${y + rh / 2 + 3}" text-anchor="end" class="l"><title>${esc(String(lab))}</title>${esc(fitText(String(lab), lx - 12, 10))}</text>${bars}`
+        return vals.slice(0, shown).map((v, i) => {
+          const x1 = lx + (tw * (v - blo)) / (bhi - blo || 1)
+          return `<text x="${lx - 6}" y="${top + 8 + i * rh + rh / 2 + 3}" text-anchor="end" class="l">${esc(String(labels[i] ?? '').slice(0, 14))}</text><rect class="fade" x="${Math.min(x0, x1)}" y="${top + 8 + i * rh + 2}" width="${Math.max(2, Math.abs(x1 - x0))}" height="${Math.max(3, rh - 5)}" rx="4" fill="${PAL[i % 10]}"><title>${esc(labels[i] ?? '')}: ${fmtSeries(d.series[0]?.name, v)}</title></rect><text x="${w - 10}" y="${top + 8 + i * rh + rh / 2 + 3}" text-anchor="end" class="l">${compact(v)}</text>`
         }).join('') + moreNote(shown)
       }
       const a = axes(w, h, d.series.length > 1 ? top + 16 : top, bhi, labels, blo, true)
@@ -883,7 +692,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         s += `<circle cx="${p[p.length - 1][0]}" cy="${p[p.length - 1][1]}" r="6" fill="${PAL[2]}" style="animation:pulse 1.2s infinite"/>`
       return s
     }
-    case 'pie': case 'ring': case 'fx-glyph': case 'fx-sparks': {
+    case 'pie': case 'ring': case 'sunburst': case 'fx-glyph': case 'fx-sparks': {
       let a0 = -Math.PI / 2
       // Reserve the legend band below the circle so slices never overlap it.
       const legendRows = Math.ceil(Math.min(labels.length, 6) / (w < 340 ? 2 : 3))
@@ -917,61 +726,6 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       s += legend(labels, vals, w, h, d.series[0]?.name)
       return s
     }
-    case 'sunburst': {
-      // Cross-tab: inner ring = first dimension, outer ring = second
-      // dimension within it. One dimension: total centre + category ring.
-      const ct = crossTab(d)
-      const legendRows = Math.ceil(Math.min(ct ? ct.rows.length : labels.length, 6) / (w < 340 ? 2 : 3))
-      const legendH = legendRows * 15 + 10
-      const R = Math.max(12, Math.min(w, h - top - legendH) / 2 - 10)
-      const cy = top + (h - top - legendH) / 2
-      const arc = (r0: number, r1: number, a0: number, a1: number) => {
-        const large = a1 - a0 > Math.PI ? 1 : 0
-        return `M${cx + r1 * Math.cos(a0)},${cy + r1 * Math.sin(a0)} A${r1},${r1} 0 ${large} 1 ${cx + r1 * Math.cos(a1)},${cy + r1 * Math.sin(a1)} L${cx + r0 * Math.cos(a1)},${cy + r0 * Math.sin(a1)} A${r0},${r0} 0 ${large} 0 ${cx + r0 * Math.cos(a0)},${cy + r0 * Math.sin(a0)} Z`
-      }
-      if (!ct) {
-        const weights = magTotal > 0 ? mag : vals.map(() => 1)
-        const wTotal = weights.reduce((x, y) => x + y, 0) || 1
-        const order = vals.map((_, i) => i).sort((a, b) => weights[b] - weights[a] || a - b)
-        let a0 = -Math.PI / 2
-        const s = order.map((i, pos) => {
-          const sweep = (weights[i] / wTotal) * Math.PI * 2
-          const path = arc(R * 0.42, R, a0, a0 + sweep)
-          a0 += sweep
-          return `<path class="pop datum" style="animation-delay:${pos * 60}ms" d="${path}" fill="url(#${GRAD}${pos % 10})" stroke="#fff" stroke-width="2"><title>${esc(String(labels[i] ?? ''))}: ${fmtSeries(d.series[0]?.name, vals[i])} · ${((weights[i] / wTotal) * 100).toFixed(1)}%</title></path>`
-        }).join('')
-        return s
-          + `<text x="${cx}" y="${cy - 2}" text-anchor="middle" class="v" font-size="15">${fmtSeries(d.series[0]?.name, total)}</text><text x="${cx}" y="${cy + 14}" text-anchor="middle" class="l">${esc(fitText(d.series[0]?.name ?? 'Total', R * 0.72, 10))}</text>`
-          + legend(order.map((i) => labels[i]), order.map((i) => vals[i]), w, h, d.series[0]?.name, true)
-      }
-      const weights = new Map([...ct.cells].map(([k, v]) => [k, Math.abs(v)]))
-      const wTotal = [...weights.values()].reduce((x, y) => x + y, 0) || 1
-      const rowWeight = (r: string) => ct.cols.reduce((acc, c) => acc + (weights.get(cellKey(r, c)) ?? 0), 0)
-      const oneRing = DESIGN === 'One Ring'
-      let a0 = -Math.PI / 2
-      let pos = 0
-      const s = ct.rows.map((r, ri) => {
-        const rSweep = (rowWeight(r) / wTotal) * Math.PI * 2
-        const inner = oneRing ? '' :
-          `<path class="pop datum" d="${arc(R * 0.3, R * 0.58, a0, a0 + rSweep)}" fill="${PAL[ri % 10]}" stroke="#fff" stroke-width="2"><title>${esc(ct.rowName)}: ${esc(r)} · ${esc(ct.valueName)}: ${fmtSeries(ct.valueName, ct.rowTotals.get(r) ?? 0)} · ${((rowWeight(r) / wTotal) * 100).toFixed(1)}%</title></path>`
-        let la = a0
-        const leaves = ct.cols
-          .filter((c) => ct.cells.has(cellKey(r, c)))
-          .sort((x, y) => (weights.get(cellKey(r, y)) ?? 0) - (weights.get(cellKey(r, x)) ?? 0))
-          .map((c) => {
-            const v = ct.cells.get(cellKey(r, c)) ?? 0
-            const sweep = ((weights.get(cellKey(r, c)) ?? 0) / wTotal) * Math.PI * 2
-            const path = arc(oneRing ? R * 0.42 : R * 0.6, R, la, la + sweep)
-            la += sweep
-            return `<path class="pop datum" style="animation-delay:${pos++ * 40}ms" d="${path}" fill="url(#${GRAD}${ri % 10})" opacity="${0.55 + 0.45 * Math.min(1, Math.abs(v) / Math.max(...ct.cells.values(), 1e-9))}" stroke="#fff" stroke-width="1.5"><title>${esc(r)} · ${esc(c)}: ${fmtSeries(ct.valueName, v)} · ${(((weights.get(cellKey(r, c)) ?? 0) / wTotal) * 100).toFixed(1)}%</title></path>`
-          }).join('')
-        a0 += rSweep
-        return inner + leaves
-      }).join('')
-      return s
-        + `<text x="${cx}" y="${cy - 2}" text-anchor="middle" class="v" font-size="14">${fmtSeries(ct.valueName, ct.total)}</text><text x="${cx}" y="${cy + 13}" text-anchor="middle" class="l">${esc(fitText(`${ct.rowName} · ${ct.colName}`, R * 0.56, 9))}</text>`
-        + legend(ct.rows, ct.rows.map((r) => ct.rowTotals.get(r) ?? 0), w, h, ct.valueName, true)
-    }
     case 'gauge': {
       // Gauge CSV is one row: Y, MinValue, MaxValue, TargetValue columns.
       const multi = d.series.length > 1 && labels.length <= 2
@@ -989,56 +743,41 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       }).join('') + moreNote(sorted.length)
     }
     case 'waterfall': {
-      // Delta bars float from the running total, connectors join them,
-      // and a final Total bar closes the walk (a saved "Total" category
-      // is that bar, never double-counted as another delta).
-      const totalAt = labels.findIndex((l) => /^total$/i.test(String(l).trim()))
-      const deltas = vals.filter((_, i) => i !== totalAt)
-      const deltaLabels = labels.filter((_, i) => i !== totalAt)
-      const finalTotal = totalAt >= 0 ? vals[totalAt] : deltas.reduce((x, y) => x + y, 0)
-      const cum = deltas.map((_, i) => deltas.slice(0, i + 1).reduce((x, y) => x + y, 0))
-      const wlo = Math.min(0, ...cum, finalTotal), whi = Math.max(0, ...cum, finalTotal) || 1
-      const slots = deltas.length + 1
-      const a = axes(w, h, top, whi, [...deltaLabels, 'Total'], wlo, true, d.series[0]?.name)
-      const bw = Math.max(2, (a.pw / slots) * 0.58)
-      const slotX = (i: number) => a.L + (a.pw * (i + 0.5)) / slots - bw / 2
+      const cum = vals.map((_, i) => vals.slice(0, i + 1).reduce((x, y) => x + y, 0))
+      const wlo = Math.min(0, ...cum), whi = Math.max(0, ...cum) || 1
+      const a = axes(w, h, top, whi, labels, wlo)
       let run = 0
-      const bars = deltas.map((v, i) => {
+      const bw = Math.max(2, (a.pw / vals.length) * 0.58)
+      return a.s + vals.map((v, i) => {
         const y1 = a.y(run + v), y0 = a.y(run)
-        const connector = i > 0
-          ? `<line x1="${slotX(i - 1) + bw}" y1="${a.y(run)}" x2="${slotX(i)}" y2="${a.y(run)}" stroke="#94a3b8" stroke-dasharray="3 3"/>` : ''
         run += v
-        return `${connector}<rect class="bar datum" style="animation-delay:${i * 50}ms" x="${slotX(i)}" y="${Math.min(y0, y1)}" width="${bw}" height="${Math.max(2, Math.abs(y1 - y0))}" rx="3" fill="${v >= 0 ? PAL[6] : '#e5484d'}"><title>${esc(String(deltaLabels[i] ?? ''))}: ${v > 0 ? '+' : ''}${fmtSeries(d.series[0]?.name, v)} · running ${fmtSeries(d.series[0]?.name, run)}</title></rect><text x="${slotX(i) + bw / 2}" y="${Math.min(y0, y1) - 4}" text-anchor="middle" class="l">${esc(fmtSeries(d.series[0]?.name, v))}</text>`
+        return `<rect class="bar" style="animation-delay:${i * 50}ms" x="${a.L + (a.pw * (i + 0.5)) / vals.length - bw / 2}" y="${Math.min(y0, y1)}" width="${bw}" height="${Math.max(2, Math.abs(y1 - y0))}" rx="3" fill="${v >= 0 ? PAL[6] : '#e5484d'}"><title>${esc(labels[i] ?? '')}: ${fmtSeries(d.series[0]?.name, v)}</title></rect>`
       }).join('')
-      const ty0 = a.y(0), ty1 = a.y(finalTotal)
-      const totalBar = `<line x1="${slotX(deltas.length - 1) + bw}" y1="${a.y(run)}" x2="${slotX(deltas.length)}" y2="${a.y(run)}" stroke="#94a3b8" stroke-dasharray="3 3"/><rect class="bar datum" style="animation-delay:${deltas.length * 50}ms" x="${slotX(deltas.length)}" y="${Math.min(ty0, ty1)}" width="${bw}" height="${Math.max(2, Math.abs(ty1 - ty0))}" rx="3" fill="#173f5f"><title>Total: ${fmtSeries(d.series[0]?.name, finalTotal)}</title></rect><text x="${slotX(deltas.length) + bw / 2}" y="${Math.min(ty0, ty1) - 4}" text-anchor="middle" class="v">${esc(fmtSeries(d.series[0]?.name, finalTotal))}</text>`
-      return a.s + bars + (deltas.length ? totalBar : '')
     }
     case 'scatter': case 'fx-glow': {
-      // Pure x/y: first measure on x, second on y, third as bubble size.
-      const { a, points, xlo, xhi } = scatterLayout(d, w, h, top)
-      const xName = vals2.length ? d.series[0]?.name : (d.headers?.[0] ?? 'Index')
-      const yName = vals2.length ? d.series[1]?.name : d.series[0]?.name
+      const xs = vals2.length ? vals : vals.map((_, i) => i + 1)
+      const ys = vals2.length ? vals2 : vals
+      const xlo = Math.min(0, ...xs), xhi = Math.max(0, ...xs) || 1
+      const ylo = Math.min(0, ...ys), yhi = Math.max(0, ...ys) || 1
+      const a = axes(w, h, top + 14, yhi, [], ylo)
+      // Point labels, truncated with the full name in <title>; a label is
+      // skipped when it would collide with an already-placed one.
       const placed: { x: number; y: number; w: number }[] = []
-      const pointLabels = points.map((pt, i) => {
+      const pointLabels = xs.map((v, i) => {
         if (!labels[i]) return ''
+        const x = a.L + (a.pw * (v - xlo)) / (xhi - xlo || 1), y = a.y(ys[i])
         const text = fitText(String(labels[i]), 92, 9)
         const tw = text.length * 5.2
-        const lx = Math.min(Math.max(pt.x + pt.r + 3, a.L), w - 14 - tw), ly = Math.max(top + 22, pt.y - 8)
-        if (placed.some((q) => Math.abs(q.y - ly) < 11 && lx < q.x + q.w + 4 && q.x < lx + tw + 4)) return ''
+        const lx = Math.min(Math.max(x + 8, a.L), w - 14 - tw), ly = Math.max(top + 22, y - 8)
+        if (placed.some((p) => Math.abs(p.y - ly) < 11 && lx < p.x + p.w + 4 && p.x < lx + tw + 4)) return ''
         placed.push({ x: lx, y: ly, w: tw })
         return `<text x="${lx}" y="${ly}" font-size="9" fill="#475569"><title>${esc(String(labels[i]))}</title>${esc(text)}</text>`
       }).join('')
-      const xTicks = Array.from({ length: 5 }, (_, i) => {
-        const v = xlo + ((xhi - xlo) * i) / 4
-        const x = a.L + (a.pw * i) / 4
-        return `<line x1="${x}" y1="${a.T}" x2="${x}" y2="${a.T + a.ph}" stroke="rgba(23,63,95,.07)"/><text x="${x}" y="${h - 7}" text-anchor="middle" class="l">${esc(fmtSeries(xName, v))}</text>`
-      }).join('')
-      const axisNames = `<text x="${a.L}" y="${top + 8}" class="l">${esc(fitText(yName ?? '', w * 0.45, 10))}</text><text x="${w - 12}" y="${top + 8}" text-anchor="end" class="l">${esc(fitText(xName ?? '', w * 0.45, 10))}</text>`
-      return axisNames + a.s + xTicks + points.map((pt, i) => {
-        const glow = id === 'fx-glow' ? `<circle cx="${pt.x}" cy="${pt.y}" r="26" fill="#f59e0b" opacity=".28" style="animation:pulse 1.6s infinite"/>` : ''
-        const size = d.series[2] ? ` · ${esc(d.series[2].name)}: ${fmtSeries(d.series[2].name, d.series[2].values[i] ?? 0)}` : ''
-        return `${glow}<circle class="pop datum" style="animation-delay:${i * 40}ms" cx="${pt.x}" cy="${pt.y}" r="${pt.r}" fill="${PAL[i % 10]}" opacity=".85"><title>${esc(String(labels[i] ?? ''))} · ${esc(xName ?? 'X')}: ${fmtSeries(xName, pt.xv)} · ${esc(yName ?? 'Y')}: ${fmtSeries(yName, pt.yv)}${size}</title></circle>`
+      const axisNames = `<text x="${a.L}" y="${top + 8}" class="l">${esc(fitText(d.series[1]?.name ?? d.series[0]?.name ?? '', w * 0.45, 10))}</text>${vals2.length ? `<text x="${w - 12}" y="${h - 7}" text-anchor="end" class="l">${esc(fitText(d.series[0]?.name ?? '', w * 0.45, 10))}</text>` : ''}`
+      return axisNames + a.s + xs.map((v, i) => {
+        const x = a.L + (a.pw * (v - xlo)) / (xhi - xlo || 1), y = a.y(ys[i])
+        const glow = id === 'fx-glow' ? `<circle cx="${x}" cy="${y}" r="26" fill="#f59e0b" opacity=".28" style="animation:pulse 1.6s infinite"/>` : ''
+        return `${glow}<circle class="pop" style="animation-delay:${i * 40}ms" cx="${x}" cy="${y}" r="6" fill="${PAL[i % 10]}" opacity=".85"><title>${esc(labels[i] ?? '')}: ${compact(vals[i])}${vals2.length ? `, ${compact(vals2[i])}` : ''}</title></circle>`
       }).join('') + pointLabels
     }
     case 'radar': {
@@ -1065,41 +804,14 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="rgba(23,63,95,.12)" stroke-width="9"/><circle class="fade" cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${PAL[i % 10]}" stroke-width="9" stroke-linecap="round" stroke-dasharray="${(c * Math.abs(v)) / max} ${c}" transform="rotate(-90 ${cx} ${cy})"><title>${esc(labels[i] ?? '')}: ${fmtSeries(d.series[0]?.name, v)}</title></circle>`
       }).join('') + legend(labels, vals, w, h, d.series[0]?.name)
     }
-    case 'heatmap': {
-      // Full matrix: two dimensions (cross-tab) or categories x measures,
-      // axis labels on both sides, value in every cell that fits, signed
-      // colour scale with its range. One measure: labelled tile grid.
-      const { cells, rowLabels, colLabels, valueName, lx, ty } = heatmapLayout(d, w, h, top)
-      const vmax = Math.max(...cells.map((c) => Math.abs(c.value)), 1e-9)
-      const vmin = Math.min(...cells.map((c) => c.value), 0)
-      const cellSvg = cells.map((c, i) => {
-        const t = Math.abs(c.value) / vmax
-        const fill = c.value < 0 ? '#e5484d' : PAL[0]
-        const showValue = c.cw > 34 && c.ch > 15
-        const showLabel = !rowLabels.length && c.cw > 30 && c.ch > 24
-        return `<rect class="fade datum" style="animation-delay:${i * 20}ms" x="${c.x + 1.5}" y="${c.y + 1.5}" width="${Math.max(1, c.cw - 3)}" height="${Math.max(1, c.ch - 3)}" rx="4" fill="${fill}" opacity="${0.12 + t * 0.88}"><title>${esc(c.row)} · ${esc(c.col)}: ${fmtSeries(rowLabels.length && d.series.length > 1 && !crossTab(d) ? c.col : valueName, c.value)}</title></rect>`
-          + (showLabel ? `<text x="${c.x + c.cw / 2}" y="${c.y + c.ch / 2 - 2}" text-anchor="middle" font-size="9" font-weight="700" fill="${t > 0.55 ? '#fff' : '#173f5f'}"><title>${esc(c.row)}</title>${esc(fitText(c.row, c.cw - 6, 9))}</text>` : '')
-          + (showValue ? `<text x="${c.x + c.cw / 2}" y="${c.y + c.ch / 2 + (showLabel ? 11 : 3)}" text-anchor="middle" font-size="9" font-weight="700" fill="${t > 0.55 ? '#fff' : '#173f5f'}">${esc(fitText(fmtSeries(valueName, c.value), c.cw - 6, 9))}</text>` : '')
-      }).join('')
-      const colHeads = colLabels.map((c, ci) => {
-        const cell = cells[ci]
-        return cell ? `<text x="${cell.x + cell.cw / 2}" y="${ty - 6}" text-anchor="middle" class="l"><title>${esc(c)}</title>${esc(fitText(c, cell.cw - 4, 10))}</text>` : ''
-      }).join('')
-      const rowHeads = rowLabels.map((r, ri) => {
-        const cell = cells[ri * Math.max(colLabels.length, 1)]
-        return cell ? `<text x="${lx - 6}" y="${cell.y + cell.ch / 2 + 3}" text-anchor="end" class="l"><title>${esc(r)}</title>${esc(fitText(r, lx - 12, 10))}</text>` : ''
-      }).join('')
-      const scale = `<text x="12" y="${h - 7}" class="l">${esc(fitText(valueName, w * 0.4, 10))}: ${esc(fmtSeries(valueName, vmin))} – ${esc(fmtSeries(valueName, vmax))}</text>`
-      return colHeads + rowHeads + cellSvg + scale
-    }
-    case 'choropleth': {
+    case 'heatmap': case 'choropleth': {
       const cols = Math.ceil(Math.sqrt(vals.length * (w / Math.max(h - top, 1))))
       const rows = Math.ceil(vals.length / cols)
       const cw = (w - 24) / cols, ch = (h - top - 16) / rows
       return vals.map((v, i) => {
         const x = 12 + (i % cols) * cw, y = top + 8 + Math.floor(i / cols) * ch
         const t = Math.abs(v) / max
-        return `<rect class="fade datum" style="animation-delay:${i * 30}ms" x="${x + 2}" y="${y + 2}" width="${Math.max(1, cw - 4)}" height="${Math.max(1, ch - 4)}" rx="6" fill="${PAL[0]}" opacity="${0.15 + t * 0.85}"><title>${esc(labels[i] ?? '')}: ${fmtSeries(d.series[0]?.name, v)}</title></rect><text x="${x + cw / 2}" y="${y + ch / 2 + 3}" text-anchor="middle" font-size="10" font-weight="700" fill="${t > 0.55 ? '#fff' : '#173f5f'}"><title>${esc(String(labels[i] ?? ''))}</title>${esc(fitText(String(labels[i] ?? ''), cw - 8, 10))}</text>`
+        return `<rect class="fade" style="animation-delay:${i * 30}ms" x="${x + 2}" y="${y + 2}" width="${Math.max(1, cw - 4)}" height="${Math.max(1, ch - 4)}" rx="6" fill="${PAL[0]}" opacity="${0.15 + t * 0.85}"><title>${esc(labels[i] ?? '')}: ${fmtSeries(d.series[0]?.name, v)}</title></rect><text x="${x + cw / 2}" y="${y + ch / 2 + 3}" text-anchor="middle" font-size="10" font-weight="700" fill="${t > 0.55 ? '#fff' : '#173f5f'}">${esc(String(labels[i] ?? '').slice(0, 10))}</text>`
       }).join('')
     }
     case 'boxplot': {
@@ -1127,92 +839,31 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       }).join('')
     }
     case 'gantt': {
-      // Start..end on a real domain (dates arrive as large numbers: the
-      // domain is min..max of both columns, never 0..max). One measure:
-      // value-length bars from zero.
       const shown = Math.min(vals.length, fitRows(16))
-      const hasEnd = vals2.length > 0
-      const starts = vals.slice(0, shown)
-      const ends = hasEnd ? vals2.slice(0, shown) : vals.slice(0, shown)
-      const dlo = hasEnd ? Math.min(...starts, ...ends) : Math.min(0, ...vals)
-      const dhi = hasEnd ? Math.max(...starts, ...ends) : Math.max(0, ...vals)
-      const span = dhi - dlo || 1
+      const ends = vals2.length ? vals2 : mag
+      const span = Math.max(...ends.map(Math.abs), ...mag, 1e-9)
       const rh = (h - top - 16) / Math.max(shown, 1)
       const lx = Math.min(110, w * 0.3), tw = Math.max(20, w - lx - 20)
-      const X = (v: number) => lx + (tw * (v - dlo)) / span
-      const grid = Array.from({ length: 5 }, (_, i) => {
-        const v = dlo + (span * i) / 4
-        return `<line x1="${X(v)}" y1="${top + 8}" x2="${X(v)}" y2="${top + 8 + shown * rh}" stroke="rgba(23,63,95,.1)"/><text x="${X(v)}" y="${h - 4}" text-anchor="middle" class="l">${esc(compact(v))}</text>`
-      }).join('')
-      return grid + starts.map((v, i) => {
-        const from = hasEnd ? Math.min(v, ends[i]) : Math.min(0, v)
-        const to = hasEnd ? Math.max(v, ends[i]) : Math.max(0, v)
-        const x = X(from)
-        const bw = Math.max(4, X(to) - x)
-        const title = hasEnd
-          ? `${esc(String(labels[i] ?? ''))} · ${esc(d.series[0]?.name ?? 'Start')}: ${fmtSeries(d.series[0]?.name, v)} · ${esc(d.series[1]?.name ?? 'End')}: ${fmtSeries(d.series[1]?.name, ends[i])} · ${compact(Math.abs(ends[i] - v))}`
-          : `${esc(String(labels[i] ?? ''))}: ${fmtSeries(d.series[0]?.name, v)}`
-        return `<text x="${lx - 6}" y="${top + 8 + i * rh + rh / 2 + 3}" text-anchor="end" class="l"><title>${esc(String(labels[i] ?? ''))}</title>${esc(fitText(String(labels[i] ?? ''), lx - 12, 10))}</text><rect class="fade datum" style="animation-delay:${i * 60}ms" x="${x}" y="${top + 8 + i * rh + 2}" width="${bw}" height="${Math.max(3, rh - 6)}" rx="5" fill="${PAL[i % 10]}"><title>${title}</title></rect>`
+      return vals.slice(0, shown).map((v, i) => {
+        const start = vals2.length ? Math.min(Math.abs(v), span) : 0
+        const x = lx + (tw * start) / span
+        const bw = Math.max(4, Math.min(lx + tw - x, (tw * (vals2.length ? Math.max(Math.abs(ends[i]) - Math.abs(v), span * 0.02) : Math.abs(v))) / span))
+        return `<text x="${lx - 6}" y="${top + 8 + i * rh + rh / 2 + 3}" text-anchor="end" class="l">${esc(String(labels[i] ?? '').slice(0, 14))}</text><rect class="fade" style="animation-delay:${i * 60}ms" x="${x}" y="${top + 8 + i * rh + 2}" width="${bw}" height="${Math.max(3, rh - 6)}" rx="5" fill="${PAL[i % 10]}"><title>${esc(labels[i] ?? '')}: ${fmtSeries(d.series[0]?.name, v)}</title></rect>`
       }).join('') + moreNote(shown)
     }
     case 'sankey': {
-      // Cross-tab: flows first dimension -> second dimension, node heights
-      // are the dimension totals. One dimension: Total -> categories.
-      const ct = crossTab(d)
-      const flows: { from: string; to: string; value: number; weight: number }[] = ct
-        ? ct.rows.flatMap((r) => ct.cols
-            .filter((c) => ct.cells.has(cellKey(r, c)))
-            .map((c) => ({ from: r, to: c, value: ct.cells.get(cellKey(r, c)) ?? 0, weight: Math.abs(ct.cells.get(cellKey(r, c)) ?? 0) })))
-        : vals.map((v, i) => ({ from: 'Total', to: String(labels[i] ?? ''), value: v, weight: Math.abs(v) }))
-      const valueName = ct?.valueName ?? d.series[0]?.name
-      const wTotal = flows.reduce((acc, f) => acc + f.weight, 0) || 1
-      const leftNodes = [...new Set(flows.map((f) => f.from))]
-      const rightNodes = [...new Set(flows.map((f) => f.to))]
-      const nodeWeight = (side: 'from' | 'to', name: string) =>
-        flows.filter((f) => f[side] === name).reduce((acc, f) => acc + f.weight, 0)
-      const gap = 6
-      const availH = Math.max(20, h - top - 24)
-      const nodeH = (side: 'from' | 'to', nodes: string[]) => {
-        const inner = Math.max(10, availH - gap * Math.max(0, nodes.length - 1))
-        const map = new Map<string, { y: number; height: number }>()
-        let y = top + 12
-        for (const name of nodes) {
-          const height = Math.max(2, (inner * nodeWeight(side, name)) / wTotal)
-          map.set(name, { y, height })
-          y += height + gap
-        }
-        return map
-      }
-      const left = nodeH('from', leftNodes)
-      const right = nodeH('to', rightNodes)
-      const lx = Math.min(130, Math.max(84, w * 0.3)), rx = Math.max(lx + 50, w - Math.min(160, Math.max(96, w * 0.36)))
-      const leftUsed = new Map<string, number>()
-      const rightUsed = new Map<string, number>()
-      const flowSvg = flows.map((f, i) => {
-        const ln = left.get(f.from)!, rn = right.get(f.to)!
-        const lh = (ln.height * f.weight) / Math.max(nodeWeight('from', f.from), 1e-9)
-        const rhgt = (rn.height * f.weight) / Math.max(nodeWeight('to', f.to), 1e-9)
-        const ly = ln.y + (leftUsed.get(f.from) ?? 0)
-        const ry = rn.y + (rightUsed.get(f.to) ?? 0)
-        leftUsed.set(f.from, (leftUsed.get(f.from) ?? 0) + lh)
-        rightUsed.set(f.to, (rightUsed.get(f.to) ?? 0) + rhgt)
-        const mid = (lx + rx) / 2
-        return `<path class="fade datum" style="animation-delay:${i * 50}ms" d="M${lx},${ly} C${mid},${ly} ${mid},${ry} ${rx},${ry} L${rx},${ry + rhgt} C${mid},${ry + rhgt} ${mid},${ly + lh} ${lx},${ly + lh} Z" fill="${PAL[leftNodes.indexOf(f.from) % 10]}" opacity=".38"><title>${esc(f.from)} → ${esc(f.to)}: ${fmtSeries(valueName, f.value)} · ${((f.weight / wTotal) * 100).toFixed(1)}%</title></path>`
+      const weights = magTotal > 0 ? mag : vals.map(() => 1)
+      const wTotal = weights.reduce((x, y) => x + y, 0)
+      const leftH = Math.max(20, h - top - 24)
+      const lx = Math.min(120, w * 0.28), rx = Math.max(lx + 40, w - Math.min(150, w * 0.36))
+      let y = top + 12
+      const flows = vals.map((v, i) => {
+        const fh = (leftH * weights[i]) / wTotal
+        const s = `<path class="fade" style="animation-delay:${i * 60}ms" d="M${lx},${top + 12} C${w / 2},${top + 12} ${w / 2},${y + fh / 2} ${rx},${y} L${rx},${y + fh} C${w / 2},${y + fh} ${w / 2},${top + 12 + leftH} ${lx},${top + 12 + leftH} Z" fill="${PAL[i % 10]}" opacity=".35"/><rect x="${rx}" y="${y}" width="14" height="${Math.max(2, fh)}" fill="${PAL[i % 10]}"/><text x="${rx + 20}" y="${y + fh / 2 + 3}" class="l">${esc(String(labels[i] ?? '').slice(0, 14))} · ${compact(v)}</text>`
+        y += fh
+        return s
       }).join('')
-      const nodeSvg = (nodes: string[], map: Map<string, { y: number; height: number }>, x: number, side: 'from' | 'to') =>
-        nodes.map((name, i) => {
-          const nd = map.get(name)!
-          const totalValue = ct
-            ? (side === 'from' ? ct.rowTotals.get(name) : ct.colTotals.get(name)) ?? 0
-            : side === 'from' ? total : vals[labels.findIndex((l) => String(l) === name)] ?? 0
-          const label = side === 'from'
-            ? `<text x="${x - 20}" y="${nd.y + nd.height / 2 + 3}" text-anchor="end" class="l"><title>${esc(name)}: ${fmtSeries(valueName, totalValue)}</title>${esc(fitText(name, lx - 26, 10))}</text>`
-            : `<text x="${x + 20}" y="${nd.y + nd.height / 2 + 3}" class="l"><title>${esc(name)}: ${fmtSeries(valueName, totalValue)}</title>${esc(fitText(`${name} · ${fmtSeries(valueName, totalValue)}`, w - rx - 24, 10))}</text>`
-          return `<rect x="${x - 14}" y="${nd.y}" width="14" height="${nd.height}" fill="${side === 'from' ? PAL[i % 10] : '#173f5f'}"><title>${esc(name)}: ${fmtSeries(valueName, totalValue)}</title></rect>${label}`
-        }).join('')
-      const heads = ct
-        ? `<text x="${lx - 14}" y="${top + 8}" class="l">${esc(fitText(ct.rowName, lx, 10))}</text><text x="${rx - 14}" y="${top + 8}" class="l">${esc(fitText(ct.colName, w - rx, 10))}</text>` : ''
-      return heads + flowSvg + nodeSvg(leftNodes, left, lx, 'from') + nodeSvg(rightNodes, right, rx, 'to')
+      return `<rect x="${lx - 14}" y="${top + 12}" width="14" height="${leftH}" fill="#173f5f"/><text x="${lx - 20}" y="${top + 12 + leftH / 2}" text-anchor="end" class="v">Total ${compact(total)}</text>${flows}`
     }
     case 'profitloss': {
       const diffs = vals.map((v, i) => (i ? v - vals[i - 1] : 0))
@@ -1508,19 +1159,12 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target)}`
       }).join('')
     }
     case 'rose': {
-      // Nightingale rose: equal sectors, radius by sqrt(value) so petal
-      // AREA is proportional to the value (no baseline offset).
       const n = vals.length
-      const legendRows = Math.ceil(Math.min(labels.length, 6) / (w < 340 ? 2 : 3))
-      const legendH = legendRows * 15 + 10
-      const R = Math.max(12, Math.min(w, h - top - legendH) / 2 - 10)
-      const cy = top + (h - top - legendH) / 2
       return vals.map((v, i) => {
         const a0 = (i / n) * Math.PI * 2 - Math.PI / 2, a1 = ((i + 1) / n) * Math.PI * 2 - Math.PI / 2
-        const r = R * Math.sqrt(Math.abs(v) / max)
-        const share = magTotal > 0 ? ((Math.abs(v) / magTotal) * 100).toFixed(1) : '0.0'
-        return `<path class="pop datum" style="animation-delay:${i * 60}ms" d="M${cx},${cy} L${cx + r * Math.cos(a0)},${cy + r * Math.sin(a0)} A${r},${r} 0 0 1 ${cx + r * Math.cos(a1)},${cy + r * Math.sin(a1)} Z" fill="${PAL[i % 10]}" opacity=".88" stroke="#fff" stroke-width="2"><title>${esc(String(labels[i] ?? ''))}: ${fmtSeries(d.series[0]?.name, v)} · ${share}%</title></path>`
-      }).join('') + legend(labels, vals, w, h, d.series[0]?.name, true)
+        const r = R * (0.25 + 0.75 * (Math.abs(v) / max))
+        return `<path class="pop" style="animation-delay:${i * 60}ms" d="M${cx},${cy} L${cx + r * Math.cos(a0)},${cy + r * Math.sin(a0)} A${r},${r} 0 0 1 ${cx + r * Math.cos(a1)},${cy + r * Math.sin(a1)} Z" fill="${PAL[i % 10]}" opacity=".88" stroke="#fff" stroke-width="2"><title>${esc(String(labels[i] ?? ''))}: ${fmtSeries(d.series[0]?.name, v)}</title></path>`
+      }).join('') + legend(labels, vals, w, h, d.series[0]?.name)
     }
     case 'activity': {
       const semi = DESIGN === 'Semi', sweep = DESIGN === '270°' ? 0.75 : semi ? 0.5 : 1
@@ -1599,9 +1243,8 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target)}`
   }
 }
 
-function legend(labels: string[], vals: number[], w: number, h: number, seriesName?: string, share = false): string {
+function legend(labels: string[], vals: number[], w: number, h: number, seriesName?: string): string {
   const items = labels.slice(0, 6)
-  const magTotal = vals.reduce((a, v) => a + Math.abs(v), 0)
   const perRow = w < 340 ? 2 : 3, cw = (w - 24) / perRow
   const rows = Math.ceil(items.length / perRow)
   const bandY = h - 8 - rows * 15
@@ -1609,9 +1252,7 @@ function legend(labels: string[], vals: number[], w: number, h: number, seriesNa
   return `<rect x="6" y="${bandY - 3}" width="${w - 12}" height="${rows * 15 + 8}" rx="6" fill="#fff" opacity=".92"/>`
     + items.map((lab, i) => {
       const x = 12 + (i % perRow) * cw, y = bandY + Math.floor(i / perRow) * 15
-      const pct = share && magTotal > 0 ? ` · ${((Math.abs(vals[i]) / magTotal) * 100).toFixed(1)}%` : ''
-      const more = i === items.length - 1 && labels.length > items.length ? ` +${labels.length - items.length} more` : ''
-      const text = `${String(lab)} ${fmtSeries(seriesName, vals[i])}${pct}${more}`
+      const text = `${String(lab)} ${fmtSeries(seriesName, vals[i])}`
       return `<rect x="${x}" y="${y}" width="9" height="9" rx="2" fill="${PAL[i % 10]}"/><text x="${x + 13}" y="${y + 8}" class="l"><title>${esc(text)}</title>${esc(fitText(text, cw - 20, 10))}</text>`
     }).join('')
 }
@@ -1660,7 +1301,7 @@ function gauge(value: number, max: number, cx: number, cy: number, R: number, va
       s = arc(1, R, 'rgba(23,63,95,.15)', 14) + arc(f, R, PAL[2], 14) + needle(cx, cy, R * 0.85, f)
       break
   }
-  return `<g class="datum"><title>${esc(name)}: ${fmtSeries(name, value)} · ${fmtSeries(name, min)} – ${fmtSeries(name, max)}</title>${s}</g><text x="${cx - R}" y="${cy + 18}" text-anchor="middle" class="l">${esc(fmtSeries(name, min))}</text><text x="${cx + R}" y="${cy + 18}" text-anchor="middle" class="l">${esc(fmtSeries(name, max))}</text><text x="${cx}" y="${cy + 40}" text-anchor="middle" class="big fade">${esc(fmtSeries(name, value))}</text><text x="${cx}" y="${cy + 58}" text-anchor="middle" class="l">${esc(name)} · ${esc(variant)}</text>`
+  return s + `<text x="${cx}" y="${cy + 34}" text-anchor="middle" class="big fade">${compact(value)}</text><text x="${cx}" y="${cy + 54}" text-anchor="middle" class="l">${esc(name)} · ${esc(variant)}</text>`
 }
 
 function needle(cx: number, cy: number, len: number, f: number): string {
@@ -1668,592 +1309,3 @@ function needle(cx: number, cy: number, len: number, f: number): string {
   return `<line x1="${cx}" y1="${cy}" x2="${cx + len * Math.cos(ang)}" y2="${cy + len * Math.sin(ang)}" stroke="#173f5f" stroke-width="3" stroke-linecap="round"/><circle cx="${cx}" cy="${cy}" r="6" fill="#173f5f"/>`
 }
 
-
-// ---------------------------------------------------------------------------
-// Hover model (bklit parity): every chart type exposes the datum under the
-// cursor as category + series rows with formatted values, so the editor,
-// Animated style and Dashboard share one tooltip/crosshair/dim behaviour
-// instead of native SVG <title> (slow, unstyled, absent on many marks).
-// Order matches renderAnimated: time labels chronological, share charts
-// largest-first. `index` is the cross-filter position the Dashboard has
-// always used (rendered position for share charts, data position else);
-// null marks aggregates ("Other") that must not cross-filter.
-
-export interface HoverRow {
-  name: string
-  value: string
-  color: string
-}
-export interface HoverPoint {
-  label: string
-  rows: HoverRow[]
-  /** One-line "Series: value · …" for aria labels. */
-  detail: string
-  index: number | null
-  /** Share of the absolute total for share charts, else null. */
-  share: number | null
-  /** Datum centre as visual fractions (scatter/heatmap/sankey), for
-   * nearest-datum hover instead of slot guessing. */
-  at?: { x: number; y: number; y0?: number; y1?: number }
-  /** Sunburst ring: 0 = outer leaf, 1 = inner dimension segment. */
-  level?: number
-}
-export type HoverLayout = 'x' | 'y' | 'angle' | 'ring' | 'grid' | 'none'
-
-const SHARE_CHARTS = ['pie', 'ring', 'funnel', 'treemap', 'chord', 'network', 'decomposition']
-const ANGLE_CHARTS = ['pie', 'ring', 'sunburst', 'rose', 'radar', 'chord', 'network', 'globe', 'globebklit']
-const Y_CHARTS = ['funnel', 'gantt', 'bullet', 'lollipop', 'multirow', 'table', 'matrix', 'sankey']
-
-export function hoverLayout(chart: string, design?: string | null): HoverLayout {
-  if (ANGLE_CHARTS.includes(chart)) return 'angle'
-  if (chart === 'radial' || chart === 'activity') return 'ring'
-  if (chart === 'heatmap' || chart === 'choropleth' || chart === 'calendar') return 'grid'
-  if (chart === 'bar' && design === 'Horizontal') return 'y'
-  if (chart === 'linear' && !(design ?? '').includes('Vertical')) return 'y'
-  if (Y_CHARTS.includes(chart)) return 'y'
-  if (chart === 'gauge' || chart === 'boxplot' || chart === 'pictogram' || chart === 'scatter' || chart === 'fx-glow') return 'none'
-  return 'x'
-}
-
-/** Charts whose bklit island already draws its own spring tooltip +
- * crosshair + dots; the Svelte tooltip must not duplicate those. Pie,
- * ring, radial, radar, funnel and sparkline islands have hover motion
- * (slice pop, dim, crosshair) but no data panel, so they get ours. */
-export function bklitHasTooltip(chart: string): boolean {
-  return ['area', 'bar', 'line', 'composed', 'candlestick', 'profitloss', 'live', 'particle'].includes(chart)
-}
-
-/** The bklit catalog is a demo composition: several charts truncate to a
- * top-N, drop a second measure, or synthesise their geometry (gauge =
- * top-category share, boxplot/heatmap/gantt = invented samples, sankey/
- * sunburst = fabricated splits, waterfall = month-over-month). Real
- * visual data must never be dropped or invented, so those render in SVG
- * (same hover model) and only charts that draw every category and
- * measure run as bklit islands. */
-export function bklitFits(chart: string, data: ChartData): boolean {
-  const n = data.labels.length
-  const s = data.series.length
-  if (!n || s < 1 || s > 2) return false
-  const twoSeries = ['area', 'line', 'composed', 'radial', 'radar']
-  if (s === 2 && !twoSeries.includes(chart)) return false
-  const caps: Record<string, number> = {
-    area: 18, line: 18, composed: 18, candlestick: 18,
-    profitloss: 18, live: 18, particle: 18, sparkline: 18,
-    bar: 7, pie: 6, ring: 4, radial: 12, radar: 8, funnel: 5,
-  }
-  const cap = caps[chart]
-  if (cap === undefined || n > cap) return false
-  // Share islands filter non-positive slices out of the drawing.
-  if (['pie', 'ring', 'funnel', 'radial', 'radar'].includes(chart) &&
-    data.series[0].values.some((v) => !(v > 0))) return false
-  return true
-}
-
-const fmtHover = (name: string, v: number, formats: Record<string, string | null>, title?: string | null): string => {
-  if (!Number.isFinite(v)) return '—'
-  const hint = /%|yoy|growth|margin|\brate\b|\bratio\b/i.test(`${name} ${title ?? ''}`) &&
-    Math.abs(v) <= 5 && !formats[name]?.includes('%')
-  return hint ? formatWithString(v, '+0.0%;-0.0%') : formatWithString(v, formats[name], true)
-}
-
-export function hoverPoints(
-  chart: string,
-  data: ChartData,
-  opts: { design?: string | null; height?: number; width?: number; title?: string | null; formats?: Record<string, string | null>; palette?: string[] } = {},
-): HoverPoint[] {
-  const pal = opts.palette ?? ANIMATED_THEMES.Default.pal
-  const formats = opts.formats ?? {}
-  const height = opts.height ?? 300
-  const width = opts.width ?? 420
-  const top = opts.title && chart !== 'kpi' && chart !== 'card' ? 30 : 10
-  const fitRows = (rowH: number) => Math.max(1, Math.floor((height - top - 18) / rowH))
-  const labelOf = (i: number) => String(data.labels[i] ?? '').trim() || '(Blank)'
-  const make = (label: string, rows: HoverRow[], index: number | null, share: number | null = null): HoverPoint => ({
-    label, rows, index, share,
-    detail: rows.map((r) => `${r.name}: ${r.value}`).join(' · '),
-  })
-
-  // Gauge: one reading with its scale, not one point per category.
-  if (chart === 'gauge') {
-    const names = ['Value', 'Minimum', 'Maximum', 'Target']
-    const rows = data.series.slice(0, 4).map((sr, i) => ({
-      name: sr.name || names[i], value: fmtHover(sr.name, sr.values[0] ?? 0, formats, opts.title), color: pal[i % pal.length],
-    }))
-    return rows.length ? [make(opts.title?.trim() || data.series[0].name, rows, 0)] : []
-  }
-  // Box plot: the distribution of the value series.
-  if (chart === 'boxplot' && data.series.length) {
-    const sorted = [...data.series[0].values].sort((a, b) => a - b)
-    const q = (f: number) => sorted[Math.min(sorted.length - 1, Math.floor(f * sorted.length))]
-    const rows = [['Maximum', sorted[sorted.length - 1]], ['Q3', q(0.75)], ['Median', q(0.5)], ['Q1', q(0.25)], ['Minimum', sorted[0]]]
-      .map(([name, v], i) => ({ name: name as string, value: fmtHover(data.series[0].name, v as number, formats, opts.title), color: pal[i % pal.length] }))
-    return [make(data.series[0].name, rows, 0)]
-  }
-  // KPI/card strip of measures: one point per measure.
-  if ((chart === 'kpi' || chart === 'card' || chart === 'multirow') && data.series.length > 1 && data.labels.length <= 2) {
-    return data.series.map((sr, i) => make(sr.name, [{
-      name: sr.name, value: fmtHover(sr.name, sr.values[sr.values.length - 1] ?? 0, formats, opts.title), color: pal[i % pal.length],
-    }], i))
-  }
-  // KPI/card single reading: the drawn value is the LAST row, with its
-  // delta vs previous and target — not the first category row.
-  if ((chart === 'kpi' || chart === 'card') && data.series.length) {
-    const sr = data.series[0]
-    const v = sr.values[sr.values.length - 1] ?? 0
-    const prev = sr.values.length > 1 ? sr.values[sr.values.length - 2] : null
-    const rows: HoverRow[] = [{ name: sr.name, value: fmtHover(sr.name, v, formats, opts.title), color: pal[0] }]
-    if (prev) rows.push({
-      name: 'Change',
-      value: `${v - prev > 0 ? '+' : ''}${fmtHover(sr.name, v - prev, formats, opts.title)} (${(((v - prev) / Math.abs(prev)) * 100).toFixed(1)}%)`,
-      color: v - prev >= 0 ? '#22a06b' : '#e5484d',
-    })
-    const target = data.series[1]
-    if (target) {
-      const tv = target.values[target.values.length - 1] ?? 0
-      rows.push({ name: target.name, value: `${fmtHover(target.name, tv, formats, opts.title)}${tv ? ` · ${((v / tv) * 100).toFixed(1)}% of target` : ''}`, color: pal[2 % pal.length] })
-    }
-    return [make(opts.title?.trim() || sr.name, rows, data.labels.length - 1)]
-  }
-  // Table/matrix: the drawn rows, in drawn order (Top-N / chronological
-  // sort replicated from renderBody so the tooltip names the row under
-  // the cursor, never its neighbour).
-  if ((chart === 'table' || chart === 'matrix') && data.rows?.length && data.headers?.length) {
-    const headers = data.headers
-    let order = data.rows.map((_, i) => i)
-    if (chart === 'table' && !/month|date|year/i.test(headers.join(' '))) {
-      const meta = /^(rank|id|code|year|month|day|week|quarter|index|row|#)$|%|yoy|growth|margin|\brate\b|\bratio\b/i
-      const salesCol = headers.findIndex((hd) => /sales|revenue|amount|value|total/i.test(hd) && !meta.test(hd.trim()))
-      const numeric = headers.map((_, c) => data.rows!.some((r) => !Number.isNaN(num(r[c] ?? ''))))
-      const sortCol = salesCol >= 0 ? salesCol : numeric.findIndex((nn, c) => c > 0 && nn && !meta.test(headers[c].trim()))
-      if (sortCol > 0) order = order.slice().sort((a, b) => (num(data.rows![b][sortCol]) || 0) - (num(data.rows![a][sortCol]) || 0))
-    }
-    const monthCol = headers.findIndex((hd, c) => /month/i.test(hd) || data.rows!.filter((r) => monthIndex(r[c] ?? '') >= 0).length >= Math.min(3, data.rows!.length))
-    if (monthCol >= 0 && data.rows.some((r) => monthIndex(r[monthCol] ?? '') >= 0)) {
-      const yearCol = headers.findIndex((hd) => /^year$/i.test(hd.trim()))
-      order = order.slice().sort((a, b) =>
-        (yearCol >= 0 ? (num(data.rows![a][yearCol]) || 0) - (num(data.rows![b][yearCol]) || 0) : 0) ||
-        monthIndex(data.rows![a][monthCol] ?? '') - monthIndex(data.rows![b][monthCol] ?? ''))
-    }
-    const shown = Math.min(order.length, Math.max(1, Math.floor((height - top - 50) / 16)))
-    return order.slice(0, shown).map((ri) => {
-      const row = data.rows![ri]
-      const rows = headers.slice(1).map((hd, c) => {
-        const cell = row[c + 1] ?? ''
-        const v = num(cell)
-        return {
-          name: hd,
-          value: Number.isNaN(v) ? cell : fmtHover(hd, v, formats, opts.title),
-          color: pal[c % pal.length],
-        }
-      }).filter((r) => r.value !== '')
-      return make(String(row[0] ?? '').trim() || '(Blank)', rows, ri)
-    })
-  }
-
-  if (!data.labels.length) return []
-
-  // Scatter: nearest datum in x/y space, rows are the x/y(/size) measures.
-  if ((chart === 'scatter' || chart === 'fx-glow') && data.series.length) {
-    const { points } = scatterLayout(data, width, height, top)
-    const keys0 = data.labels.map((l) => timeKey(String(l)))
-    const drawn = keys0.length > 1 && keys0.every((k) => k !== null)
-      ? data.labels.map((_, i) => i).sort((a, b) => (keys0[a]! - keys0[b]!) || a - b)
-      : data.labels.map((_, i) => i)
-    return drawn.map((i, pos) => ({
-      ...make(labelOf(i), data.series.map((sr, si) => ({
-        name: sr.name, value: fmtHover(sr.name, sr.values[i] ?? 0, formats, opts.title), color: pal[(data.series.length > 1 ? si : pos) % pal.length],
-      })), i),
-      at: { x: points[i].x / width, y: points[i].y / height },
-    }))
-  }
-  // Heatmap: one point per drawn cell, centre from the shared layout.
-  if (chart === 'heatmap' && data.series.length) {
-    const { cells, valueName } = heatmapLayout(data, width, height, top)
-    const ct = crossTab(data)
-    return cells.map((c) => ({
-      ...make(ct || data.series.length > 1 ? `${c.row} · ${c.col}` : c.row, [{
-        name: ct ? valueName : c.col,
-        value: fmtHover(ct ? valueName : c.col, c.value, formats, opts.title),
-        color: c.value < 0 ? '#e5484d' : pal[0],
-      }], c.index),
-      at: { x: (c.x + c.cw / 2) / width, y: (c.y + c.ch / 2) / height },
-    }))
-  }
-  // Sankey: one point per flow, in drawn order; at.y is the flow band
-  // centre at mid-chart so hover picks the flow under the cursor.
-  if (chart === 'sankey' && data.series.length) {
-    const ct = crossTab(data)
-    const flows = ct
-      ? ct.rows.flatMap((r) => ct.cols.filter((c) => ct.cells.has(cellKey(r, c)))
-          .map((c) => ({ from: r, to: c, value: ct.cells.get(cellKey(r, c)) ?? 0, index: (ct.cellRows.get(cellKey(r, c))?.count === 1 ? ct.cellRows.get(cellKey(r, c))!.first : null) as number | null })))
-      : data.labels.map((l, i) => ({ from: 'Total', to: String(l), value: data.series[0].values[i] ?? 0, index: i as number | null }))
-    const wTotal = flows.reduce((acc, f) => acc + Math.abs(f.value), 0) || 1
-    const valueName = ct?.valueName ?? data.series[0].name
-    // Replay the render stacking to get each flow's mid band centre.
-    const leftNodes = [...new Set(flows.map((f) => f.from))]
-    const rightNodes = [...new Set(flows.map((f) => f.to))]
-    const nodeWeight = (side: 'from' | 'to', name: string) =>
-      flows.filter((f) => f[side] === name).reduce((acc, f) => acc + Math.abs(f.value), 0)
-    const availH = Math.max(20, height - top - 24)
-    const nodeMap = (side: 'from' | 'to', nodes: string[]) => {
-      const inner = Math.max(10, availH - 6 * Math.max(0, nodes.length - 1))
-      const map = new Map<string, { y: number; height: number }>()
-      let y = top + 12
-      for (const name of nodes) {
-        const height2 = Math.max(2, (inner * nodeWeight(side, name)) / wTotal)
-        map.set(name, { y, height: height2 })
-        y += height2 + 6
-      }
-      return map
-    }
-    const left = nodeMap('from', leftNodes)
-    const right = nodeMap('to', rightNodes)
-    const leftUsed = new Map<string, number>()
-    const rightUsed = new Map<string, number>()
-    return flows.map((f) => {
-      const ln = left.get(f.from)!, rn = right.get(f.to)!
-      const lh = (ln.height * Math.abs(f.value)) / Math.max(nodeWeight('from', f.from), 1e-9)
-      const rh = (rn.height * Math.abs(f.value)) / Math.max(nodeWeight('to', f.to), 1e-9)
-      const ly = ln.y + (leftUsed.get(f.from) ?? 0) + lh / 2
-      const ry = rn.y + (rightUsed.get(f.to) ?? 0) + rh / 2
-      leftUsed.set(f.from, (leftUsed.get(f.from) ?? 0) + lh)
-      rightUsed.set(f.to, (rightUsed.get(f.to) ?? 0) + rh)
-      const share = Math.abs(f.value) / wTotal
-      return {
-        ...make(`${f.from} → ${f.to}`, [
-          { name: valueName, value: fmtHover(valueName, f.value, formats, opts.title), color: pal[leftNodes.indexOf(f.from) % pal.length] },
-          { name: 'Share', value: `${(share * 100).toFixed(1)}%`, color: pal[leftNodes.indexOf(f.from) % pal.length] },
-        ], f.index, share),
-        at: { x: 0.5, y: ((ly + ry) / 2) / height, y0: ly / height, y1: ry / height },
-      }
-    })
-  }
-  // Sunburst: cross-tab points in datum order (inner segment, then its
-  // leaves); one dimension = sorted category ring.
-  if (chart === 'sunburst' && data.series.length) {
-    const ct = crossTab(data)
-    if (!ct) {
-      const mag = data.series[0].values.map(Math.abs)
-      const wTotal = mag.reduce((a, b) => a + b, 0) || 1
-      const order0 = data.labels.map((_, i) => i).sort((a, b) => mag[b] - mag[a] || a - b)
-      return order0.map((i, pos) => {
-        const share = mag[i] / wTotal
-        return {
-          ...make(labelOf(i), [
-            { name: data.series[0].name, value: fmtHover(data.series[0].name, data.series[0].values[i] ?? 0, formats, opts.title), color: pal[pos % pal.length] },
-            { name: 'Share', value: `${(share * 100).toFixed(1)}%`, color: pal[pos % pal.length] },
-          ], pos, share),
-          level: 0,
-        }
-      })
-    }
-    const wTotal = [...ct.cells.values()].reduce((acc, v) => acc + Math.abs(v), 0) || 1
-    const points: HoverPoint[] = []
-    ct.rows.forEach((r, ri) => {
-      const rowShare = ct.cols.reduce((acc, c) => acc + Math.abs(ct.cells.get(cellKey(r, c)) ?? 0), 0) / wTotal
-      if (opts.design !== 'One Ring')
-        points.push({
-          ...make(r, [
-            { name: ct.valueName, value: fmtHover(ct.valueName, ct.rowTotals.get(r) ?? 0, formats, opts.title), color: pal[ri % pal.length] },
-            { name: 'Share', value: `${(rowShare * 100).toFixed(1)}%`, color: pal[ri % pal.length] },
-          ], null, rowShare),
-          level: 1,
-        })
-      ct.cols
-        .filter((c) => ct.cells.has(cellKey(r, c)))
-        .sort((x, y) => Math.abs(ct.cells.get(cellKey(r, y)) ?? 0) - Math.abs(ct.cells.get(cellKey(r, x)) ?? 0))
-        .forEach((c) => {
-          const v = ct.cells.get(cellKey(r, c)) ?? 0
-          const share = Math.abs(v) / wTotal
-          const seen = ct.cellRows.get(cellKey(r, c))
-          points.push({
-            ...make(`${r} · ${c}`, [
-              { name: ct.valueName, value: fmtHover(ct.valueName, v, formats, opts.title), color: pal[ri % pal.length] },
-              { name: 'Share', value: `${(share * 100).toFixed(1)}%`, color: pal[ri % pal.length] },
-            ], seen && seen.count === 1 ? seen.first : null, share),
-            level: 0,
-          })
-        })
-    })
-    return points
-  }
-  // Waterfall: delta points in drawn order plus the closing Total point.
-  if (chart === 'waterfall' && data.series.length) {
-    const vals = data.series[0].values
-    const totalAt = data.labels.findIndex((l) => /^total$/i.test(String(l).trim()))
-    const keys0 = data.labels.map((l) => timeKey(String(l)))
-    const timeLike0 = keys0.length > 1 && keys0.every((k) => k !== null)
-    const deltaIdx = data.labels.map((_, i) => i).filter((i) => i !== totalAt)
-    if (timeLike0) deltaIdx.sort((a, b) => (keys0[a]! - keys0[b]!) || a - b)
-    let run = 0
-    const points = deltaIdx.map((i) => {
-      run += vals[i] ?? 0
-      return make(labelOf(i), [
-        { name: data.series[0].name, value: `${(vals[i] ?? 0) > 0 ? '+' : ''}${fmtHover(data.series[0].name, vals[i] ?? 0, formats, opts.title)}`, color: (vals[i] ?? 0) >= 0 ? '#22a06b' : '#e5484d' },
-        { name: 'Running total', value: fmtHover(data.series[0].name, run, formats, opts.title), color: pal[0] },
-      ], i)
-    })
-    const finalTotal = totalAt >= 0 ? vals[totalAt] : run
-    points.push(make('Total', [{
-      name: data.series[0].name, value: fmtHover(data.series[0].name, finalTotal, formats, opts.title), color: '#173f5f',
-    }], totalAt >= 0 ? totalAt : null))
-    return points
-  }
-
-  // Drawn order, mirroring renderAnimated.
-  const keys = data.labels.map((l) => timeKey(String(l)))
-  const timeLike = keys.length > 1 && keys.every((k) => k !== null)
-  const shareSort = SHARE_CHARTS.includes(chart) && data.series.length >= 1
-  let order = data.labels.map((_, i) => i)
-  if (timeLike) order = order.slice().sort((a, b) => (keys[a]! - keys[b]!) || a - b)
-  else if (shareSort) order = order.slice().sort((a, b) =>
-    Math.abs(data.series[0].values[b] ?? 0) - Math.abs(data.series[0].values[a] ?? 0) || a - b)
-  // Only the marks actually drawn get hover points.
-  const caps: Record<string, number> = {
-    funnel: fitRows(18), gantt: fitRows(16), bullet: fitRows(16), lollipop: fitRows(16),
-    multirow: fitRows(18), chord: 10, network: 10, decomposition: 10,
-    globe: 12, globebklit: 12, radial: 8, activity: 6, radar: 12, pictogram: 1,
-  }
-  if (chart === 'bar' && opts.design === 'Horizontal') caps.bar = Math.max(1, Math.floor((height - top - 34) / Math.max(16, data.series.length * 11 + 6)))
-  if (chart === 'linear' && !(opts.design ?? '').includes('Vertical')) caps.linear = fitRows(18)
-  const cap = caps[chart]
-  const magTotal = data.series.length
-    ? data.series[0].values.reduce((a, v) => a + Math.abs(v), 0) : 0
-  const shareOf = (i: number) => (magTotal > 0 && data.series.length
-    ? Math.abs(data.series[0].values[i] ?? 0) / magTotal : null)
-
-  const pointFor = (i: number, pos: number): HoverPoint => {
-    const share = SHARE_CHARTS.includes(chart) || chart === 'rose' || chart === 'pictogram' ? shareOf(i) : null
-    let rows: HoverRow[]
-    if (!data.series.length) {
-      const headers = data.headers ?? []
-      const row = data.rows?.[i] ?? [data.labels[i]]
-      rows = row.slice(1).map((cell, c) => ({
-        name: headers[c + 1] ?? `Field ${c + 2}`, value: String(cell), color: pal[c % pal.length],
-      })).filter((r) => r.value !== '')
-      if (!rows.length) rows = [{ name: headers[0] ?? 'Value', value: labelOf(i), color: pal[pos % pal.length] }]
-    } else {
-      rows = data.series.map((sr, si) => ({
-        name: sr.name,
-        value: fmtHover(sr.name, sr.values[i] ?? 0, formats, opts.title),
-        color: data.series.length > 1 ? pal[si % pal.length] : pal[pos % pal.length],
-      }))
-      if (chart === 'gantt' && data.series.length > 1) {
-        const dur = Math.abs((data.series[1].values[i] ?? 0) - (data.series[0].values[i] ?? 0))
-        rows.push({ name: 'Duration', value: compact(dur), color: pal[pos % pal.length] })
-      }
-      if ((chart === 'profitloss' || chart === 'candlestick') && pos > 0) {
-        const prev = data.series[0].values[order[pos - 1]] ?? 0
-        const change = (data.series[0].values[i] ?? 0) - prev
-        rows.push({
-          name: 'Change',
-          value: `${change > 0 ? '+' : ''}${fmtHover(data.series[0].name, change, formats, opts.title)}`,
-          color: change >= 0 ? '#22a06b' : '#e5484d',
-        })
-      }
-    }
-    if (share !== null) rows.push({ name: 'Share', value: `${(share * 100).toFixed(1)}%`, color: pal[pos % pal.length] })
-    return make(labelOf(i), rows, shareSort && !timeLike ? pos : i, share)
-  }
-
-  if (chart === 'treemap' && order.length > 12) {
-    const rest = order.slice(11)
-    const restShare = magTotal > 0
-      ? rest.reduce((a, i) => a + Math.abs(data.series[0]?.values[i] ?? 0), 0) / magTotal : null
-    const restValue = rest.reduce((a, i) => a + (data.series[0]?.values[i] ?? 0), 0)
-    return [
-      ...order.slice(0, 11).map((i, pos) => pointFor(i, pos)),
-      make('Other', [
-        { name: data.series[0]?.name ?? 'Value', value: fmtHover(data.series[0]?.name ?? '', restValue, formats, opts.title), color: pal[11 % pal.length] },
-        ...(restShare !== null ? [{ name: 'Share', value: `${(restShare * 100).toFixed(1)}%`, color: pal[11 % pal.length] }] : []),
-        { name: 'Categories', value: String(rest.length), color: pal[11 % pal.length] },
-      ], null, restShare),
-    ]
-  }
-  return (cap !== undefined ? order.slice(0, cap) : order).map((i, pos) => pointFor(i, pos))
-}
-
-/** Which hover point sits under a cursor fraction of the visual box.
- * Cartesian charts snap to the nearest slot (bklit crosshair), share
- * charts follow the slice angle / tile share, row charts the row. */
-export function hoverIndexAt(
-  chart: string,
-  points: HoverPoint[],
-  xFrac: number,
-  yFrac: number,
-  opts: { design?: string | null; width?: number; height?: number; title?: string | null; island?: boolean } = {},
-): number | null {
-  const n = points.length
-  if (!n) return null
-  const width = opts.width ?? 420
-  const height = opts.height ?? 300
-  const top = opts.title && chart !== 'kpi' && chart !== 'card' ? 30 : 10
-  const clampSlot = (f: number) => Math.min(n - 1, Math.max(0, Math.floor(f * n)))
-  // Nearest datum centre (scatter x/y, heatmap cells, sankey flow bands).
-  if (points.every((pt) => pt.at)) {
-    let best = 0, bestDist = Infinity
-    points.forEach((pt, i) => {
-      const dx = (xFrac - pt.at!.x) * width
-      const dy = (yFrac - pt.at!.y) * height
-      // Sankey bands cross at mid-chart: expected band centre follows
-      // the cursor x from source segment (y0) to target segment (y1).
-      const t = Math.min(1, Math.max(0, (xFrac - 0.22) / 0.56))
-      const smooth = t * t * (3 - 2 * t)
-      const expectedY = pt.at!.y0 !== undefined && pt.at!.y1 !== undefined
-        ? pt.at!.y0 + (pt.at!.y1 - pt.at!.y0) * smooth : pt.at!.y
-      const dist = chart === 'sankey' ? Math.abs(yFrac - expectedY) * height : dx * dx + dy * dy
-      if (dist < bestDist) { bestDist = dist; best = i }
-    })
-    return best
-  }
-  // Gauge: only over the gauge itself, not the card corners.
-  if (chart === 'gauge') {
-    const cy = top + (height - top) / 2
-    const R = Math.max(12, Math.min(width, height - top) / 2 - 18)
-    return Math.hypot(xFrac * width - width / 2, yFrac * height - cy) <= R + 16 ? 0 : null
-  }
-  if (n === 1) return 0
-  // KPI/card measure strip: grid of cards (2 columns when narrow).
-  if (chart === 'kpi' || chart === 'card') {
-    const cols = (width - 24) / n < 118 && n > 2 ? 2 : n
-    const rows = Math.ceil(n / cols)
-    const col = Math.min(cols - 1, Math.max(0, Math.floor(xFrac * cols)))
-    const row = Math.min(rows - 1, Math.max(0, Math.floor(yFrac * rows)))
-    return Math.min(n - 1, row * cols + col)
-  }
-  const layout = hoverLayout(chart, opts.design)
-  if (layout === 'angle') {
-    // Ring island is concentric value/max rings with a side legend, not
-    // donut slices: radius picks the ring, angle must be on its arc.
-    if (chart === 'ring' && opts.island) {
-      const legendW = Math.min(220, Math.max(150, width * 0.44))
-      const size = Math.max(80, Math.min(width - legendW - 10, height))
-      const cx = Math.max(0, (width - (size + 10 + legendW)) / 2) + size / 2, cy = height / 2
-      const dx = xFrac * width - cx, dy = yFrac * height - cy
-      const dist = Math.hypot(dx, dy)
-      const outer = size / 2 - 10
-      const gap = opts.design === 'Thick' ? 4 : 5
-      const wanted = opts.design === 'Thin' ? 6 : opts.design === 'Thick' ? 22 : 14
-      const hole = Math.max(34, size * 0.2)
-      const stroke = Math.max(5, Math.min(wanted, (outer - hole) / n - gap))
-      const baseInner = Math.max(hole, outer - n * (stroke + gap) + gap)
-      const band = Math.floor((dist - baseInner + gap / 2) / (stroke + gap))
-      if (band < 0 || band >= n) return null
-      const frac = (((Math.atan2(dy, dx) + Math.PI / 2) / (Math.PI * 2)) % 1 + 1) % 1
-      const maxShare = Math.max(...points.map((pt) => pt.share ?? 0), 1e-9)
-      if (frac > (points[band].share ?? 0) / maxShare + 0.02) return null
-      return band
-    }
-    // Pixel geometry: fraction-space atan2 skews the angle on wide cards.
-    // SVG share charts reserve a legend band below the circle; islands
-    // centre the square (pie Labels / ring reserve a side legend).
-    let cx = width / 2
-    let cy = height / 2
-    let R = Math.min(width, height) / 2
-    let inner = 0
-    if (opts.island) {
-      const sideLegend = chart === 'pie' && opts.design === 'Labels'
-      const legendW = sideLegend ? Math.min(220, Math.max(150, width * 0.44)) : 0
-      const size = Math.max(80, Math.min(width - legendW - (sideLegend ? 10 : 0), height))
-      cx = sideLegend ? Math.max(0, (width - (size + 10 + legendW)) / 2) + size / 2 : width / 2
-      R = size / 2
-      inner = chart === 'pie' && opts.design !== 'Pie' ? size * 0.3 : 0
-    } else if (['pie', 'ring', 'sunburst', 'rose'].includes(chart)) {
-      const legendRows = Math.ceil(Math.min(n, 6) / (width < 340 ? 2 : 3))
-      const legendH = legendRows * 15 + 10
-      R = Math.max(12, Math.min(width, height - top - legendH) / 2 - 10)
-      cy = top + (height - top - legendH) / 2
-      inner = chart === 'ring' ? R * (opts.design === 'Thin' ? 0.78 : opts.design === 'Thick' ? 0.4 : 0.58)
-        : chart === 'pie' ? (opts.design === 'Pie' ? 0 : opts.design === 'Donut' ? R * 0.58 : 0)
-        : chart === 'sunburst' ? R * 0.3 : 0
-    }
-    const dx = xFrac * width - cx
-    const dy = yFrac * height - cy
-    const dist = Math.hypot(dx, dy)
-    if (['pie', 'ring', 'sunburst', 'rose'].includes(chart)) {
-      if (dist > R + 6 || dist < inner) return null
-    } else if (dist < Math.min(width, height) * 0.07 && chart !== 'radar') return null
-    const frac = (((Math.atan2(dy, dx) + Math.PI / 2) / (Math.PI * 2)) % 1 + 1) % 1
-    // Equal-sector / equal-node charts: sector by angle, never by share.
-    if (chart === 'rose') return clampSlot(frac)
-    if (chart === 'radar' || chart === 'chord' || chart === 'network' || chart === 'globe' || chart === 'globebklit')
-      return Math.round(frac * n) % n
-    if (chart === 'sunburst') {
-      const level = !opts.island && opts.design !== 'One Ring' && dist < R * 0.59 && points.some((pt) => pt.level === 1) ? 1 : 0
-      const ring = points.map((pt, i) => [pt, i] as const).filter(([pt]) => (pt.level ?? 0) === level)
-      let acc = 0
-      for (const [pt, i] of ring) {
-        acc += pt.share ?? 0
-        if (frac <= acc) return i
-      }
-      return ring.length ? ring[ring.length - 1][1] : null
-    }
-    if (points.every((pt) => pt.share !== null)) {
-      let acc = 0
-      for (let i = 0; i < n; i++) {
-        acc += points[i].share ?? 0
-        if (frac <= acc) return i
-      }
-      return n - 1
-    }
-    return clampSlot(frac)
-  }
-  if (layout === 'ring') {
-    const r = Math.hypot(xFrac - 0.5, yFrac - 0.52) / 0.5
-    if (r > 1.05) return null
-    return Math.min(n - 1, Math.max(0, Math.floor((1 - r) * n)))
-  }
-  if (layout === 'grid') {
-    const cols = chart === 'calendar' ? 14
-      : Math.max(1, Math.ceil(Math.sqrt(n * (width / Math.max(height - 40, 1)))))
-    const rows = Math.ceil(n / cols)
-    const col = Math.min(cols - 1, Math.max(0, Math.floor(xFrac * cols)))
-    const row = Math.min(rows - 1, Math.max(0, Math.floor(yFrac * rows)))
-    return Math.min(n - 1, row * cols + col)
-  }
-  if (layout === 'y') {
-    // Row geometry per surface: island horizontal bars have fixed
-    // margins; SVG horizontal bars reserve legend + value axis.
-    let topPx = opts.title ? 38 : 18
-    let bottomPx = 8
-    if (chart === 'bar' && opts.design === 'Horizontal') {
-      if (opts.island) { topPx = 12; bottomPx = 28 }
-      else {
-        const multi = (points[0]?.rows.length ?? 1) > 1
-        topPx = top + 8 + (multi ? 16 : 0)
-        bottomPx = 26
-      }
-    }
-    const f = (yFrac * height - topPx) / Math.max(10, height - topPx - bottomPx)
-    if (f < -0.02 || f > 1.02) return null
-    return clampSlot(f)
-  }
-  if (layout === 'x') {
-    if (chart === 'treemap' && points.every((pt) => pt.share !== null)) {
-      let acc = 0
-      for (let i = 0; i < n; i++) {
-        acc += points[i].share ?? 0
-        if (xFrac <= acc) return i
-      }
-      return n - 1
-    }
-    const axisCharts = ['bar', 'line', 'area', 'composed', 'waterfall', 'candlestick', 'profitloss', 'stream', 'sparkline', 'live', 'particle']
-    // Island margins are fixed CSS px; sparkline island pads 12px and
-    // spans the full width (no axes).
-    const left = opts.island
-      ? chart === 'sparkline' ? 12 : 58
-      : axisCharts.includes(chart) ? Math.min(48, Math.max(30, width * 0.16)) : 12
-    const right = opts.island
-      ? chart === 'sparkline' ? 12 : chart === 'bar' ? 28 : chart === 'composed' ? 56 : 24
-      : 12
-    const px = xFrac * width
-    if (opts.island && (px < left || px > width - right)) return null
-    const f = (px - left) / Math.max(10, width - left - right)
-    // Point charts draw datums edge-to-edge: nearest point, not slot.
-    const pointCharts = ['line', 'area', 'live', 'particle', 'fx-lightband', 'fx-aurora']
-    if (pointCharts.includes(chart) || (chart === 'sparkline' && opts.design !== 'Bars'))
-      return Math.min(n - 1, Math.max(0, Math.round(f * (n - 1))))
-    return clampSlot(f)
-  }
-  return 0
-}

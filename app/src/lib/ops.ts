@@ -73,7 +73,7 @@ function listenProgress(): Promise<unknown> {
 /** Runs registry command `id` with `params`. */
 export async function execute<K extends OpsId>(id: K, params: OpsParams<K>, options: CallOptions = {}): Promise<OpsOutcome<OpsOutput<K>>> {
   if (!hasBackend) return { ok: false, error: NO_BACKEND, kind: 'backend' }
-  const requestId = options.requestId ?? `ui-${++seq}-${Math.random().toString(36).slice(2, 10)}`
+  const requestId = options.requestId ?? `ui-${++seq}`
   if (options.latest) {
     const previous = latestRequests.get(options.latest)
     if (previous) void cancel(previous)

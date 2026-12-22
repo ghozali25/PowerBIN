@@ -42,10 +42,6 @@ export interface Data {
   cats: [string, number][];
   dests: [string, number][];
   destNames?: Record<string, string>;
-  /** Real measure names behind the values (PowerBIN visual data). */
-  series?: string[];
-  formatValue?: (series: number, value: number) => string;
-  __uid?: number;
 }
 
 const PAL = ["var(--chart-1)", "var(--chart-2)", "var(--chart-3)", "var(--chart-4)", "var(--chart-5)"];
@@ -183,7 +179,7 @@ function Pie({ d, design }: { d: Data; design: string }) {
           >
             {design === "Pattern"
               ? data.map((x, i) => (
-                  <PatternPreset key={x.label} id={`gb-pie-${d.__uid ?? 0}-${i}`} preset={patterns[i % patterns.length] as any} color={x.color} tileBackground={`color-mix(in oklch, ${x.color} 28%, transparent)`} />
+                  <PatternPreset key={x.label} id={`gb-pie-${i}`} preset={patterns[i % patterns.length] as any} color={x.color} tileBackground={`color-mix(in oklch, ${x.color} 28%, transparent)`} />
                 ))
               : null}
             {data.map((x, i) => (
@@ -192,11 +188,11 @@ function Pie({ d, design }: { d: Data; design: string }) {
                 index={i}
                 showGlow={design === "Glow"}
                 hoverEffect="translate"
-                {...(design === "Pattern" ? { fill: `url(#gb-pie-${d.__uid ?? 0}-${i})` } : {})}
+                {...(design === "Pattern" ? { fill: `url(#gb-pie-${i})` } : {})}
               />
             ))}
             {design !== "Pie" ? (
-              <PieCenter defaultLabel={d.series?.[0] || "Revenue"} prefix="" formatOptions={{ notation: "compact", maximumFractionDigits: 2 } as any} />
+              <PieCenter defaultLabel="Revenue" prefix="" formatOptions={{ notation: "compact", maximumFractionDigits: 1 } as any} />
             ) : null}
           </PieChart>
         </div>
@@ -251,12 +247,11 @@ function Radial({ d, design }: { d: Data; design: string }) {
      made the axis labels collide. */
   const data = d.months.slice(-12).map(([m, rev, inv]) => ({ month: monthLabel(m), revenue: rev, invoice: inv }));
   const series = [
-    { dataKey: "revenue", label: d.series?.[0] || "Revenue", color: "var(--chart-1)" },
-    { dataKey: "invoice", label: d.series?.[1] || "Invoice", color: "var(--chart-3)" },
+    { dataKey: "revenue", label: "Revenue", color: "var(--chart-1)" },
+    { dataKey: "invoice", label: "Invoice", color: "var(--chart-3)" },
   ];
   const maxStack = Math.max(...data.map((x) => x.revenue + x.invoice), 1);
-  const maxSingle = Math.max(...data.map((x) => x.revenue), 1);
-  const maxInvoice = Math.max(...data.map((x) => x.invoice), 1);
+  const maxSingle = Math.max(...data.map((x) => Math.max(x.revenue, x.invoice)), 1);
   return (
     <Measure>
       {(w, h) => (
@@ -278,17 +273,14 @@ function Radial({ d, design }: { d: Data; design: string }) {
               <RadialAxis labelOrientation="horizontal" />
               {design === "Dots" ? <RadialDotBar rows={12} /> : null}
               {design === "Bars" || design === "Glow" ? <RadialBar cornerRadius={3} stackGap={1} /> : null}
-              {design !== "Lines" && data.some((x) => x.invoice) ? (
-                <RadialLine dataKey="invoice" stroke="var(--chart-3)" strokeWidth={2} maxValue={maxInvoice} />
-              ) : null}
               {design === "Lines" ? (
                 <>
-                  <RadialLine dataKey="invoice" stroke="var(--chart-3)" strokeWidth={2} maxValue={maxInvoice} />
+                  <RadialLine dataKey="invoice" stroke="var(--chart-3)" strokeWidth={2} maxValue={maxSingle} />
                   <RadialLine dataKey="revenue" stroke="var(--chart-1)" strokeWidth={2.5} maxValue={maxSingle} />
                 </>
               ) : null}
-              <RadialCenter defaultLabel={d.series?.[0] || "Revenue"} formatOptions={{ notation: "compact", maximumFractionDigits: 2 } as any} />
-              <RadialLegend formatValue={(v: number) => d.formatValue ? d.formatValue(0, v) : compact(v)} />
+              <RadialCenter defaultLabel="Revenue" formatOptions={{ notation: "compact", maximumFractionDigits: 1 } as any} />
+              <RadialLegend formatValue={compact} />
             </RadialChart>
           </div>
         </div>
@@ -306,8 +298,8 @@ function Radar({ d, design }: { d: Data; design: string }) {
   const maxRev = Math.max(...buckets.map((m) => m[1]), 1);
   const maxInv = Math.max(...buckets.map((m) => m[2]), 1);
   const data = [
-    { label: d.series?.[0] || "Revenue", color: "var(--chart-1)", values: Object.fromEntries(buckets.map(([, r], i) => [`b${i}`, Math.sqrt(r / maxRev) * 96])) },
-    { label: d.series?.[1] || "Invoice", color: "var(--chart-3)", values: Object.fromEntries(buckets.map(([, , v], i) => [`b${i}`, Math.sqrt(v / maxInv) * 96])) },
+    { label: "Revenue", color: "var(--chart-1)", values: Object.fromEntries(buckets.map(([, r], i) => [`b${i}`, Math.sqrt(r / maxRev) * 88])) },
+    { label: "Invoice", color: "var(--chart-3)", values: Object.fromEntries(buckets.map(([, , v], i) => [`b${i}`, Math.sqrt(v / maxInv) * 88])) },
   ];
   /* RadarArea has no fillOpacity prop (fill is fixed at 0.15); Outline/Dots
      lower the polygon fill via a scoped style on the area paths only. */
@@ -319,10 +311,10 @@ function Radar({ d, design }: { d: Data; design: string }) {
           {cls ? (
             <style>{`.${cls} svg path{fill-opacity:${design === "Outline" ? 0 : 0.04} !important}`}</style>
           ) : null}
-          <RadarChart data={data as any} metrics={metrics as any} size={size} levels={4} margin={38}>
+          <RadarChart data={data as any} metrics={metrics as any} size={size} levels={4} margin={62}>
             <RadarGrid showLabels={false} />
             <RadarAxis />
-            <RadarLabels offset={7} fontSize={10} />
+            <RadarLabels offset={10} fontSize={10} />
             {data.map((x, i) => (
               <RadarArea
                 key={x.label}
@@ -507,7 +499,7 @@ function Sunburst({ d, design }: { d: Data; design: string }) {
         ? { value }
         : {
             children: dests.map(([code, dv]) => ({
-              name: trunc(code, 10),
+              name: trunc(destLabel(d, code), 10),
               value: (value * dv) / destTotal,
             })),
           }),
@@ -530,7 +522,7 @@ function Sunburst({ d, design }: { d: Data; design: string }) {
               <SunburstSegment key={arc.id} index={arc.arcIndex} />
             ))}
             <SunburstCenter />
-            <SunburstLabels fontSize={8.5} />
+            <SunburstLabels fontSize={9} />
           </SunburstChart>
         </div>
       )}

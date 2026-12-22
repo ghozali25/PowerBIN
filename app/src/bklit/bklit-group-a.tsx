@@ -35,7 +35,7 @@ import {
 import { Grid } from "./bklit-src/charts/grid";
 import { XAxis } from "./bklit-src/charts/x-axis";
 import { YAxis } from "./bklit-src/charts/y-axis";
-import { ChartTooltip, TooltipContent } from "./bklit-src/charts/tooltip";
+import { ChartTooltip } from "./bklit-src/charts/tooltip";
 import { PatternPreset } from "./bklit-src/charts/pattern-preset";
 import { LinearGradient } from "./bklit-src/charts/gradients";
 
@@ -44,33 +44,7 @@ export interface Data {
   cats: [string, number][];
   dests: [string, number][];
   destNames?: Record<string, string>;
-  /** Real monthly category stacks for the Composed "Stacked" design. */
-  combo?: { label: string; revenue: number; invoice: number; qty: number;
-    cat4: number; cat7: number; cat8: number; other: number }[];
-  /** Real measure names behind revenue/invoice (PowerBIN visual data);
-   * absent in the PowerBA catalog, where the generic names are right. */
-  series?: string[];
-  /** Format a measure value with its model format string. */
-  formatValue?: (series: number, value: number) => string;
-  __uid?: number;
 }
-
-/** Tooltip panel with the real category as title and real measure names
- * + formatted values as rows (the default panel titles line/area charts
- * with the synthetic spread date and labels rows revenue/invoice). */
-const tipContent = (d: Data, keys: [string, number, string][]) =>
-  ({ point }: { point: Record<string, unknown> }) => (
-    <TooltipContent
-      title={String(point.label ?? point.fullName ?? point.name ?? "")}
-      rows={keys
-        .filter(([k]) => point[k] != null)
-        .map(([k, si, color]) => ({
-          color: typeof point.color === 'string' ? point.color : color,
-          label: d.series?.[si] || ({value:'Revenue',revenue:'Revenue',invoice:'Invoice',qty:'QTY',cat4:'Category4',cat7:'Category7',cat8:'Category8',other:'Other'} as Record<string,string>)[k] || k,
-          value: d.formatValue ? d.formatValue(si, Number(point[k])) : compact(Number(point[k])),
-        }))}
-    />
-  );
 
 const C = [
   "var(--chart-1)",
@@ -241,7 +215,7 @@ function renderArea(d: Data, design: string): React.ReactNode {
         <YAxis yAxisId="right" orientation="right" formatValue={compact} />
       )}
       <XAxis numTicks={TICKS as any} labels={xLabels(rows)} />
-      <ChartTooltip content={tipContent(d, invoice ? [["revenue", 0, C[0]], ["invoice", 1, C[2]]] : [["revenue", 0, C[0]]])} />
+      <ChartTooltip />
     </AreaChart>
   );
 }
@@ -267,16 +241,14 @@ function renderBar(d: Data, design: string): React.ReactNode {
   const rows = top6Other(source).map(([name, value], i) => ({
     // horizontal destination names stay full (BarYAxis truncates visually);
     // vertical category labels must be short or they run offside
-    name: horizontal ? name : shortCat(name) + '\u200b'.repeat(i),
-    fullName: name,
-    label: name,
+    name: horizontal ? name : shortCat(name),
     value,
     color: name === "Other" ? C[4] : C[i % C.length],
   }));
   if (!rows.length) return empty;
 
-  const patternId = `bar-pattern-${d.__uid ?? nextId("x")}`;
-  const gradientId = `bar-gradient-${d.__uid ?? nextId("x")}`;
+  const patternId = nextId("bar-pattern");
+  const gradientId = nextId("bar-gradient");
   const pattern = has("pattern", "stripe", "hatch", "dots");
   const glow = has("glow", "neon", "gradient");
   const lineCap = has("sharp", "square", "flat") ? "butt" : "round";
@@ -352,7 +324,7 @@ function renderBar(d: Data, design: string): React.ReactNode {
         ) : (
           <BarXAxis maxLabels={7} />
         )}
-        <ChartTooltip content={tipContent(d, [["value", 0, C[0]]])} />
+        <ChartTooltip />
       </BarChart>
     </div>
   );
@@ -411,7 +383,7 @@ function renderLine(d: Data, design: string): React.ReactNode {
         <YAxis yAxisId="right" orientation="right" formatValue={compact} />
       )}
       <XAxis numTicks={TICKS as any} labels={xLabels(rows)} />
-      <ChartTooltip content={tipContent(d, invoice ? [["revenue", 0, C[0]], ["invoice", 1, C[2]]] : [["revenue", 0, C[0]]])} />
+      <ChartTooltip />
     </LineChart>
   );
 }
@@ -491,8 +463,8 @@ function renderComposed(d: Data, design: string): React.ReactNode {
       {!minimal && invoice && (
         <YAxis yAxisId="right" orientation="right" formatValue={compact} />
       )}
-      <XAxis numTicks={TICKS as any} labels={xLabels(rows as MonthRow[])} />
-      <ChartTooltip content={tipContent(d, invoice ? [["revenue", 0, C[0]], ["invoice", 1, C[2]]] : [["revenue", 0, C[0]]])} />
+      <XAxis numTicks={TICKS as any} labels={xLabels(rows)} />
+      <ChartTooltip />
     </ComposedChart>
   );
 }
@@ -569,7 +541,7 @@ function renderCandlestick(d: Data, design: string): React.ReactNode {
       />
       {!minimal && <YAxis formatValue={compact} />}
       <XAxis numTicks={TICKS as any} labels={xLabels(rows)} />
-      <ChartTooltip showCrosshair={false} showDots={false} content={tipContent(d, [["revenue", 0, C[0]]])} />
+      <ChartTooltip showCrosshair={false} showDots={false} />
     </CandlestickChart>
   );
 }
@@ -621,7 +593,7 @@ function renderScatter(d: Data, design: string): React.ReactNode {
           <YAxis yAxisId="right" orientation="right" formatValue={compact} />
         )}
         <XAxis numTicks={TICKS as any} labels={xLabels(rows)} />
-        <ChartTooltip content={tipContent(d, invoice ? [["revenue", 0, C[0]], ["invoice", 1, C[2]]] : [["revenue", 0, C[0]]])} />
+        <ChartTooltip />
       </ScatterChart>
     </div>
   );
@@ -787,7 +759,7 @@ function renderParticle(d: Data, design: string): React.ReactNode {
       />
       {!minimal && <YAxis formatValue={compact} />}
       <XAxis numTicks={TICKS as any} labels={xLabels(rows)} />
-      <ChartTooltip content={tipContent(d, [["revenue", 0, C[0]]])} />
+      <ChartTooltip />
     </LineChart>
   );
 }

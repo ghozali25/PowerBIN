@@ -573,11 +573,7 @@ fn refuse_pbip_conversion(state: &AppState, slug: &str, params: &Value) -> Optio
     let dashboard = published_pbix(state, slug)?;
     let out_dir = params.get("outDir").and_then(Value::as_str)?;
     let slug_dir = Path::new(&dashboard.path).parent()?;
-    let resolved = |p: &Path| {
-        p.canonicalize()
-            .unwrap_or_else(|_| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf()))
-    };
-    if !resolved(Path::new(out_dir)).starts_with(resolved(slug_dir)) {
+    if !resolve_path(Path::new(out_dir)).starts_with(resolve_path(slug_dir)) {
         return None;
     }
     Some(op_error_json(&OpError::unsupported(
@@ -1504,26 +1500,40 @@ async fn publish_from_path(
 /// publish step did to a PBIP project's `.Report`/`.SemanticModel`
 /// folders when the project already lived in the slug's folder.
 /// Symbolic links are skipped, never followed out of the tree.
+/// A path as it will resolve once created: the nearest existing
+/// ancestor canonicalised, with the not-yet-existing tail appended.
+/// Comparing a merely absolute path against a canonical one breaks
+/// wherever canonicalisation rewrites the prefix — macOS temp dirs
+/// (`/var` → `/private/var`) and Windows (`C:\…` → `\\?\C:\…`) — which
+/// let `copy_dir(root, root/nested/copy)` slip past the into-itself
+/// guard on both while Ubuntu stayed green.
+fn resolve_path(path: &Path) -> PathBuf {
+    let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut tail: Vec<std::ffi::OsString> = Vec::new();
+    let mut cur: &Path = &abs;
+    loop {
+        if let Ok(canon) = cur.canonicalize() {
+            let mut resolved = canon;
+            for part in tail.iter().rev() {
+                resolved.push(part);
+            }
+            return resolved;
+        }
+        match (cur.parent(), cur.file_name()) {
+            (Some(parent), Some(name)) => {
+                tail.push(name.to_owned());
+                cur = parent;
+            }
+            _ => return abs,
+        }
+    }
+}
+
 fn copy_dir(src: &Path, dest: &Path) -> Result<(), String> {
     let src_canon = src
         .canonicalize()
         .map_err(|e| format!("{}: {e}", src.display()))?;
-    // The destination as it will resolve once created (its parent may
-    // already exist even when it does not).
-    let dest_abs = std::path::absolute(dest).unwrap_or_else(|_| dest.to_path_buf());
-    let dest_resolved = match dest_abs.canonicalize() {
-        Ok(p) => p,
-        Err(_) => {
-            let parent = dest_abs.parent().unwrap_or_else(|| Path::new("."));
-            let parent = parent
-                .canonicalize()
-                .unwrap_or_else(|_| parent.to_path_buf());
-            match dest_abs.file_name() {
-                Some(name) => parent.join(name),
-                None => parent,
-            }
-        }
-    };
+    let dest_resolved = resolve_path(dest);
     if dest
         .symlink_metadata()
         .is_ok_and(|m| m.file_type().is_symlink())
@@ -1695,17 +1705,7 @@ async fn docs_asset(UrlPath(path): UrlPath<String>) -> Response {
         ),
         _ => return (StatusCode::NOT_FOUND, "not found").into_response(),
     };
-    (
-        [
-            (header::CONTENT_TYPE, content_type),
-            (
-                header::CACHE_CONTROL,
-                "public, max-age=86400, stale-while-revalidate=604800",
-            ),
-        ],
-        body,
-    )
-        .into_response()
+    ([(header::CONTENT_TYPE, content_type)], body).into_response()
 }
 
 async fn landing() -> Html<&'static str> {
@@ -1862,21 +1862,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/", get(landing))
         .route("/landing/{*path}", get(landing_asset))
         .route("/visuals", get(|| async { Html(DOCS_VISUALS) }))
-        .route("/visuals/", get(|| async { Html(DOCS_VISUALS) }))
         .route("/designs", get(|| async { Html(DOCS_DESIGNS) }))
-        .route("/designs/", get(|| async { Html(DOCS_DESIGNS) }))
         .route("/docs-assets/{*path}", get(docs_asset))
         .route(
             "/assets/world.geo.json",
             get(|| async {
                 (
-                    [
-                        (axum::http::header::CONTENT_TYPE, "application/geo+json"),
-                        (
-                            axum::http::header::CACHE_CONTROL,
-                            "public, max-age=86400, stale-while-revalidate=604800",
-                        ),
-                    ],
+                    [(axum::http::header::CONTENT_TYPE, "application/geo+json")],
                     WORLD_GEOJSON,
                 )
             }),
@@ -2059,6 +2051,32 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&dest);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resolve_path_canonicalises_the_existing_ancestor() {
+        // The macOS/Windows CI failure in miniature: the destination
+        // is reached through a symlinked prefix (`/var` → `/private/var`
+        // there, `\\?\` verbatim paths on Windows) and its tail does
+        // not exist yet, so only the ancestor can canonicalise.
+        let root = scratch("resolve-root");
+        let alias = root.with_file_name(format!(
+            "{}-alias",
+            root.file_name().unwrap().to_string_lossy()
+        ));
+        let _ = std::fs::remove_file(&alias);
+        std::os::unix::fs::symlink(&root, &alias).unwrap();
+        let resolved = resolve_path(&alias.join("nested/copy"));
+        assert!(
+            resolved.starts_with(root.canonicalize().unwrap()),
+            "{}",
+            resolved.display()
+        );
+        assert!(copy_dir(&root, &alias.join("nested/copy")).is_err());
+        assert!(!root.join("nested").exists());
+        let _ = std::fs::remove_file(&alias);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
