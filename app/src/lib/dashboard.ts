@@ -1,10 +1,12 @@
 // Pure helpers of the published viewer (DashboardView) and the reading-view
 // page tabs. No backend calls, so they are unit-tested with `node --test`.
 
-/** Visual types the SVG renderer draws with a full legend / target marks. */
+/** Visual types the SVG renderer draws with a full legend / target marks.
+ * Pie/donut/funnel are NOT here: their bklit island takes the full real
+ * data (rows + realData) with the catalog counting centre / slice hover,
+ * and only falls back to SVG when bklitFits rejects the data (negative
+ * or multi-series share data). */
 const SVG_ALWAYS = new Set([
-  'pieChart',
-  'donutChart',
   'tableEx',
   'pivotTable',
   'kpi',
@@ -17,19 +19,12 @@ const SVG_ALWAYS = new Set([
   // A gauge's target / stretch fields are marks, not series: the bklit
   // island drew the value arc only and dropped the target (Stores page).
   'gauge',
-  'funnel',
 ])
 
-/** Cartesian types whose extra fields are series (legend) or a target line. */
+/** Cartesian types whose extra fields are series (legend) or a target line.
+ * Bar/column types are NOT here: the bar island draws every series from
+ * the full rows payload (data labels + hover included), small cards too. */
 const SVG_MULTI_FIELD = new Set([
-  'clusteredBarChart',
-  'barChart',
-  'clusteredColumnChart',
-  'columnChart',
-  'stackedBarChart',
-  'stackedColumnChart',
-  'hundredPercentStackedBarChart',
-  'hundredPercentStackedColumnChart',
   'lineChart',
   'areaChart',
   'stackedAreaChart',
@@ -41,9 +36,10 @@ const SVG_MULTI_FIELD = new Set([
 ])
 
 /**
- * Whether the viewer must use the SVG renderer for a visual: multi-series
- * charts (the Loyalty 100%-stacked column included) get every series in the
- * legend there, while the bklit island draws a single series.
+ * Whether the viewer must use the SVG renderer for a visual. Pie/donut/
+ * funnel and bar/column (any size, any series count) run as bklit
+ * islands on the full data; multi-series line/area/combo still get
+ * every series in the SVG legend there.
  */
 export function svgOnlyForVisual(visualType: string, fieldCount: number): boolean {
   return SVG_ALWAYS.has(visualType) || (fieldCount >= 3 && SVG_MULTI_FIELD.has(visualType))
