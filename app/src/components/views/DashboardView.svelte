@@ -278,8 +278,13 @@
     selected = null
     oninteract?.()
   }
+  // Hover (tooltip/crosshair/dim) works on every chart via
+  // AnimatedVisual; these types also cross-filter on datum click.
   const clickable = (v: VisualDto) =>
-    ['clusteredColumnChart', 'columnChart', 'clusteredBarChart', 'barChart', 'pieChart', 'donutChart', 'treemap', 'funnel'].includes(v.visualType)
+    ['clusteredColumnChart', 'columnChart', 'clusteredBarChart', 'barChart', 'stackedBarChart', 'stackedColumnChart',
+     'pieChart', 'donutChart', 'treemap', 'funnel', 'lineChart', 'areaChart', 'stackedAreaChart',
+     'lineClusteredColumnComboChart', 'lineStackedColumnComboChart', 'waterfallChart', 'scatterChart', 'ribbonChart',
+    ].includes(v.visualType)
 </script>
 
 <div class="dashboard" bind:this={dashboardEl} bind:clientWidth={surfaceW} bind:clientHeight={surfaceH}>
