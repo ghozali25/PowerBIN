@@ -114,7 +114,7 @@ html,body{background:#060a14!important;color:#f4f7fc}
 .catalog-container{color:#173f5f}
 .catalog-container .card{color:#173f5f}
 .brand{color:#f4f7fc!important}.catalog-container .card h2,.catalog-container .card h3{color:#173f5f}
-.catalog-container header h1{color:#173f5f}
+.catalog-container header h1,.catalog-container header h2{color:#173f5f}.catalog-container header h2{font-size:28px}
 </style></head><body><script>history.scrollRestoration="manual";addEventListener("load",()=>setTimeout(()=>scrollTo(0,0),50))</script>
 <header class="nav" id="nav">
   <a href="/" class="brand" aria-label="PowerBIN home"><img class="brand-mark" src="/favicon.png" alt="" width="32" height="32">PowerBIN</a>
@@ -143,7 +143,7 @@ h1{color:#0f3556}
 .card{border-top:3px solid #f97316!important}
 </style>
 
-<header><h1>Designs</h1></header>
+<header><h2>Designs</h2></header>
 <main>
 <section class="card"><h2>KPI Card</h2><div class="sel" id="kpiSel"></div><div class="stage" id="kpiStage"></div></section>
 <section class="card"><h2>Combo Chart</h2><div class="sel" id="comboSel"></div><div class="stage" id="comboStage" style="display:block;padding:10px"></div><div class="legend" id="comboLegend"></div></section>
@@ -162,15 +162,9 @@ const D={"rev": 1564812898287.0, "qty": 2842573.0, "months": [["2019-04", 686730
 const last12=D.months.slice(-12),prev12=D.months.slice(-24,-12);
 const sum=a=>a.reduce((s,x)=>s+x[1],0),rev12=sum(last12),revPrev=sum(prev12),delta=(rev12/revPrev-1)*100,target=rev12/0.87,pct=Math.round(rev12/target*100);
 function selector(id,items,fn){const el=document.getElementById(id);items.forEach((n,i)=>{const b=document.createElement('button');b.textContent=n;if(!i)b.className='on';b.onclick=()=>{el.querySelectorAll('button').forEach(x=>x.classList.remove('on'));b.classList.add('on');fn(n)};el.appendChild(b)});fn(items[0])}
-function spark(cv,color){const c=cv.getContext('2d'),w=cv.width=380,h=cv.height=64,v=last12.map(x=>x[1]),mx=Math.max(...v),mn=Math.min(...v);
- /* Min-baseline domain: a zero baseline flattened the ~1B tail against
-    the 247B peak ("sparkline flat to zero"). Labels keep it honest. */
- const lo=Math.log10(Math.max(1,mn)),hi=Math.log10(Math.max(10,mx)),top=14,bot=h-14;
- const Y=x=>bot-(Math.log10(Math.max(1,x))-lo)/(hi-lo)*(bot-top);
- c.beginPath();v.forEach((x,i)=>{const px=i/(v.length-1)*w,py=Y(x);i?c.lineTo(px,py):c.moveTo(px,py)});
- c.strokeStyle=color;c.lineWidth=3;c.lineJoin='round';c.stroke();c.lineTo(w,h);c.lineTo(0,h);c.closePath();c.fillStyle=color+'33';c.fill();
- c.fillStyle=color;c.font='600 10px "Segoe UI"';c.textAlign='left';c.fillText('max '+fmt(mx)+' · log',2,10);
- c.textAlign='right';c.fillText('min '+fmt(mn),w-2,h-2)}
+function spark(cv,color){const c=cv.getContext('2d'),w=cv.width=380,h=cv.height=64,v=last12.map(x=>x[1]),mx=Math.max(...v);
+ c.beginPath();v.forEach((x,i)=>{const px=i/(v.length-1)*w,py=h-6-(x/mx)*(h-14);i?c.lineTo(px,py):c.moveTo(px,py)});
+ c.strokeStyle=color;c.lineWidth=3;c.lineJoin='round';c.stroke();c.lineTo(w,h);c.lineTo(0,h);c.closePath();c.fillStyle=color+'33';c.fill()}
 /* KPI */
 const kpiThemes=['Light','Dark','Navy','Mint','Sunset','Glass','IBCS','Minimal','Neon','Pastel','Forest','Mono'];
 const kpiClass={Light:'k-light',Dark:'k-dark',Navy:'k-navy',Mint:'k-mint',Sunset:'k-sunset',Glass:'k-glass',IBCS:'k-ibcs',Minimal:'k-minimal',Neon:'k-neon',Pastel:'k-pastel',Forest:'k-forest',Mono:'k-mono'};
@@ -327,7 +321,7 @@ addEventListener('powerba:replay',drawCatalog);
         <p>Open Power BI files anywhere — browser, desktop and CLI, on your own server.</p>
         <span class="status"><i class="live"></i><span id="footStatus">Checking server…</span></span>
       </div>
-      <div><h5>Product</h5><ul><li><a href="/#dashboards">Dashboards</a></li><li><a href="/#publish">Publish</a></li><li><a href="/app">Open a file</a></li></ul></div>
+      <div><h5>Product</h5><ul><li><a href="/#dashboards">Dashboards</a></li><li><a href="/#publish">Publish</a></li><li><a href="/visuals">Visuals</a></li><li><a href="/designs">Designs</a></li><li><a href="/app">Open a file</a></li></ul></div>
       <div><h5>Developers</h5><ul><li><a href="https://github.com/ghozali25/PowerBIN">GitHub</a></li><li><a href="/#features">Features</a></li><li><a href="/#platform">Platform</a></li><li><a href="/#faq">FAQ</a></li></ul></div>
     </div>
   </div>
@@ -362,4 +356,4 @@ addEventListener('powerba:replay',drawCatalog);
   document.getElementById('paletteBtn').onclick=open;
 })();
 </script>
-</body></html>
+<script>fetch('/api/version').then(r=>r.json()).then(v=>{document.getElementById('footStatus').textContent=v.name+' '+v.version+' online'}).catch(()=>{document.getElementById('footStatus').textContent='Server status unknown'})</script><style>html{scroll-padding-top:96px}</style></body></html>

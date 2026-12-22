@@ -114,7 +114,7 @@ html,body{background:#060a14!important;color:#f4f7fc}
 .catalog-container{color:#173f5f}
 .catalog-container .card{color:#173f5f}
 .brand{color:#f4f7fc!important}.catalog-container .card h2,.catalog-container .card h3{color:#173f5f}
-.catalog-container header h1{color:#173f5f}
+.catalog-container header h1,.catalog-container header h2{color:#173f5f}.catalog-container header h2{font-size:28px}
 </style></head><body><script>history.scrollRestoration="manual";addEventListener("load",()=>setTimeout(()=>scrollTo(0,0),50))</script>
 <header class="nav" id="nav">
   <a href="/" class="brand" aria-label="PowerBIN home"><img class="brand-mark" src="/favicon.png" alt="" width="32" height="32">PowerBIN</a>
@@ -132,7 +132,7 @@ html,body{background:#060a14!important;color:#f4f7fc}
 <div class="docs-search"><input id="docsSearch" type="search" placeholder="Search visuals…" aria-label="Search Visuals"><button type="button" id="paletteBtn" aria-label="Open search palette"><kbd>⌘K</kbd></button><span class="docs-count" id="docsCount"></span></div>
 </div></section><div class="catalog-container"><section class="catalog-page" id="visuals">
 
-<header><h1>Visuals</h1></header>
+<header><h2>Visuals</h2></header>
 <div class="grid" id="grid"></div>
 <script>(function(){
 
@@ -288,14 +288,10 @@ const catData={months:D.ym.map(x=>[x[0],x[1][0],x[1][2]||0,x[1][1]||0]),cats:D.c
  destNames:{IRQ:'Irak',AFG:'Afganistan',AZE:'Azerbaijan',PAK:'Pakistan',BHR:'Bahrain',
  ROU:'Rumania',KWT:'Kuwait',ARE:'Uni Emirat Arab',UAE:'Uni Emirat Arab',AUS:'Australia',
  OMN:'Oman',FIN:'Finlandia',DJI:'Djibouti'}};
-/* treemap/kpi render as themselves now (canvas catalog); aliasing
-   treemap->sunburst made the Treemap card draw a sunburst. Rendering
-   is lazy (IntersectionObserver in bklit-catalog.js): offscreen cards
-   stay empty until scrolled near, instead of ~5,000 DOM nodes up front. */
-const renderCards=()=>cards.map(c=>c[2]).forEach(t=>{
- const el=document.getElementById(t);const alias={bullet:'bar',chord:'sankey',calendar:'heatmap',wordcloud:'bar',network:'sankey',candle:'candlestick',parallel:'radar',stream:'area',activity:'gauge',horizon:'area',ridge:'area',lollipop:'bar',rose:'ring',linear:'gauge',datepicker:'slicer',slicerpanel:'slicer',kpipro:'kpi',pictogram:'bar'};if(el)PowerBACatalog.render(el,alias[t]||t,catData)});
-renderCards();
-addEventListener('powerba:replay',renderCards);
+cards.map(c=>c[2]).concat(['globe','globebklit','choropleth','live','particle','ring','radial','profitloss','fx-lightband','fx-aurora','fx-glitch','fx-glyph','fx-sparks','fx-glow']).forEach(t=>{
+ const el=document.getElementById(t);const alias={bullet:'bar',chord:'sankey',treemap:'sunburst',calendar:'heatmap',wordcloud:'bar',network:'sankey',candle:'candlestick',parallel:'radar',stream:'area',activity:'gauge',horizon:'area',ridge:'area',lollipop:'bar',rose:'ring',linear:'gauge',datepicker:'slicer',slicerpanel:'slicer',kpipro:'kpi',pictogram:'bar'};if(el&&!el.dataset.done){el.dataset.done=1;PowerBACatalog.render(el,alias[t]||t,catData)}});
+addEventListener('powerba:replay',()=>cards.map(c=>c[2]).concat(['globe','globebklit','choropleth','live','particle','ring','radial','profitloss','fx-lightband','fx-aurora','fx-glitch','fx-glyph','fx-sparks','fx-glow'])
+ .forEach(t=>{const el=document.getElementById(t);const alias={bullet:'bar',chord:'sankey',treemap:'sunburst',calendar:'heatmap',wordcloud:'bar',network:'sankey',candle:'candlestick',parallel:'radar',stream:'area',activity:'gauge',horizon:'area',ridge:'area',lollipop:'bar',rose:'ring',linear:'gauge',datepicker:'slicer',slicerpanel:'slicer',kpipro:'kpi',pictogram:'bar'};if(el&&!el.dataset.done){el.dataset.done=1;PowerBACatalog.render(el,alias[t]||t,catData)}}));
 
 addEventListener('resize',()=>document.querySelectorAll('.chart').forEach(el=>{const i=echarts.getInstanceByDom(el);i&&i.resize();}));
 
@@ -311,7 +307,7 @@ addEventListener('resize',()=>document.querySelectorAll('.chart').forEach(el=>{c
         <p>Open Power BI files anywhere — browser, desktop and CLI, on your own server.</p>
         <span class="status"><i class="live"></i><span id="footStatus">Checking server…</span></span>
       </div>
-      <div><h5>Product</h5><ul><li><a href="/#dashboards">Dashboards</a></li><li><a href="/#publish">Publish</a></li><li><a href="/app">Open a file</a></li></ul></div>
+      <div><h5>Product</h5><ul><li><a href="/#dashboards">Dashboards</a></li><li><a href="/#publish">Publish</a></li><li><a href="/visuals">Visuals</a></li><li><a href="/designs">Designs</a></li><li><a href="/app">Open a file</a></li></ul></div>
       <div><h5>Developers</h5><ul><li><a href="https://github.com/ghozali25/PowerBIN">GitHub</a></li><li><a href="/#features">Features</a></li><li><a href="/#platform">Platform</a></li><li><a href="/#faq">FAQ</a></li></ul></div>
     </div>
   </div>
@@ -346,4 +342,4 @@ addEventListener('resize',()=>document.querySelectorAll('.chart').forEach(el=>{c
   document.getElementById('paletteBtn').onclick=open;
 })();
 </script>
-<style>html,body{background:#060a14!important;color:#f4f7fc}body{padding-left:0!important}.docs-hero h1{color:#f4f7fc}.catalog-container .card h2,.catalog-container .card h3{color:#173f5f}</style></body></html>
+<style>html,body{background:#060a14!important;color:#f4f7fc}body{padding-left:0!important}.docs-hero h1{color:#f4f7fc}.catalog-container .card h2,.catalog-container .card h3{color:#173f5f}</style><script>fetch('/api/version').then(r=>r.json()).then(v=>{document.getElementById('footStatus').textContent=v.name+' '+v.version+' online'}).catch(()=>{document.getElementById('footStatus').textContent='Server status unknown'})</script><style>html{scroll-padding-top:96px}</style></body></html>
