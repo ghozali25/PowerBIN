@@ -416,9 +416,9 @@ function funnelChart(el,d){
  const {ctx,size}=setup(el),cats=catsOf(d).slice(0,6),max=cats[0]?cats[0][1]:1;
  animate(el,p=>{const[w,h]=size();ctx.clearRect(0,0,w,h);
   const bh=(h-30)/cats.length;
-  cats.forEach((c,i)=>{const fw=(w*.62)*(0.3+0.7*c[1]/max)*p,x=(w-fw)/2,y=12+i*bh;
+  cats.forEach((c,i)=>{const fw=Math.max(26,(w*.62)*(c[1]/max)*p),x=(w-fw)/2,y=12+i*bh;
    ctx.fillStyle=(d.pal||PAL)[i];ctx.beginPath();
-   if(d.design==='Trapezoid'){const nw=(w*.62)*(0.3+0.7*(cats[i+1]?cats[i+1][1]:c[1]) /max)*p;ctx.moveTo((w-fw)/2,y+2);ctx.lineTo((w+fw)/2,y+2);ctx.lineTo((w+nw)/2,y+bh-4);ctx.lineTo((w-nw)/2,y+bh-4);ctx.closePath()}else ctx.roundRect(x,y+2,fw,bh-6,d.design==='Sharp'?0:7);if(d.design==='Outline'){ctx.strokeStyle=(d.pal||PAL)[i];ctx.lineWidth=2;ctx.stroke()}else ctx.fill();
+   if(d.design==='Trapezoid'){const nw=Math.max(26,(w*.62)*((cats[i+1]?cats[i+1][1]:c[1]) /max)*p);ctx.moveTo((w-fw)/2,y+2);ctx.lineTo((w+fw)/2,y+2);ctx.lineTo((w+nw)/2,y+bh-4);ctx.lineTo((w-nw)/2,y+bh-4);ctx.closePath()}else ctx.roundRect(x,y+2,fw,bh-6,d.design==='Sharp'?0:7);if(d.design==='Outline'){ctx.strokeStyle=(d.pal||PAL)[i];ctx.lineWidth=2;ctx.stroke()}else ctx.fill();
    const label=`${c[0]} · ${compact(c[1])} · ${max?(c[1]/max*100).toFixed(0):0}%`;
    ctx.font='700 12px "Segoe UI"';
    if(fw>ctx.measureText(label).width+18){ctx.fillStyle=d.design==='Outline'?ink(d):'#fff';
@@ -652,8 +652,9 @@ function sankeyChart(el,d){
   const L=110,R=w-70,T=18,H=h-36;
   const cy=cats.map((c,i)=>T+H*(cats.slice(0,i).reduce((s,x)=>s+x[1],0)+c[1]/2)/total);
   const dy=dests.map((c,i)=>T+H*(i+.5)/dests.length);
+  const destTotal=dests.reduce((s,x)=>s+x[1],0)||1;
   cats.forEach((c,i)=>dests.forEach((ds,j)=>{
-   const f=(c[1]/total)*(1/dests.length)*p;
+   const f=(c[1]/total)*(ds[1]/destTotal)*p;
    ctx.strokeStyle=(d.pal||PAL)[i]+'55';ctx.lineWidth=Math.max(1.5,H*f*1.6);
    ctx.beginPath();ctx.moveTo(L,cy[i]);
    ctx.bezierCurveTo(w*.45,cy[i],w*.6,dy[j],R,dy[j]);ctx.stroke()}));
@@ -667,17 +668,25 @@ function sankeyChart(el,d){
 }
 function sunburstChart(el,d){
  const {ctx,size}=setup(el),cats=catsOf(d),total=cats.reduce((s,c)=>s+c[1],0)||1;
+ /* Outer ring: each category split by destination share (no cross-tab
+    in the sample data, so the split proportions are the same for every
+    category). It used to be a lighter copy of the inner ring. */
+ const dests=destsOf(d).slice(0,5),destTotal=dests.reduce((s,x)=>s+x[1],0)||1;
+ const seg=(cx,cy,r0,r1,a0,a1,fill,al)=>{
+  ctx.beginPath();ctx.arc(cx,cy,r1,a0,a1);
+  ctx.arc(cx,cy,r0,a1,a0,true);ctx.closePath();
+  ctx.globalAlpha=al;ctx.fillStyle=fill;ctx.fill();ctx.globalAlpha=1;
+  ctx.strokeStyle=dark()?'#101014':'#fff';ctx.lineWidth=2;ctx.stroke()};
  animate(el,p=>{const[w,h]=size();ctx.clearRect(0,0,w,h);
   const cx=w/2,cy=h/2,R=Math.min(w,h)/2-14;let a0=-Math.PI/2;
   cats.forEach((c,i)=>{const sweep=c[1]/total*Math.PI*2*p;
-   [[R*.36,R*.62,1],[R*.65,R,.55]].forEach(([r0,r1,al])=>{
-    ctx.beginPath();ctx.arc(cx,cy,r1,a0,a0+sweep);
-    ctx.arc(cx,cy,r0,a0+sweep,a0,true);ctx.closePath();
-    ctx.globalAlpha=al;ctx.fillStyle=(d.pal||PAL)[i%10];ctx.fill();ctx.globalAlpha=1;
-    ctx.strokeStyle=dark()?'#101014':'#fff';ctx.lineWidth=2;ctx.stroke()});
+   seg(cx,cy,R*.36,R*.62,a0,a0+sweep,(d.pal||PAL)[i%10],1);
+   let a=a0;
+   dests.forEach((ds,j)=>{const dsweep=sweep*ds[1]/destTotal;
+    seg(cx,cy,R*.65,R,a,a+dsweep,(d.pal||PAL)[j%10],.55);a+=dsweep});
    if(sweep>.32){const mid=a0+sweep/2;
     ctx.fillStyle='#fff';ctx.font='700 11px "Segoe UI"';ctx.textAlign='center';
-    ctx.fillText((c[1]/total*100).toFixed(0)+'%',cx+Math.cos(mid)*R*.82,cy+Math.sin(mid)*R*.82+4)}
+    ctx.fillText((c[1]/total*100).toFixed(0)+'%',cx+Math.cos(mid)*R*.49,cy+Math.sin(mid)*R*.49+4)}
    a0+=sweep});
   ctx.fillStyle=ink(d);ctx.textAlign='center';ctx.font='800 17px "Segoe UI"';
   ctx.fillText(compact(total),cx,cy+6)});
@@ -845,7 +854,7 @@ function choropleth(el,d){
   ctx.fillStyle=mut(d);ctx.font='10px "Segoe UI"';ctx.textAlign='left';
   ctx.fillText('0',lx,ly+22);ctx.textAlign='right';
   ctx.fillText(compact(max),lx+5*36,ly+22);ctx.textAlign='center';
-  ctx.fillText('Destination revenue',w/2,16)};
+  ctx.fillText('Destination revenue · compressed scale',w/2,16)};
  world().then(f=>{feats=f;animate(el,draw)});
  cv.onmousemove=e=>{const r=cv.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;
   const lon=x/r.width*360-180,lat=90-y/r.height*180;
