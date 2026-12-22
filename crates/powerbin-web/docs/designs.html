@@ -1,6 +1,21 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 100 100%27%3E%3Ccircle cx=%2750%27 cy=%2750%27 r=%2746%27 fill=%27%230e7490%27/%3E%3Ctext x=%2750%27 y=%2766%27 font-size=%2752%27 text-anchor=%27middle%27 fill=%27white%27 font-family=%27sans-serif%27 font-weight=%27bold%27%3EP%3C/text%3E%3C/svg%3E"><title>Designs · PowerBIN Documentation</title><script src="/docs-assets/js/powerba-anim.js"></script><link rel="stylesheet" href="/docs-assets/css/bklit.css"><script src="/docs-assets/js/bklit-charts.js"></script><script src="/docs-assets/js/bklit-catalog.js"></script>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 100 100%27%3E%3Ccircle cx=%2750%27 cy=%2750%27 r=%2746%27 fill=%27%230e7490%27/%3E%3Ctext x=%2750%27 y=%2766%27 font-size=%2752%27 text-anchor=%27middle%27 fill=%27white%27 font-family=%27sans-serif%27 font-weight=%27bold%27%3EP%3C/text%3E%3C/svg%3E"><title>Designs · PowerBIN</title>
+<script src="/docs-assets/js/powerba-anim.js"></script><script src="/docs-assets/js/bklit-catalog.js"></script>
 <style>
+body{margin:0;font-family:"Segoe UI",system-ui,sans-serif;background:linear-gradient(135deg,#dbe7f3,#eef6f5);color:#173f5f}
+header{padding:28px 32px 6px}h1{margin:0;font-size:30px;letter-spacing:-.02em}header p{color:#4a6b7c;max-width:900px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(430px,1fr));gap:18px;padding:20px 32px 40px}
+.card{background:rgba(255,255,255,.97);border:1px solid var(--pba-border,#dbe4ec);border-radius:16px;box-shadow:0 10px 28px rgba(15,76,92,.09);padding:16px}
+.card h3{margin:0 0 2px;font-size:16px}.card small{color:#6b8a99}.chart{height:320px;margin-top:8px}
+.wc span{display:inline-block;margin:4px 8px;font-weight:700}
+.picto{display:flex;gap:6px}.picto i{width:24px;height:24px;border-radius:4px;background:#e2e8f0}.picto i.on{background:#118dff}
+</style><link rel="stylesheet" href="/docs-assets/css/powerba-ui.css"><script>document.documentElement.dataset.theme=localStorage.getItem("powerba-theme")||"light"</script><script>window.echarts=window.echarts||{init:function(){return{setOption:function(){},resize:function(){}}},getInstanceByDom:function(){return null},graphic:{LinearGradient:function(){return{}}}};</script><link rel="stylesheet" href="/docs-assets/css/bklit.css"><script src="/docs-assets/js/bklit-charts.js"></script><style>
+.catalog-container{max-width:1440px;margin:0 auto;padding:8px 0 24px}
+.catalog-tabs{display:flex;gap:10px;padding:18px 32px 0}
+.catalog-tabs a{padding:8px 18px;border-radius:999px;background:#fff;color:#173a5e;font-weight:700;text-decoration:none;border:1px solid #dbe4ec}
+.catalog-tabs a:hover{border-color:#f97316;color:#f97316}
+section.catalog-page{scroll-margin-top:70px}
+</style><style>
 *{box-sizing:border-box}body{margin:0;font-family:"Segoe UI",system-ui,sans-serif;background:linear-gradient(135deg,#dbe7f3,#eef6f5);color:#173f5f}
 header{padding:28px 36px 6px}h1{margin:0;font-size:30px;letter-spacing:-.02em}.sub{color:#5b7186;margin-top:6px}
 main{padding:18px 36px 40px;display:grid;gap:22px}.card{background:#fff;border:1px solid #dbe4ec;border-radius:16px;box-shadow:0 10px 28px rgba(15,76,92,.08);padding:20px}
@@ -72,7 +87,50 @@ addEventListener('powerba:replay',drawCombo);
 .legend{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;margin-top:10px}.dot{width:11px;height:11px;border-radius:50%;display:inline-block;margin-right:6px}
 .cat-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(330px,1fr));gap:16px}.cat-card{border:1px solid #dbe4ec;border-radius:14px;padding:14px;background:#f7fafc}.cat-card h3{margin:0 0 8px;font-size:15px}.cat-chart{height:250px}.cat-chart.tall{height:420px}@media(max-width:800px){main{padding:14px}.panel{grid-template-columns:1fr 1fr}}
 .var-sel{flex-wrap:wrap;gap:4px;margin:6px 0}.var-sel button{padding:3px 8px;font-size:11px;border-radius:999px}
-</style><link rel="stylesheet" href="/docs-assets/css/powerba-ui.css"><script>document.documentElement.dataset.theme=localStorage.getItem("powerba-theme")||"light"</script><script>window.echarts=window.echarts||{init:function(){return{setOption:function(){},resize:function(){}}},getInstanceByDom:function(){return null},graphic:{LinearGradient:function(){return{}}}};</script></head><body><style>
+</style><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400&family=Instrument+Serif:ital@1&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/landing/css/style.css">
+<style>
+html,body{background:#060a14!important;color:#f4f7fc}
+.docs-hero{padding:130px 0 10px}
+.docs-hero .crumbs{color:#93a7c4;font-size:13px;margin-bottom:14px}
+.docs-hero .crumbs a{color:#c7d3e6;text-decoration:none}.docs-hero .crumbs a:hover{color:#f97316}
+.docs-search{display:flex;gap:10px;align-items:center;margin:22px 0 6px;max-width:560px}
+.docs-search input{flex:1;padding:12px 16px;border-radius:12px;border:1px solid #24365c;background:#0d1526;color:#f4f7fc;font:inherit}
+.docs-search input:focus{outline:2px solid #f97316;outline-offset:1px}
+.docs-search kbd{color:#93a7c4;border:1px solid #24365c;border-radius:6px;padding:3px 8px;font-family:"Geist Mono",monospace;font-size:12px}
+.docs-count{color:#93a7c4;font-size:13px}
+.catalog-container{background:linear-gradient(135deg,#dbe7f3,#eef6f5);border-radius:24px;margin:26px auto 70px;max-width:1480px;width:calc(100% - 48px);padding-bottom:10px}
+.palette{position:fixed;inset:0;background:rgba(4,8,18,.66);z-index:200;display:none;align-items:flex-start;justify-content:center;padding-top:12vh}
+.palette.open{display:flex}
+.palette-box{width:min(560px,92vw);background:#0d1526;border:1px solid #24365c;border-radius:16px;padding:14px;box-shadow:0 30px 80px rgba(0,0,0,.5)}
+.palette-box input{width:100%;padding:12px 14px;border-radius:10px;border:1px solid #24365c;background:#060a14;color:#f4f7fc;font:inherit}
+.palette-list{max-height:46vh;overflow:auto;margin-top:10px}
+.palette-list button{display:block;width:100%;text-align:left;padding:10px 12px;background:none;border:none;color:#e8eef7;font:inherit;cursor:pointer;border-radius:8px}
+.palette-list button:hover,.palette-list button.sel{background:#16213a;color:#f97316}
+
+.pba-topbar,.pba-drawer,.pba-overlay{display:none!important}
+.docs-hero h1{color:#f4f7fc}
+.catalog-container{color:#173f5f}
+.catalog-container .card{color:#173f5f}
+.brand{color:#f4f7fc!important}.catalog-container .card h2,.catalog-container .card h3{color:#173f5f}
+.catalog-container header h1{color:#173f5f}
+</style></head><body><script>history.scrollRestoration="manual";addEventListener("load",()=>setTimeout(()=>scrollTo(0,0),50))</script>
+<header class="nav" id="nav">
+  <a href="/" class="brand" aria-label="PowerBIN home"><img class="brand-mark" src="/favicon.png" alt="" width="32" height="32">PowerBIN</a>
+  <nav class="nav-links" aria-label="Primary">
+    <a href="/#dashboards">Dashboards</a>
+    <a href="/visuals">Visuals</a>
+    <a href="/designs" class="active">Designs</a>
+    <a href="/app">Open app</a>
+  </nav>
+  <div class="nav-cta"><a href="https://github.com/ghozali25/PowerBIN" class="link">GitHub</a></div>
+</header><main><section class="docs-hero"><div class="wrap">
+<div class="crumbs"><a href="/">Home</a> / <span>Designs</span></div>
+<h1 class="display">Designs <em>catalog.</em></h1>
+<p class="lead">KPI cards, gauges, rings and surface styles you can apply to a dashboard.</p>
+<div class="docs-search"><input id="docsSearch" type="search" placeholder="Search designs…" aria-label="Search Designs"><button type="button" id="paletteBtn" aria-label="Open search palette"><kbd>⌘K</kbd></button><span class="docs-count" id="docsCount"></span></div>
+</div></section><div class="catalog-container"><section class="catalog-page" id="designs"><style>
 .pbin-nav{position:sticky;top:0;z-index:50;display:flex;align-items:center;gap:22px;padding:10px 32px;background:#101a30;color:#e8eef7;box-shadow:0 2px 14px rgba(16,26,48,.35)}
 .pbin-nav .brand{display:flex;align-items:center;gap:10px;font-weight:800;font-size:18px;color:#fff;text-decoration:none}
 .pbin-nav .brand img{width:30px;height:30px;background:#fff;border-radius:8px;padding:2px}
@@ -98,7 +156,8 @@ h1{color:#0f3556}
 <section class="card"><h2>Slicer Panel</h2><div class="sel" id="spSel"></div><div class="stage" id="spStage"></div></section>
 <section class="card"><h2>Linear Gauge</h2><div class="sel" id="lgSel"></div><div class="stage" id="lgStage"></div></section>
 </main>
-<script>
+<script>(function(){
+
 const D={"rev": 1564812898287.0, "qty": 2842573.0, "months": [["2019-04", 686730251.0], ["2019-05", 829573480.0], ["2019-06", 440303622.0], ["2019-07", 2705606163.0], ["2019-08", 2305747732.0], ["2019-09", 28449778.0], ["2019-10", 1876494852.0], ["2019-11", 3101688949.0], ["2019-12", 5868161154.0], ["2020-01", 7006714548.0], ["2020-02", 5853809444.0], ["2020-03", 41115832.0], ["2020-04", 43528278.0], ["2020-05", 167063180.0], ["2020-06", 1204275899.0], ["2020-07", 605196605.0], ["2020-08", 1875417632.0], ["2020-09", 8368002544.0], ["2020-10", 3927354550.0], ["2020-11", 2784572058.0], ["2020-12", 2599374152.0], ["2021-01", 5749696132.0], ["2021-02", 42531866659.0], ["2021-03", 88048054397.0], ["2021-04", 28259621414.0], ["2021-05", 51098364108.0], ["2021-06", 69489026667.0], ["2021-07", 16596962319.0], ["2021-08", 92407343634.0], ["2021-09", 66986594818.0], ["2021-10", 136579958888.0], ["2021-11", 100171280532.0], ["2021-12", 207881120944.0], ["2022-01", 247646069747.0], ["2022-02", 127099348014.0], ["2022-03", 217174899799.0], ["2022-04", 1271449052.0], ["2022-05", 2107909827.0], ["2022-06", 4363056622.0], ["2022-07", 4292927419.0], ["2022-08", 899405328.0], ["2022-09", 1838761264.0]], "cats": [["Category4", 627548043032.0], ["Category7", 518018821489.0], ["Category8", 139657454091.0], ["Category2", 116276913418.0], ["Category6", 86345597677.0], ["Category5", 65011989645.0], ["Category3", 9979107418.0], ["Category9", 1678457592.0], ["Category1", 284553276.0], ["Category10", 11960649.0]], "dests": [["IRQ", 836898370465.0], ["AFG", 201005874548.0], ["AZE", 199478418230.0], ["PAK", 104658754776.0], ["BHR", 83444357979.0], ["ROU", 34077814586.0], ["KWT", 31381835052.0], ["UAE", 26177845155.0]], "rows": 7701},fmt=v=>v>=1e12?(v/1e12).toFixed(2)+'T':v>=1e9?(v/1e9).toFixed(1)+'B':v>=1e6?(v/1e6).toFixed(1)+'M':Math.round(v).toLocaleString();
 const last12=D.months.slice(-12),prev12=D.months.slice(-24,-12);
 const sum=a=>a.reduce((s,x)=>s+x[1],0),rev12=sum(last12),revPrev=sum(prev12),delta=(rev12/revPrev-1)*100,target=rev12/0.87,pct=Math.round(rev12/target*100);
@@ -246,4 +305,55 @@ drawCatalog();
 (function(){const grid=document.getElementById('fxGrid');
  PowerBACatalog.EFFECTS.forEach(([type,label])=>grid.appendChild(variantCard(type,label)));})();
 addEventListener('powerba:replay',drawCatalog);
-</script><script src="/docs-assets/js/powerba-ui.js"></script></body></html>
+
+})();</script></section>
+</div>
+<script src="/docs-assets/js/powerba-ui.js"></script>
+<script>if(location.pathname==='/designs'&&!location.hash)document.getElementById('designs').scrollIntoView();</script>
+<style>html,body{background:#060a14!important;color:#f4f7fc}body{padding-left:0!important}.docs-hero h1{color:#f4f7fc}.catalog-container .card h2,.catalog-container .card h3{color:#173f5f}</style></body></html></div></main>
+<footer class="footer">
+  <div class="wrap">
+    <div class="foot-grid">
+      <div>
+        <a href="/" class="brand">
+          <img class="brand-mark" src="/favicon.png" alt="" width="32" height="32">
+          PowerBIN</a>
+        <p>Open Power BI files anywhere — browser, desktop and CLI, on your own server.</p>
+        <span class="status"><i class="live"></i><span id="footStatus">Checking server…</span></span>
+      </div>
+      <div><h5>Product</h5><ul><li><a href="/#dashboards">Dashboards</a></li><li><a href="/#publish">Publish</a></li><li><a href="/app">Open a file</a></li></ul></div>
+      <div><h5>Developers</h5><ul><li><a href="https://github.com/ghozali25/PowerBIN">GitHub</a></li><li><a href="/#features">Features</a></li><li><a href="/#platform">Platform</a></li><li><a href="/#faq">FAQ</a></li></ul></div>
+    </div>
+  </div>
+  <div class="wordmark" aria-hidden="true">powerbin</div>
+  <div class="wrap legal"><span>© 2026 PowerBIN contributors</span></div>
+</footer>
+<div class="palette" id="palette" role="dialog" aria-label="Search this page"><div class="palette-box">
+<input id="paletteInput" type="search" placeholder="Search visuals and designs…" aria-label="Search">
+<div class="palette-list" id="paletteList"></div></div></div>
+<script>
+(() => {
+  const cards=[...document.querySelectorAll('.card')];
+  const name=c=>(c.querySelector('h2,h3')?.textContent||'').trim();
+  cards.forEach((c,i)=>{ if(!c.id) c.id='card-'+i; });
+  const input=document.getElementById('docsSearch'), count=document.getElementById('docsCount');
+  const apply=q=>{ q=q.trim().toLowerCase(); let n=0;
+    cards.forEach(c=>{ const hit=!q||c.textContent.toLowerCase().includes(q); c.style.display=hit?'':'none'; if(hit)n++; });
+    count.textContent=q?`${n} of ${cards.length} shown`:`${cards.length} items`; return n; };
+  input.addEventListener('input',()=>apply(input.value)); apply('');
+  const pal=document.getElementById('palette'), pin=document.getElementById('paletteInput'), list=document.getElementById('paletteList');
+  const render=q=>{ q=q.trim().toLowerCase();
+    const hits=cards.filter(c=>!q||name(c).toLowerCase().includes(q)).slice(0,30);
+    list.innerHTML=hits.map(c=>`<button type="button" data-id="${c.id}">${name(c)}</button>`).join('')||'<button type="button" disabled>No matches</button>';
+    list.querySelectorAll('[data-id]').forEach(b=>b.onclick=()=>{ close(); input.value=''; apply('');
+      document.getElementById(b.dataset.id)?.scrollIntoView({behavior:'smooth',block:'start'}); }); };
+  const open=()=>{ pal.classList.add('open'); pin.value=''; render(''); pin.focus(); };
+  const close=()=>pal.classList.remove('open');
+  pin.addEventListener('input',()=>render(pin.value));
+  pin.addEventListener('keydown',e=>{ if(e.key==='Enter') list.querySelector('[data-id]')?.click(); if(e.key==='Escape') close(); });
+  pal.addEventListener('click',e=>{ if(e.target===pal) close(); });
+  addEventListener('keydown',e=>{ if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){ e.preventDefault(); open(); } });
+  document.getElementById('paletteBtn').onclick=open;
+})();
+</script>
+</body></html>

@@ -115,7 +115,7 @@
   --color-ribbon-hover: #24365c;
   --color-ribbon-selected: #2c4470;
   --color-ribbon-border: #2a3c61;
-  --color-pane: #ffffff;
+  --color-pane: #f7fafc; /* tinted to match the navy ribbon / chrome */
   --color-pane-strip: #f7f9fa; /* collapsed panes */
   --color-canvas: #eaeaea; /* around report pages and the model diagram */
   --color-pagetabs: #f7f7f7;

@@ -479,8 +479,13 @@
       untrack(() => {
         fittedFor = key
         if (layout && fitToken === 0 && cards.length > 0) {
-          onzoom(Math.round(layout.zoom))
-          pan = { x: 0, y: 0 }
+          // A saved 52% diagram is unreadable on open: floor the initial
+          // zoom at 75% and pan to the first cards (Fit still fits all).
+          const initial = Math.max(75, Math.round(layout.zoom))
+          onzoom(initial)
+          const minX = Math.min(...cards.map((c) => c.x)) - 20
+          const minY = Math.min(...cards.map((c) => c.y)) - 20
+          pan = { x: -minX * (initial / 100) + 12, y: -minY * (initial / 100) + 12 }
         } else fit()
       })
     }

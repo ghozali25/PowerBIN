@@ -406,7 +406,7 @@ pub fn report_outline(opened: &OpenedDocument) -> Vec<ReportDto> {
         .enumerate()
         .map(|(i, r)| ReportDto {
             theme: crate::views::report_theme(opened, i),
-            ..report(r)
+            ..report(r, opened.document.model.as_ref())
         })
         .collect()
 }
@@ -441,7 +441,7 @@ fn dataset(reference: &DatasetReference) -> DatasetReferenceDto {
     }
 }
 
-fn report(r: &Report) -> ReportDto {
+fn report(r: &Report, model: Option<&Model>) -> ReportDto {
     ReportDto {
         id: id(r.id),
         name: r.name.clone(),
@@ -452,7 +452,7 @@ fn report(r: &Report) -> ReportDto {
             .iter()
             .map(|f| filter(f, FilterScope::Report))
             .collect(),
-        pages: r.pages.iter().map(page).collect(),
+        pages: r.pages.iter().map(|pg| page(pg, model)).collect(),
         origin: origin(r.origin.as_ref()),
         theme: ReportThemeDto {
             base_theme: r.theme.base_theme.as_ref().map(|t| t.name.clone()),
@@ -462,7 +462,7 @@ fn report(r: &Report) -> ReportDto {
     }
 }
 
-fn page(p: &pbi_model::Page) -> PageDto {
+fn page(p: &pbi_model::Page, model: Option<&Model>) -> PageDto {
     PageDto {
         id: id(p.id),
         name: p.name.clone(),
@@ -480,11 +480,11 @@ fn page(p: &pbi_model::Page) -> PageDto {
             .iter()
             .map(|f| filter(f, FilterScope::Page))
             .collect(),
-        visuals: p.visuals.iter().map(visual).collect(),
+        visuals: p.visuals.iter().map(|v| visual(v, model)).collect(),
     }
 }
 
-fn visual(v: &Visual) -> VisualDto {
+fn visual(v: &Visual, model: Option<&Model>) -> VisualDto {
     VisualDto {
         id: id(v.id),
         name: v.name.clone(),
@@ -504,12 +504,33 @@ fn visual(v: &Visual) -> VisualDto {
         },
         hidden: v.is_hidden,
         parent_group: v.parent_group_name.clone(),
-        fields: v.projections.iter().map(field).collect(),
+        fields: v
+            .projections
+            .iter()
+            .map(|p| field_with_model(p, model))
+            .collect(),
         filters: v
             .filters
             .iter()
             .map(|f| filter(f, FilterScope::Visual))
             .collect(),
+        slicer_mode: slicer_mode(v),
+    }
+}
+
+/// The slicer mode literal (`objects.data[0].properties.mode`), e.g.
+/// `Between` for a range slicer and `Relative` for a relative-date one.
+fn slicer_mode(v: &Visual) -> Option<String> {
+    if !v.visual_type.to_lowercase().contains("slicer") {
+        return None;
+    }
+    let raw = v
+        .objects
+        .pointer("/data/0/properties/mode/expr/Literal/Value")
+        .and_then(Value::as_str)?;
+    match Literal::new(raw).value() {
+        Ok(LiteralValue::Text(text)) if !text.trim().is_empty() => Some(text.trim().to_owned()),
+        _ => None,
     }
 }
 
@@ -532,23 +553,28 @@ pub fn visual_title(v: &Visual) -> Option<String> {
         .objects
         .pointer("/general/0/properties/paragraphs")
         .and_then(Value::as_array)?;
+    // A textbox's text is content, not a label: keep paragraph breaks and
+    // send it whole (the viewer shows it as-is; label uses truncate in CSS).
+    const MAX_TEXTBOX_CHARS: usize = 4000;
     let mut text = String::new();
-    for run in paragraphs
-        .iter()
-        .filter_map(|p| p.get("textRuns").and_then(Value::as_array))
-        .flatten()
-    {
-        if let Some(value) = run.get("value").and_then(Value::as_str) {
-            if !text.is_empty() && !text.ends_with(' ') {
-                text.push(' ');
+    for paragraph in paragraphs {
+        let mut line = String::new();
+        if let Some(runs) = paragraph.get("textRuns").and_then(Value::as_array) {
+            for run in runs {
+                if let Some(value) = run.get("value").and_then(Value::as_str) {
+                    line.push_str(value);
+                }
             }
-            text.push_str(value.trim());
         }
-        if text.chars().count() > MAX_TITLE_CHARS {
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        text.push_str(line.trim());
+        if text.chars().count() > MAX_TEXTBOX_CHARS {
             break;
         }
     }
-    non_empty(Some(&text)).map(|t| truncate(&t, MAX_TITLE_CHARS))
+    non_empty(Some(&text)).map(|t| truncate(&t, MAX_TEXTBOX_CHARS))
 }
 
 fn field_kind(e: &FieldExpr) -> FieldKindDto {
@@ -564,6 +590,12 @@ fn field_kind(e: &FieldExpr) -> FieldKindDto {
 }
 
 pub fn field(p: &Projection) -> FieldDto {
+    field_with_model(p, None)
+}
+
+/// [`field`] plus the measure's/column's format string from the model, so
+/// viewer surfaces format like the fidelity renderer (`0.45` → `44.3%`).
+pub fn field_with_model(p: &Projection, model: Option<&Model>) -> FieldDto {
     let display_name = p.label().to_owned();
     let field_name = p.field.property().map(str::to_owned);
     let aggregation = match &p.field {
@@ -584,7 +616,37 @@ pub fn field(p: &Projection) -> FieldDto {
         field: field_name,
         aggregation,
         query_ref: p.query_ref.clone(),
+        format_string: model.and_then(|m| model_format_string(m, &p.field)),
     }
+}
+
+/// The format string of the measure or column a projection binds to
+/// (through an aggregation/sparkline wrapper), case-insensitively.
+fn model_format_string(model: &Model, expr: &FieldExpr) -> Option<String> {
+    let (entity, property) = match expr {
+        FieldExpr::Column { entity, property } | FieldExpr::Measure { entity, property } => {
+            (entity, property)
+        }
+        FieldExpr::Aggregation { expr, .. } => return model_format_string(model, expr),
+        FieldExpr::Sparkline { measure, .. } => return model_format_string(model, measure),
+        _ => return None,
+    };
+    let table = model
+        .tables
+        .iter()
+        .find(|t| t.name.eq_ignore_ascii_case(entity))?;
+    if let Some(measure) = table
+        .measures
+        .iter()
+        .find(|m| m.name.eq_ignore_ascii_case(property))
+    {
+        return measure.format_string.clone();
+    }
+    table
+        .columns
+        .iter()
+        .find(|c| c.name.eq_ignore_ascii_case(property))
+        .and_then(|c| c.format_string.clone())
 }
 
 /// `Stores[Channel]`, `'Web Sessions'[Device]`, `Sum(Orders[Quantity])`.
@@ -1655,7 +1717,7 @@ mod tests {
         });
         assert_eq!(
             visual_title(&v).as_deref(),
-            Some("Select filters on the left")
+            Some("Select filters\non the left")
         );
         v.objects = Value::Null;
         assert_eq!(visual_title(&v), None);

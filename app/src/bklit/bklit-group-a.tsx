@@ -135,7 +135,7 @@ const hasInvoice = (rows: MonthRow[]) => rows.some((r) => r.invoice !== 0);
 /** "Category10" -> "Cat 10"; other long names truncated */
 const shortCat = (name: string) => {
   const short = name.replace(/^category\s*/i, "Cat ");
-  return short.length > 12 ? short.slice(0, 11) + "\u2026" : short;
+  return short.length > 8 ? short.slice(0, 7) + "\u2026" : short;
 };
 /** top 6 by value, remainder summed into "Other" */
 const top6Other = (source: [string, number][]): [string, number][] => {

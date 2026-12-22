@@ -32,6 +32,7 @@
     onselectfield,
     onedited,
     onstatus,
+    oncollapse,
   }: {
     visual: VisualDto | null
     page: PageDto | null
@@ -43,6 +44,8 @@
     onselectfield?: (table: string | null, field: string | null) => void
     onedited?: (opts?: { selectVisual?: string }) => Promise<void> | void
     onstatus?: (message: string, isError?: boolean) => void
+    /** Clicking the already-active tab collapses the pane (Desktop). */
+    oncollapse?: () => void
   } = $props()
 
   let tab = $state<'build' | 'format'>('build')
@@ -251,10 +254,10 @@
   <div class="tabs" role="tablist" aria-label="Visualizations">
     <span class="tabs-label">{tab === 'build' ? 'Build visual' : 'Format visual'}</span>
     <span class="icons">
-      <button role="tab" aria-selected={tab === 'build'} class:active={tab === 'build'} onclick={() => (tab = 'build')} title="Build visual" aria-label="Build visual">
+      <button role="tab" aria-selected={tab === 'build'} class:active={tab === 'build'} onclick={() => (tab === 'build' ? oncollapse?.() : (tab = 'build'))} title="Build visual" aria-label="Build visual">
         <Icon name="build" size={24} />
       </button>
-      <button role="tab" aria-selected={tab === 'format'} class:active={tab === 'format'} onclick={() => (tab = 'format')} title="Format visual" aria-label="Format visual">
+      <button role="tab" aria-selected={tab === 'format'} class:active={tab === 'format'} onclick={() => (tab === 'format' ? oncollapse?.() : (tab = 'format'))} title="Format visual" aria-label="Format visual">
         <Icon name="format" size={24} />
       </button>
       <button role="tab" aria-selected="false" disabled title={`Analytics — ${NOT_AVAILABLE}`} aria-label="Analytics">

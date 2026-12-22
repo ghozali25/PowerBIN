@@ -11,6 +11,8 @@
     pages,
     activeId,
     canEdit = false,
+    mobile = false,
+    onmobile,
     onselect,
     onaddpage,
     onrenamepage,
@@ -19,6 +21,8 @@
     pages: PageDto[]
     activeId: number | null
     canEdit?: boolean
+    mobile?: boolean
+    onmobile?: (on: boolean) => void
     onselect: (id: number) => void
     onaddpage?: () => void
     onrenamepage?: (pageName: string, displayName: string) => void
@@ -67,8 +71,8 @@
 
 <nav class="page-tabs" aria-label="Pages">
   <div class="layouts">
-    <button class="icon-btn pressed" title="Desktop layout" aria-pressed="true" aria-label="Desktop layout"><Icon name="desktop" size={16} /></button>
-    <button class="icon-btn" disabled title={`Mobile layout — ${NOT_AVAILABLE}`} aria-label="Mobile layout"><Icon name="mobileLayout" size={16} /></button>
+    <button class="icon-btn" class:pressed={!mobile} title="Desktop layout" aria-pressed={!mobile} aria-label="Desktop layout" onclick={() => onmobile?.(false)}><Icon name="desktop" size={16} /></button>
+    <button class="icon-btn" class:pressed={mobile} title="Mobile layout (stacked cards)" aria-pressed={mobile} aria-label="Mobile layout" onclick={() => onmobile?.(true)}><Icon name="mobileLayout" size={16} /></button>
   </div>
   <div class="nav">
     <button class="icon-btn" disabled={index <= 0} onclick={() => go(-1)} title="Previous page (Ctrl+Page Up)" aria-label="Previous page"><Icon name="chevronLeft" size={14} /></button>

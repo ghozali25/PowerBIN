@@ -133,9 +133,14 @@
   // ?edit=1 lands straight in the editor: tell the server too, or every
   // mutating op is refused as "view mode" until Edit is clicked again.
   setEditMode(!viewMode && publishedSlug !== null)
+  /** The bundled sample is read-only: explore in Edit, nothing auto-saves. */
+  const isSample = publishedSlug === 'acme-outfitters'
   function setViewMode(on: boolean) {
     viewMode = on
     setEditMode(!on && publishedSlug !== null)
+    // View mode is the report surface: leaving TMDL/Model/DAX active here
+    // showed a blank canvas with no rail to get back.
+    activeView = 'report'
     if (on) void reloadPublished()
   }
   async function reloadPublished() {
@@ -837,9 +842,14 @@
     toasts = toasts.filter((t) => t.id !== id)
   }
 
+  /** Never show a server filesystem path in the UI. */
+  function sanitizeMessage(message: string): string {
+    return message.replace(/(?:\/[\w. -]+)+\//g, '').replace(/[A-Za-z]:\\(?:[^\\\s]+\\)+/g, '')
+  }
   function fail(message: string) {
-    status = { message, isError: true }
-    toast('error', message)
+    const clean = sanitizeMessage(message)
+    status = { message: clean, isError: true }
+    toast('error', clean)
   }
 
   /** Share > Publish (web): this document gets its own shareable /d/<slug> URL. */
@@ -1220,12 +1230,12 @@
   let savedAt = $state('')
   let saveError = $state('')
   function scheduleAutosave() {
-    if (!isWeb || !publishedSlug || viewMode) return
+    if (!isWeb || !publishedSlug || viewMode || isSample) return
     if (autosaveTimer) clearTimeout(autosaveTimer)
     autosaveTimer = setTimeout(() => void autosave(), 2000)
   }
   async function autosave() {
-    if (!doc || saving || !publishedSlug) return
+    if (!doc || saving || !publishedSlug || isSample) return
     saving = true
     let okSaved = false
     let failure = ''
@@ -3367,11 +3377,16 @@
 
   async function pickAndOpen(kind: 'file' | 'folder') {
     if (!(await confirmDiscard())) return
+    busy = true
+    busyLabel = kind === 'file' ? 'Uploading file…' : 'Opening folder…'
+    status = { message: busyLabel, isError: false }
     try {
       const path = await backend.pickPath(kind)
       if (path) await openPath(path, true)
+      else busy = false
     } catch (e) {
-      fail(`Open dialog failed: ${String(e)}`)
+      busy = false
+      fail(`Open dialog failed: ${e instanceof Error ? e.message : String(e)}`)
     }
   }
 
@@ -3563,11 +3578,13 @@
 {/snippet}
 
 <div class="shell">
-  <TitleBar title={windowTitle} items={searchItems} {qat} docName={doc ? (publishedTitle ?? doc.summary.fileName.replace(/\.[^.]+$/, '')) : null} saveState={publishedSlug && !viewMode ? (saving ? 'Saving…' : saveError ? 'Auto-save failed' : savedAt ? `Saved ${savedAt}` : 'Auto-save on') : ''} onrename={viewMode ? undefined : (n) => void renameTitle(n)} />
+  <TitleBar title={windowTitle} items={searchItems} {qat} docName={doc ? (publishedTitle ?? doc.summary.fileName.replace(/\.[^.]+$/, '')) : null} saveState={publishedSlug && !viewMode ? (isSample ? 'Sample · read-only (changes are not saved)' : saving ? 'Saving…' : saveError ? 'Auto-save failed' : savedAt ? `Saved ${savedAt}` : 'Auto-save on') : ''} onrename={viewMode ? undefined : (n) => void renameTitle(n)} />
   {#if viewMode}
     <div class="view-bar">
       <span class="view-title">{publishedTitle ?? doc?.summary.fileName ?? 'Dashboard'}</span>
-      <span class="view-note">View mode</span><nav class="view-nav"><a href="/">Dashboards</a><a href="/visuals#visuals">Visuals</a><a href="/visuals#designs">Designs</a><a href="/app">Open app</a></nav>
+      <span class="view-note">View mode</span><nav class="view-nav"><a href="/">Dashboards</a><a href="/visuals">Visuals</a><a href="/designs">Designs</a><a href="/app">Open app</a></nav>
+      {#if publishedSlug}<a class="view-edit view-export" href={`/api/dashboards/${publishedSlug}/export`} download title="Download the source file">Export</a>
+      <button class="view-edit view-export" onclick={() => { void navigator.clipboard?.writeText(location.href).then(() => toast('info', 'URL copied')).catch(() => toast('warning', location.href)) }}>Copy URL</button>{/if}
       <button class="view-edit" onclick={() => setViewMode(false)}>Edit</button>
     </div>
   {:else}
@@ -3699,8 +3716,8 @@
         </div>
       {:else}
         {#key doc.summary.docId}
-          {#if activeView === 'report' && viewMode && report && page}
-            <DashboardView {report} {page} title={publishedTitle ?? doc.summary.fileName.replace(/\.[^.]+$/, '')} generation={dataVersion} oninteract={() => (dataVersion += 1)} />
+          {#if activeView === 'report' && (viewMode || mobileLayout) && report && page}
+            <DashboardView {report} {page} title={publishedTitle ?? doc.summary.fileName.replace(/\.[^.]+$/, '')} generation={dataVersion} oninteract={() => (dataVersion += 1)} {zoomMode} {zoomPercent} onzoom={(p) => (effectiveZoom = p)} mobile={mobileLayout} />
           {:else if activeView === 'report'}
             <ReportView
               {report}
@@ -3816,6 +3833,8 @@
             pages={report.pages}
             activeId={page?.id ?? null}
             {canEdit}
+            mobile={mobileLayout}
+            onmobile={(on) => (mobileLayout = on)}
             onselect={selectPage}
             onaddpage={() => void addPage()}
             onrenamepage={(name, display) => void renamePage(name, display)}
@@ -3897,6 +3916,7 @@
             onselectfield={selectField}
             onedited={reportEdited}
             onstatus={(message, isError = false) => (status = { message, isError })}
+            oncollapse={() => (collapsed = { ...collapsed, viz: true })}
           />
         </Pane>
         {@render dataPane(false)}
@@ -4249,7 +4269,9 @@
   .view-nav a:hover { color: #f97316; }
   .view-note { color: #a9bcd6; font-size: 12px; }
   .view-edit {
-    margin-left: auto;
+    margin-left: 8px;
+    text-decoration: none;
+    font-size: 13px;
     padding: 4px 16px;
     border: none;
     border-radius: 4px;
@@ -4258,6 +4280,9 @@
     font-weight: 600;
     cursor: pointer;
   }
+  .view-export { background: #24365c; }
+  .view-export:hover { background: #2c4470; }
+  .view-bar .view-export:first-of-type { margin-left: auto; }
   .shell {
     display: flex;
     flex-direction: column;

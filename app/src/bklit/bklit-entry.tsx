@@ -265,7 +265,7 @@ function renderVisual(el: Element, d: VisualData): boolean {
   if (!labels.length || !series.length) return false;
   const rows = labels.map((name, i) => {
     const r: Record<string, unknown> = {
-      name: vshort(name, labels.length > 8 ? 10 : 16),
+      name: vshort(name, Math.max(4, Math.min(16, Math.floor(((el.clientWidth || 600) / Math.max(labels.length, 1)) / 6.5)))),
       fullName: name, date: new Date(2024, i, 1),
     };
     series.forEach((s, j) => { r["s" + j] = s.data[i] ?? 0; });

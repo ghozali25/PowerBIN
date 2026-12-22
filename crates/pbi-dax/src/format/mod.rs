@@ -41,7 +41,7 @@
 //!
 //! let pct = Value::Double(5.0 / 11.0);
 //! assert_eq!(format_value(&pct, Some("0.0%;-0.0%;0.0%"), "en-US"), "45.5%");
-//! assert_eq!(format_value(&Value::Integer(1234567), Some("#,0"), "en-US"), "1,234,567");
+//! assert_eq!(format_value(&Value::Integer(1234567), Some("#,0"), "en-US"), "1234567");
 //! assert_eq!(format_value(&Value::Blank, Some("0"), "en-US"), "");
 //! ```
 
@@ -120,7 +120,14 @@ fn render(
         _ => {}
     }
     let Some(fmt) = format_string.map(str::trim).filter(|f| !f.is_empty()) else {
-        return Ok(general(value, culture));
+        // Display (grid/card) with no format string: a readable number,
+        // never the raw binary float (`0.4431234567890123`). The engine
+        // dialect (DAX `FORMAT`) keeps the exact General text.
+        return Ok(if dialect == Dialect::Display {
+            display_general(value, culture)
+        } else {
+            general(value, culture)
+        });
     };
     if fmt
         .chars()
@@ -233,6 +240,33 @@ fn serial_digits(value: &Value) -> Digits {
 
 /// The `General` format: numbers with up to 15 significant digits and no
 /// grouping, dates as `General Date`, booleans `True`/`False`.
+/// [`general`] for display surfaces: integers plain, doubles rounded to
+/// four decimal places (trailing zeros trimmed; tiny magnitudes in
+/// scientific notation) instead of the raw float repr.
+fn display_general(value: &Value, culture: &Culture) -> String {
+    match value {
+        Value::Integer(i) => i.to_string(),
+        Value::Double(d) if d.is_finite() => {
+            if *d != 0.0 && d.abs() < 0.000_05 {
+                return format!("{d:.3e}").replace('.', &culture.decimal.to_string());
+            }
+            let text = format!("{d:.4}");
+            let text = text.trim_end_matches('0').trim_end_matches('.');
+            let (int, frac) = match text.split_once('.') {
+                Some((int, frac)) => (int, Some(frac)),
+                None => (text, None),
+            };
+            match frac {
+                Some(frac) if !frac.is_empty() => {
+                    format!("{int}{}{frac}", culture.decimal)
+                }
+                _ => int.to_owned(),
+            }
+        }
+        _ => general(value, culture),
+    }
+}
+
 fn general(value: &Value, culture: &Culture) -> String {
     match value {
         Value::Blank => String::new(),
@@ -442,6 +476,20 @@ mod tests {
         assert_eq!(format_value(&Value::from("x"), Some("0"), "en-US"), "x");
         assert_eq!(format_value(&Value::Boolean(true), None, "en-US"), "True");
         assert_eq!(format_value(&Value::Decimal(12_500), None, "en-US"), "1.25");
+        // Display with no format: rounded — never raw float; General
+        // does not group (Desktop: 1830, not 1,830).
+        assert_eq!(
+            format_value(&Value::Double(0.443_123_456_789), None, "en-US"),
+            "0.4431"
+        );
+        assert_eq!(
+            format_value(&Value::Double(1_564_800_000_000.0), None, "en-US"),
+            "1564800000000"
+        );
+        assert_eq!(
+            format_value(&Value::Integer(1_234_567), None, "en-US"),
+            "1234567"
+        );
     }
 
     #[test]

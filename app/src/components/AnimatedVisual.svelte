@@ -6,6 +6,7 @@
     chartData,
     getStyle,
     onStyleChange,
+    formatWithString,
     renderAnimated,
     type ChartData,
   } from '../lib/animated'
@@ -35,6 +36,9 @@
     generation,
     forceAnimated = false,
     svgOnly = false,
+    fields = [],
+    onpointclick,
+    selectedPoint = null,
   }: {
     reportId: number
     pageId: number
@@ -48,6 +52,11 @@
     generation: number
     forceAnimated?: boolean
     svgOnly?: boolean
+    /** Model fields of the visual (format strings for View/Edit parity). */
+    fields?: { displayName: string; field: string | null; formatString: string | null }[]
+    /** Cross-highlight: a category point was clicked (viewer). */
+    onpointclick?: (index: number) => void
+    selectedPoint?: number | null
   } = $props()
 
   let styleVersion = $state(0)
@@ -64,7 +73,18 @@
   let reactMode = $state(false)
   let host = $state<HTMLDivElement | null>(null)
   let fxCanvas = $state<HTMLCanvasElement | null>(null)
+  let loading = $state(forceAnimated)
+  let points = $state<{ label: string; detail: string }[]>([])
+  let hoverPoint = $state<number | null>(null)
   let seq = 0
+  const formats = $derived.by(() => {
+    const map: Record<string, string | null> = {}
+    for (const f of fields) {
+      map[f.displayName] = f.formatString
+      if (f.field) map[f.field] = f.formatString
+    }
+    return map
+  })
 
   const reduced = () =>
     typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -125,19 +145,16 @@
   function playCountUp(root: HTMLElement) {
     root.querySelectorAll('.countup').forEach((el) => {
       const target = Number(el.getAttribute('data-value') ?? 0)
-      if (reduced()) return
+      const fmt = el.getAttribute('data-format') || null
+      if (reduced()) {
+        el.textContent = formatWithString(target, fmt)
+        return
+      }
       const t0 = performance.now()
       const tick = (t: number) => {
         const f = Math.min(1, (t - t0) / 950)
         const v = target * (1 - Math.pow(1 - f, 3))
-        el.textContent =
-          Math.abs(v) >= 1e9
-            ? `${(v / 1e9).toFixed(1)}B`
-            : Math.abs(v) >= 1e6
-              ? `${(v / 1e6).toFixed(1)}M`
-              : Math.abs(v) >= 1e3
-                ? `${(v / 1e3).toFixed(1)}K`
-                : String(Math.round(v * 100) / 100)
+        el.textContent = formatWithString(f < 1 ? (Number.isInteger(target) ? Math.round(v) : v) : target, fmt)
         if (f < 1) requestAnimationFrame(tick)
       }
       requestAnimationFrame(tick)
@@ -150,8 +167,12 @@
     if (!forceAnimated && style.mode !== 'animated') {
       svg = null
       reactMode = false
+      loading = false
       return
     }
+    // Skeleton while (re)loading: stale numbers must not stay on show
+    // during a filter/slicer change.
+    loading = true
     const mine = ++seq
     const chart = chartId
     const effect = style.effect
@@ -159,8 +180,10 @@
     const design = style.design ?? null
     const theme = style.theme ?? null
     let stopFx: (() => void) | null = null
+    const fmtMap = formats
     void backend.visualDataCsv(reportId, pageId, visualName).then((r) => {
       if (mine !== seq) return
+      loading = false
       const data: ChartData | null = r.ok && r.value.trim() ? chartData(r.value) : null
       if (!data || (!data.labels.length && !data.series.length)) {
         // No summarized data (textbox/image/button, or query failed):
@@ -173,7 +196,13 @@
           : null
         return
       }
-      svg = renderAnimated(chart, data, { width, height, title, effect, gaugeVariant: variant, design, theme })
+      points = data.labels.length > 1 && data.labels.length <= 40 && data.series.length
+        ? data.labels.map((label, i) => ({
+            label: String(label),
+            detail: data.series.map((sr) => `${sr.name}: ${formatWithString(sr.values[i] ?? 0, fmtMap[sr.name])}`).join(' · '),
+          }))
+        : []
+      svg = renderAnimated(chart, data, { width, height, title, effect, gaugeVariant: variant, design, theme, formats: fmtMap })
       // Real bklit React island first (PowerBA stack: React + motion + d3 +
       // Tailwind CSS), exactly as PowerBA renders its catalog. Charts bklit
       // has no component for fall back to the SVG renderer + canvas effects.
@@ -231,12 +260,49 @@
   })
 </script>
 
-{#if svg || reactMode}
-  <div class="animated-visual" bind:this={host}>
-    <div class="react-island" bind:this={reactHost} hidden={!reactMode}></div>
-    <!-- eslint-disable-next-line svelte/no-at-html-tags -- own generated SVG, text escaped in renderAnimated -->
-    {@html svg}
+{#if svg || reactMode || loading}
+  <div class="animated-visual" bind:this={host} aria-busy={loading}>
+    <div class="react-island" bind:this={reactHost} hidden={!reactMode || loading}></div>
+    {#if !loading}
+      <!-- eslint-disable-next-line svelte/no-at-html-tags -- own generated SVG, text escaped in renderAnimated -->
+      {@html svg}
+    {/if}
     <canvas class="fx-layer" bind:this={fxCanvas}></canvas>
+    {#if loading}
+      <div class="skeleton" role="status" aria-label="Loading visual">
+        <div class="sk-bar" style="width:42%"></div>
+        <div class="sk-chart">
+          {#each [55, 80, 40, 90, 65, 75] as hgt, i (i)}<span style="height:{hgt}%"></span>{/each}
+        </div>
+        <div class="sk-bar" style="width:68%"></div>
+      </div>
+    {:else if onpointclick && points.length}
+      <!-- Cross-highlight hit columns + specific tooltip, over SVG and
+           bklit islands alike. -->
+      <div class="point-layer" role="group" aria-label="Cross-filter by category">
+        {#each points as pt, i (i)}
+          <button
+            type="button"
+            class="point-hit"
+            class:selected={selectedPoint === i}
+            class:dimmed={selectedPoint !== null && selectedPoint !== i}
+            aria-label={`Filter by ${pt.label}: ${pt.detail}`}
+            aria-pressed={selectedPoint === i}
+            onclick={() => onpointclick?.(i)}
+            onmouseenter={() => (hoverPoint = i)}
+            onmouseleave={() => (hoverPoint = null)}
+            onfocus={() => (hoverPoint = i)}
+            onblur={() => (hoverPoint = null)}
+          ></button>
+        {/each}
+      </div>
+      {#if hoverPoint !== null && points[hoverPoint]}
+        <div class="point-tip" style="left:{((hoverPoint + 0.5) / points.length) * 100}%">
+          <strong>{points[hoverPoint].label}</strong>
+          <span>{points[hoverPoint].detail}</span>
+        </div>
+      {/if}
+    {/if}
   </div>
 {/if}
 
@@ -265,4 +331,80 @@
     height: 100%;
     pointer-events: none;
   }
+  .skeleton {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 14px;
+    background: #fff;
+  }
+  .sk-bar {
+    height: 12px;
+    border-radius: 6px;
+    background: linear-gradient(90deg, #e6edf5 25%, #f4f8fc 50%, #e6edf5 75%);
+    background-size: 200% 100%;
+    animation: shimmer 1.2s infinite;
+  }
+  .sk-chart {
+    flex: 1;
+    display: flex;
+    align-items: flex-end;
+    gap: 8px;
+    min-height: 0;
+  }
+  .sk-chart span {
+    flex: 1;
+    border-radius: 6px 6px 0 0;
+    background: linear-gradient(180deg, #dbe7f3, #eef4fa);
+    animation: shimmer 1.2s infinite;
+  }
+  @keyframes shimmer {
+    from { background-position: 200% 0; }
+    to { background-position: -200% 0; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .sk-bar, .sk-chart span { animation: none; }
+  }
+  .point-layer {
+    position: absolute;
+    inset: 0;
+    display: flex;
+  }
+  .point-hit {
+    flex: 1;
+    border: none;
+    background: transparent;
+    cursor: pointer;
+    padding: 0;
+  }
+  .point-hit:hover, .point-hit:focus-visible {
+    background: rgb(23 63 95 / 0.06);
+    outline: none;
+  }
+  .point-hit.selected {
+    box-shadow: inset 0 0 0 2px #f97316;
+    background: rgb(249 115 22 / 0.08);
+  }
+  .point-hit.dimmed {
+    background: rgb(255 255 255 / 0.45);
+  }
+  .point-tip {
+    position: absolute;
+    top: 8px;
+    transform: translateX(-50%);
+    max-width: 90%;
+    padding: 6px 10px;
+    border-radius: 8px;
+    background: #16213a;
+    color: #f4f7fc;
+    font-size: 12px;
+    pointer-events: none;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    z-index: 3;
+  }
+  .point-tip strong { margin-right: 8px; }
 </style>

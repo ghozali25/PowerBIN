@@ -36,8 +36,8 @@
       <span class="vertical-text">{title}</span>
     </button>
   </section>
-{:else}
-  <section class="pane" style:width={`${width}px`} aria-label={title}>
+{/if}
+  <section class="pane" class:pane-hidden={collapsed} style:width={`${width}px`} aria-label={title} aria-hidden={collapsed}>
     <header>
       <h2>{title}</h2>
       <span class="actions">
@@ -52,9 +52,12 @@
     {#if header}<div class="sub">{@render header()}</div>{/if}
     <div class="content">{@render children()}</div>
   </section>
-{/if}
 
 <style>
+  .pane-hidden {
+    display: none !important;
+  }
+
   .pane {
     display: flex;
     flex: none;

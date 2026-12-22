@@ -119,23 +119,7 @@ fn now_iso() -> String {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64);
-    // Civil-from-days (Howard Hinnant's algorithm), no date crate needed.
-    let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    format!(
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
-        rem / 3600,
-        (rem % 3600) / 60,
-        rem % 60
-    )
+    iso_from_unix(secs)
 }
 
 #[derive(Debug)]
@@ -159,16 +143,16 @@ impl AppState {
     /// Persisted dashboards plus the default sample (unless overridden).
     fn list_dashboards(&self) -> Vec<Dashboard> {
         let mut list = lock(&self.dashboards).clone();
-        if !list.iter().any(|d| d.slug == "acme-outfitters")
+        if !list.iter().any(|d| d.slug == SAMPLE_SLUG)
             && let Some(sample) = self.config.sample_path()
         {
             list.insert(
                 0,
                 Dashboard {
-                    slug: "acme-outfitters".into(),
+                    slug: SAMPLE_SLUG.into(),
                     title: "Acme Outfitters (sample)".into(),
                     source: sample.file_name().map(|n| n.to_string_lossy().into_owned()),
-                    updated: None,
+                    updated: file_mtime_iso(&sample),
                     path: sample.to_string_lossy().into_owned(),
                 },
             );
@@ -204,12 +188,70 @@ impl AppState {
     }
 }
 
+/// The bundled sample's slug: read-only (no auto-save, no overwrite).
+const SAMPLE_SLUG: &str = "acme-outfitters";
+
+/// Strips server filesystem paths from a message shown in the UI: any
+/// absolute Unix/Windows path collapses to its file name, so an error can
+/// never leak where files live on this server (`/srv/powerbin/…`).
+fn sanitize_message(message: &str) -> String {
+    let mut out = String::with_capacity(message.len());
+    for token in message.split_inclusive(|c: char| c.is_whitespace()) {
+        let trimmed = token.trim_end();
+        let suffix = &token[trimmed.len()..];
+        let core = trimmed.trim_matches(|c| matches!(c, '"' | '\'' | '(' | ')' | '[' | ']'));
+        let is_unix_path = core.starts_with('/') && core[1..].contains('/');
+        let is_windows_path = core.len() > 3
+            && core.as_bytes()[1] == b':'
+            && (core.as_bytes()[2] == b'\\' || core.as_bytes()[2] == b'/');
+        if is_unix_path || is_windows_path {
+            let base = core
+                .rsplit(['/', '\\'])
+                .find(|part| !part.is_empty())
+                .unwrap_or("file");
+            out.push_str(base);
+            out.push_str(suffix);
+        } else {
+            out.push_str(token);
+        }
+    }
+    out
+}
+
 fn op_error_json(e: &OpError) -> Value {
-    json!({"status": "error", "error": {"code": e.code.as_str(), "message": e.message, "data": e.data}})
+    json!({"status": "error", "error": {"code": e.code.as_str(), "message": sanitize_message(&e.message), "data": e.data}})
 }
 
 fn app_error(kind: &str, message: impl Into<String>) -> Value {
-    json!({"status": "error", "error": {"kind": kind, "message": message.into()}})
+    json!({"status": "error", "error": {"kind": kind, "message": sanitize_message(&message.into())}})
+}
+
+/// A file's modification time as ISO-8601 UTC (the landing "Updated").
+fn file_mtime_iso(path: &Path) -> Option<String> {
+    let modified = std::fs::metadata(path).ok()?.modified().ok()?;
+    let secs = modified
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    Some(iso_from_unix(secs))
+}
+
+fn iso_from_unix(secs: i64) -> String {
+    let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        rem / 3600,
+        (rem % 3600) / 60,
+        rem % 60
+    )
 }
 
 fn ok(data: Value) -> Value {
@@ -280,6 +322,19 @@ async fn ops_execute(
             .iter()
             .find(|spec| spec.meta.id == req.id)
             .is_some_and(|spec| spec.meta.mutates_document);
+        // The bundled sample is read-only: edits explore in memory, but
+        // nothing is ever written back (auto-save included), so no
+        // read-only-volume error can surface either.
+        let is_sample = req.slug.as_deref() == Some(SAMPLE_SLUG)
+            && !lock(&state.dashboards)
+                .iter()
+                .any(|d| d.slug == SAMPLE_SLUG);
+        if is_sample && matches!(req.id.as_str(), "doc.save" | "doc.saveAs") {
+            lock(&state.requests).remove(&req.request_id);
+            return Json(op_error_json(&OpError::invalid_params(
+                "the bundled sample is read-only; publish your own copy to save changes",
+            )));
+        }
         let always_refused = matches!(req.id.as_str(), "doc.save" | "doc.saveAs") && !req.edit;
         // Rendering a published dashboard needs data.refresh (loads the
         // tables) and canvas.* (render, slicer, cross-filter, drill,
@@ -677,7 +732,7 @@ async fn list_dashboards(State(state): State<Arc<AppState>>) -> Json<Value> {
     let list: Vec<Value> = state
         .list_dashboards()
         .iter()
-        .map(|d| json!({"slug": d.slug, "title": d.title, "source": d.source, "updated": d.updated, "url": format!("/d/{}", d.slug)}))
+        .map(|d| json!({"slug": d.slug, "title": d.title, "source": d.source, "updated": d.updated.clone().or_else(|| file_mtime_iso(Path::new(&d.path))), "readOnly": d.slug == SAMPLE_SLUG, "url": format!("/d/{}", d.slug)}))
         .collect();
     Json(ok(json!(list)))
 }
@@ -688,7 +743,7 @@ async fn get_dashboard(
 ) -> Response {
     match state.list_dashboards().iter().find(|d| d.slug == slug) {
         Some(d) => Json(ok(
-            json!({"slug": d.slug, "title": d.title, "path": d.path, "source": d.source, "updated": d.updated}),
+            json!({"slug": d.slug, "title": d.title, "path": d.path, "source": d.source, "updated": d.updated.clone().or_else(|| file_mtime_iso(Path::new(&d.path))), "readOnly": d.slug == SAMPLE_SLUG}),
         ))
         .into_response(),
         None => (
@@ -697,6 +752,144 @@ async fn get_dashboard(
         )
             .into_response(),
     }
+}
+
+/// `GET /api/dashboards/{slug}/export`: download the dashboard's source
+/// file. A `.pbix`/`.pbit` is served as-is; a PBIP project (the bundled
+/// sample) is zipped (stored, no compression) with its sibling folders so
+/// the download opens as a project.
+async fn export_dashboard(
+    State(state): State<Arc<AppState>>,
+    UrlPath(slug): UrlPath<String>,
+) -> Response {
+    let Some(d) = state.list_dashboards().into_iter().find(|d| d.slug == slug) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(app_error("notFound", format!("no dashboard '{slug}'"))),
+        )
+            .into_response();
+    };
+    let path = PathBuf::from(&d.path);
+    let download = |name: String, bytes: Vec<u8>| {
+        (
+            [
+                (header::CONTENT_TYPE, "application/octet-stream".to_owned()),
+                (
+                    header::CONTENT_DISPOSITION,
+                    format!("attachment; filename=\"{name}\""),
+                ),
+            ],
+            bytes,
+        )
+            .into_response()
+    };
+    let is_pbip = path
+        .extension()
+        .is_some_and(|x| x.eq_ignore_ascii_case("pbip"));
+    if !is_pbip {
+        return match std::fs::read(&path) {
+            Ok(bytes) => download(
+                d.source.clone().unwrap_or_else(|| format!("{slug}.pbix")),
+                bytes,
+            ),
+            Err(e) => (
+                StatusCode::NOT_FOUND,
+                Json(app_error("notFound", format!("export: {e}"))),
+            )
+                .into_response(),
+        };
+    }
+    // PBIP: zip the project folder (the .pbip plus its .Report /
+    // .SemanticModel siblings and data), stored entries only.
+    let Some(dir) = path.parent().map(Path::to_path_buf) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(app_error("notFound", "export: no project folder")),
+        )
+            .into_response();
+    };
+    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut stack = vec![dir.clone()];
+    while let Some(cur) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&cur) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if let Ok(bytes) = std::fs::read(&p)
+                && let Ok(rel) = p.strip_prefix(&dir)
+            {
+                files.push((rel.to_string_lossy().replace('\\', "/"), bytes));
+            }
+        }
+    }
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    download(format!("{slug}.zip"), zip_stored(&files))
+}
+
+/// Minimal ZIP writer (stored entries, CRC-32): enough for a project
+/// download without a compression dependency.
+fn zip_stored(files: &[(String, Vec<u8>)]) -> Vec<u8> {
+    fn crc32(data: &[u8]) -> u32 {
+        let mut crc = 0xFFFF_FFFFu32;
+        for &b in data {
+            crc ^= u32::from(b);
+            for _ in 0..8 {
+                crc = if crc & 1 != 0 {
+                    (crc >> 1) ^ 0xEDB8_8320
+                } else {
+                    crc >> 1
+                };
+            }
+        }
+        !crc
+    }
+    let mut out: Vec<u8> = Vec::new();
+    let mut central: Vec<u8> = Vec::new();
+    for (name, data) in files {
+        let offset = out.len() as u32;
+        let crc = crc32(data);
+        let size = data.len() as u32;
+        out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+        out.extend_from_slice(&20u16.to_le_bytes());
+        out.extend_from_slice(&0x0800u16.to_le_bytes()); // UTF-8 names
+        out.extend_from_slice(&0u16.to_le_bytes()); // stored
+        out.extend_from_slice(&0u16.to_le_bytes()); // time
+        out.extend_from_slice(&0x21u16.to_le_bytes()); // date 1980-01-01
+        out.extend_from_slice(&crc.to_le_bytes());
+        out.extend_from_slice(&size.to_le_bytes());
+        out.extend_from_slice(&size.to_le_bytes());
+        out.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(name.as_bytes());
+        out.extend_from_slice(data);
+        central.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+        central.extend_from_slice(&20u16.to_le_bytes());
+        central.extend_from_slice(&20u16.to_le_bytes());
+        central.extend_from_slice(&0x0800u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0x21u16.to_le_bytes());
+        central.extend_from_slice(&crc.to_le_bytes());
+        central.extend_from_slice(&size.to_le_bytes());
+        central.extend_from_slice(&size.to_le_bytes());
+        central.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        central.extend_from_slice(&[0u8; 12]);
+        central.extend_from_slice(&offset.to_le_bytes());
+        central.extend_from_slice(name.as_bytes());
+    }
+    let central_offset = out.len() as u32;
+    out.extend_from_slice(&central);
+    out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+    out.extend_from_slice(&[0u8; 4]);
+    out.extend_from_slice(&(files.len() as u16).to_le_bytes());
+    out.extend_from_slice(&(files.len() as u16).to_le_bytes());
+    out.extend_from_slice(&(central.len() as u32).to_le_bytes());
+    out.extend_from_slice(&central_offset.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out
 }
 
 async fn publish_dashboard(
@@ -710,6 +903,12 @@ async fn publish_dashboard(
             return Err(app_error(
                 "invalidArgument",
                 "slug must be lowercase letters, digits and dashes (max 64)",
+            ));
+        }
+        if slug == SAMPLE_SLUG {
+            return Err(app_error(
+                "unsupported",
+                "that slug is the bundled read-only sample; choose another slug",
             ));
         }
         let title = fields
@@ -830,6 +1029,12 @@ async fn publish_from_path(
             return Err(app_error(
                 "invalidArgument",
                 "slug must be lowercase letters, digits and dashes (max 64)",
+            ));
+        }
+        if req.slug == SAMPLE_SLUG {
+            return Err(app_error(
+                "unsupported",
+                "that slug is the bundled read-only sample; choose another slug",
             ));
         }
         let src = PathBuf::from(&req.path);
@@ -1011,9 +1216,11 @@ const LANDING_MAIN_JS: &str = include_str!("../landing/js/main.js");
 const LANDING_SCENE_JS: &str = include_str!("../landing/js/scene.js");
 const LANDING_SWAL_JS: &str = include_str!("../landing/js/sweetalert2.min.js");
 
-/// Documentation catalog ported from ali's PowerBA: visuals + designs on
-/// one page (two container sections, #visuals / #designs), embedded.
-const DOCS_CATALOG: &str = include_str!("../docs/catalog.html");
+/// Documentation catalog ported from ali's PowerBA: Visuals and Designs
+/// are separate pages, both in the landing design system (same header,
+/// footer, colors and typography), embedded.
+const DOCS_VISUALS: &str = include_str!("../docs/visuals.html");
+const DOCS_DESIGNS: &str = include_str!("../docs/designs.html");
 const WORLD_GEOJSON: &str = include_str!("../docs/world.geo.json");
 
 async fn docs_asset(UrlPath(path): UrlPath<String>) -> Response {
@@ -1097,7 +1304,17 @@ async fn static_file(State(state): State<Arc<AppState>>, uri: Uri) -> Response {
         .is_some_and(|(c, root)| c.starts_with(root) && c.is_file());
     let file = if inside {
         candidate
-    } else if path == "app" || path.starts_with("d/") || path.is_empty() {
+    } else if let Some(slug) = path.strip_prefix("d/") {
+        if !state.list_dashboards().iter().any(|d| d.slug == slug) {
+            return (
+                StatusCode::NOT_FOUND,
+                Html(
+                    "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Dashboard not found · PowerBIN</title><link rel=\"stylesheet\" href=\"/landing/css/style.css\"></head><body><main><section class=\"hero\"><div class=\"wrap hero-inner\"><div class=\"hero-copy\"><h1 class=\"display\">Dashboard <em>not found.</em></h1><p class=\"lead\">No dashboard is published at that address. It may have been renamed or deleted.</p><div class=\"hero-ctas\"><a href=\"/\" class=\"btn btn-primary btn-lg\">All dashboards</a></div></div></div></section></main></body></html>".to_string()),
+            )
+                .into_response();
+        }
+        state.config.static_dir.join("index.html")
+    } else if path == "app" || path.is_empty() {
         state.config.static_dir.join("index.html")
     } else {
         return (StatusCode::NOT_FOUND, "not found").into_response();
@@ -1174,8 +1391,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app = Router::new()
         .route("/", get(landing))
         .route("/landing/{*path}", get(landing_asset))
-        .route("/visuals", get(|| async { Html(DOCS_CATALOG) }))
-        .route("/designs", get(|| async { Html(DOCS_CATALOG) }))
+        .route("/visuals", get(|| async { Html(DOCS_VISUALS) }))
+        .route("/designs", get(|| async { Html(DOCS_DESIGNS) }))
         .route("/docs-assets/{*path}", get(docs_asset))
         .route(
             "/assets/world.geo.json",
@@ -1208,6 +1425,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .route("/api/dashboards/from-path", post(publish_from_path))
         .route("/api/drafts/new", post(new_draft))
+        .route("/api/dashboards/{slug}/export", get(export_dashboard))
         .route(
             "/api/dashboards/{slug}",
             get(get_dashboard)
@@ -1251,6 +1469,21 @@ mod tests {
         assert!(!valid_slug("acme-"));
         assert!(!valid_slug("../etc"));
         assert!(!valid_slug("a b"));
+    }
+
+    #[test]
+    fn server_paths_never_reach_the_ui() {
+        assert_eq!(
+            sanitize_message("cannot write /srv/powerbin/sample/AcmeOutfitters.pbip: read-only"),
+            "cannot write AcmeOutfitters.pbip: read-only"
+        );
+        assert_eq!(
+            sanitize_message(r"failed C:\data\published\x\report.pbix today"),
+            "failed report.pbix today"
+        );
+        assert_eq!(sanitize_message("no dashboard 'x'"), "no dashboard 'x'");
+        assert_eq!(iso_from_unix(0), "1970-01-01T00:00:00Z");
+        assert_eq!(iso_from_unix(1_767_225_600), "2026-01-01T00:00:00Z");
     }
 
     #[test]

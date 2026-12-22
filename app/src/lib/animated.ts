@@ -335,20 +335,56 @@ export function chartData(csv: string): ChartData {
 
 let PAL = ANIMATED_THEMES.Default.pal
 let DESIGN: string | null = null
+/** Format strings by series name for the render in progress (View/Edit parity). */
+let FORMATS: Record<string, string | null> = {}
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 const compact = (v: number) =>
   Math.abs(v) >= 1e9 ? `${(v / 1e9).toFixed(1)}B` : Math.abs(v) >= 1e6 ? `${(v / 1e6).toFixed(1)}M`
-  : Math.abs(v) >= 1e3 ? `${(v / 1e3).toFixed(1)}K` : String(Math.round(v * 100) / 100)
+  : Math.abs(v) >= 1e3 ? `${(v / 1e3).toFixed(1)}K` : Number.isInteger(v) ? String(v) : String(Math.round(v * 100) / 100)
+
+/**
+ * Formats `v` with a Power BI format string's common shapes (`0.0%`,
+ * `#,0`, `$#,0.00`, `$#,0.0,\K` scaling) so the viewer matches Edit.
+ * Unknown/dynamic patterns fall back to compact. Large magnitudes keep
+ * the compact display unit the fidelity cards use (457.4K), except
+ * percent and explicit scaling formats, which are exact.
+ */
+export function formatWithString(v: number, fmt: string | null | undefined, exact = false): string {
+  if (!Number.isFinite(v)) return '—'
+  if (!fmt) return compact(v)
+  const section = fmt.split(';')[0].replace(/\\(.)/g, '$1')
+  const decimals = (() => {
+    const m = /\.([0#]+)/.exec(section)
+    return m ? m[1].length : 0
+  })()
+  if (section.includes('%')) return `${(v * 100).toFixed(decimals)}%`
+  const scale = (section.match(/,(?=[^0-9]*$|[^0-9]*[A-Za-z"'])/g) ?? []).length
+  const suffix = /([A-Za-z]+)["']?$/.exec(section.replace(/["']/g, ''))?.[1] ?? ''
+  const currency = /[$€£¥]/.exec(section)?.[0] ?? ''
+  if (scale > 0) {
+    const scaled = v / 1000 ** scale
+    return `${currency}${scaled.toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })}${suffix}`
+  }
+  // Fidelity cards show display units for big values; a plain #,0 measure
+  // of 457,400 reads 457.4K in both surfaces, while 374 stays 374.
+  if (!exact && Math.abs(v) >= 10000) return `${currency}${compact(v)}`
+  return `${currency}${v.toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })}`
+}
+
+/** A series value formatted with its model format string (or compact). */
+const fmtSeries = (name: string | undefined, v: number): string =>
+  formatWithString(v, name ? FORMATS[name] : null)
 
 export function renderAnimated(
   chartId: string,
   data: ChartData,
-  opts: { width: number; height: number; title?: string | null; effect?: string | null; gaugeVariant?: string | null; design?: string | null; theme?: string | null },
+  opts: { width: number; height: number; title?: string | null; effect?: string | null; gaugeVariant?: string | null; design?: string | null; theme?: string | null; formats?: Record<string, string | null> },
 ): string {
   const { width: w, height: h } = opts
   const theme = ANIMATED_THEMES[opts.theme ?? 'Default'] ?? ANIMATED_THEMES.Default
   PAL = theme.pal
   DESIGN = opts.design ?? null
+  FORMATS = opts.formats ?? {}
   const kpiTheme = (chartId === 'kpi' || chartId === 'card') ? KPI_THEMES[opts.design ?? 'Light'] : undefined
   const dark = theme.bg === '#09090b' || ['Dark', 'Navy', 'Neon', 'Sunset', 'Forest'].includes(opts.design ?? '')
   const ink = kpiTheme ? kpiTheme.ink : dark ? '#e4e4e7' : '#173f5f'
@@ -381,7 +417,7 @@ export function renderAnimated(
   void vals; void labels
 }
 
-function axes(w: number, h: number, top: number, max: number, labels: string[], min = 0): { s: string; L: number; pw: number; ph: number; T: number; y: (v: number) => number } {
+function axes(w: number, h: number, top: number, max: number, labels: string[], min = 0, centers = false): { s: string; L: number; pw: number; ph: number; T: number; y: (v: number) => number } {
   const L = Math.min(48, Math.max(30, w * 0.16)), R = 12, B = 24, T = top + 6, pw = Math.max(10, w - L - R), ph = Math.max(10, h - T - B)
   const span = max - min || 1
   const y = (v: number) => T + ph - (ph * (v - min)) / span
@@ -391,10 +427,18 @@ function axes(w: number, h: number, top: number, max: number, labels: string[], 
     s += `<line x1="${L}" y1="${yy}" x2="${w - R}" y2="${yy}" stroke="rgba(23,63,95,.1)"/><text x="${L - 5}" y="${yy + 3}" text-anchor="end" class="l">${compact(min + (span * i) / 4)}</text>`
   }
   const step = Math.max(1, Math.ceil(labels.length / 8))
+  const shownCount = Math.ceil(labels.length / step)
+  const slot = pw / Math.max(shownCount, 1)
+  const maxChars = Math.max(3, Math.floor(slot / 6))
+  const rotate = labels.some((lab) => String(lab).length > maxChars) && slot < 72
   labels.forEach((lab, i) => {
     if (i % step) return
-    const x = L + (labels.length === 1 ? pw / 2 : (pw * i) / (labels.length - 1))
-    s += `<text x="${x}" y="${h - 7}" text-anchor="middle" class="l">${esc(String(lab).slice(0, 12))}</text>`
+    const x = L + (centers ? (pw * (i + 0.5)) / labels.length : labels.length === 1 ? pw / 2 : (pw * i) / (labels.length - 1))
+    const text = String(lab)
+    const shown = rotate ? text.slice(0, 16) : text.length > maxChars ? `${text.slice(0, Math.max(2, maxChars - 1))}…` : text
+    s += rotate
+      ? `<text x="${x}" y="${h - 4}" text-anchor="end" transform="rotate(-28 ${x} ${h - 4})" class="l"><title>${esc(text)}</title>${esc(shown)}</text>`
+      : `<text x="${x}" y="${h - 7}" text-anchor="middle" class="l"><title>${esc(text)}</title>${esc(shown)}</text>`
   })
   return { s, L, pw, ph, T, y }
 }
@@ -443,10 +487,10 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         const x0 = lx + (tw * (0 - blo)) / (bhi - blo || 1)
         return vals.slice(0, shown).map((v, i) => {
           const x1 = lx + (tw * (v - blo)) / (bhi - blo || 1)
-          return `<text x="${lx - 6}" y="${top + 8 + i * rh + rh / 2 + 3}" text-anchor="end" class="l">${esc(String(labels[i] ?? '').slice(0, 14))}</text><rect class="fade" x="${Math.min(x0, x1)}" y="${top + 8 + i * rh + 2}" width="${Math.max(2, Math.abs(x1 - x0))}" height="${Math.max(3, rh - 5)}" rx="4" fill="${PAL[i % 10]}"><title>${esc(labels[i] ?? '')}: ${compact(v)}</title></rect><text x="${w - 10}" y="${top + 8 + i * rh + rh / 2 + 3}" text-anchor="end" class="l">${compact(v)}</text>`
+          return `<text x="${lx - 6}" y="${top + 8 + i * rh + rh / 2 + 3}" text-anchor="end" class="l">${esc(String(labels[i] ?? '').slice(0, 14))}</text><rect class="fade" x="${Math.min(x0, x1)}" y="${top + 8 + i * rh + 2}" width="${Math.max(2, Math.abs(x1 - x0))}" height="${Math.max(3, rh - 5)}" rx="4" fill="${PAL[i % 10]}"><title>${esc(labels[i] ?? '')}: ${fmtSeries(d.series[0]?.name, v)}</title></rect><text x="${w - 10}" y="${top + 8 + i * rh + rh / 2 + 3}" text-anchor="end" class="l">${compact(v)}</text>`
         }).join('') + moreNote(shown)
       }
-      const a = axes(w, h, top, bhi, labels, blo)
+      const a = axes(w, h, top, bhi, labels, blo, true)
       const groupW = a.pw / vals.length
       const bw = Math.max(2, (groupW * 0.62) / d.series.length)
       return a.s + d.series.map((sr, si) => sr.values.map((v, i) => {
@@ -454,7 +498,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         const y0 = a.y(0), y1 = a.y(v)
         const glitch = id === 'fx-glitch'
           ? `<rect x="${x - 3}" y="${Math.min(y0, y1)}" width="${bw}" height="${Math.max(1, Math.abs(y1 - y0))}" fill="#ff004c" opacity=".45"/><rect x="${x + 3}" y="${Math.min(y0, y1)}" width="${bw}" height="${Math.max(1, Math.abs(y1 - y0))}" fill="#00e5ff" opacity=".45"/>` : ''
-        return `${glitch}<rect class="bar" style="animation-delay:${i * 40}ms" x="${x}" y="${Math.min(y0, y1)}" width="${bw}" height="${Math.max(1, Math.abs(y1 - y0))}" rx="4" fill="${d.series.length > 1 ? PAL[si % 10] : PAL[i % 10]}"><title>${esc(labels[i] ?? '')} ${esc(sr.name)}: ${compact(v)}</title></rect>`
+        return `${glitch}<rect class="bar" style="animation-delay:${i * 40}ms" x="${x}" y="${Math.min(y0, y1)}" width="${bw}" height="${Math.max(1, Math.abs(y1 - y0))}" rx="4" fill="${d.series.length > 1 ? PAL[si % 10] : PAL[i % 10]}"><title>${esc(labels[i] ?? '')} · ${esc(sr.name)}: ${fmtSeries(sr.name, v)}</title></rect>`
       }).join('')).join('')
     }
     case 'line': case 'area': case 'sparkline': case 'composed': case 'live': case 'particle': case 'fx-lightband': case 'fx-aurora': {
@@ -490,6 +534,11 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
     }
     case 'pie': case 'ring': case 'sunburst': case 'fx-glyph': case 'fx-sparks': {
       let a0 = -Math.PI / 2
+      // Reserve the legend band below the circle so slices never overlap it.
+      const legendRows = Math.ceil(Math.min(labels.length, 6) / (w < 340 ? 2 : 3))
+      const legendH = legendRows * 15 + 10
+      const R = Math.max(12, Math.min(w, h - top - legendH) / 2 - 10)
+      const cy = top + (h - top - legendH) / 2
       const inner = DESIGN === 'Pie' ? 0 : DESIGN === 'Donut' ? R * 0.58
         : id === 'pie' ? 0 : R * (DESIGN === 'Thin' ? 0.78 : DESIGN === 'Thick' ? 0.4 : 0.58)
       const weights = magTotal > 0 ? mag : vals.map(() => 1)
@@ -506,10 +555,10 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         a0 = a1
         const glyph = id === 'fx-glyph' ? `<text x="${cx + R * 0.79 * Math.cos(a0 - sweep / 2)}" y="${cy + R * 0.79 * Math.sin(a0 - sweep / 2)}" text-anchor="middle" fill="#fff" font-family="monospace" font-size="11" font-weight="700">01&lt;&gt;</text>` : ''
         const spark = id === 'fx-sparks' ? `<circle cx="${x1}" cy="${y1}" r="3" fill="#fbbf24" style="animation:pulse 1s infinite"/>` : ''
-        return `<path class="pop" style="animation-delay:${i * 70}ms" d="${dPath}" fill="${PAL[i % 10]}" stroke="#fff" stroke-width="2"><title>${esc(labels[i] ?? '')}: ${compact(v)}</title></path>${glyph}${spark}`
+        return `<path class="pop" style="animation-delay:${i * 70}ms" d="${dPath}" fill="${PAL[i % 10]}" stroke="#fff" stroke-width="2"><title>${esc(labels[i] ?? '')}: ${fmtSeries(d.series[0]?.name, v)}</title></path>${glyph}${spark}`
       }).join('')
       if (inner) s += `<text x="${cx}" y="${cy + 5}" text-anchor="middle" class="v">${compact(total)}</text>`
-      s += legend(labels, vals, w, h)
+      s += legend(labels, vals, w, h, d.series[0]?.name)
       return s
     }
     case 'gauge': {
@@ -537,7 +586,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       return a.s + vals.map((v, i) => {
         const y1 = a.y(run + v), y0 = a.y(run)
         run += v
-        return `<rect class="bar" style="animation-delay:${i * 50}ms" x="${a.L + (a.pw * (i + 0.5)) / vals.length - bw / 2}" y="${Math.min(y0, y1)}" width="${bw}" height="${Math.max(2, Math.abs(y1 - y0))}" rx="3" fill="${v >= 0 ? PAL[6] : '#e5484d'}"><title>${esc(labels[i] ?? '')}: ${compact(v)}</title></rect>`
+        return `<rect class="bar" style="animation-delay:${i * 50}ms" x="${a.L + (a.pw * (i + 0.5)) / vals.length - bw / 2}" y="${Math.min(y0, y1)}" width="${bw}" height="${Math.max(2, Math.abs(y1 - y0))}" rx="3" fill="${v >= 0 ? PAL[6] : '#e5484d'}"><title>${esc(labels[i] ?? '')}: ${fmtSeries(d.series[0]?.name, v)}</title></rect>`
       }).join('')
     }
     case 'scatter': case 'fx-glow': {
@@ -573,8 +622,8 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       return vals.slice(0, 8).map((v, i) => {
         const r = R * (1 - i * 0.11)
         const c = 2 * Math.PI * r
-        return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="rgba(23,63,95,.12)" stroke-width="9"/><circle class="fade" cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${PAL[i % 10]}" stroke-width="9" stroke-linecap="round" stroke-dasharray="${(c * Math.abs(v)) / max} ${c}" transform="rotate(-90 ${cx} ${cy})"><title>${esc(labels[i] ?? '')}: ${compact(v)}</title></circle>`
-      }).join('') + legend(labels, vals, w, h)
+        return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="rgba(23,63,95,.12)" stroke-width="9"/><circle class="fade" cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${PAL[i % 10]}" stroke-width="9" stroke-linecap="round" stroke-dasharray="${(c * Math.abs(v)) / max} ${c}" transform="rotate(-90 ${cx} ${cy})"><title>${esc(labels[i] ?? '')}: ${fmtSeries(d.series[0]?.name, v)}</title></circle>`
+      }).join('') + legend(labels, vals, w, h, d.series[0]?.name)
     }
     case 'heatmap': case 'choropleth': {
       const cols = Math.ceil(Math.sqrt(vals.length * (w / Math.max(h - top, 1))))
@@ -583,7 +632,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       return vals.map((v, i) => {
         const x = 12 + (i % cols) * cw, y = top + 8 + Math.floor(i / cols) * ch
         const t = Math.abs(v) / max
-        return `<rect class="fade" style="animation-delay:${i * 30}ms" x="${x + 2}" y="${y + 2}" width="${Math.max(1, cw - 4)}" height="${Math.max(1, ch - 4)}" rx="6" fill="${PAL[0]}" opacity="${0.15 + t * 0.85}"><title>${esc(labels[i] ?? '')}: ${compact(v)}</title></rect><text x="${x + cw / 2}" y="${y + ch / 2 + 3}" text-anchor="middle" font-size="10" font-weight="700" fill="${t > 0.55 ? '#fff' : '#173f5f'}">${esc(String(labels[i] ?? '').slice(0, 10))}</text>`
+        return `<rect class="fade" style="animation-delay:${i * 30}ms" x="${x + 2}" y="${y + 2}" width="${Math.max(1, cw - 4)}" height="${Math.max(1, ch - 4)}" rx="6" fill="${PAL[0]}" opacity="${0.15 + t * 0.85}"><title>${esc(labels[i] ?? '')}: ${fmtSeries(d.series[0]?.name, v)}</title></rect><text x="${x + cw / 2}" y="${y + ch / 2 + 3}" text-anchor="middle" font-size="10" font-weight="700" fill="${t > 0.55 ? '#fff' : '#173f5f'}">${esc(String(labels[i] ?? '').slice(0, 10))}</text>`
       }).join('')
     }
     case 'boxplot': {
@@ -620,7 +669,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         const start = vals2.length ? Math.min(Math.abs(v), span) : 0
         const x = lx + (tw * start) / span
         const bw = Math.max(4, Math.min(lx + tw - x, (tw * (vals2.length ? Math.max(Math.abs(ends[i]) - Math.abs(v), span * 0.02) : Math.abs(v))) / span))
-        return `<text x="${lx - 6}" y="${top + 8 + i * rh + rh / 2 + 3}" text-anchor="end" class="l">${esc(String(labels[i] ?? '').slice(0, 14))}</text><rect class="fade" style="animation-delay:${i * 60}ms" x="${x}" y="${top + 8 + i * rh + 2}" width="${bw}" height="${Math.max(3, rh - 6)}" rx="5" fill="${PAL[i % 10]}"><title>${esc(labels[i] ?? '')}: ${compact(v)}</title></rect>`
+        return `<text x="${lx - 6}" y="${top + 8 + i * rh + rh / 2 + 3}" text-anchor="end" class="l">${esc(String(labels[i] ?? '').slice(0, 14))}</text><rect class="fade" style="animation-delay:${i * 60}ms" x="${x}" y="${top + 8 + i * rh + 2}" width="${bw}" height="${Math.max(3, rh - 6)}" rx="5" fill="${PAL[i % 10]}"><title>${esc(labels[i] ?? '')}: ${fmtSeries(d.series[0]?.name, v)}</title></rect>`
       }).join('') + moreNote(shown)
     }
     case 'sankey': {
@@ -658,9 +707,9 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         const ang = (i / Math.max(vals.length, 1)) * Math.PI * 2
         const rr = R * (0.35 + ((i * 37) % 55) / 100)
         const x = cx + rr * Math.cos(ang), y = cy + rr * Math.sin(ang) * 0.8
-        return `<circle class="pop" style="animation-delay:${i * 70}ms" cx="${x}" cy="${y}" r="${4 + (10 * Math.abs(v)) / max}" fill="${PAL[i % 10]}" opacity=".9"><title>${esc(labels[i] ?? '')}: ${compact(v)}</title></circle>`
+        return `<circle class="pop" style="animation-delay:${i * 70}ms" cx="${x}" cy="${y}" r="${4 + (10 * Math.abs(v)) / max}" fill="${PAL[i % 10]}" opacity=".9"><title>${esc(labels[i] ?? '')}: ${fmtSeries(d.series[0]?.name, v)}</title></circle>`
       }).join('')
-      return s + legend(labels, vals, w, h)
+      return s + legend(labels, vals, w, h, d.series[0]?.name)
     }
     case 'kpi': case 'card': {
       // PowerBA KPI Card: 12 themes (designs.html kpiThemes), each with its
@@ -675,7 +724,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       const fill = stops ? `url(#${gradId})` : kt.bg
       const cardBg = (x: number, y: number, cw: number, ch: number) =>
         `${defs}<rect x="${x}" y="${y}" width="${Math.max(10, cw)}" height="${Math.max(10, ch)}" rx="${kt.radius}" fill="${fill}" ${kt.border ? `stroke="${kt.border}"` : ''} ${DESIGN === 'Neon' ? 'style="filter:drop-shadow(0 0 14px rgba(34,211,238,.35))"' : ''}/>${DESIGN === 'Mono' ? `<rect x="${x}" y="${y}" width="8" height="${Math.max(10, ch)}" rx="3" fill="#0f7ea8"/>` : ''}`
-      const layer = (x: number, y: number, cw: number, ch: number, seriesVals: number[], pct: number, target: number) => {
+      const layer = (x: number, y: number, cw: number, ch: number, seriesVals: number[], pct: number | null, target: number) => {
         const ly = y + ch - 46, lh = 34
         if (kt.layer === 'none' || ch < 90) return ''
         if (kt.layer === 'bar') {
@@ -683,11 +732,11 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
           const bw = (cw - 32) / Math.max(seriesVals.length, 1)
           return seriesVals.slice(-12).map((v, i) => `<rect class="bar" style="animation-delay:${i * 40}ms" x="${x + 16 + i * bw + 2}" y="${ly + lh - Math.max(4, (lh * Math.abs(v)) / mx)}" width="${Math.max(2, bw - 4)}" height="${Math.max(4, (lh * Math.abs(v)) / mx)}" rx="3" fill="${kt.ink}" opacity=".55"/>`).join('')
         }
-        if (kt.layer === 'progress')
+        if (kt.layer === 'progress' && pct !== null)
           return `<rect x="${x + 16}" y="${ly + 6}" width="${cw - 32}" height="12" rx="6" fill="rgba(127,127,127,.25)"/><rect class="fade" x="${x + 16}" y="${ly + 6}" width="${(cw - 32) * Math.min(1, Math.max(0, pct / 100))}" height="12" rx="6" fill="${kt.accent}"/><text x="${x + 16}" y="${ly + 34}" font-size="11" fill="${kt.ink}" opacity=".8">${Math.round(pct)}% of target ${compact(target)}</text>`
-        if (kt.layer === 'bullet')
+        if (kt.layer === 'bullet' && pct !== null)
           return `<rect x="${x + 16}" y="${ly + 4}" width="${cw - 32}" height="22" fill="rgba(127,127,127,.2)"/><rect x="${x + 16}" y="${ly + 9}" width="${(cw - 32) * Math.min(1, Math.max(0, pct / 100))}" height="12" fill="${kt.accent}"/><rect x="${x + cw - 19}" y="${ly + 4}" width="3" height="22" fill="#e5484d"/><text x="${x + 16}" y="${ly + 40}" font-size="11" fill="${kt.ink}">Actual vs target (red tick)</text>`
-        if (kt.layer === 'donut') {
+        if (kt.layer === 'donut' && pct !== null) {
           const r = Math.min(26, ch / 5), cxd = x + 16 + r, cyd = ly + 16
           const circ = 2 * Math.PI * r
           return `<circle cx="${cxd}" cy="${cyd}" r="${r}" fill="none" stroke="rgba(127,127,127,.25)" stroke-width="12"/><circle class="fade" cx="${cxd}" cy="${cyd}" r="${r}" fill="none" stroke="${kt.accent}" stroke-width="12" stroke-dasharray="${circ * Math.min(1, Math.max(0, pct / 100))} ${circ}" transform="rotate(-90 ${cxd} ${cyd})"/><text x="${cxd}" y="${cyd + 4}" text-anchor="middle" font-size="12" font-weight="800" fill="${kt.ink}">${Math.round(pct)}%</text><text x="${cxd + r + 14}" y="${cyd - 2}" font-size="11" fill="${kt.ink}">Target</text><text x="${cxd + r + 14}" y="${cyd + 14}" font-size="12" font-weight="700" fill="${kt.ink}">${compact(target)}</text>`
@@ -702,19 +751,19 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         return d.series.map((sr, i) => {
           const v = sr.values[sr.values.length - 1] ?? 0
           const x = 12 + i * cw, y = top + 4, ch = Math.max(10, h - top - 14)
-          return `${cardBg(x + 4, y, cw - 8, ch)}<text x="${x + 16}" y="${y + 20}" font-size="10" letter-spacing=".08em" fill="${kt.ink}" opacity=".75">${esc(sr.name.slice(0, 22).toUpperCase())}</text><text x="${x + 16}" y="${y + Math.max(46, Math.min(62, ch - 40))}" class="countup" font-family="${kt.font ?? 'system-ui'}" font-weight="800" fill="${kt.ink}" style="font-size:${Math.max(15, Math.min(26, cw / 7, h * 0.34))}px" data-value="${v}">${compact(v)}</text>${layer(x + 4, y, cw - 8, ch, sr.values, 87, v / 0.87 || v)}`
+          return `${cardBg(x + 4, y, cw - 8, ch)}<text x="${x + 16}" y="${y + 20}" font-size="10" letter-spacing=".08em" fill="${kt.ink}" opacity=".75">${esc(sr.name.slice(0, 22).toUpperCase())}</text><text x="${x + 16}" y="${y + Math.max(46, Math.min(62, ch - 40))}" class="countup" font-family="${kt.font ?? 'system-ui'}" font-weight="800" fill="${kt.ink}" style="font-size:${Math.max(15, Math.min(26, cw / 7, h * 0.34))}px" data-value="${v}" data-format="${esc(FORMATS[sr.name] ?? '')}">${fmtSeries(sr.name, v)}</text>${layer(x + 4, y, cw - 8, ch, sr.values, null, v)}`
         }).join('')
       }
       const v = vals[vals.length - 1] ?? vals[0]
       const prev = vals.length > 1 ? vals[vals.length - 2] : null
       const delta = prev ? ((v - prev) / Math.abs(prev)) * 100 : null
       const target = vals2.length ? vals2[vals2.length - 1] : max
-      const pct = target ? (v / target) * 100 : 87
+      const pct = vals2.length && target ? (v / target) * 100 : null
       const ch = Math.max(10, h - top - 12)
       return `${cardBg(8, top + 4, w - 16, ch)}
 <text x="24" y="${top + 28}" font-size="11" letter-spacing=".12em" fill="${kt.ink}" opacity=".75">${esc((d.series[0]?.name ?? 'KPI').toUpperCase())}</text>
-<text x="24" y="${top + Math.min(78, Math.max(58, h * 0.52))}" class="countup" font-family="${kt.font ?? 'system-ui'}" font-weight="800" fill="${kt.ink}" font-size="${DESIGN === 'IBCS' ? 34 : Math.max(22, Math.min(42, h * 0.32))}" data-value="${v}">${compact(v)}</text>
-${delta !== null ? `<text x="24" y="${top + Math.min(102, Math.max(80, h * 0.52 + 24))}" font-size="13" font-weight="700" fill="${delta >= 0 ? '#16a34a' : '#e5484d'}">${delta >= 0 ? '▲' : '▼'} ${Math.abs(delta).toFixed(1)}%</text><text x="92" y="${top + Math.min(102, Math.max(80, h * 0.52 + 24))}" font-size="12" fill="${kt.ink}" opacity=".75">vs previous (${compact(prev ?? 0)})</text>` : ''}
+<text x="24" y="${top + Math.min(78, Math.max(58, h * 0.52))}" class="countup" font-family="${kt.font ?? 'system-ui'}" font-weight="800" fill="${kt.ink}" font-size="${DESIGN === 'IBCS' ? 34 : Math.max(22, Math.min(42, h * 0.32))}" data-value="${v}" data-format="${esc(FORMATS[d.series[0]?.name ?? ''] ?? '')}">${fmtSeries(d.series[0]?.name, v)}</text>
+${delta !== null ? `<text x="24" y="${top + Math.min(102, Math.max(80, h * 0.52 + 24))}" font-size="13" font-weight="700" fill="${delta >= 0 ? '#16a34a' : '#e5484d'}">${delta >= 0 ? '▲' : '▼'} ${Math.abs(delta).toFixed(1)}%</text><text x="92" y="${top + Math.min(102, Math.max(80, h * 0.52 + 24))}" font-size="12" fill="${kt.ink}" opacity=".75">vs previous (${fmtSeries(d.series[0]?.name, prev ?? 0)})</text>` : ''}
 ${layer(8, top + 4, w - 16, ch, vals, pct, target)}`
     }
     case 'multirow': {
@@ -737,7 +786,8 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target)}`
       const cols = Math.max(headers.length, 1)
       const cw = Math.max(24, (w - 28) / cols)
       const shown = Math.min(rows.length, Math.max(1, Math.floor((h - top - 36) / 18)))
-      const rh = Math.min(26, Math.max(14, (h - top - 34) / Math.max(shown, 1)))
+      // Rows stretch to fill the card (no empty band under a short matrix).
+      const rh = Math.max(14, (h - top - 34) / Math.max(shown, 1))
       const colMax = headers.map((_, c) => Math.max(...rows.map((r) => Math.abs(num(r[c] ?? '')) || 0), 1e-9))
       let s = headers.map((hd, c) => `<text x="${14 + c * cw + (c ? cw - 8 : 0)}" y="${top + 14}" ${c ? 'text-anchor="end"' : ''} class="v">${esc(hd.slice(0, Math.max(4, Math.floor(cw / 7))))}</text>`).join('')
       s += rows.slice(0, shown).map((row, i) => {
@@ -745,8 +795,9 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target)}`
         return row.slice(0, cols).map((cell, c) => {
           const heat = id === 'matrix' && c > 0 && !Number.isNaN(num(cell))
             ? `<rect x="${14 + c * cw}" y="${y - rh + 5}" width="${Math.max(1, cw - 3)}" height="${Math.max(1, rh - 3)}" rx="3" fill="${PAL[0]}" opacity="${0.08 + 0.75 * (Math.abs(num(cell)) / colMax[c])}"/>` : ''
-          const shownCell = c > 0 && !Number.isNaN(num(cell)) && d.rows?.length ? compact(num(cell)) : cell
-          return `${heat}<text x="${14 + c * cw + (c ? cw - 8 : 0)}" y="${y}" ${c ? 'text-anchor="end"' : ''} class="l">${esc(String(shownCell).slice(0, Math.max(4, Math.floor(cw / 6))))}</text>`
+          const shownCell = c > 0 && !Number.isNaN(num(cell)) && d.rows?.length ? formatWithString(num(cell), FORMATS[headers[c]]) : cell
+          const strong = id === 'matrix' && c > 0 && !Number.isNaN(num(cell)) && Math.abs(num(cell)) / colMax[c] > 0.55
+          return `${heat}<text x="${14 + c * cw + (c ? cw - 8 : 0)}" y="${y}" ${c ? 'text-anchor="end"' : ''} class="l" ${strong ? 'fill="#fff" font-weight="700"' : ''}>${esc(String(shownCell).slice(0, Math.max(4, Math.floor(cw / 6))))}</text>`
         }).join('')
       }).join('')
       return s + (rows.length > shown ? `<text x="${w - 12}" y="${h - 6}" text-anchor="end" class="l">+${rows.length - shown} more rows</text>` : '')
@@ -765,7 +816,7 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target)}`
       return sorted.map(([, lab, v], i) => {
         const frac = remaining > 0 ? weights[i] / remaining : 0
         const bw = i === sorted.length - 1 ? remW : Math.max(0, Math.min(remW, Math.max(24, remW * Math.min(0.72, frac * 1.35))))
-        const s = `<rect class="fade" style="animation-delay:${i * 50}ms" x="${x}" y="${y}" width="${Math.max(1, bw - 3)}" height="${Math.max(1, H - 3)}" rx="6" fill="${PAL[i % 10]}"><title>${esc(String(lab))}: ${compact(v)}</title></rect>${bw > 52 ? `<text x="${x + 8}" y="${y + 20}" fill="#fff" font-size="11" font-weight="700">${esc(String(lab).slice(0, 14))}</text><text x="${x + 8}" y="${y + 36}" fill="#fff" font-size="10">${compact(v)}</text>` : ''}`
+        const s = `<rect class="fade" style="animation-delay:${i * 50}ms" x="${x}" y="${y}" width="${Math.max(1, bw - 3)}" height="${Math.max(1, H - 3)}" rx="6" fill="${PAL[i % 10]}"><title>${esc(String(lab))}: ${fmtSeries(d.series[0]?.name, v)}</title></rect>${bw > 52 ? `<text x="${x + 8}" y="${y + 20}" fill="#fff" font-size="11" font-weight="700">${esc(String(lab).slice(0, 14))}</text><text x="${x + 8}" y="${y + 36}" fill="#fff" font-size="10">${compact(v)}</text>` : ''}`
         x += bw; remW -= bw; remaining -= weights[i]
         return s
       }).join('')
@@ -808,8 +859,8 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target)}`
     case 'calendar': {
       const cols = 14, rows = Math.ceil(vals.length / cols)
       const cw = (w - 24) / cols, ch = Math.min(cw, (h - top - 20) / Math.max(rows, 1))
-      return vals.map((v, i) => `<rect class="fade" style="animation-delay:${i * 25}ms" x="${12 + (i % cols) * cw + 1.5}" y="${top + 10 + Math.floor(i / cols) * ch + 1.5}" width="${Math.max(1, cw - 3)}" height="${Math.max(1, ch - 3)}" rx="3" fill="${PAL[6]}" opacity="${0.12 + 0.88 * (Math.abs(v) / max)}"><title>${esc(String(labels[i] ?? ''))}: ${compact(v)}</title></rect>`).join('')
-        + legend(labels, vals, w, h)
+      return vals.map((v, i) => `<rect class="fade" style="animation-delay:${i * 25}ms" x="${12 + (i % cols) * cw + 1.5}" y="${top + 10 + Math.floor(i / cols) * ch + 1.5}" width="${Math.max(1, cw - 3)}" height="${Math.max(1, ch - 3)}" rx="3" fill="${PAL[6]}" opacity="${0.12 + 0.88 * (Math.abs(v) / max)}"><title>${esc(String(labels[i] ?? ''))}: ${fmtSeries(d.series[0]?.name, v)}</title></rect>`).join('')
+        + legend(labels, vals, w, h, d.series[0]?.name)
     }
     case 'wordcloud': {
       // Flow layout (largest first): pseudo-random placement overlapped
@@ -863,15 +914,15 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target)}`
       return vals.map((v, i) => {
         const a0 = (i / n) * Math.PI * 2 - Math.PI / 2, a1 = ((i + 1) / n) * Math.PI * 2 - Math.PI / 2
         const r = R * (0.25 + 0.75 * (Math.abs(v) / max))
-        return `<path class="pop" style="animation-delay:${i * 60}ms" d="M${cx},${cy} L${cx + r * Math.cos(a0)},${cy + r * Math.sin(a0)} A${r},${r} 0 0 1 ${cx + r * Math.cos(a1)},${cy + r * Math.sin(a1)} Z" fill="${PAL[i % 10]}" opacity=".88" stroke="#fff" stroke-width="2"><title>${esc(String(labels[i] ?? ''))}: ${compact(v)}</title></path>`
-      }).join('') + legend(labels, vals, w, h)
+        return `<path class="pop" style="animation-delay:${i * 60}ms" d="M${cx},${cy} L${cx + r * Math.cos(a0)},${cy + r * Math.sin(a0)} A${r},${r} 0 0 1 ${cx + r * Math.cos(a1)},${cy + r * Math.sin(a1)} Z" fill="${PAL[i % 10]}" opacity=".88" stroke="#fff" stroke-width="2"><title>${esc(String(labels[i] ?? ''))}: ${fmtSeries(d.series[0]?.name, v)}</title></path>`
+      }).join('') + legend(labels, vals, w, h, d.series[0]?.name)
     }
     case 'activity': {
       const semi = DESIGN === 'Semi', sweep = DESIGN === '270°' ? 0.75 : semi ? 0.5 : 1
       return vals.slice(0, 6).map((v, i) => {
         const r = R * (1 - i * 0.15), c = 2 * Math.PI * r
-        return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="rgba(100,116,139,.18)" stroke-width="11" stroke-dasharray="${c * sweep} ${c}" transform="rotate(${semi ? 180 : -90} ${cx} ${cy})"/><circle class="fade" cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${PAL[i % 10]}" stroke-width="11" stroke-linecap="round" stroke-dasharray="${DESIGN === 'Pattern fill' ? '3 7' : `${c * sweep * (Math.abs(v) / max)} ${c}`}" transform="rotate(${semi ? 180 : -90} ${cx} ${cy})"><title>${esc(String(labels[i] ?? ''))}: ${compact(v)}</title></circle>`
-      }).join('') + legend(labels, vals, w, h)
+        return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="rgba(100,116,139,.18)" stroke-width="11" stroke-dasharray="${c * sweep} ${c}" transform="rotate(${semi ? 180 : -90} ${cx} ${cy})"/><circle class="fade" cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${PAL[i % 10]}" stroke-width="11" stroke-linecap="round" stroke-dasharray="${DESIGN === 'Pattern fill' ? '3 7' : `${c * sweep * (Math.abs(v) / max)} ${c}`}" transform="rotate(${semi ? 180 : -90} ${cx} ${cy})"><title>${esc(String(labels[i] ?? ''))}: ${fmtSeries(d.series[0]?.name, v)}</title></circle>`
+      }).join('') + legend(labels, vals, w, h, d.series[0]?.name)
     }
     case 'linear': {
       const vertical = (DESIGN ?? '').includes('Vertical')
@@ -925,14 +976,14 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target)}`
   }
 }
 
-function legend(labels: string[], vals: number[], w: number, h: number): string {
+function legend(labels: string[], vals: number[], w: number, h: number, seriesName?: string): string {
   const items = labels.slice(0, 6)
   const perRow = w < 340 ? 2 : 3, cw = (w - 24) / perRow
   const rows = Math.ceil(items.length / perRow)
   const maxChars = Math.max(6, Math.floor((cw - 18) / 6))
   return items.map((lab, i) => {
     const x = 12 + (i % perRow) * cw, y = h - 8 - rows * 15 + Math.floor(i / perRow) * 15
-    const text = `${String(lab)} ${compact(vals[i])}`
+    const text = `${String(lab)} ${fmtSeries(seriesName, vals[i])}`
     const shown = text.length > maxChars ? text.slice(0, maxChars - 1) + '…' : text
     return `<rect x="${x}" y="${y}" width="9" height="9" rx="2" fill="${PAL[i % 10]}"/><text x="${x + 13}" y="${y + 8}" class="l">${esc(shown)}</text>`
   }).join('')

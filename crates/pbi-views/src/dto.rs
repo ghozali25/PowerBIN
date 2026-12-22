@@ -564,6 +564,11 @@ pub struct VisualDto {
     pub fields: Vec<FieldDto>,
     /// Visual-level filters.
     pub filters: Vec<FilterDto>,
+    /// Slicer mode (`Basic`, `Dropdown`, `Between`, `Relative`, …) from
+    /// `objects.data.mode`; `None` for non-slicers. The viewer renders
+    /// range/relative controls for `Between`/`Relative` instead of a
+    /// value dropdown.
+    pub slicer_mode: Option<String>,
 }
 
 /// What a projected field refers to.
@@ -600,6 +605,10 @@ pub struct FieldDto {
     /// `sum`, `avg`, `distinctCount`, ... for implicit aggregations.
     pub aggregation: Option<String>,
     pub query_ref: String,
+    /// The measure's or column's format string (e.g. `0.0%`), so the
+    /// Animated/viewer surface formats values exactly like the fidelity
+    /// renderer; `None` when the model sets none.
+    pub format_string: Option<String>,
 }
 
 /// Where a filter applies.

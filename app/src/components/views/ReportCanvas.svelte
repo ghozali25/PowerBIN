@@ -1338,6 +1338,7 @@
     {/if}
     {#if slow && rendered}
       <div class="progress" aria-hidden="true"></div>
+      <div class="updating" role="status">Updating…</div>
     {/if}
     {#if failure && !rendered}
       <div class="failure" role="alert">
@@ -1716,6 +1717,25 @@
     to {
       background-position: 0 0;
     }
+  }
+
+  .page.busy .svg-layer {
+    opacity: 0.45;
+    filter: saturate(0.4);
+    transition: opacity 0.15s ease;
+  }
+
+  .updating {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    z-index: 5;
+    padding: 4px 12px;
+    border-radius: 999px;
+    background: #16213a;
+    color: #f4f7fc;
+    font-size: 12px;
+    pointer-events: none;
   }
 
   .progress {

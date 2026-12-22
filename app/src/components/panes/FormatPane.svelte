@@ -126,12 +126,12 @@
   }
 </script>
 
-{#snippet colorEditor(p: FormatPropertyOut, value: JsonValue | null | undefined, label: string, selector?: JsonValue)}
-  {@const hex = colorHex(value, catalog?.themeColors ?? [])}
+{#snippet colorEditor(p: FormatPropertyOut, value: JsonValue | null | undefined, label: string, selector?: JsonValue, autoHex?: string)}
+  {@const hex = colorHex(value, catalog?.themeColors ?? []) ?? autoHex ?? null}
   <div class="color" role="group" aria-label={label}>
     <div class="swatches">
       {#each catalog?.themeColors ?? [] as c (c.colorId)}
-        {@const selected = typeof value === 'object' && value !== null && !Array.isArray(value) && value.themeColor === c.colorId}
+        {@const selected = (typeof value === 'object' && value !== null && !Array.isArray(value) && value.themeColor === c.colorId) || (value == null && autoHex != null && c.hex.toUpperCase() === autoHex.toUpperCase())}
         <button
           type="button"
           class="swatch-btn"
@@ -148,7 +148,7 @@
     <div class="hex-row">
       <input
         type="color"
-        value={hex ?? '#000000'}
+        value={hex ?? '#808080'}
         disabled={!canEdit}
         aria-label={`${label}: custom color`}
         onchange={(e) => commitHex(p, (e.currentTarget as HTMLInputElement).value, selector)}
@@ -158,7 +158,7 @@
         id={selector === undefined ? fid(p, '-hex') : undefined}
         type="text"
         value={hex ?? ''}
-        placeholder="Auto"
+        placeholder={autoHex ? `${autoHex} (auto)` : 'Auto'}
         spellcheck="false"
         disabled={!canEdit}
         aria-label={`${label}: hex color`}
@@ -291,7 +291,7 @@
                           onclick={() => void apply(p, undefined, ser.selector)}
                         >Reset</button>
                       </div>
-                      {@render colorEditor(p, ser.value, `${p.label} of ${ser.label}`, ser.selector)}
+                      {@render colorEditor(p, ser.value, `${p.label} of ${ser.label}`, ser.selector, catalog?.themeColors?.[2 + i]?.hex)}
                     </div>
                   {:else}
                     <p class="note">Add a measure to set series colors.</p>

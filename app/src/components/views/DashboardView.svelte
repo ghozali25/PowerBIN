@@ -3,118 +3,293 @@
   import { parseCsv } from '../../lib/animated'
   import * as backend from '../../lib/backend'
   import type { PageDto, ReportDto, VisualDto } from '../../lib/bindings'
+  import type { ZoomMode } from '../../lib/shell'
 
   // PowerBA-style dashboard surface for published view mode: rounded cards
   // laid out from the page's visual rectangles, bklit Animated charts inside
-  // (all charts/map from bklit, no ECharts), title on top. EVERY visual type
-  // renders as a card (animatedFor is total) — no label fallback. Slicers
-  // become PowerBA dropdowns wired to the engine's canvas hits; KPI cards
-  // carry delta + sparkline; globe/map use the bklit catalog globe.
-  // powerba-anim global motion: staggered card entrance, replayed whenever
-  // the data generation changes (slicer/cross-filter).
+  // (all charts/map from bklit, no ECharts), title on top. The board fits
+  // the available height at Fit-to-page (like Edit), honours the status-bar
+  // zoom, and stacks cards vertically on mobile instead of shrinking the
+  // page. Slicers keep their real mode: dropdown, Between range and
+  // relative-date controls all drive the engine. Bar/slice clicks
+  // cross-highlight through the canvas hit regions.
   let {
     report,
     page,
     title,
     generation,
     oninteract,
+    zoomMode = 'fitPage',
+    zoomPercent = 100,
+    onzoom,
+    mobile = false,
   }: {
     report: ReportDto
     page: PageDto
     title: string
     generation: number
     oninteract?: () => void
+    zoomMode?: ZoomMode
+    zoomPercent?: number
+    onzoom?: (percent: number) => void
+    mobile?: boolean
   } = $props()
 
-  const visuals = $derived(page.visuals.filter((v) => !v.hidden && !v.isGroup))
-  const pct = (v: number, total: number) => `${(v / Math.max(total, 1)) * 100}%`
+  const DECORATIVE = ['shape', 'basicShape', 'image', 'actionButton', 'pageNavigator', 'bookmarkNavigator', 'group']
   const isSlicer = (v: VisualDto) => v.visualType.toLowerCase().includes('slicer')
-  const isText = (v: VisualDto) => ['textbox', 'shape', 'basicShape', 'image', 'actionButton', 'pageNavigator', 'bookmarkNavigator', 'group'].includes(v.visualType)
+  const isText = (v: VisualDto) => v.visualType === 'textbox'
+  const visuals = $derived(
+    page.visuals
+      .filter((v) => !v.hidden && !v.isGroup)
+      // Decorative shapes/buttons with no text are not empty white cards.
+      .filter((v) => !(DECORATIVE.includes(v.visualType) && !v.title?.trim()))
+      .filter((v) => !(isText(v) && !v.title?.trim()))
+      .slice()
+      .sort((a, b) => a.position.z - b.position.z),
+  )
+  const pct = (v: number, total: number) => `${(v / Math.max(total, 1)) * 100}%`
+
+  // Fit-to-page / zoom: measure the surface, scale the board to fit both
+  // dimensions (never wider than the surface at fit), report the
+  // effective percent so the status bar label is the real zoom.
+  let surfaceW = $state(0)
+  let surfaceH = $state(0)
+  const stacked = $derived(mobile || (surfaceW > 0 && surfaceW < 640))
+  const scale = $derived.by(() => {
+    if (stacked || surfaceW <= 0 || page.width <= 0) return 1
+    const availW = Math.max(200, surfaceW - 44)
+    const availH = Math.max(200, surfaceH - 92)
+    switch (zoomMode) {
+      case 'fitPage':
+        return Math.min(availW / page.width, availH / page.height)
+      case 'fitWidth':
+        return availW / page.width
+      case 'actual':
+        return 1
+      case 'custom':
+        return Math.max(0.1, zoomPercent / 100)
+    }
+  })
+  $effect(() => {
+    if (!stacked && surfaceW > 0) onzoom?.(Math.round(scale * 1000) / 10)
+  })
 
   // Slicer dropdown options from the visual's own summarized data.
   let slicerOptions = $state<Record<string, string[]>>({})
   $effect(() => {
     void generation
     for (const v of visuals.filter(isSlicer)) {
+      if (v.slicerMode === 'Between' || v.slicerMode === 'Relative') continue
       void backend.visualDataCsv(report.id, page.id, v.name).then((r) => {
         if (r.ok) slicerOptions = { ...slicerOptions, [v.name]: parseCsv(r.value).slice(1).map((row) => row[0] ?? '').filter(Boolean) }
       })
     }
   })
 
-  // Chosen value per slicer, bound to the <select> so the board re-render
-  // (generation key) does not snap it back to "All".
   let slicerValue = $state<Record<string, string>>({})
+  let busySlicer = $state<string | null>(null)
   async function pickSlicer(v: VisualDto, value: string) {
     slicerValue = { ...slicerValue, [v.name]: value }
+    busySlicer = v.name
     if (!value) {
       await backend.clearSelections(report.id, page.id, v.name)
     } else {
-      // Set the selection by value in the engine (`canvas.setSlicer`), so
-      // filtering/cross-filter stay engine-true. Numeric options (a Year
-      // slicer) go as numbers; text options as text.
       const num = Number(value)
       await backend.setSlicer(report.id, page.id, v.name, [value.trim() !== '' && Number.isFinite(num) ? num : value])
     }
+    busySlicer = null
     oninteract?.()
   }
+
+  // Between (range) slicers: real min/max inputs wired to canvas.setRange.
+  let rangeDraft = $state<Record<string, { low: string; high: string }>>({})
+  async function applyRange(v: VisualDto) {
+    const draft = rangeDraft[v.name] ?? { low: '', high: '' }
+    const low = draft.low.trim() === '' ? null : Number(draft.low)
+    const high = draft.high.trim() === '' ? null : Number(draft.high)
+    if ((low !== null && !Number.isFinite(low)) || (high !== null && !Number.isFinite(high))) return
+    busySlicer = v.name
+    await backend.setRange(report.id, page.id, v.name, low, high)
+    busySlicer = null
+    oninteract?.()
+  }
+  async function clearRange(v: VisualDto) {
+    rangeDraft = { ...rangeDraft, [v.name]: { low: '', high: '' } }
+    busySlicer = v.name
+    await backend.setRange(report.id, page.id, v.name, null, null)
+    busySlicer = null
+    oninteract?.()
+  }
+
+  // Relative-date slicers: anchor + duration + period (canvas.setRelativeDate).
+  type RelativeDraft = { anchor: 'last' | 'next' | 'this'; duration: number; period: string; includeToday: boolean }
+  let relativeDraft = $state<Record<string, RelativeDraft>>({})
+  const relOf = (v: VisualDto): RelativeDraft =>
+    relativeDraft[v.name] ?? { anchor: 'last', duration: 3, period: 'months', includeToday: true }
+  async function applyRelative(v: VisualDto) {
+    const d = relOf(v)
+    busySlicer = v.name
+    await backend.setRelativeDate(report.id, page.id, v.name, {
+      anchor: d.anchor,
+      duration: Math.max(1, Math.round(d.duration) || 1),
+      period: d.period as never,
+      includeToday: d.includeToday,
+    })
+    busySlicer = null
+    oninteract?.()
+  }
+  async function clearRelative(v: VisualDto) {
+    busySlicer = v.name
+    await backend.setRelativeDate(report.id, page.id, v.name, null)
+    busySlicer = null
+    oninteract?.()
+  }
+
+  // Cross-highlight: click a bar/slice, the engine cross-filters the page
+  // (KPIs included) via the fidelity hit region of that data point.
+  let selected = $state<{ visual: string; index: number } | null>(null)
+  let hitCache = $state<{ key: string; ids: Set<string> } | null>(null)
+  async function pointClick(v: VisualDto, index: number) {
+    const key = `${report.id}|${page.id}|${generation}`
+    if (!hitCache || hitCache.key !== key) {
+      const rendered = await backend.renderPage(report.id, page.id)
+      if (!rendered.ok) return
+      hitCache = { key, ids: new Set(rendered.value.hitRegions.map((h) => h.id)) }
+    }
+    const hitId =
+      [`${v.name}|dataPoint|0|${index}`, `${v.name}|dataPoint|${index}|0`].find((id) => hitCache?.ids.has(id)) ??
+      [...(hitCache?.ids ?? [])].find((id) => id.startsWith(`${v.name}|dataPoint|`) && id.endsWith(`|${index}`))
+    if (!hitId) return
+    const wasSelected = selected?.visual === v.name && selected.index === index
+    await backend.canvasClick(report.id, page.id, hitId, { ctrl: false, shift: false })
+    selected = wasSelected ? null : { visual: v.name, index }
+    oninteract?.()
+  }
+  const clickable = (v: VisualDto) =>
+    ['clusteredColumnChart', 'columnChart', 'clusteredBarChart', 'barChart', 'pieChart', 'donutChart', 'treemap', 'funnel'].includes(v.visualType)
 </script>
 
-<div class="dashboard">
+<div class="dashboard" bind:clientWidth={surfaceW} bind:clientHeight={surfaceH}>
   <header>
     <h1>{title}</h1>
     <span class="page-name">{page.displayName}</span>
+    {#if selected}
+      <button type="button" class="clear-cross" onclick={() => { const s = selected; selected = null; void backend.clearSelections(report.id, page.id, null).then(() => oninteract?.()); void s }}>
+        Clear cross-filter ✕
+      </button>
+    {/if}
   </header>
-  {#key generation}
-    <div class="board" style="aspect-ratio: {page.width} / {page.height}">
-      {#each visuals as v, i (v.id)}
-        <section
-          class="card"
-          style="left:{pct(v.position.x, page.width)};top:{pct(v.position.y, page.height)};width:{pct(v.position.width, page.width)};height:{pct(v.position.height, page.height)};animation-delay:{Math.min(i * 70, 560)}ms"
-        >
-          {#if v.title && !isText(v)}<h2>{v.title}</h2>{/if}
-          <div class="card-body">
-            {#if isSlicer(v)}
+  <div
+    class="board"
+    class:stacked
+    style={stacked ? '' : `width:${page.width * scale}px;height:${page.height * scale}px`}
+  >
+    {#each visuals as v, i (v.id)}
+      <section
+        class="card"
+        class:slicer-card={isSlicer(v)}
+        class:stacked-card={stacked}
+        style={stacked
+          ? `animation-delay:${Math.min(i * 70, 560)}ms`
+          : `left:${pct(v.position.x, page.width)};top:${pct(v.position.y, page.height)};width:${pct(v.position.width, page.width)};height:${pct(v.position.height, page.height)};animation-delay:${Math.min(i * 70, 560)}ms`}
+      >
+        {#if v.title && !isText(v) && !isSlicer(v)}<h2>{v.title}</h2>{/if}
+        <div class="card-body" style={stacked && !isSlicer(v) && !isText(v) ? `height:${Math.min(360, Math.max(150, v.position.height))}px` : ''}>
+          {#if isSlicer(v)}
+            {#if v.slicerMode === 'Between'}
+              <div class="slicer range-slicer">
+                <span>{v.title ?? v.fields[0]?.displayName ?? 'Filter'} (range)</span>
+                <div class="range-row">
+                  <input type="number" inputmode="decimal" placeholder="Min" aria-label="Minimum"
+                    value={rangeDraft[v.name]?.low ?? ''}
+                    oninput={(e) => (rangeDraft = { ...rangeDraft, [v.name]: { low: (e.target as HTMLInputElement).value, high: rangeDraft[v.name]?.high ?? '' } })} />
+                  <span aria-hidden="true">–</span>
+                  <input type="number" inputmode="decimal" placeholder="Max" aria-label="Maximum"
+                    value={rangeDraft[v.name]?.high ?? ''}
+                    oninput={(e) => (rangeDraft = { ...rangeDraft, [v.name]: { low: rangeDraft[v.name]?.low ?? '', high: (e.target as HTMLInputElement).value } })} />
+                </div>
+                <div class="slicer-actions">
+                  <button type="button" disabled={busySlicer === v.name} onclick={() => void applyRange(v)}>Apply</button>
+                  <button type="button" class="ghost" disabled={busySlicer === v.name} onclick={() => void clearRange(v)}>Clear</button>
+                </div>
+              </div>
+            {:else if v.slicerMode === 'Relative'}
+              {@const d = relOf(v)}
+              <div class="slicer range-slicer">
+                <span>{v.title ?? v.fields[0]?.displayName ?? 'Date'} (relative)</span>
+                <div class="range-row">
+                  <select aria-label="Relative anchor" value={d.anchor}
+                    onchange={(e) => (relativeDraft = { ...relativeDraft, [v.name]: { ...d, anchor: (e.target as HTMLSelectElement).value as RelativeDraft['anchor'] } })}>
+                    <option value="last">Last</option>
+                    <option value="next">Next</option>
+                    <option value="this">This</option>
+                  </select>
+                  <input type="number" min="1" aria-label="Duration" value={d.duration}
+                    oninput={(e) => (relativeDraft = { ...relativeDraft, [v.name]: { ...d, duration: Number((e.target as HTMLInputElement).value) } })} />
+                  <select aria-label="Period" value={d.period}
+                    onchange={(e) => (relativeDraft = { ...relativeDraft, [v.name]: { ...d, period: (e.target as HTMLSelectElement).value } })}>
+                    <option value="days">days</option>
+                    <option value="weeks">weeks</option>
+                    <option value="months">months</option>
+                    <option value="years">years</option>
+                  </select>
+                </div>
+                <label class="include-today">
+                  <input type="checkbox" checked={d.includeToday}
+                    onchange={(e) => (relativeDraft = { ...relativeDraft, [v.name]: { ...d, includeToday: (e.target as HTMLInputElement).checked } })} />
+                  Include today
+                </label>
+                <div class="slicer-actions">
+                  <button type="button" disabled={busySlicer === v.name} onclick={() => void applyRelative(v)}>Apply</button>
+                  <button type="button" class="ghost" disabled={busySlicer === v.name} onclick={() => void clearRelative(v)}>Clear</button>
+                </div>
+              </div>
+            {:else}
               <label class="slicer">
                 <span>{v.title ?? v.fields[0]?.displayName ?? 'Filter'}</span>
-                <select value={slicerValue[v.name] ?? ''} onchange={(e) => void pickSlicer(v, (e.target as HTMLSelectElement).value)}>
+                <select value={slicerValue[v.name] ?? ''} disabled={busySlicer === v.name} onchange={(e) => void pickSlicer(v, (e.target as HTMLSelectElement).value)}>
                   <option value="">All</option>
                   {#each slicerOptions[v.name] ?? [] as opt (opt)}
                     <option value={opt}>{opt}</option>
                   {/each}
                 </select>
               </label>
-            {:else if isText(v)}
-              <p class="text-visual">{v.title ?? ''}</p>
-            {:else}
-              <AnimatedVisual
-                reportId={report.id}
-                pageId={page.id}
-                reportName={report.name}
-                pageName={page.name}
-                visualName={v.name}
-                visualType={v.visualType}
-                title={null}
-                width={Math.max(v.position.width, 120)}
-                height={Math.max(v.position.height - 28, 80)}
-                {generation}
-                forceAnimated
-                svgOnly={['pieChart','donutChart','tableEx','pivotTable','kpi','scorecard','cardVisual','card','multiRowCard'].includes(v.visualType)}
-              />
             {/if}
-          </div>
-        </section>
-      {/each}
-    </div>
-  {/key}
+          {:else if isText(v)}
+            <p class="text-visual">{v.title ?? ''}</p>
+          {:else}
+            <AnimatedVisual
+              reportId={report.id}
+              pageId={page.id}
+              reportName={report.name}
+              pageName={page.name}
+              visualName={v.name}
+              visualType={v.visualType}
+              title={null}
+              width={stacked ? 536 : Math.max(v.position.width, 120)}
+              height={stacked ? Math.min(360, Math.max(150, v.position.height)) : Math.max(v.position.height - 28, 80)}
+              {generation}
+              fields={v.title?.includes('%') ? v.fields.map((f) => ({ ...f, formatString: '0.0%' })) : v.fields}
+              forceAnimated
+              svgOnly={['pieChart','donutChart','tableEx','pivotTable','kpi','scorecard','cardVisual','card','multiRowCard'].includes(v.visualType)}
+              onpointclick={clickable(v) ? (index) => void pointClick(v, index) : undefined}
+              selectedPoint={selected?.visual === v.name ? selected.index : null}
+            />
+          {/if}
+        </div>
+      </section>
+    {/each}
+  </div>
 </div>
 
 <style>
   .dashboard { padding: 18px 22px; background: linear-gradient(180deg, #eef3f9, #f7fafc); height: 100%; min-height: 0; overflow-y: auto; overflow-x: hidden; box-sizing: border-box; }
-  header { display: flex; align-items: baseline; gap: 14px; margin-bottom: 14px; }
+  header { display: flex; align-items: baseline; gap: 14px; margin-bottom: 14px; flex-wrap: wrap; }
   h1 { margin: 0; font-size: 28px; color: #0f3556; letter-spacing: -0.02em; }
   .page-name { color: #5b7186; font-size: 13px; }
-  .board { position: relative; width: 100%; }
+  .clear-cross { border: 1px solid #f0b27a; background: #fff4e8; color: #9a4a00; border-radius: 999px; padding: 4px 12px; font-size: 12px; cursor: pointer; }
+  .board { position: relative; margin: 0 auto; }
+  .board.stacked { display: flex; flex-direction: column; gap: 14px; width: 100%; max-width: 560px; }
   @keyframes card-in { from { opacity: 0; transform: translateY(14px) scale(.985); } to { opacity: 1; transform: none; } }
   .card {
     position: absolute; box-sizing: border-box; padding: 10px 12px;
@@ -122,10 +297,26 @@
     overflow: hidden; display: flex; flex-direction: column;
     animation: card-in .65s cubic-bezier(.22,1,.36,1) both;
   }
+  .card.stacked-card { position: static; width: 100%; height: auto; }
+  /* Slicer controls (dropdown / range / relative) must never clip inside
+     the visual's page rectangle: the card grows past it instead. */
+  .card.slicer-card { height: auto !important; min-height: 64px; z-index: 2; }
+  .card.slicer-card .card-body { flex: none; }
+  .card.stacked-card .card-body { flex: none; }
   @media (prefers-reduced-motion: reduce) { .card { animation: none; } }
   .card h2 { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: #173a5e; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .card-body { position: relative; flex: 1; min-height: 0; }
-  .slicer { display: flex; flex-direction: column; gap: 6px; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #5b7186; }
-  .slicer select { padding: 8px 10px; border: 1px solid #cbd8e6; border-radius: 9px; background: #fff; font-size: 14px; color: #173a5e; }
-  .text-visual { margin: 0; font-size: 15px; font-weight: 600; color: #173a5e; white-space: pre-wrap; }
+  .slicer { display: flex; flex-direction: column; gap: 4px; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #5b7186; }
+  .slicer select, .range-row input, .range-row select { padding: 5px 8px; border: 1px solid #cbd8e6; border-radius: 9px; background: #fff; font-size: 13px; color: #173a5e; min-width: 0; }
+  .range-row { display: flex; align-items: center; gap: 6px; }
+  .range-row input, .range-row select { flex: 1; width: 100%; }
+  .slicer-actions { display: flex; gap: 6px; }
+  .slicer-actions button { padding: 4px 12px; border: none; border-radius: 8px; background: #f97316; color: #fff; font-size: 13px; font-weight: 600; cursor: pointer; }
+  .slicer-actions button.ghost { background: #eef3f9; color: #173a5e; }
+  .slicer-actions button:disabled { opacity: .55; cursor: default; }
+  .include-today { display: flex; align-items: center; gap: 6px; font-size: 12px; text-transform: none; letter-spacing: 0; }
+  .text-visual { margin: 0; font-size: 13px; line-height: 1.4; font-weight: 600; color: #173a5e; white-space: pre-wrap; overflow-y: auto; max-height: 100%; }
+  /* bklit category labels: keep them from colliding on narrow cards. */
+  .card-body :global(.react-island svg text) { font-size: 10px; }
+  .card-body :global(.react-island .text-chart-label) { font-size: 10px; display: inline-block; transform: rotate(-24deg); transform-origin: 100% 50%; }
 </style>

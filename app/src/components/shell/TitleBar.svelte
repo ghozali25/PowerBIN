@@ -96,7 +96,7 @@
     <span class="mark" aria-hidden="true"></span>
     <div class="qat" role="toolbar" aria-label="Quick access toolbar">
       {#each qatButtons as b (b.label)}
-        <button disabled={!b.action.enabled} title={b.action.title} aria-label={b.label} onclick={b.action.run}><Icon name={b.icon} size={16} /></button>
+        <button disabled={!b.action.enabled} title={b.action.title} aria-label={b.action.title} onclick={b.action.run}><Icon name={b.icon} size={16} /></button>
       {/each}
     </div>
   </div>
