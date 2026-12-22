@@ -18,9 +18,11 @@
   let dashboards = [], dashPage = 1;
   const PAGE_SIZE = 10;
   const renderDashboards = () => {
-    const q = (searchEl.value || '').toLowerCase();
-    const list = dashboards.filter((d) => !q || `${d.title} ${d.slug} ${d.source || ''}`.toLowerCase().includes(q));
-    countEl.textContent = `${dashboards.length} dashboard${dashboards.length === 1 ? '' : 's'}`;
+    const q = (searchEl.value || '').trim().toLowerCase();
+    const list = dashboards.filter((d) => !q || `${d.title} ${d.slug} ${d.source || ''} /d/${d.slug}`.toLowerCase().includes(q));
+    countEl.textContent = q
+      ? `${list.length} of ${dashboards.length} dashboard${dashboards.length === 1 ? '' : 's'}`
+      : `${dashboards.length} dashboard${dashboards.length === 1 ? '' : 's'}`;
     const pages = Math.max(1, Math.ceil(list.length / PAGE_SIZE));
     dashPage = Math.min(dashPage, pages);
     const page = list.slice((dashPage - 1) * PAGE_SIZE, dashPage * PAGE_SIZE);
@@ -30,7 +32,7 @@
       return `<tr>
         <td><a href="/d/${esc(d.slug)}"><strong>${esc(d.title)}</strong></a></td>
         <td>${esc(d.source || '—')}</td>
-        <td><span class="dash-url">${esc(url)}</span> <button type="button" class="dash-act" data-copy="${esc(url)}" title="Copy URL">⧉</button></td>
+        <td><a class="dash-url" href="/d/${esc(d.slug)}">${esc(url)}</a> <button type="button" class="dash-act" data-copy="${esc(url)}" title="Copy URL" aria-label="Copy URL for ${esc(d.title)}">Copy</button> <span class="copy-status" role="status" aria-live="polite"></span></td>
         <td>${esc((d.updated || '').slice(0, 10) || '—')}</td>
         <td class="dash-actions">
           <a class="dash-act" href="/d/${esc(d.slug)}" title="Open">↗</a>
@@ -48,7 +50,13 @@
       dashPage += b.dataset.page === 'next' ? 1 : -1; renderDashboards();
     }));
     rowsEl.querySelectorAll('[data-copy]').forEach((b) => b.addEventListener('click', async () => {
-      try { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = '✓'; setTimeout(() => (b.textContent = '⧉'), 1500); }
+      try {
+        await navigator.clipboard.writeText(b.dataset.copy);
+        b.textContent = 'Copied';
+        const note = b.parentElement.querySelector('.copy-status');
+        if (note) note.textContent = 'Copied';
+        setTimeout(() => { b.textContent = 'Copy'; if (note) note.textContent = ''; }, 2000);
+      }
       catch { Swal.fire({ ...swalBase, title: 'Copy this URL', input: 'text', inputValue: b.dataset.copy }); }
     }));
     rowsEl.querySelectorAll('[data-rename]').forEach((b) => b.addEventListener('click', async () => {
@@ -90,13 +98,39 @@
 
   /* ---------- Publish form ---------- */
   const form = $('#pubForm'), status = $('#pubStatus');
+  const slugify = (t) => t.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'dashboard';
+  const titleEl = form.elements.title, slugEl = form.elements.slug, slugError = $('#slugError');
+  const checkSlug = () => {
+    const v = slugEl.value.trim();
+    const bad = v !== '' && !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(v);
+    slugEl.setCustomValidity(bad ? 'Use lowercase letters, numbers and single hyphens.' : '');
+    if (slugError) slugError.textContent = bad ? 'Use lowercase letters, numbers and single hyphens. No spaces or slashes.' : '';
+    return !bad;
+  };
+  titleEl.addEventListener('input', () => {
+    slugEl.placeholder = titleEl.value.trim() ? `auto: ${slugify(titleEl.value.trim())}` : 'auto: sales-overview';
+  });
+  slugEl.addEventListener('input', checkSlug);
+  const dropZone = $('#dropZone'), dropLabel = $('#dropLabel'), fileEl = form.elements.file;
+  const showFile = () => { if (dropLabel) dropLabel.textContent = fileEl.files[0] ? fileEl.files[0].name : 'Drop the file here, or choose a file.'; };
+  fileEl.addEventListener('change', showFile);
+  if (dropZone) {
+    ['dragenter', 'dragover'].forEach((ev) => dropZone.addEventListener(ev, (e) => { e.preventDefault(); dropZone.classList.add('dragging'); }));
+    ['dragleave', 'drop'].forEach((ev) => dropZone.addEventListener(ev, (e) => { e.preventDefault(); dropZone.classList.remove('dragging'); }));
+    dropZone.addEventListener('drop', (e) => {
+      const file = e.dataTransfer && e.dataTransfer.files[0];
+      if (!file) return;
+      if (!/\.(pbix|pbit)$/i.test(file.name)) { status.textContent = 'Choose a .pbix or .pbit file.'; return; }
+      const dt = new DataTransfer(); dt.items.add(file); fileEl.files = dt.files; showFile();
+    });
+  }
   form.addEventListener('submit', async (e) => {
+    if (!checkSlug()) { e.preventDefault(); slugEl.reportValidity(); slugEl.focus(); return; }
     e.preventDefault();
     const btn = form.querySelector('button[type=submit]');
     btn.disabled = true;
     status.textContent = 'Publishing…';
     try {
-      const slugify = (t) => t.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'dashboard';
       const title = form.elements.title.value.trim();
       let slug = form.elements.slug.value.trim() || slugify(title);
       let body = null;
@@ -113,6 +147,8 @@
       if (body && body.status === 'ok' && body.data && body.data.slug) {
         status.innerHTML = `Published: <a href="/d/${esc(body.data.slug)}">/d/${esc(body.data.slug)}</a> — it is added to the list above, nothing was overwritten.`;
         form.reset();
+        slugEl.placeholder = 'auto: sales-overview';
+        showFile();
         loadDashboards();
         toast('success', `Published /d/${body.data.slug}`);
       } else {
