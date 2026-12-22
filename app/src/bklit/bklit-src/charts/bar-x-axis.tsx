@@ -54,6 +54,8 @@ interface BarXAxisLabelProps {
   crosshairX: number | null;
   isHovering: boolean;
   tickerHalfWidth: number;
+  /** Full category label wider than its band: rotate instead of clipping. */
+  rotate?: boolean;
 }
 
 function BarXAxisLabel({
@@ -62,6 +64,7 @@ function BarXAxisLabel({
   crosshairX,
   isHovering,
   tickerHalfWidth,
+  rotate = false,
 }: BarXAxisLabelProps) {
   const fadeBuffer = 20;
   const fadeRadius = tickerHalfWidth + fadeBuffer;
@@ -76,6 +79,30 @@ function BarXAxisLabel({
     }
   }
 
+  if (rotate) {
+    // Anchor the label's top-right end under its band centre and angle it
+    // down-left: the full name stays readable, never truncated or clipped
+    // by the neighbouring band.
+    return (
+      <div className="absolute" style={{ left: x, bottom: 40, width: 0 }}>
+        <m.span
+          animate={{ opacity }}
+          className={cn("whitespace-nowrap text-chart-label text-[11px]")}
+          initial={{ opacity: 1 }}
+          style={{
+            position: "absolute",
+            right: -4,
+            top: 0,
+            transform: "rotate(-32deg)",
+            transformOrigin: "top right",
+          }}
+          transition={{ duration: 0.4, ease: "easeInOut" }}
+        >
+          {label}
+        </m.span>
+      </div>
+    );
+  }
   // Zero-width container approach for perfect centering
   return (
     <div
@@ -189,6 +216,14 @@ const BarXAxisInner = memo(function BarXAxisInner({
   // The hover fade clears room for a category ticker under the crosshair;
   // value ticks on horizontal bars have no ticker to make room for.
   const isHovering = !isHorizontal && tooltipData !== null;
+  // ~6.4px per char at 11px: rotate when the longest full label cannot
+  // fit inside its band (labels are never truncated upstream anymore).
+  const rotateLabels =
+    !isHorizontal &&
+    Boolean(bandWidth) &&
+    labelsToShow.some(
+      (item) => item.label.replace(/\u200b/g, "").length * 6.4 > (bandWidth ?? 0) + 4
+    );
   const crosshairX = tooltipData ? tooltipData.x + margin.left : null;
 
   return createPortal(
@@ -198,7 +233,8 @@ const BarXAxisInner = memo(function BarXAxisInner({
           crosshairX={crosshairX}
           isHovering={isHovering}
           key={`${item.label}-${item.x}`}
-          label={item.label}
+          label={item.label.replace(/\u200b/g, "")}
+          rotate={rotateLabels}
           tickerHalfWidth={tickerHalfWidth}
           x={item.x}
         />

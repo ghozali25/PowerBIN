@@ -7,6 +7,8 @@
     animatedRenderKey,
     bklitFits,
     bklitHasTooltip,
+    catalogRows,
+    crossTab,
     chartData,
     countUpText,
     designsFor,
@@ -15,6 +17,7 @@
     hoverLayout,
     hoverPoints,
     onStyleChange,
+    plotSlotGeometry,
     formatWithString,
     renderAnimated,
     type ChartData,
@@ -97,9 +100,13 @@
   const effDesign = $derived(
     style.design && designsFor(chartId).includes(style.design)
       ? style.design
-      : chartId === 'bar' && HORIZONTAL_BARS.includes(visualType)
-        ? 'Horizontal'
-        : null,
+      : chartId === 'bar' && /stacked/i.test(visualType)
+        ? HORIZONTAL_BARS.includes(visualType) ? 'Horizontal Stacked' : 'Stacked'
+        : chartId === 'bar' && HORIZONTAL_BARS.includes(visualType)
+          ? 'Horizontal'
+          : chartId === 'pie' && visualType === 'donutChart'
+            ? 'Donut'
+            : null,
   )
   const themeDef = $derived(ANIMATED_THEMES[style.theme ?? 'Default'] ?? ANIMATED_THEMES.Default)
 
@@ -117,6 +124,25 @@
   let hoverPoint = $state<number | null>(null)
   let tipPos = $state<{ x: number; y: number; flipX: boolean; flipY: boolean } | null>(null)
   let seq = 0
+  /** Last island payload, so a cross-filter selection re-renders the
+   * island with selectedIndices (slice/bar highlight in its own shape)
+   * instead of an overlay box. */
+  let lastCatalog: {
+    chart: string
+    data: Record<string, unknown>
+    design: string
+    replayToken: number
+    opts: { title?: string | null; theme?: string | null; palette?: string[]; background?: string }
+    labels: string[]
+    /** Cross-tab cell source-row per island row (sunburst/sankey/heatmap). */
+    cellFirst?: number[] | null
+  } | null = null
+  /** Selected datum positions in island `rows` order. */
+  const islandSelected = (labels: string[]): number[] =>
+    points
+      .filter((p) => p.index !== null && selectedSet.has(p.index))
+      .map((p) => labels.indexOf(p.label))
+      .filter((i) => i >= 0)
   let svgSeq = $state(0)
   let lastFetchKey = ''
   let lastReplayToken = 0
@@ -138,27 +164,51 @@
   const selectedPositions = $derived(
     points.map((p, i) => (p.index !== null && selectedSet.has(p.index) ? i : -1)).filter((i) => i >= 0),
   )
-  /** Crosshair centre (%) for the hovered slot; treemap follows tile share. */
-  const crossAt = $derived.by(() => {
+  /** Crosshair through the hovered datum slot inside the plot area
+   * (axis margins included), in px of the measured host. Splitting the
+   * full card into slots put the line right of the bar it marked. */
+  const crossSlot = $derived.by(() => {
     if (hoverPoint === null || !points.length) return null
-    if (pointsChart === 'treemap' && points.every((p) => p.share !== null)) {
-      let acc = 0
-      for (let i = 0; i < hoverPoint; i++) acc += points[i].share ?? 0
-      return (acc + (points[hoverPoint].share ?? 0) / 2) * 100
-    }
-    return ((hoverPoint + 0.5) / points.length) * 100
+    return plotSlotGeometry(pointsChart || chartId, hoverPoint, points.length, {
+      width: renderW, height: renderH, design: pointsDesign, title,
+      island: reactMode, seriesCount: points[0]?.rows.length ?? 1,
+      labelLengths: points.map((p) => p.label.length),
+    })
   })
 
-  // View/Edit parity: the bklit island draws a donut as concentric rings
-  // + a progress list, drops series on multi-measure charts and collides
-  // category labels in small editor rectangles. DashboardView already
-  // forced SVG for those; Edit Animated must match, whoever the caller is.
+  // Pie/ring/funnel and bar (small card, multi-series included) run as
+  // bklit islands on the full data (rows + realData): catalog counting
+  // centre, slice/bar hover pop and data labels live there, and forcing
+  // SVG killed them in both editor and viewer. bklitFits still gates
+  // data the island cannot draw whole (negative/multi-series share
+  // data) back to SVG. Only charts with no full-data island stay SVG.
   const svgForced = $derived(
     svgOnly ||
-      ['pie', 'ring', 'kpi', 'card', 'multirow', 'table', 'matrix', 'treemap', 'scatter', 'slicerpanel', 'datepicker'].includes(chartId) ||
-      (fields.length >= 3 && ['bar', 'line', 'area', 'composed'].includes(chartId)) ||
-      (chartId === 'bar' && width < 360),
+      ['kpi', 'card', 'multirow', 'table', 'matrix', 'treemap', 'slicerpanel', 'datepicker'].includes(chartId) ||
+      (fields.length >= 3 && ['line', 'area', 'composed'].includes(chartId)),
   )
+
+  // Real host size, measured — the width/height props are caller guesses
+  // (DashboardView: position*scale minus padding guesses) and charts
+  // rendered at the guess did not fit their card. The host is inset:0
+  // of the card body / visual rectangle, so its box IS the chart box.
+  let measured = $state<{ w: number; h: number } | null>(null)
+  $effect(() => {
+    const el = host
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver((entries) => {
+      const r = entries[0]?.contentRect
+      if (!r || r.width <= 0 || r.height <= 0) return
+      const w = Math.round(r.width)
+      const h = Math.round(r.height)
+      if (!measured || Math.abs(measured.w - w) > 1 || Math.abs(measured.h - h) > 1)
+        measured = { w, h }
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  })
+  const renderW = $derived(measured?.w ?? width)
+  const renderH = $derived(measured?.h ?? height)
 
   const reduced = () =>
     typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -291,18 +341,112 @@
     })
   }
 
-  // Dim sibling marks while one datum is hovered (or cross-filter
-  // selected); the active mark lifts. Datum DOM order is point order,
-  // repeating per series on grouped bars.
+  // Selection/hover highlight follows the datum's own shape — slice
+  // pop + outline, bar lift + outline, point ring, funnel segment —
+  // with siblings dimmed. Never a generic box over the plot (the old
+  // orange selected-band sat right of the bar and covered donuts).
+  // Datum identity comes from data-index (drawn position); older marks
+  // without it repeat per series in DOM order.
   $effect(() => {
     void svg
-    const active = hoverPoint !== null ? [hoverPoint] : selectedPositions
+    const hovered = hoverPoint
+    const selected = selectedPositions
+    const active = hovered !== null ? [hovered] : selected
     if (!host || reactMode || !points.length) return
+    const chart = pointsChart || chartId
     host.querySelectorAll<SVGElement>('svg .datum').forEach((el, i) => {
-      const mine = active.includes(i % points.length)
-      el.style.opacity = !active.length || mine ? '' : '0.3'
-      el.style.filter = active.length && mine ? 'brightness(1.13) saturate(1.15)' : ''
+      const idx = el.dataset.index !== undefined ? Number(el.dataset.index) : i % points.length
+      const mine = active.includes(idx)
+      const isSelected = selected.includes(idx)
+      el.style.transition = 'opacity .18s ease, filter .18s ease, transform .18s cubic-bezier(.22,1,.36,1)'
+      el.style.opacity = !active.length || mine ? '' : '0.28'
+      el.style.filter = active.length && mine ? 'brightness(1.13) saturate(1.18)' : ''
+      // Outline on the shape itself for a cross-filter selection.
+      el.style.stroke = isSelected ? '#f97316' : ''
+      el.style.strokeWidth = isSelected ? '2.5' : ''
+      if (active.length && mine) {
+        // The entrance CSS animation (fill both) would override the
+        // inline pop transform; hovering ends it.
+        el.style.animation = 'none'
+        el.style.transformBox = 'fill-box'
+        if (chart === 'bar' && pointsDesign === 'Horizontal') {
+          el.style.transformOrigin = '0% 50%'
+          el.style.transform = 'translateX(3px)'
+        } else if (chart === 'bar' || chart === 'composed') {
+          el.style.transformOrigin = '50% 100%'
+          el.style.transform = el.tagName === 'circle' ? 'scale(1.7)' : 'translateY(-3px)'
+        } else if (el.tagName === 'circle') {
+          el.style.transformOrigin = 'center'
+          el.style.transform = 'scale(1.7)'
+        } else {
+          // Slice / funnel segment / tile: pop from its own centre.
+          el.style.transformOrigin = 'center'
+          el.style.transform = 'scale(1.045)'
+        }
+      } else {
+        el.style.transform = ''
+      }
     })
+  })
+
+  // SVG fallback counting: bar data labels count up on hover, and the
+  // pie/ring centre counts from the total to the hovered slice (and
+  // back), naming the slice — the catalog behaviour, in SVG too.
+  let countToken = 0
+  $effect(() => {
+    void svg
+    const hp = hoverPoint
+    if (!host || reactMode) return
+    const mine = ++countToken
+    const animateText = (el: Element, target: number, fmt: string | null) => {
+      if (reduced()) {
+        el.textContent = countUpText(target, target, fmt)
+        return
+      }
+      const t0 = performance.now()
+      const tick = (t: number) => {
+        if (mine !== countToken || !el.isConnected) return
+        const f = Math.min(1, Math.max(0, (t - t0) / 450))
+        const v = target * (1 - Math.pow(1 - f, 3))
+        el.textContent = countUpText(f < 1 ? v : target, target, fmt)
+        if (f < 1) requestAnimationFrame(tick)
+      }
+      requestAnimationFrame(tick)
+    }
+    host.querySelectorAll<SVGElement>('svg .bar-label').forEach((el) => {
+      const target = Number(el.dataset.value ?? 0)
+      el.dataset.text ??= el.textContent ?? ''
+      if (hp !== null && Number(el.dataset.index) === hp)
+        animateText(el, target, el.dataset.format || null)
+      else el.textContent = el.dataset.text
+    })
+    const center = host.querySelector<SVGElement>('svg .pie-center')
+    const centerLabel = host.querySelector<SVGElement>('svg .pie-center-label')
+    if (center) {
+      const total = Number(center.dataset.value ?? 0)
+      const slice = hp !== null
+        ? host.querySelector<SVGElement>(`svg .datum[data-index="${hp}"]`)
+        : null
+      const target = slice ? Number(slice.dataset.value ?? total) : total
+      // Solid pie: centre text only while a slice is hovered.
+      const solid = center.getAttribute('opacity') === '0'
+      if (solid && hp === null) {
+        center.style.opacity = '0'
+        center.textContent = ''
+        if (centerLabel) { centerLabel.style.opacity = '0'; centerLabel.textContent = '' }
+        return
+      }
+      animateText(center, target, center.dataset.format || null)
+      if (solid) {
+        center.style.opacity = '1'
+        if (centerLabel) centerLabel.style.opacity = '1'
+      }
+      if (centerLabel)
+        centerLabel.textContent = hp !== null && points[hp]
+          ? points[hp].label
+          : center.dataset.label ?? ''
+    }
+    return () => { countToken++ }
   })
 
   function updateHover(e: PointerEvent) {
@@ -349,14 +493,34 @@
     clearFx()
   })
 
+  // Cross-filter selection on an island chart: re-render the island
+  // with the new selectedIndices so it highlights the datum itself
+  // (slice pop/outline, bar outline/lift, point ring + dim siblings).
+  // Same replayToken/key, so the entrance does not replay. No overlay
+  // box is drawn over island or SVG charts anymore.
+  $effect(() => {
+    void selectedSet
+    if (!reactMode || !reactHost || !lastCatalog) return
+    const api = (window as unknown as { PowerBABklit?: { renderCatalog: (el: Element, t: string, d: unknown, design: string, replayToken?: number, opts?: { title?: string | null; theme?: string | null; palette?: string[]; background?: string }) => boolean } }).PowerBABklit
+    api?.renderCatalog(
+      reactHost,
+      lastCatalog.chart,
+      { ...lastCatalog.data, selectedIndices: lastCatalog.cellFirst ? lastCatalog.cellFirst.map((f, i) => selectedSet.has(f) ? i : -1).filter((i) => i >= 0) : islandSelected(lastCatalog.labels) },
+      lastCatalog.design,
+      lastCatalog.replayToken,
+      lastCatalog.opts,
+    )
+  })
+
   $effect(() => {
     const gen = generation
     void gen
     void retrySeq
-    // Resize re-renders at the new size (width/height were only read in
-    // the async callback, so a resize never re-ran this effect).
-    void width
-    void height
+    // Resize re-renders at the measured host size (the width/height
+    // props are only the pre-measure guess). A pure resize keeps the
+    // fetch key, so it debounces below instead of refetching per pixel.
+    const width = renderW
+    const height = renderH
     // Slicers and decorative visuals keep their fidelity rendering in
     // Animated style: covering a slicer with a text panel broke filtering.
     const keepFidelity = /slicer|textbox|shape|image|button|navigator/i.test(visualType)
@@ -470,7 +634,7 @@
           // Only a pure resize keeps the morph path.
           if (resizeOnly && sameChart && playMorph(host, prevBoxes)) {
             // morph already playing
-          } else playEntrance(host, design === 'Horizontal')
+          } else playEntrance(host, !!design?.includes('Horizontal'))
           playCountUp(host, mine)
           // Live effect loop: the chosen effect, or the chart itself when
           // it is an effect chart (particle / fx-*), as PowerBA renders.
@@ -522,6 +686,38 @@
               : data.labels.map((_, i) => i)
             const labels = order.map((i) => data.labels[i])
             const effS = eff.map((sr) => sr ? { ...sr, values: order.map((i) => sr.values[i]) } : sr)
+            // Cross-tab visuals: chartData labels keep Dim1 only, so
+            // sunburst/sankey get composite Dim1 \u00b7 Dim2 cell labels and
+            // heatmap gets the Dim1 x Dim2 matrix — the island then draws
+            // the real two dimensions, never a share split.
+            const ct = ['sunburst', 'sankey', 'heatmap'].includes(chart) ? crossTab(data) : null
+            let islandLabels = labels
+            let islandSeries = effS
+            let islandSel: number[] | null = null
+            let cellFirst: number[] | null = null
+            if (ct && chart === 'heatmap') {
+              islandLabels = ct.rows
+              islandSeries = ct.cols.map((c) => ({
+                name: c,
+                values: ct.rows.map((r) => ct.cells.get(`${r}\0${c}`) ?? 0),
+              }))
+              cellFirst = ct.rows.map((r) => ct.cellRows.get(`${r}\0${ct.cols[0]}`)?.first ?? -1)
+              islandSel = ct.rows.map((r, i) => ct.cols.some((c) => {
+                const seen = ct.cellRows.get(`${r}\0${c}`)
+                return seen && selectedSet.has(seen.first)
+              }) ? i : -1).filter((i) => i >= 0)
+            } else if (ct) {
+              const cells: { label: string; value: number; first: number }[] = []
+              for (const r of ct.rows) for (const c of ct.cols) {
+                const v = ct.cells.get(`${r}\0${c}`)
+                if (v === undefined) continue
+                cells.push({ label: `${r} \u00b7 ${c}`, value: v, first: ct.cellRows.get(`${r}\0${c}`)?.first ?? -1 })
+              }
+              islandLabels = cells.map((c) => c.label)
+              islandSeries = [{ name: ct.valueName, values: cells.map((c) => c.value) }]
+              cellFirst = cells.map((c) => c.first)
+              islandSel = cells.map((c, i) => selectedSet.has(c.first) ? i : -1).filter((i) => i >= 0)
+            }
             const months = labels.map((l, i) => [
               l,
               effS[0]?.values[i] ?? 0,
@@ -531,7 +727,7 @@
               effS[1]?.values[i] ?? 0,
             ])
             const cats = labels.map((l, i) => [l, effS[0]?.values[i] ?? 0])
-            const seriesNames = eff.map((sr) => sr?.name ?? '')
+            const seriesNames = (ct && chart === 'heatmap' ? islandSeries : eff).map((sr) => sr?.name ?? '')
             const formatValue = (si: number, v: number) =>
               formatWithString(v, fmtMap[seriesNames[si] ?? ''], true)
             // Unhide BEFORE rendering: Measure/ResizeObserver islands
@@ -541,9 +737,23 @@
             svg = null
             clearFx()
             const themeDef2 = ANIMATED_THEMES[theme ?? 'Default'] ?? ANIMATED_THEMES.Default
-            if (api?.renderCatalog(reactHost, chart, { months, cats, dests: cats, series: seriesNames, formatValue }, design ?? 'Default', replayToken, { title, theme, palette: pal, background: themeDef2.bg })) {
+            // Full real data for the island: every category, every
+            // series (rows + realData). months/cats stay for catalog
+            // charts that still read the legacy shape. selectedIndices
+            // are rows positions: the island highlights the datum in
+            // its own shape (slice/bar/point), no overlay box here.
+            const payload: Record<string, unknown> = {
+              months, cats, dests: cats, series: seriesNames, formatValue,
+              rows: catalogRows(islandLabels, islandSeries.filter((sr): sr is { name: string; values: number[] } => !!sr)),
+              realData: true,
+              selectedIndices: islandSel ?? islandSelected(labels),
+            }
+            const catalogOpts = { title, theme, palette: pal, background: themeDef2.bg }
+            lastCatalog = { chart, data: payload, design: design ?? 'Default', replayToken, opts: catalogOpts, labels, cellFirst }
+            if (api?.renderCatalog(reactHost, chart, payload, design ?? 'Default', replayToken, catalogOpts)) {
               return
             }
+            lastCatalog = null
             reactMode = false
           } catch { /* fall through to SVG */ }
           // renderCatalog false, or it threw after reactMode was set for
@@ -612,24 +822,16 @@
     {/if}
     <canvas class="fx-layer" bind:this={fxCanvas}></canvas>
 
-    {#if points.length && (layout === 'x' || layout === 'y')}
-      {#each selectedPositions as pos (pos)}
-        <div
-          class="selected-band"
-          class:row={layout === 'y'}
-          style={layout === 'y'
-            ? `top:${(pos / points.length) * 100}%;height:${100 / points.length}%`
-            : `left:${(pos / points.length) * 100}%;width:${100 / points.length}%`}
-          aria-hidden="true"
-        ></div>
-      {/each}
-    {/if}
+    <!-- No selection box: the datum itself is highlighted (SVG datum
+         effect / island selectedIndices), siblings dimmed. -->
 
-    {#if hoverPoint !== null && crossAt !== null && !islandOwnsTip && (layout === 'x' || layout === 'y')}
+    {#if hoverPoint !== null && crossSlot && !islandOwnsTip && (layout === 'x' || layout === 'y')}
       <div
         class="crosshair"
         class:row={layout === 'y'}
-        style={layout === 'y' ? `top:${crossAt}%` : `left:${crossAt}%`}
+        style={layout === 'y'
+          ? `top:${crossSlot.top + crossSlot.height / 2}px;left:${crossSlot.left}px;width:${crossSlot.width}px`
+          : `left:${crossSlot.left + crossSlot.width / 2}px;top:${crossSlot.top}px;height:${crossSlot.height}px`}
         aria-hidden="true"
       ></div>
     {/if}
@@ -799,21 +1001,8 @@
     outline: 2px solid #f97316;
     outline-offset: -2px;
   }
-  .selected-band {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    background: rgb(249 115 22 / 0.08);
-    box-shadow: inset 0 0 0 2px #f97316;
-    pointer-events: none;
-    transition: left 0.25s cubic-bezier(.22,1,.36,1), top 0.25s cubic-bezier(.22,1,.36,1);
-    z-index: 2;
-  }
-  .selected-band.row { left: 0; right: 0; bottom: auto; }
   .crosshair {
     position: absolute;
-    top: 0;
-    bottom: 0;
     width: 0;
     border-left: 1px dashed rgb(23 63 95 / 0.45);
     pointer-events: none;
@@ -821,10 +1010,6 @@
     z-index: 2;
   }
   .crosshair.row {
-    left: 0;
-    right: 0;
-    bottom: auto;
-    width: auto;
     height: 0;
     border-left: none;
     border-top: 1px dashed rgb(23 63 95 / 0.45);

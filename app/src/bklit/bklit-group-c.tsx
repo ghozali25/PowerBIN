@@ -57,12 +57,34 @@ import {
   GlobeViewToggle,
   GlobeZoomControls,
 } from "./bklit-src/charts/globe";
+import { useGlobeInteraction } from "./bklit-src/charts/globe/globe-context";
+import { useChoroplethInteraction } from "./bklit-src/charts/choropleth/choropleth-context";
+import { ChartStatFlow } from "./bklit-src/charts/chart-stat-flow";
+import { TooltipContent } from "./bklit-src/charts/tooltip";
+import {
+  useChartHoverSelector,
+  useChartStable,
+  useSettledYScale,
+} from "./bklit-src/charts/chart-context";
 
 export interface Data {
   months: [string, number, number][]; // [YYYY-MM, revenue, invoice]
   cats: [string, number][];
   dests: [string, number][]; // ISO3 code (UAE -> ARE), revenue
   destNames?: Record<string, string>;
+  /** Real measure names behind the values (PowerBIN visual data). */
+  series?: string[];
+  /** Format a measure value with its model format string. */
+  formatValue?: (series: number, value: number) => string;
+  /** Real visual rows: every category, values aligned with `series`. */
+  rows?: { label: string; values: number[] }[];
+  /** True when rows/series are the visual's real data (editor/view):
+   * draw every category and series, never demo/truncate/fabricate. */
+  realData?: true;
+  /** Selected category indices: outline follows the datum shape
+   * (cell / bar / segment / country), never a bounding box. */
+  selectedIndices?: number[];
+  __uid?: number;
 }
 
 /* Theme palette (Ocean etc.) arrives as --chart-1..5 on the host;
@@ -110,12 +132,355 @@ function useBox<T extends HTMLElement>() {
   return { ref, w: box[0], h: box[1] };
 }
 
+/* ------------------------------------------------------- real-data shared
+   Editor/view payload: rows = every category, values aligned with series.
+   Real paths below draw all of it; the catalog demo paths stay untouched. */
+const isReal = (d: Data) => Boolean(d.realData && d.rows?.length);
+const seriesCount = (d: Data) =>
+  Math.max(1, d.series?.length ?? 0, ...(d.rows ?? []).map((r) => r.values.length));
+const seriesName = (d: Data, j: number) => d.series?.[j] || `Series ${j + 1}`;
+/** Exact model format for tooltips; short form (currency prefix + compact)
+ * for axis / in-chart labels so they always fit. */
+const fmtFull = (d: Data, j: number, v: number) =>
+  d.formatValue ? d.formatValue(j, v) : compact(v);
+const fmtShort = (d: Data, j: number, v: number) => {
+  const full = fmtFull(d, j, v);
+  if (full.length <= 9) return full;
+  const prefix = full.match(/^[^\d\-.,\s]+/)?.[0] ?? "";
+  return prefix + compact(v);
+};
+const fmtSigned = (d: Data, j: number, v: number) =>
+  (v > 0 ? "+" : "") + fmtShort(d, j, v);
+/** Currency prefix for the counting header (NumberFlow counts the number;
+ * the exact format string still shows in tooltip + labels). */
+const countPrefix = (d: Data, j: number) => {
+  if (!d.formatValue) return undefined;
+  const m = d.formatValue(j, 1234.5).match(/^[^\d\-.,\s]+/);
+  return m ? m[0] : undefined;
+};
+const trunc = (s: string, n: number) => (s.length > n ? s.slice(0, Math.max(1, n - 1)) + "…" : s);
+const selSet = (d: Data) => new Set(d.selectedIndices ?? []);
+
+/** Counting header: NumberFlow counts the total at rest and counts to the
+ * hovered / selected datum (same centre behaviour as pie/ring/sparkline). */
+function CountHeader({ d, j = 0, value, label }: {
+  d: Data; j?: number; value: number; label: string;
+}) {
+  return (
+    <div style={{
+      flex: "none", height: 38, display: "flex", flexDirection: "column",
+      alignItems: "center", justifyContent: "center", lineHeight: 1.15,
+      overflow: "hidden", padding: "0 8px",
+    }}>
+      <ChartStatFlow
+        value={Number.isFinite(value) ? value : 0}
+        label={trunc(label, 64)}
+        prefix={countPrefix(d, j)}
+        formatOptions={{ notation: "compact", maximumFractionDigits: 2 } as any}
+        valueClassName="text-xl font-bold"
+        labelClassName="text-[11px]"
+      />
+    </div>
+  );
+}
+
+/** Floating tooltip for the custom-SVG real paths (heatmap / gantt). */
+function FloatTip({ x, y, w, title, rows }: {
+  x: number; y: number; w: number; title: string;
+  rows: { color: string; label: string; value: string }[];
+}) {
+  const flipX = x > w * 0.62;
+  return (
+    <div style={{
+      position: "absolute", left: 0, top: 0, zIndex: 8, pointerEvents: "none",
+      transform: `translate(${x}px,${y}px) translate(${flipX ? "calc(-100% - 14px)" : "14px"},14px)`,
+      background: "var(--chart-tooltip-background,#111827)",
+      color: "var(--chart-tooltip-foreground,#f9fafb)",
+      borderRadius: 10, padding: "8px 10px", fontSize: 11, lineHeight: 1.45,
+      boxShadow: "0 8px 24px rgba(0,0,0,.28)", maxWidth: 280,
+    }}>
+      <div style={{ fontWeight: 700, marginBottom: 2 }}>{title}</div>
+      {rows.map((r, i) => (
+        <div key={i} style={{ display: "flex", alignItems: "center", gap: 6, whiteSpace: "nowrap" }}>
+          <i style={{ width: 8, height: 8, borderRadius: 2, background: r.color, flex: "none" }} />
+          <span style={{ opacity: 0.75 }}>{r.label}</span>
+          <b style={{ marginLeft: "auto", paddingLeft: 12 }}>{r.value}</b>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Reports the BarChart hovered band index up for the counting header. */
+function HoverReporter({ onHover }: { onHover: (i: number | null) => void }) {
+  const idx = useChartHoverSelector((s: any) => s.hoveredBarIndex ?? s.tooltipData?.index ?? null);
+  useEffect(() => { onHover(idx); }, [idx, onHover]);
+  return null;
+}
+(HoverReporter as any).__chartNonSeries = true;
+(HoverReporter as any).__isPostOverlay = true;
+
+interface RangeRect { i: number; x: number; y: number; w: number; h: number; cx: number; cy: number; end: number; base: number }
+/** Range-bar geometry (baseKey -> dataKey) replicated from bklit Bar so
+ * labels / connectors / selection sit exactly on the drawn bars. */
+function useRangeRects(baseKey: string, dataKey: string): RangeRect[] {
+  const ctx = useChartStable();
+  const scale = useSettledYScale();
+  if (!ctx.barScale || !ctx.barXAccessor || !ctx.bandWidth) return [];
+  const horizontal = ctx.orientation === "horizontal";
+  return ctx.data.map((row, i) => {
+    const bandPos = ctx.barScale!(ctx.barXAccessor!(row)) ?? 0;
+    const base = Number(row[baseKey]);
+    const end = Number(row[dataKey]);
+    const a = scale(base) ?? 0;
+    const b = scale(end) ?? 0;
+    return horizontal
+      ? { i, x: Math.min(a, b), y: bandPos, w: Math.abs(b - a), h: ctx.bandWidth!, cx: (a + b) / 2, cy: bandPos + ctx.bandWidth! / 2, end, base }
+      : { i, x: bandPos, y: Math.min(a, b), w: ctx.bandWidth!, h: Math.abs(b - a), cx: bandPos + ctx.bandWidth! / 2, cy: (a + b) / 2, end, base };
+  });
+}
+
+/** Selection outline on the datum's own range-bar rect (box / waterfall). */
+function RangeSelection({ baseKey, dataKey, selected }: {
+  baseKey: string; dataKey: string; selected: number[];
+}) {
+  const rects = useRangeRects(baseKey, dataKey);
+  const sel = new Set(selected);
+  return (
+    <g pointerEvents="none" aria-hidden="true">
+      {rects.filter((r) => sel.has(r.i)).map((r) => (
+        <rect key={r.i} x={r.x - 1.5} y={r.y - 1.5}
+          width={Math.max(2, r.w + 3)} height={Math.max(2, r.h + 3)}
+          rx={Math.min(8, Math.min(r.w, r.h) / 2 + 1.5)}
+          fill="none" stroke="var(--foreground,#09090b)" strokeWidth={2}
+          style={{ filter: "drop-shadow(0 3px 4px rgba(0,0,0,.35))" }} />
+      ))}
+    </g>
+  );
+}
+(RangeSelection as any).__chartNonSeries = true;
+(RangeSelection as any).__isPostOverlay = true;
+
+/** Always-on value label at each range bar's end (above / below by sign). */
+function RangeLabels({ baseKey, dataKey, text }: {
+  baseKey: string; dataKey: string; text: (i: number) => string;
+}) {
+  const ctx = useChartStable();
+  const rects = useRangeRects(baseKey, dataKey);
+  const horizontal = ctx.orientation === "horizontal";
+  return (
+    <g pointerEvents="none" aria-hidden="true">
+      <style>{`@keyframes bklit-c-val-in{from{opacity:0}to{opacity:1}}`}</style>
+      {rects.map((r) => {
+        const label = text(r.i);
+        if (!label) return null;
+        const fontSize = Math.max(8, Math.min(11, (horizontal ? r.h : r.w) * 0.5 + 4));
+        const est = label.length * fontSize * 0.58;
+        let x = r.cx, y = r.y - 5, anchor: "start" | "middle" | "end" = "middle", rotate = 0;
+        if (horizontal) {
+          y = r.cy;
+          if (r.end >= r.base) { x = r.x + r.w + 5; anchor = "start"; }
+          else { x = r.x - 5; anchor = "end"; }
+        } else if (est > r.w + 22) {
+          rotate = -90;
+          anchor = r.end >= r.base ? "start" : "end";
+          y = r.end >= r.base ? r.y - 5 : r.y + r.h + 5;
+        } else if (r.end < r.base) {
+          y = r.y + r.h + 12;
+        }
+        return (
+          <text key={r.i} x={x} y={y} textAnchor={anchor} dominantBaseline="middle"
+            transform={rotate ? `rotate(${rotate} ${x} ${y})` : undefined}
+            style={{
+              font: `600 ${fontSize}px system-ui`, paintOrder: "stroke",
+              stroke: "var(--background,#fff)", strokeWidth: 3, strokeLinejoin: "round",
+              fill: "var(--chart-label,#52616d)",
+              animation: `bklit-c-val-in .45s ease ${Math.min(r.i, 24) * 35}ms both`,
+            }}>
+            {label}
+          </text>
+        );
+      })}
+    </g>
+  );
+}
+(RangeLabels as any).__chartNonSeries = true;
+(RangeLabels as any).__isPostOverlay = true;
+
+/** Dashed connectors joining consecutive waterfall bars at the running total. */
+function WaterfallConnectors() {
+  const ctx = useChartStable();
+  const scale = useSettledYScale();
+  const rects = useRangeRects("waterfallStart", "waterfallEnd");
+  if (ctx.orientation === "horizontal") return null;
+  return (
+    <g pointerEvents="none" aria-hidden="true">
+      {rects.slice(1).map((r, k) => {
+        const prev = rects[k];
+        const y = scale(r.base) ?? 0;
+        return (
+          <line key={r.i} x1={prev.x + prev.w} y1={y} x2={r.x} y2={y}
+            stroke="var(--chart-label,#94a3b8)" strokeWidth={1} strokeDasharray="3 3" opacity={0.7} />
+        );
+      })}
+    </g>
+  );
+}
+(WaterfallConnectors as any).__chartNonSeries = true;
+(WaterfallConnectors as any).__isPostOverlay = true;
+
 /* ------------------------------------------------------------------ boxplot
    One box per top category. No cat x month samples exist in Data, so each
    box is a deterministic sample spread around the category total (same
    fractions as the old canvas catalog); boxPlotData computes the quartiles,
    whiskers and outliers for real. */
+/** Real box plot: the distribution of each series across every category
+ * (one box per series, all series when >1). Quartiles are type-7 via
+ * boxPlotData; whiskers Tukey 1.5 IQR, outliers real sample points.
+ * Selected categories are samples: ringed points on their series box. */
+function BoxplotReal({ d, design }: { d: Data; design: string }) {
+  const [hover, setHover] = useState<number | null>(null);
+  const onHover = React.useCallback((i: number | null) => setHover(i), []);
+  const rowsIn = d.rows ?? [];
+  const nSeries = seriesCount(d);
+  const horizontal = design === "Horizontal";
+  const outline = design === "Outline";
+  const dots = design === "Dots";
+  const boxes = Array.from({ length: nSeries }, (_, j) => {
+    const values = rowsIn.map((r) => r.values[j] ?? 0).filter(Number.isFinite);
+    return {
+      name: trunc(seriesName(d, j), 18) + "\u200b".repeat(j),
+      fullName: seriesName(d, j),
+      j, values,
+      trueMin: values.length ? Math.min(...values) : 0,
+      trueMax: values.length ? Math.max(...values) : 0,
+      color: PAL[j % PAL.length],
+      fillSoft: mix(PAL[j % PAL.length], 14),
+    };
+  });
+  const data = boxPlotData(boxes) as any[];
+  const sel = [...selSet(d)].filter((i) => i >= 0 && i < rowsIn.length);
+  const active = hover !== null && data[hover] ? hover : null;
+  const headValue = active !== null ? data[active].boxMedian
+    : sel.length ? (rowsIn[sel[0]].values[0] ?? 0)
+    : (data[0]?.boxMedian ?? 0);
+  const headLabel = active !== null ? `${seriesName(d, active)} median`
+    : sel.length ? rowsIn[sel[0]].label
+    : `${seriesName(d, 0)} median`;
+  const longest = Math.max(...boxes.map((b) => b.fullName.length), 4);
+  return (
+    <div style={{ ...fillBox, display: "flex", flexDirection: "column" }}>
+      <CountHeader d={d} j={active ?? 0} value={headValue} label={headLabel} />
+      <div style={{ flex: 1, minHeight: 0, position: "relative" }}>
+        <BarChart
+          data={data}
+          aspectRatio=""
+          className="h-full"
+          orientation={horizontal ? "horizontal" : "vertical"}
+          margin={horizontal
+            ? { top: 12, right: 64, bottom: 32, left: Math.min(150, Math.max(64, longest * 6.2 + 12)) }
+            : { top: 26, right: 14, bottom: 34, left: 56 }}
+          xDataKey="name"
+          barGap={nSeries > 8 ? 0.14 : 0.32}
+        >
+          {dots && <PatternPreset id={`boxplot-dots-${d.__uid ?? 0}`} preset="dots-sparse" color="rgba(255,255,255,0.55)" />}
+          <Grid horizontal={!horizontal} vertical={horizontal} />
+          <BarWhisker
+            highKey="boxMax" lowKey="boxMin" outliersKey="boxOutliers"
+            colorKey="color" strokeWidth={1.6}
+            strokeDasharray={dots ? "3 3" : undefined}
+            capWidth={0.55}
+            outlierRadius={dots ? 4.5 : 3}
+            outlierFill={dots ? "currentColor" : undefined}
+          />
+          <Bar
+            baseKey="boxQ1" dataKey="boxQ3"
+            colorKey={outline ? "fillSoft" : "color"}
+            pattern={dots ? `url(#boxplot-dots-${d.__uid ?? 0})` : undefined}
+            insideStrokeWidth={outline ? 2.5 : 0}
+            insideStroke={outline ? INK : undefined}
+            lineCap={4}
+          />
+          <BarTick
+            valueKey="boxMedian" width={1}
+            stroke={outline ? INK : "var(--background)"} strokeWidth={2.5}
+          />
+          {horizontal ? (
+            <>
+              <BarYAxis maxLabels={nSeries} />
+              <BarXAxis numTicks={5} formatValue={(v: number) => fmtShort(d, 0, v)} />
+            </>
+          ) : (
+            <>
+              <YAxis formatValue={(v: number) => fmtShort(d, 0, v)} numTicks={5} />
+              <BarXAxis maxLabels={Math.min(nSeries, 16)} />
+            </>
+          )}
+          <RangeLabels baseKey="boxQ1" dataKey="boxQ3"
+            text={(i) => fmtShort(d, i, data[i]?.boxMedian ?? 0)} />
+          {sel.length ? (
+            <BoxSamplePoints d={d} selected={sel} />
+          ) : null}
+          <HoverReporter onHover={onHover} />
+          <ChartTooltip
+            showDatePill={false}
+            content={({ point }: any) => (
+              <TooltipContent
+                title={String(point.fullName ?? point.name ?? "")}
+                rows={[
+                  ["Maximum", point.trueMax], ["Q3", point.boxQ3],
+                  ["Median", point.boxMedian], ["Mean", point.boxMean],
+                  ["Q1", point.boxQ1], ["Minimum", point.trueMin],
+                ].map(([label, v]: any) => ({
+                  color: String(point.color), label,
+                  value: fmtFull(d, Number(point.j ?? 0), Number(v)),
+                })).concat([{
+                  color: String(point.color), label: "Count",
+                  value: String(point.boxCount ?? 0),
+                }])}
+              />
+            )}
+          />
+        </BarChart>
+      </div>
+    </div>
+  );
+}
+
+/** Selected categories ringed at their sample value on each series box. */
+function BoxSamplePoints({ d, selected }: { d: Data; selected: number[] }) {
+  const ctx = useChartStable();
+  const scale = useSettledYScale();
+  if (!ctx.barScale || !ctx.barXAccessor || !ctx.bandWidth) return null;
+  const horizontal = ctx.orientation === "horizontal";
+  const rowsIn = d.rows ?? [];
+  return (
+    <g pointerEvents="none" aria-hidden="true">
+      {ctx.data.flatMap((row: any, j: number) => {
+        const bandPos = ctx.barScale!(ctx.barXAccessor!(row)) ?? 0;
+        const centre = bandPos + ctx.bandWidth! / 2;
+        return selected.map((i) => {
+          const v = rowsIn[i]?.values[j] ?? 0;
+          const pos = scale(v) ?? 0;
+          const cx = horizontal ? pos : centre;
+          const cy = horizontal ? centre : pos;
+          return (
+            <g key={`${j}-${i}`} style={{ filter: "drop-shadow(0 3px 4px rgba(0,0,0,.35))" }}>
+              <circle cx={cx} cy={cy} r={7} fill="var(--background,#fff)"
+                stroke="var(--foreground,#09090b)" strokeWidth={2} />
+              <circle cx={cx} cy={cy} r={2.6} fill={String(row.color)} stroke="none" />
+            </g>
+          );
+        });
+      })}
+    </g>
+  );
+}
+(BoxSamplePoints as any).__chartNonSeries = true;
+(BoxSamplePoints as any).__isPostOverlay = true;
+
 function renderBoxplot(d: Data, design: string) {
+  if (isReal(d)) return <BoxplotReal d={d} design={design} />;
   const cats = [...(d.cats || [])].sort((a, b) => b[1] - a[1]).slice(0, 6);
   if (!cats.length) return <Empty />;
   const horizontal = design === "Horizontal";
@@ -196,7 +561,136 @@ function renderBoxplot(d: Data, design: string) {
 /* ---------------------------------------------------------------- waterfall
    Last 8 months: opening total, month-over-month changes, closing total.
    waterfallData computes start/end/kind/color; Bar range bars float. */
+/** Real waterfall: every category is a delta bar floating from the running
+ * total; a saved "Total" category is the closing total bar (never also a
+ * delta), otherwise the total is the sum of deltas. Extra series ride in
+ * the tooltip. Selection outlines the category's own bar. */
+function WaterfallReal({ d, design }: { d: Data; design: string }) {
+  const [hover, setHover] = useState<number | null>(null);
+  const onHover = React.useCallback((i: number | null) => setHover(i), []);
+  const rowsIn = d.rows ?? [];
+  const outline = design === "Outline";
+  const glow = design === "Glow";
+  const colors = outline
+    ? { increase: mix("#22a06b", 26), decrease: mix("#e5484d", 26), total: mix("#118dff", 26) }
+    : { increase: "#22a06b", decrease: "#e5484d", total: "#118dff" };
+  const totalAt = rowsIn.findIndex((r) => /^total$/i.test(r.label.trim()));
+  const deltaIdx = rowsIn.map((_, i) => i).filter((i) => i !== totalAt);
+  const finalTotal = totalAt >= 0
+    ? (rowsIn[totalAt].values[0] ?? 0)
+    : deltaIdx.reduce((s, i) => s + (rowsIn[i].values[0] ?? 0), 0);
+  const input: any[] = deltaIdx.map((i) => ({
+    label: trunc(rowsIn[i].label, 14) + "\u200b".repeat(i),
+    full: rowsIn[i].label, src: i,
+    change: rowsIn[i].values[0] ?? 0, value: rowsIn[i].values[0] ?? 0,
+  }));
+  input.push({
+    label: "Total", full: totalAt >= 0 ? rowsIn[totalAt].label : "Total",
+    src: totalAt, change: 0, total: true,
+    ...(totalAt >= 0 ? { value: finalTotal } : {}),
+  });
+  const data = waterfallData(input, { colors }) as any[];
+  // Floor near-zero deltas to a visible sliver; tooltip keeps the real value.
+  const peak = Math.max(...data.map((r) => Math.abs(r.waterfallEnd)), 1);
+  const minSpan = peak * 0.015;
+  for (const r of data) {
+    if (r.waterfallKind === "total") continue;
+    const span = r.waterfallEnd - r.waterfallStart;
+    if (Math.abs(span) < minSpan) {
+      const mid = (r.waterfallStart + r.waterfallEnd) / 2;
+      const dir = span < 0 ? -1 : 1;
+      r.waterfallStart = mid - (dir * minSpan) / 2;
+      r.waterfallEnd = mid + (dir * minSpan) / 2;
+    }
+  }
+  const selBars = [...selSet(d)]
+    .map((i) => data.findIndex((r) => r.src === i))
+    .filter((i) => i >= 0);
+  const active = hover !== null && data[hover] ? hover : null;
+  const headValue = active !== null
+    ? (data[active].waterfallKind === "total" ? data[active].waterfallEnd : data[active].change)
+    : finalTotal;
+  const headLabel = active !== null
+    ? (data[active].waterfallKind === "total" ? String(data[active].full) : `${data[active].full} change`)
+    : (totalAt >= 0 ? rowsIn[totalAt].label : "Total");
+  const nSeries = seriesCount(d);
+  return (
+    <div style={{ ...fillBox, display: "flex", flexDirection: "column" }}>
+      <CountHeader d={d} value={headValue} label={headLabel} />
+      <div style={{
+        flex: 1, minHeight: 0, position: "relative",
+        ...(glow ? { filter: "drop-shadow(0 0 7px rgba(17,141,255,0.45))" } : {}),
+      }}>
+        <BarChart
+          data={data}
+          aspectRatio=""
+          className="h-full"
+          margin={{ top: 26, right: 14, bottom: 36, left: 56 }}
+          xDataKey="label"
+          barGap={data.length > 24 ? 0.12 : 0.18}
+        >
+          <Grid horizontal />
+          <Bar
+            baseKey="waterfallStart" dataKey="waterfallEnd" colorKey="waterfallColor"
+            lineCap={design === "Sharp" ? 0 : 4}
+            insideStrokeWidth={outline ? 2.5 : 1.5}
+            insideStroke={outline ? INK : undefined}
+          />
+          <YAxis formatValue={(v: number) => fmtShort(d, 0, v)} numTicks={5} />
+          <BarXAxis maxLabels={Math.min(data.length, 18)} />
+          <WaterfallConnectors />
+          <RangeLabels baseKey="waterfallStart" dataKey="waterfallEnd"
+            text={(i) => data[i].waterfallKind === "total"
+              ? fmtShort(d, 0, data[i].waterfallEnd)
+              : fmtSigned(d, 0, data[i].change)} />
+          {selBars.length ? (
+            <RangeSelection baseKey="waterfallStart" dataKey="waterfallEnd" selected={selBars} />
+          ) : null}
+          <HoverReporter onHover={onHover} />
+          <ChartTooltip
+            showDatePill={false}
+            content={({ point }: any) => {
+              const src = Number(point.src);
+              const extra = src >= 0
+                ? Array.from({ length: nSeries - 1 }, (_, k) => ({
+                    color: PAL[(k + 1) % PAL.length],
+                    label: seriesName(d, k + 1),
+                    value: fmtFull(d, k + 1, rowsIn[src]?.values[k + 1] ?? 0),
+                  }))
+                : [];
+              return (
+                <TooltipContent
+                  title={String(point.full)}
+                  rows={(point.waterfallKind === "total"
+                    ? [{
+                        color: String(point.waterfallColor),
+                        label: seriesName(d, 0),
+                        value: fmtFull(d, 0, Number(point.waterfallEnd)),
+                      }]
+                    : [
+                        {
+                          color: String(point.waterfallColor),
+                          label: `${seriesName(d, 0)} change`,
+                          value: (Number(point.change) > 0 ? "+" : "") + fmtFull(d, 0, Number(point.change)),
+                        },
+                        {
+                          color: String(point.waterfallColor),
+                          label: "Running total",
+                          value: fmtFull(d, 0, Number(point.waterfallEnd)),
+                        },
+                      ]).concat(extra)}
+                />
+              );
+            }}
+          />
+        </BarChart>
+      </div>
+    </div>
+  );
+}
+
 function renderWaterfall(d: Data, design: string) {
+  if (isReal(d)) return <WaterfallReal d={d} design={design} />;
   const ms = (d.months || []).slice(-8);
   if (ms.length < 2) return <Empty />;
   const outline = design === "Outline";
@@ -273,6 +767,165 @@ function renderWaterfall(d: Data, design: string) {
    each day into level 1-4 by quantile. Cells are square, so a full year
    (53 week columns) is only a thin strip in a card: show the most recent
    weeks that fill the card at a readable cell size instead. */
+/** Real heatmap: label x series matrix, every cell drawn (one series =
+ * labelled tile grid, same as the SVG renderer). Signed colour scale:
+ * positive ramp on the palette, negative red; Mono = grey ramp. Hover
+ * dims the other cells; selection outlines the row's cells. */
+function HeatmapReal({ d, design }: { d: Data; design: string }) {
+  const { ref, w, h } = useBox<HTMLDivElement>();
+  const [hover, setHover] = useState<{ i: number; j: number; x: number; y: number } | null>(null);
+  const rowsIn = d.rows ?? [];
+  const nSeries = seriesCount(d);
+  const mono = design === "Mono";
+  const dots = design === "Dots";
+  const radius = design === "Sharp" ? 0 : 4;
+  const width = w || 430;
+  const height = Math.max(60, (h || 250) - 38); // counting header
+  const total = rowsIn.reduce((s, r) => s + (r.values[0] ?? 0), 0);
+  const sel = selSet(d);
+  const headValue = hover ? (rowsIn[hover.i]?.values[hover.j] ?? 0)
+    : sel.size ? (rowsIn[[...sel][0]]?.values[0] ?? 0) : total;
+  const headLabel = hover
+    ? `${rowsIn[hover.i]?.label} · ${seriesName(d, hover.j)}`
+    : sel.size ? rowsIn[[...sel][0]]?.label ?? seriesName(d, 0)
+    : seriesName(d, 0);
+  const allVals = rowsIn.flatMap((r) => r.values.slice(0, nSeries));
+  const vmax = Math.max(...allVals.map(Math.abs), 1e-9);
+  const cellFill = (v: number) => {
+    const t = Math.abs(v) / vmax;
+    if (mono) return `color-mix(in oklch, #18181b ${Math.round(8 + t * 92)}%, var(--background,#fff))`;
+    return v < 0
+      ? `color-mix(in oklch, #e5484d ${Math.round(12 + t * 88)}%, transparent)`
+      : `color-mix(in oklch, var(--chart-1) ${Math.round(12 + t * 88)}%, transparent)`;
+  };
+  const inkFor = (v: number) => (Math.abs(v) / vmax > 0.55 ? "#fff" : "var(--chart-foreground,#173f5f)");
+
+  // Geometry: matrix when >1 series, tile grid for a single series.
+  const tile = nSeries === 1;
+  const cols = tile
+    ? Math.max(1, Math.ceil(Math.sqrt(rowsIn.length * (width / Math.max(height, 1)))))
+    : nSeries;
+  const gridRows = tile ? Math.ceil(rowsIn.length / cols) : rowsIn.length;
+  const labelW = tile ? 0 : Math.min(150, Math.max(52, width * 0.26));
+  const headH = tile ? 0 : 20;
+  const footH = 16;
+  const cw = Math.max(4, (width - labelW - 10) / cols);
+  const ch = Math.max(4, (height - headH - footH - 4) / Math.max(gridRows, 1));
+  const cellAt = (i: number, j: number) => tile
+    ? { x: 5 + (i % cols) * cw, y: 2 + Math.floor(i / cols) * ch }
+    : { x: labelW + 5 + j * cw, y: headH + 2 + i * ch };
+  const showValue = cw > 36 && ch > 15;
+  const showTileLabel = tile && cw > 34 && ch > 26;
+
+  return (
+    <div ref={ref} style={{ ...fillBox, display: "flex", flexDirection: "column" }}>
+      <style>{`@keyframes bklit-c-cell-in{from{opacity:0}to{opacity:1}}`}</style>
+      <CountHeader d={d} j={hover?.j ?? 0} value={headValue} label={headLabel} />
+      <div style={{ flex: 1, minHeight: 0, position: "relative" }}
+        onPointerLeave={() => setHover(null)}>
+        <svg width="100%" height="100%" viewBox={`0 0 ${width} ${height}`}
+          preserveAspectRatio="none" style={{ display: "block" }}>
+          {!tile && Array.from({ length: nSeries }, (_, j) => (
+            <text key={j} x={labelW + 5 + j * cw + cw / 2} y={headH - 6}
+              textAnchor="middle" fontSize={10} fontWeight={600}
+              fill="var(--chart-label,#52616d)">
+              <title>{seriesName(d, j)}</title>
+              {trunc(seriesName(d, j), Math.max(3, Math.floor(cw / 6)))}
+            </text>
+          ))}
+          {!tile && rowsIn.map((r, i) => ch >= 9 ? (
+            <text key={i} x={labelW - 2} y={headH + 2 + i * ch + ch / 2}
+              textAnchor="end" dominantBaseline="middle" fontSize={10}
+              fill="var(--chart-label,#52616d)">
+              <title>{r.label}</title>
+              {trunc(r.label, Math.max(4, Math.floor(labelW / 6)))}
+            </text>
+          ) : null)}
+          {rowsIn.flatMap((r, i) =>
+            Array.from({ length: nSeries }, (_, j) => {
+              const v = r.values[j] ?? 0;
+              const { x, y } = cellAt(i, j);
+              const isHover = hover?.i === i && hover?.j === j;
+              const dim = hover !== null && !isHover;
+              const selected = sel.has(i);
+              const shape = dots ? (
+                <circle cx={x + cw / 2} cy={y + ch / 2}
+                  r={Math.max(2, Math.min(cw, ch) / 2 - 2)} fill={cellFill(v)} />
+              ) : (
+                <rect x={x + 1.5} y={y + 1.5} width={Math.max(1, cw - 3)}
+                  height={Math.max(1, ch - 3)} rx={radius} fill={cellFill(v)} />
+              );
+              return (
+                <g key={`${i}-${j}`}
+                  opacity={dim ? 0.25 : 1}
+                  style={{
+                    transition: "opacity .15s",
+                    animation: `bklit-c-cell-in .4s ease ${Math.min(j * 40 + i * 12, 700)}ms both`,
+                    cursor: "pointer",
+                  }}
+                  onPointerEnter={(e) => {
+                    const rect = (e.currentTarget.ownerSVGElement?.parentElement as HTMLElement)
+                      ?.getBoundingClientRect();
+                    setHover({
+                      i, j,
+                      x: rect ? e.clientX - rect.left : x,
+                      y: rect ? e.clientY - rect.top : y,
+                    });
+                  }}
+                  onPointerMove={(e) => {
+                    const rect = (e.currentTarget.ownerSVGElement?.parentElement as HTMLElement)
+                      ?.getBoundingClientRect();
+                    if (rect) setHover({ i, j, x: e.clientX - rect.left, y: e.clientY - rect.top });
+                  }}>
+                  <title>{`${r.label} · ${seriesName(d, j)}: ${fmtFull(d, j, v)}`}</title>
+                  {shape}
+                  {(selected || isHover) && (dots ? (
+                    <circle cx={x + cw / 2} cy={y + ch / 2}
+                      r={Math.max(3, Math.min(cw, ch) / 2 - 0.5)} fill="none"
+                      stroke="var(--foreground,#09090b)" strokeWidth={2}
+                      style={{ filter: "drop-shadow(0 3px 4px rgba(0,0,0,.35))" }} />
+                  ) : (
+                    <rect x={x + 0.5} y={y + 0.5} width={Math.max(1, cw - 1)}
+                      height={Math.max(1, ch - 1)} rx={radius + 1} fill="none"
+                      stroke="var(--foreground,#09090b)" strokeWidth={2}
+                      style={{ filter: "drop-shadow(0 3px 4px rgba(0,0,0,.35))" }} />
+                  ))}
+                  {showTileLabel && (
+                    <text x={x + cw / 2} y={y + ch / 2 - 7} textAnchor="middle"
+                      fontSize={9} fontWeight={700} fill={inkFor(v)} pointerEvents="none">
+                      {trunc(r.label, Math.max(3, Math.floor((cw - 6) / 5.4)))}
+                    </text>
+                  )}
+                  {showValue && (
+                    <text x={x + cw / 2}
+                      y={y + ch / 2 + (showTileLabel ? 8 : 0)}
+                      textAnchor="middle" dominantBaseline="middle"
+                      fontSize={9} fontWeight={700} fill={inkFor(v)} pointerEvents="none">
+                      {trunc(fmtShort(d, j, v), Math.max(3, Math.floor((cw - 6) / 5.4)))}
+                    </text>
+                  )}
+                </g>
+              );
+            }))}
+          <text x={5} y={height - 4} fontSize={10} fill="var(--chart-label,#52616d)">
+            {trunc(`${seriesName(d, 0)}: ${fmtShort(d, 0, Math.min(...allVals, 0))} – ${fmtShort(d, 0, Math.max(...allVals, 0))}`,
+              Math.max(8, Math.floor(width / 6)))}
+          </text>
+        </svg>
+        {hover && rowsIn[hover.i] && (
+          <FloatTip x={hover.x} y={hover.y} w={width}
+            title={rowsIn[hover.i].label}
+            rows={Array.from({ length: nSeries }, (_, j) => ({
+              color: PAL[j % PAL.length],
+              label: seriesName(d, j),
+              value: fmtFull(d, j, rowsIn[hover.i].values[j] ?? 0),
+            }))} />
+        )}
+      </div>
+    </div>
+  );
+}
+
 function HeatmapView({ d, design }: { d: Data; design: string }) {
   const { ref, w, h } = useBox<HTMLDivElement>();
   const ms = (d.months || []).slice(-12);
@@ -399,6 +1052,181 @@ function HeatmapView({ d, design }: { d: Data; design: string }) {
    data month: duration follows revenue share, starts stagger. The bklit
    viewport is today..today+28d (month scale); defaultRevealed widens it to
    the previous month, so `today` = anchor + 1 month shows ~8 weeks. */
+/** Real gantt: one segment per category from series 1 (start) to series 2
+ * (end) on their real domain; a single series draws value-length bars from
+ * zero. Dates arriving as epoch/Excel numbers get date ticks. Progress
+ * design fills from a real third series when present (never invented);
+ * Milestone marks each segment end + the latest end as deadline. */
+function GanttReal({ d, design }: { d: Data; design: string }) {
+  const { ref, w, h } = useBox<HTMLDivElement>();
+  const [hover, setHover] = useState<{ i: number; x: number; y: number } | null>(null);
+  const rowsIn = d.rows ?? [];
+  const nSeries = seriesCount(d);
+  const hasEnd = nSeries > 1;
+  const width = w || 430;
+  const height = Math.max(60, (h || 250) - 38);
+  const starts = rowsIn.map((r) => r.values[0] ?? 0);
+  const ends = rowsIn.map((r) => (hasEnd ? r.values[1] ?? 0 : r.values[0] ?? 0));
+  const dlo = hasEnd ? Math.min(...starts, ...ends) : Math.min(0, ...starts);
+  const dhi = hasEnd ? Math.max(...starts, ...ends) : Math.max(0, ...starts);
+  const span = dhi - dlo || 1;
+  const dateKind = hasEnd && dlo > 1e11 ? "ms" : hasEnd && dlo > 1e9 ? "s"
+    : hasEnd && dlo >= 20000 && dhi <= 80000 ? "excel" : null;
+  const fmtTick = (v: number) => {
+    if (dateKind) {
+      const ms = dateKind === "ms" ? v : dateKind === "s" ? v * 1000
+        : (v - 25569) * 86400000;
+      return new Date(ms).toLocaleDateString("en-GB",
+        { day: "numeric", month: "short", year: "2-digit" });
+    }
+    return fmtShort(d, 0, v);
+  };
+  const labelW = Math.min(150, Math.max(56, width * 0.26));
+  const axisH = 18;
+  const plotW = Math.max(20, width - labelW - 64);
+  const X = (v: number) => labelW + (plotW * (v - dlo)) / span;
+  const rh = Math.max(3, (height - axisH - 4) / Math.max(rowsIn.length, 1));
+  const barH = Math.max(2, Math.min(26, rh - Math.min(6, rh * 0.35)));
+  const sel = selSet(d);
+  const total = starts.reduce((s, v) => s + v, 0);
+  const headValue = hover ? (hasEnd ? ends[hover.i] : starts[hover.i])
+    : sel.size ? starts[[...sel][0]] ?? 0 : total;
+  const headLabel = hover ? rowsIn[hover.i]?.label ?? ""
+    : sel.size ? rowsIn[[...sel][0]]?.label ?? seriesName(d, 0)
+    : seriesName(d, 0);
+  const progressOf = (i: number) => {
+    if (nSeries < 3) return null;
+    const raw = rowsIn[i].values[2] ?? 0;
+    const p = raw > 1 && raw <= 100 ? raw / 100 : raw;
+    return Math.max(0, Math.min(1, p));
+  };
+  const sharp = design === "Sharp";
+  const deadline = Math.max(...ends);
+  return (
+    <div ref={ref} style={{ ...fillBox, display: "flex", flexDirection: "column" }}>
+      <style>{`@keyframes bklit-c-seg-in{from{opacity:0}to{opacity:1}}`}</style>
+      <CountHeader d={d} value={headValue} label={headLabel} />
+      <div style={{ flex: 1, minHeight: 0, position: "relative" }}
+        onPointerLeave={() => setHover(null)}>
+        <svg width="100%" height="100%" viewBox={`0 0 ${width} ${height}`}
+          preserveAspectRatio="none" style={{ display: "block" }}>
+          {Array.from({ length: 5 }, (_, k) => {
+            const v = dlo + (span * k) / 4;
+            return (
+              <g key={k}>
+                <line x1={X(v)} y1={2} x2={X(v)} y2={height - axisH}
+                  stroke="var(--chart-grid,#e5e7eb)" strokeWidth={1} />
+                <text x={X(v)} y={height - 4} textAnchor="middle" fontSize={10}
+                  fill="var(--chart-label,#52616d)">{fmtTick(v)}</text>
+              </g>
+            );
+          })}
+          {design === "Milestone" && hasEnd && (
+            <g>
+              <line x1={X(deadline)} y1={2} x2={X(deadline)} y2={height - axisH}
+                stroke="#e5484d" strokeWidth={1.5} strokeDasharray="4 3" />
+              <text x={Math.min(X(deadline) + 4, width - 52)} y={12} fontSize={10}
+                fontWeight={700} fill="#e5484d">Deadline</text>
+            </g>
+          )}
+          {rowsIn.map((r, i) => {
+            const from = hasEnd ? Math.min(starts[i], ends[i]) : Math.min(0, starts[i]);
+            const to = hasEnd ? Math.max(starts[i], ends[i]) : Math.max(0, starts[i]);
+            const x = X(from);
+            const bw = Math.max(3, X(to) - x);
+            const y = 2 + i * rh + (rh - barH) / 2;
+            const color = PAL[i % PAL.length];
+            const dim = hover !== null && hover.i !== i;
+            const selected = sel.has(i);
+            const prog = design === "Progress" ? progressOf(i) : null;
+            const endText = hasEnd
+              ? (dateKind ? fmtTick(ends[i]) : fmtShort(d, 1, ends[i]))
+              : fmtShort(d, 0, starts[i]);
+            return (
+              <g key={i} opacity={dim ? 0.25 : 1}
+                style={{
+                  transition: "opacity .15s", cursor: "pointer",
+                  animation: `bklit-c-seg-in .4s ease ${Math.min(i * 45, 700)}ms both`,
+                }}
+                onPointerEnter={(e) => {
+                  const rect = (e.currentTarget.ownerSVGElement?.parentElement as HTMLElement)
+                    ?.getBoundingClientRect();
+                  setHover({ i, x: rect ? e.clientX - rect.left : x, y: rect ? e.clientY - rect.top : y });
+                }}
+                onPointerMove={(e) => {
+                  const rect = (e.currentTarget.ownerSVGElement?.parentElement as HTMLElement)
+                    ?.getBoundingClientRect();
+                  if (rect) setHover({ i, x: e.clientX - rect.left, y: e.clientY - rect.top });
+                }}>
+                <title>{hasEnd
+                  ? `${r.label} · ${seriesName(d, 0)}: ${fmtFull(d, 0, starts[i])} · ${seriesName(d, 1)}: ${fmtFull(d, 1, ends[i])}`
+                  : `${r.label}: ${fmtFull(d, 0, starts[i])}`}</title>
+                {rh >= 9 && (
+                  <text x={labelW - 6} y={y + barH / 2} textAnchor="end"
+                    dominantBaseline="middle" fontSize={10}
+                    fill="var(--chart-label,#52616d)">
+                    {trunc(r.label, Math.max(4, Math.floor(labelW / 6)))}
+                  </text>
+                )}
+                {!sharp && (
+                  <rect x={labelW} y={y} width={plotW} height={barH}
+                    rx={Math.min(6, barH / 2)} fill="var(--chart-grid,#e5e7eb)" opacity={0.45} />
+                )}
+                <rect x={x} y={y} width={bw} height={barH}
+                  rx={sharp ? 0 : Math.min(6, barH / 2)}
+                  fill={sharp ? mix(color, 30) : color}
+                  stroke={sharp ? color : "none"} strokeWidth={sharp ? 1.5 : 0}
+                  opacity={prog !== null ? 0.35 : 1} />
+                {prog !== null && (
+                  <rect x={x} y={y} width={Math.max(2, bw * prog)} height={barH}
+                    rx={Math.min(6, barH / 2)} fill={color} />
+                )}
+                {design === "Milestone" && (
+                  <rect x={x + bw - barH * 0.36} y={y + barH * 0.14}
+                    width={barH * 0.72} height={barH * 0.72}
+                    transform={`rotate(45 ${x + bw} ${y + barH / 2})`}
+                    fill="var(--background,#fff)" stroke={color} strokeWidth={2} />
+                )}
+                {(selected || hover?.i === i) && (
+                  <rect x={x - 1.5} y={y - 1.5} width={bw + 3} height={barH + 3}
+                    rx={sharp ? 1 : Math.min(8, barH / 2 + 1.5)} fill="none"
+                    stroke="var(--foreground,#09090b)" strokeWidth={2}
+                    style={{ filter: "drop-shadow(0 3px 4px rgba(0,0,0,.35))" }} />
+                )}
+                {rh >= 11 && x + bw + 5 + endText.length * 5.6 < width && (
+                  <text x={x + bw + 5} y={y + barH / 2} dominantBaseline="middle"
+                    fontSize={10} fontWeight={600} fill="var(--chart-label,#52616d)"
+                    pointerEvents="none">
+                    {prog !== null ? `${Math.round(prog * 100)}%` : endText}
+                  </text>
+                )}
+              </g>
+            );
+          })}
+        </svg>
+        {hover && rowsIn[hover.i] && (
+          <FloatTip x={hover.x} y={hover.y} w={width}
+            title={rowsIn[hover.i].label}
+            rows={Array.from({ length: nSeries }, (_, j) => ({
+              color: PAL[j % PAL.length],
+              label: seriesName(d, j),
+              value: dateKind && j < 2
+                ? fmtTick(rowsIn[hover.i].values[j] ?? 0)
+                : fmtFull(d, j, rowsIn[hover.i].values[j] ?? 0),
+            })).concat(hasEnd ? [{
+              color: "var(--chart-label,#94a3b8)",
+              label: "Duration",
+              value: dateKind
+                ? `${Math.round(Math.abs(ends[hover.i] - starts[hover.i]) /
+                    (dateKind === "ms" ? 86400000 : dateKind === "s" ? 86400 : 1))} d`
+                : fmtShort(d, 0, Math.abs(ends[hover.i] - starts[hover.i])),
+            }] : [])} />
+        )}
+      </div>
+    </div>
+  );
+}
+
 function GanttView({ d, design }: { d: Data; design: string }) {
   const { ref, w, h: height } = useBox<HTMLDivElement>();
 
@@ -606,8 +1434,9 @@ function topMarkers(geo: any, d: Data, vals: Record<string, number>, limit: numb
     });
 }
 
-function QuantileLegend({ ramp, thresholds, hatch, inline }: {
+function QuantileLegend({ ramp, thresholds, hatch, inline, format = compact }: {
   ramp: string[]; thresholds: number[]; hatch?: boolean; inline?: boolean;
+  format?: (v: number) => string;
 }) {
   return (
     <div style={inline ? {
@@ -624,9 +1453,9 @@ function QuantileLegend({ ramp, thresholds, hatch, inline }: {
       {ramp.map((color, i) => {
         const lo = i ? thresholds[i - 1] : 0;
         const hi = i < 4 ? thresholds[i] : null;
-        const text = i === 0 && hi !== null ? `≤ ${compact(hi)}`
-          : hi !== null ? `${compact(lo)} – ${compact(hi)}`
-          : `${compact(lo)}+`;
+        const text = i === 0 && hi !== null ? `≤ ${format(hi)}`
+          : hi !== null ? `${format(lo)} – ${format(hi)}`
+          : `${format(lo)}+`;
         return (
           <span key={color} style={{ display: "flex", alignItems: "center", gap: 6, whiteSpace: "nowrap" }}>
             <i style={{ width: 12, height: 9, borderRadius: 2, background: color, display: "inline-block", flex: "none" }} />
@@ -647,7 +1476,249 @@ function QuantileLegend({ ramp, thresholds, hatch, inline }: {
   );
 }
 
+/* ------------------------------------------------------------ geo real
+   Category labels are country names or ISO codes (dests = rows in the
+   editor payload). Match every label to a world feature by code, feature
+   label, or common alias; aggregate duplicates per country. Labels with
+   no country are never dropped silently: they list under the map and
+   still count in the header total. */
+const COUNTRY_ALIASES: Record<string, string> = {
+  "usa": "USA", "united states": "USA", "america": "USA",
+  "uk": "GBR", "great britain": "GBR", "england": "GBR",
+  "uae": "ARE", "emirates": "ARE",
+  "korea": "KOR", "south korea": "KOR", "north korea": "PRK",
+  "russia": "RUS", "viet nam": "VNM", "iran": "IRN", "syria": "SYR",
+  "laos": "LAO", "bolivia": "BOL", "venezuela": "VEN", "moldova": "MDA",
+  "tanzania": "TZA", "brunei": "BRN", "palestine": "PSE",
+  "czech republic": "CZE", "czechia": "CZE",
+  "ivory coast": "CIV", "cote d'ivoire": "CIV",
+  "congo": "COG", "dr congo": "COD", "democratic republic of the congo": "COD",
+  "holland": "NLD", "netherlands": "NLD",
+  "myanmar": "MMR", "burma": "MMR",
+  "eswatini": "SWZ", "swaziland": "SWZ",
+  "north macedonia": "MKD", "macedonia": "MKD",
+  "bosnia": "BIH", "bosnia and herzegovina": "BIH",
+  "dominican republic": "DOM",
+  "trinidad": "TTO", "trinidad and tobago": "TTO",
+  "cape verde": "CPV", "cabo verde": "CPV",
+  "east timor": "TLS", "timor-leste": "TLS",
+  "vatican city": "VAT", "holy see": "VAT",
+  "micronesia": "FSM", "falkland islands": "FLK",
+  "hong kong": "HKG", "taiwan": "TWN",
+};
+interface CountryAgg {
+  code: string; name: string; values: number[]; labels: string[]; indices: number[];
+}
+function matchCountries(geo: any, d: Data) {
+  const features: any[] = geo?.features || [];
+  const byCode = new Map<string, any>();
+  const byLabel = new Map<string, any>();
+  for (const f of features) {
+    byCode.set(featureCode(f).toUpperCase(), f);
+    if (f?.properties?.label) byLabel.set(String(f.properties.label).trim().toLowerCase(), f);
+  }
+  const nSeries = seriesCount(d);
+  const agg = new Map<string, CountryAgg>();
+  const unmatched: { label: string; value: number; index: number }[] = [];
+  (d.rows ?? []).forEach((r, i) => {
+    const key = r.label.trim().toLowerCase();
+    const f = byCode.get(r.label.trim().toUpperCase())
+      || byLabel.get(key)
+      || byCode.get(COUNTRY_ALIASES[key] ?? "");
+    if (!f) {
+      unmatched.push({ label: r.label, value: r.values[0] ?? 0, index: i });
+      return;
+    }
+    const code = featureCode(f);
+    const cur: CountryAgg = agg.get(code) ?? {
+      code, name: String(f.properties?.label || code),
+      values: Array(nSeries).fill(0), labels: [], indices: [],
+    };
+    for (let j = 0; j < nSeries; j++) cur.values[j] += r.values[j] ?? 0;
+    cur.labels.push(r.label);
+    cur.indices.push(i);
+    agg.set(code, cur);
+  });
+  return { agg, unmatched, byCode };
+}
+const geoTipContent = (d: Data, agg: Map<string, CountryAgg>) =>
+  ({ feature }: any) => {
+    const a = agg.get(featureCode(feature));
+    const name = a?.name || featureName(d, feature);
+    if (!a) {
+      return <TooltipContent title={name}
+        rows={[{ color: "var(--chart-label,#94a3b8)", label: seriesName(d, 0), value: "No data" }]} />;
+    }
+    return (
+      <TooltipContent title={name}
+        rows={a.values.map((v, j) => ({
+          color: PAL[j % PAL.length], label: seriesName(d, j), value: fmtFull(d, j, v),
+        })).concat(a.labels.length > 1 ? [{
+          color: "var(--chart-label,#94a3b8)", label: "Categories",
+          value: trunc(a.labels.join(", "), 40),
+        }] : [])} />
+    );
+  };
+function UnmatchedNote({ d, unmatched }: {
+  d: Data; unmatched: { label: string; value: number }[];
+}) {
+  if (!unmatched.length) return null;
+  const text = unmatched.map((u) => `${u.label} ${fmtShort(d, 0, u.value)}`).join(" · ");
+  return (
+    <div title={`Not on map: ${text}`} style={{
+      flex: "none", padding: "2px 8px", fontSize: 10, fontWeight: 600,
+      color: "var(--chart-label)", whiteSpace: "nowrap", overflow: "hidden",
+      textOverflow: "ellipsis",
+    }}>
+      Not on map: {text}
+    </div>
+  );
+}
+/** Hovered country -> counting header (choropleth). */
+function ChoroplethHoverReporter({ geo, onHover }: {
+  geo: any; onHover: (code: string | null) => void;
+}) {
+  const { hoveredFeatureIndex } = useChoroplethInteraction();
+  const code = hoveredFeatureIndex !== null && hoveredFeatureIndex !== undefined
+    ? featureCode(geo.features[hoveredFeatureIndex]) : null;
+  useEffect(() => { onHover(code); }, [code, onHover]);
+  return null;
+}
+/** Hovered country -> counting header (globe). */
+function GlobeHoverReporter({ geo, onHover }: {
+  geo: any; onHover: (code: string | null) => void;
+}) {
+  const { hoveredFeatureIndex } = useGlobeInteraction();
+  const code = hoveredFeatureIndex !== null && hoveredFeatureIndex !== undefined
+    ? featureCode(geo.features[hoveredFeatureIndex]) : null;
+  useEffect(() => { onHover(code); }, [code, onHover]);
+  return null;
+}
+
 /* --------------------------------------------------------------- choropleth */
+/** Real choropleth: every matched country coloured by its real value,
+ * selected countries hatched in ink over their own shape + pinned,
+ * hover dims the rest, counting header follows hover/selection. */
+function ChoroplethReal({ d, design }: { d: Data; design: string }) {
+  const { geo, error } = useWorld();
+  const { ref, w, h } = useBox<HTMLDivElement>();
+  const [hoverCode, setHoverCode] = useState<string | null>(null);
+  const onHover = React.useCallback((c: string | null) => setHoverCode(c), []);
+  const ramp = design === "Teal" ? RAMPS.teal : design === "Mono" ? RAMPS.mono : RAMPS.blue;
+  const hatch = design === "Hatch";
+  const matched = useMemo(() => (geo ? matchCountries(geo, d) : null), [geo, d]);
+  const vals = useMemo(() => {
+    const out: Record<string, number> = {};
+    matched?.agg.forEach((a, code) => { out[code] = a.values[0] ?? 0; });
+    return out;
+  }, [matched]);
+  const { thresholds, colorOf } = useMemo(() => quantileScale(vals, ramp), [vals, ramp]);
+  const markers = useMemo(
+    () => (geo ? topMarkers(geo, d, vals, 3) : []), [geo, d, vals]);
+  if (error) return <div style={centerNote}>Map data failed to load ({error})</div>;
+  if (!geo || !matched) return <div style={centerNote}>Loading map…</div>;
+  const sel = selSet(d);
+  const selCodes = new Set<string>();
+  matched.agg.forEach((a, code) => {
+    if (a.indices.some((i) => sel.has(i))) selCodes.add(code);
+  });
+  const selMarkers = [...selCodes].flatMap((code) => {
+    const f = matched.byCode.get(code);
+    const coordinates = f ? centroidOf(f) : null;
+    return coordinates
+      ? [{ code, coordinates, label: matched.agg.get(code)?.name ?? code }]
+      : [];
+  });
+  const total = (d.rows ?? []).reduce((s, r) => s + (r.values[0] ?? 0), 0);
+  const hoverAgg = hoverCode ? matched.agg.get(hoverCode) : undefined;
+  const selAgg = selCodes.size ? matched.agg.get([...selCodes][0]) : undefined;
+  const headValue = hoverAgg ? hoverAgg.values[0] : selAgg ? selAgg.values[0] : total;
+  const headLabel = hoverAgg ? hoverAgg.name : selAgg ? selAgg.name : seriesName(d, 0);
+  const width = w || 430;
+  const mapH = Math.max(80, (h || 250) - 38 - 30 - (matched.unmatched.length ? 18 : 0));
+  const scale = Math.max(width / (2 * Math.PI), mapH / 2.54) * 1.02;
+  let lon = 15;
+  if (markers.length) {
+    let sw = 0, sl = 0;
+    for (const m of markers) { sl += m.coordinates[0] * Math.abs(m.value); sw += Math.abs(m.value); }
+    lon = Math.max(-35, Math.min(115, sl / (sw || 1)));
+  }
+  const selPatternId = `choropleth-selected-${d.__uid ?? 0}`;
+  const nodataPatternId = `choropleth-nodata-${d.__uid ?? 0}`;
+  return (
+    <div ref={ref} style={{ ...fillBox, display: "flex", flexDirection: "column" }}>
+      <CountHeader d={d} value={headValue} label={headLabel} />
+      <div style={{ flex: 1, minHeight: 0, position: "relative" }}>
+        <ChoroplethChart
+          data={geo}
+          aspectRatio=""
+          className="h-full"
+          center={[lon, 30]}
+          scale={scale}
+          translate={[width / 2, mapH / 2]}
+          zoomEnabled
+          clickToZoom
+          focusMaxZoom={6}
+        >
+          {hatch && <ChoroplethBackground pattern="diagonal-up" opacity={0.35} />}
+          <ChoroplethGraticule step={[20, 20]} />
+          <ChoroplethFeatureComponent
+            stroke="var(--background)"
+            strokeWidth={0.6}
+            fadedOpacity={0.35}
+            getFeatureColor={(f: any) => {
+              const v = vals[featureCode(f)];
+              return v === undefined
+                ? "color-mix(in oklch, var(--chart-label) 30%, var(--background))"
+                : colorOf(v);
+            }}
+            patterns={<>
+              <PatternPreset id={selPatternId} preset="diagonal-up"
+                color="var(--foreground,#09090b)" tileBackground="transparent" opacity={0.9} />
+              {hatch && <PatternPreset id={nodataPatternId} preset="diagonal-up"
+                color="var(--muted-foreground)" tileBackground={NO_DATA} opacity={0.55} />}
+            </>}
+            getFeaturePattern={(f: any) => {
+              const code = featureCode(f);
+              if (selCodes.has(code)) return selPatternId;
+              if (hatch && vals[code] === undefined) return nodataPatternId;
+              return null;
+            }}
+          />
+          {markers.map((m, i) => (
+            <ChoroplethMarker
+              key={m.code}
+              coordinates={m.coordinates}
+              label={`${matched.agg.get(m.code)?.name ?? m.label} · ${fmtShort(d, 0, m.value)}`}
+              shape={i === 0 ? "pin" : "circle"}
+              size={i === 0 ? 11 : 7}
+              color={INK}
+              stroke="var(--background)"
+              pulse={i === 0 ? "always" : "hover"}
+            />
+          ))}
+          {selMarkers.filter((m) => !markers.some((t) => t.code === m.code)).map((m) => (
+            <ChoroplethMarker
+              key={`sel-${m.code}`}
+              coordinates={m.coordinates}
+              label={m.label}
+              shape="pin"
+              size={11}
+              color="var(--foreground,#09090b)"
+              stroke="var(--background)"
+              pulse="always"
+            />
+          ))}
+          <ChoroplethHoverReporter geo={geo} onHover={onHover} />
+          <ChoroplethTooltip content={geoTipContent(d, matched.agg)} />
+        </ChoroplethChart>
+      </div>
+      <QuantileLegend ramp={ramp} thresholds={thresholds} hatch={hatch} inline format={(v: number) => fmtShort(d, 0, v)} />
+      <UnmatchedNote d={d} unmatched={matched.unmatched} />
+    </div>
+  );
+}
+
 function ChoroplethView({ d, design }: { d: Data; design: string }) {
   const { geo, error } = useWorld();
   const { ref, w, h } = useBox<HTMLDivElement>();
@@ -733,6 +1804,141 @@ function ChoroplethView({ d, design }: { d: Data; design: string }) {
 /* -------------------------------------------------------------------- globe
    Bklit globe: Globe/Map switch (GlobeViewToggle), quantile buckets, hatch
    on no-data countries, markers on top destinations, click-to-fly. */
+/** Real globe: every matched country coloured by its real value,
+ * selected countries patterned over their own shape + pinned, hover
+ * dims the rest, counting header follows hover/selection. */
+function GlobeReal({ d, design }: { d: Data; design: string }) {
+  const { geo, error } = useWorld();
+  const [hoverCode, setHoverCode] = useState<string | null>(null);
+  const onHover = React.useCallback((c: string | null) => setHoverCode(c), []);
+  const ramp = design === "Mono" ? RAMPS.mono : design === "Glow" ? RAMPS.glow : RAMPS.blue;
+  const glow = design === "Glow";
+  const matched = useMemo(() => (geo ? matchCountries(geo, d) : null), [geo, d]);
+  const vals = useMemo(() => {
+    const out: Record<string, number> = {};
+    matched?.agg.forEach((a, code) => { out[code] = a.values[0] ?? 0; });
+    return out;
+  }, [matched]);
+  const { thresholds, colorOf } = useMemo(() => quantileScale(vals, ramp), [vals, ramp]);
+  const markers = useMemo(
+    () => (geo ? topMarkers(geo, d, vals, 5) : []), [geo, d, vals]);
+  const rotate = useMemo<[number, number]>(() => {
+    if (!markers.length) return [-18, -24];
+    let lon = 0, lat = 0, wgt = 0;
+    for (const m of markers) {
+      lon += m.coordinates[0] * Math.abs(m.value);
+      lat += m.coordinates[1] * Math.abs(m.value);
+      wgt += Math.abs(m.value);
+    }
+    return [-(lon / (wgt || 1)), -Math.max(-35, Math.min(35, lat / (wgt || 1)))];
+  }, [markers]);
+  if (error) return <div style={centerNote}>Map data failed to load ({error})</div>;
+  if (!geo || !matched) return <div style={centerNote}>Loading map…</div>;
+  const sel = selSet(d);
+  const selCodes = new Set<string>();
+  matched.agg.forEach((a, code) => {
+    if (a.indices.some((i) => sel.has(i))) selCodes.add(code);
+  });
+  const selMarkers = [...selCodes].flatMap((code) => {
+    const f = matched.byCode.get(code);
+    const coordinates = f ? centroidOf(f) : null;
+    const a = matched.agg.get(code);
+    return coordinates && a
+      ? [{ code, coordinates, label: a.name, value: a.values[0] ?? 0 }]
+      : [];
+  });
+  const total = (d.rows ?? []).reduce((s, r) => s + (r.values[0] ?? 0), 0);
+  const hoverAgg = hoverCode ? matched.agg.get(hoverCode) : undefined;
+  const selAgg = selCodes.size ? matched.agg.get([...selCodes][0]) : undefined;
+  const headValue = hoverAgg ? hoverAgg.values[0] : selAgg ? selAgg.values[0] : total;
+  const headLabel = hoverAgg ? hoverAgg.name : selAgg ? selAgg.name : seriesName(d, 0);
+  return (
+    <div style={{ ...fillBox, display: "flex", flexDirection: "column" }}>
+      <CountHeader d={d} value={headValue} label={headLabel} />
+      <div style={{
+        flex: 1, minHeight: 0, position: "relative",
+        ...(glow ? { filter: "drop-shadow(0 0 10px rgba(56,189,248,0.35))" } : {}),
+      }}>
+        <GlobeChart
+          data={geo}
+          aspectRatio=""
+          className="h-full"
+          defaultView="globe"
+          flatProjection="naturalEarth"
+          morph="unroll"
+          rotate={rotate}
+          autoRotate={glow ? 4 : 3}
+          globeSize={0.92}
+          clickToZoom
+          zoomEnabled
+          focusMaxZoom={6}
+          ariaLabel={`${seriesName(d, 0)} by country`}
+        >
+          <GlobeSphere
+            fill={glow ? "color-mix(in oklch, #0ea5e9 16%, transparent)" : "var(--muted, var(--chart-grid))"}
+            fillOpacity={0.55}
+            stroke={glow ? "#38bdf8" : undefined}
+            strokeWidth={1}
+          />
+          <GlobeGraticule step={[20, 20]} />
+          <GlobeFeature
+            stroke="var(--background)"
+            strokeWidth={0.5}
+            fadedOpacity={0.3}
+            getFeatureColor={(f: any) => {
+              const v = vals[featureCode(f)];
+              return v === undefined ? NO_DATA : colorOf(v);
+            }}
+            getFeaturePattern={(f: any) => selCodes.size
+              ? selCodes.has(featureCode(f))
+              : vals[featureCode(f)] === undefined}
+            pattern="diagonal"
+            patternSpacing={selCodes.size ? 1.1 : 1.6}
+            patternColor={selCodes.size ? "var(--foreground,#09090b)" : "var(--muted-foreground)"}
+            patternOpacity={selCodes.size ? 0.85 : 0.45}
+          />
+          {markers.map((m, i) => (
+            <GlobeMarker
+              key={m.code}
+              id={m.code}
+              coordinates={m.coordinates}
+              label={matched.agg.get(m.code)?.name ?? m.label}
+              value={m.value}
+              formatValue={(v: number) => fmtShort(d, 0, v)}
+              size={i === 0 ? 9 : 7}
+              color={glow ? "#38bdf8" : INK}
+              pulse={i === 0 ? "always" : "hover"}
+            />
+          ))}
+          {selMarkers.filter((m) => !markers.some((t) => t.code === m.code)).map((m) => (
+            <GlobeMarker
+              key={`sel-${m.code}`}
+              id={`sel-${m.code}`}
+              coordinates={m.coordinates}
+              label={m.label}
+              value={m.value}
+              formatValue={(v: number) => fmtShort(d, 0, v)}
+              size={9}
+              color="var(--foreground,#09090b)"
+              pulse="always"
+            />
+          ))}
+          <GlobeHoverReporter geo={geo} onHover={onHover} />
+          <GlobeTooltip
+            content={geoTipContent(d, matched.agg)}
+            markerValueLabel={seriesName(d, 0)}
+            formatValue={(v: number) => fmtFull(d, 0, v)}
+          />
+          <GlobeViewToggle position="top-left" />
+          <GlobeZoomControls position="bottom-right" />
+        </GlobeChart>
+        <QuantileLegend ramp={ramp} thresholds={thresholds} hatch format={(v: number) => fmtShort(d, 0, v)} />
+      </div>
+      <UnmatchedNote d={d} unmatched={matched.unmatched} />
+    </div>
+  );
+}
+
 function GlobeView({ d, design }: { d: Data; design: string }) {
   const { geo, error } = useWorld();
   const vals = useMemo(() => destValues(d), [d]);
@@ -822,8 +2028,12 @@ function GlobeView({ d, design }: { d: Data; design: string }) {
 export const GROUP_C: Record<string, (d: Data, design: string) => React.ReactNode> = {
   boxplot: renderBoxplot,
   waterfall: renderWaterfall,
-  heatmap: (d, design) => <HeatmapView d={d} design={design} />,
-  gantt: (d, design) => <GanttView d={d} design={design} />,
-  choropleth: (d, design) => <ChoroplethView d={d} design={design} />,
-  globebklit: (d, design) => <GlobeView d={d} design={design} />,
+  heatmap: (d, design) => isReal(d)
+    ? <HeatmapReal d={d} design={design} /> : <HeatmapView d={d} design={design} />,
+  gantt: (d, design) => isReal(d)
+    ? <GanttReal d={d} design={design} /> : <GanttView d={d} design={design} />,
+  choropleth: (d, design) => isReal(d)
+    ? <ChoroplethReal d={d} design={design} /> : <ChoroplethView d={d} design={design} />,
+  globebklit: (d, design) => isReal(d)
+    ? <GlobeReal d={d} design={design} /> : <GlobeView d={d} design={design} />,
 };

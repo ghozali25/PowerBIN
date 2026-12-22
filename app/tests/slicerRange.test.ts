@@ -69,10 +69,12 @@ import {
 } from '../src/lib/dashboard.ts'
 
 test('multi-series and target visuals route to the legend renderer', () => {
-  assert.equal(svgOnlyForVisual('hundredPercentStackedColumnChart', 5), true) // Loyalty mix
+  assert.equal(svgOnlyForVisual('hundredPercentStackedColumnChart', 5), false) // Loyalty mix stacked island
   assert.equal(svgOnlyForVisual('gauge', 3), true) // Stores target/stretch
-  assert.equal(svgOnlyForVisual('clusteredBarChart', 3), true) // Sales + Target
+  assert.equal(svgOnlyForVisual('clusteredBarChart', 3), false) // Sales + Target island grouped
   assert.equal(svgOnlyForVisual('clusteredBarChart', 2), false)
+  assert.equal(svgOnlyForVisual('donutChart', 2), false) // bklit pie counting centre
+  assert.equal(svgOnlyForVisual('pieChart', 2), false)
   assert.equal(svgOnlyForVisual('kpi', 3), true)
 })
 

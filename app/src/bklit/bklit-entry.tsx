@@ -26,7 +26,8 @@ import { LineChart } from "./bklit-src/charts/line-chart";
 import { AreaChart } from "./bklit-src/charts/area-chart";
 import { Gauge } from "./bklit-src/charts/gauge";
 import { FunnelChart } from "./bklit-src/charts/funnel-chart";
-import { GROUP_A } from "./bklit-group-a";
+import { GROUP_A, BarValueLabels, BarSelection } from "./bklit-group-a";
+import { ChartLegendHoverProvider } from "./bklit-src/charts/chart-legend-hover";
 import { GROUP_B } from "./bklit-group-b";
 import { GROUP_C } from "./bklit-group-c";
 
@@ -162,26 +163,45 @@ function renderDesignCombo(el: Element, variant: DesignComboVariant, rows: Desig
 }
 
 export interface DonutSlice { label: string; value: number; color: string }
-function renderDonut(el: Element, data: DonutSlice[]) {
-  if (unchanged(el, JSON.stringify(data) + ':' + el.clientWidth + 'x' + el.clientHeight)) return;
+/** Pie/donut island: slice hover pops + glows + dims the rest (upstream),
+ * PieCenter NumberFlow counts total -> hovered slice value + label, and
+ * the legend (label + value + %) highlights in sync both ways. Legend sits
+ * beside the chart on wide hosts, wrapped below on narrow ones. */
+function DonutIsland({ data, size, innerRatio, centerLabel, format }: {
+  data: DonutSlice[]; size: number; innerRatio: number; centerLabel: string;
+  format?: (v: number) => string;
+}) {
+  const [hover, setHover] = React.useState<number | null>(null);
   const total = data.reduce((a, d) => a + d.value, 0) || 1;
-  const size = Math.max(180, Math.min(el.clientWidth || 320, (el.clientHeight || 320) - 96));
-  mount(el, (
-    <div key={"donut-" + replayKey} style={{ display: "flex", flexDirection: "column", alignItems: "center", height: "100%" }}>
-      <PieChart data={data} size={size} innerRadius={size * 0.31} padAngle={0.012} cornerRadius={5}>
+  const fmt = format ?? compact;
+  return (
+    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", height: "100%", justifyContent: "center" }}>
+      <PieChart data={data} size={size} innerRadius={size * innerRatio} padAngle={0.012} cornerRadius={5}
+        hoverOffset={12} hoveredIndex={hover} onHoverChange={setHover}>
         {data.map((d, i) => (
-          <PieSlice key={d.label} index={i} color={d.color} showGlow />
+          <PieSlice key={d.label + i} index={i} color={d.color} showGlow hoverEffect="translate" />
         ))}
-        <PieCenter defaultLabel="QTY" />
+        <PieCenter defaultLabel={centerLabel} formatOptions={{ notation: "compact", maximumFractionDigits: 2 } as any} />
       </PieChart>
-      <div style={{ display: "flex", flexWrap: "wrap", gap: "3px 10px", justifyContent: "center", fontSize: 10.5, lineHeight: 1.35, color: "var(--chart-label)", paddingTop: 2 }}>
-        {data.map((d) => (
-          <span key={d.label} style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
-            <span style={{ width: 9, height: 9, borderRadius: "50%", background: d.color, display: "inline-block" }} />
-            {d.label} {(d.value / total * 100).toFixed(1)}%
+      <div style={{ display: "flex", flexWrap: "wrap", gap: "3px 12px", justifyContent: "center", fontSize: 10.5, lineHeight: 1.35, color: "var(--chart-label)", paddingTop: 2, maxHeight: 72, overflowY: "auto" }}>
+        {data.map((d, i) => (
+          <span key={d.label + i}
+            onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)}
+            style={{ display: "inline-flex", alignItems: "center", gap: 5, opacity: hover === null || hover === i ? 1 : 0.4, fontWeight: hover === i ? 700 : 400, transition: "opacity .15s" }}>
+            <span style={{ width: 9, height: 9, borderRadius: "50%", background: d.color, display: "inline-block", flexShrink: 0 }} />
+            {d.label} {fmt(d.value)} ({(d.value / total * 100).toFixed(1)}%)
           </span>
         ))}
       </div>
+    </div>
+  );
+}
+function renderDonut(el: Element, data: DonutSlice[]) {
+  if (unchanged(el, JSON.stringify(data) + ':' + el.clientWidth + 'x' + el.clientHeight)) return;
+  const size = Math.max(160, Math.min(el.clientWidth || 320, (el.clientHeight || 320) - 72));
+  mount(el, (
+    <div key={"donut-" + replayKey} style={{ height: "100%" }}>
+      <DonutIsland data={data} size={size} innerRatio={0.31} centerLabel="QTY" />
     </div>
   ));
 }
@@ -198,7 +218,7 @@ function renderSpark(el: Element, values: number[], color: string) {
       fillOpacity={0.32}
       endDot
       color={color}
-      interactive={false}
+      interactive
     />
   ));
 }
@@ -269,16 +289,62 @@ export interface VisualData {
   series?: { name: string; data: (number | null)[] }[];
   value?: number; label?: string; percent?: boolean; displayValue?: number;
   min?: number; max?: number; suffix?: string;
+  /** Selected category indices: outline follows the bar shape. */
+  selectedIndices?: number[];
 }
 const VPAL = ["#118dff", "#12b5a5", "#ff8a3d", "#7c5cff", "#e5488c", "#f5b301", "#22a06b", "#4cc3ff"];
 const axisFmt = (v: number) => (v === 0 ? "" : compact(v));
 const vshort = (s: string, n = 14) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
-function topOther(labels: string[], vals: number[], n = 7) {
-  const pairs = labels.map((l, i) => [l, vals[i] || 0] as [string, number])
-    .filter((p) => p[1] > 0).sort((a, b) => b[1] - a[1]);
-  if (pairs.length <= n) return pairs;
-  const rest = pairs.slice(n).reduce((a, p) => a + p[1], 0);
-  return [...pairs.slice(0, n), ["Other", rest] as [string, number]];
+/** Autoconvert bar: every category x series (grouped), value labels always
+ * on, series legend hover dims the other series, selection outline follows
+ * each selected bar. */
+function VisualBarChart({ rows, series, horizontal, selected }: {
+  rows: Record<string, unknown>[];
+  series: { name: string }[];
+  horizontal: boolean;
+  selected?: number[];
+}) {
+  const [legendHover, setLegendHover] = React.useState<number | null>(null);
+  const keys = series.map((_, j) => "s" + j);
+  const longestValue = Math.max(...rows.flatMap((r) => keys.map((k) => compact(Number(r[k]) || 0).length)), 4);
+  return (
+    <div style={{ height: "100%", width: "100%", display: "flex", flexDirection: "column" }}>
+      {series.length > 1 ? (
+        <div style={{ flex: "none", display: "flex", flexWrap: "wrap", gap: "2px 12px", fontSize: 10.5, color: "var(--chart-label,#64748b)", padding: "0 4px 2px" }}>
+          {series.map((sr, j) => (
+            <span key={sr.name + j}
+              onMouseEnter={() => setLegendHover(j)} onMouseLeave={() => setLegendHover(null)}
+              style={{ display: "inline-flex", alignItems: "center", gap: 5, opacity: legendHover === null || legendHover === j ? 1 : 0.4, fontWeight: legendHover === j ? 700 : 400, transition: "opacity .15s" }}>
+              <span style={{ width: 9, height: 9, borderRadius: "50%", background: VPAL[j % VPAL.length], display: "inline-block", flexShrink: 0 }} />
+              {vshort(sr.name, 28)}
+            </span>
+          ))}
+        </div>
+      ) : null}
+      <div style={{ flex: 1, minHeight: 0 }}>
+        <style>{`.bklit-visual-fill{height:100%!important;width:100%!important}`}</style>
+        <ChartLegendHoverProvider hoveredIndex={legendHover} onHoverChange={setLegendHover}>
+          <BarChart data={rows as any} xDataKey="name" aspectRatio="" className="bklit-visual-fill"
+            orientation={horizontal ? "horizontal" : "vertical"}
+            margin={horizontal
+              ? { top: 8, right: Math.min(110, Math.max(52, longestValue * 6.4 + 14)), bottom: 24, left: 92 }
+              : { top: 28, right: 16, bottom: 28, left: 16 }}>
+            <Grid horizontal={!horizontal} vertical={horizontal} fadeHorizontal={!horizontal} fadeVertical={horizontal} />
+            {series.map((sr, j) => (
+              <Bar key={sr.name + j} dataKey={"s" + j}
+                {...(series.length === 1 ? { colorKey: "color" } : {})}
+                fill={VPAL[j % VPAL.length]} stroke={VPAL[j % VPAL.length]} lineCap="round" />
+            ))}
+            {horizontal ? <><BarYAxis maxLabels={rows.length} /><BarXAxis formatValue={axisFmt} /></>
+              : <BarXAxis maxLabels={rows.length <= 16 ? rows.length : 16} />}
+            <BarValueLabels keys={keys} format={(_, v) => compact(v)} />
+            {selected?.length ? <BarSelection keys={keys} selected={selected} /> : null}
+            <ChartTooltip />
+          </BarChart>
+        </ChartLegendHoverProvider>
+      </div>
+    </div>
+  );
 }
 function renderVisual(el: Element, d: VisualData): boolean {
   const type = String(d.type || "");
@@ -330,43 +396,34 @@ function renderVisual(el: Element, d: VisualData): boolean {
       {legend}<div style={{ flex: 1, minHeight: 0 }}>{node}</div>
     </div>
   );
-  const fillCls = "bklit-visual-fill";
-  const fillTag = <style>{`.${fillCls}{height:100%!important;width:100%!important}`}</style>;
 
   if (/treemap|sunburst/i.test(type)) return false; // viewer renders a real treemap
   if (/donut|pie/i.test(type)) {
-    const pairs = topOther(labels, series[0].data.map((v) => v || 0));
-    const total = pairs.reduce((a, p) => a + p[1], 0) || 1;
+    /* Every category as a slice (no top-7/Other fold); non-positive
+     * values cannot be drawn as a share. */
+    const pairs = labels
+      .map((l, i) => [l, series[0].data[i] || 0] as [string, number])
+      .filter((p) => p[1] > 0);
     const data = pairs.map(([label, value], i) => ({ label, value, color: VPAL[i % VPAL.length] }));
-    const perRow = Math.max(2, Math.floor((el.clientWidth || 300) / 140));
-    const legendH = Math.ceil(data.length / perRow) * 16 + 10;
+    const perRow = Math.max(2, Math.floor((el.clientWidth || 300) / 170));
+    const legendH = Math.min(72, Math.ceil(data.length / perRow) * 16 + 10);
     const size = Math.max(120, Math.min(el.clientWidth || 300, (el.clientHeight || 260) - legendH));
     mount(el, wrap(
-      <div style={{ display: "flex", flexDirection: "column", alignItems: "center", height: "100%" }}>
-        <PieChart data={data} size={size} innerRadius={/pie/i.test(type) && !/donut/i.test(type) ? 0 : size * 0.31}
-          padAngle={0.012} cornerRadius={5}>
-          {data.map((x, i) => <PieSlice key={x.label} index={i} color={x.color} showGlow />)}
-          {/pie/i.test(type) && !/donut/i.test(type) ? null :
-            <PieCenter defaultLabel={vshort(series[0].name, 18)} />}
-        </PieChart>
-        <div style={{ display: "flex", flexWrap: "wrap", gap: "2px 10px", justifyContent: "center", fontSize: 10.5, color: "var(--chart-label,#64748b)" }}>
-          {data.map((x) => (
-            <span key={x.label} style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
-              <span style={{ width: 9, height: 9, borderRadius: "50%", background: x.color, display: "inline-block" }} />
-              {vshort(x.label, 18)} {(x.value / total * 100).toFixed(1)}%
-            </span>
-          ))}
-        </div>
-      </div>
+      <DonutIsland data={data} size={size}
+        innerRatio={0.31}
+        centerLabel={vshort(series[0].name, 18)} />
     ));
     return true;
   }
   if (/funnel/i.test(type)) {
-    const pairs = topOther(labels, series[0].data.map((v) => v || 0), 5);
-    const data = pairs.map(([label, value], i) => ({ label: vshort(label, 14), value, color: VPAL[i % VPAL.length] }));
+    const pairs = labels
+      .map((l, i) => [l, series[0].data[i] || 0] as [string, number])
+      .filter((p) => p[1] > 0)
+      .sort((a, b) => b[1] - a[1]);
+    const data = pairs.map(([label, value], i) => ({ label: vshort(label, 18), value, displayValue: compact(value), color: VPAL[i % VPAL.length] }));
     mount(el, wrap(
       <FunnelChart data={data as any} orientation="vertical" edges="curved" layers={1} gap={6}
-        showPercentage showValues={false} showLabels formatValue={axisFmt}
+        showPercentage showValues showLabels formatValue={compact}
         labelLayout="grouped" labelOrientation="horizontal" labelAlign="center"
         style={{ height: "100%", aspectRatio: "auto" } as any} />
     ));
@@ -420,20 +477,10 @@ function renderVisual(el: Element, d: VisualData): boolean {
     const barRows = series.length === 1
       ? rows.map((r, i) => ({ ...r, color: VPAL[i % VPAL.length] }))
       : rows;
-    mount(el, wrap(<>{fillTag}
-      <BarChart data={barRows as any} xDataKey="name" aspectRatio="" className={fillCls}
-        orientation={horizontal ? "horizontal" : "vertical"}
-        margin={horizontal ? { top: 8, right: 28, bottom: 24, left: 92 } : { top: 12, right: 16, bottom: 28, left: 48 }}>
-        <Grid horizontal={!horizontal} vertical={horizontal} fadeHorizontal={!horizontal} fadeVertical={horizontal} />
-        {series.map((s, j) => (
-          <Bar key={s.name} dataKey={"s" + j}
-            {...(series.length === 1 ? { colorKey: "color" } : {})}
-            fill={VPAL[j % VPAL.length]} stroke={VPAL[j % VPAL.length]} lineCap="round" />
-        ))}
-        {horizontal ? <><BarYAxis maxLabels={20} /><BarXAxis formatValue={axisFmt} /></>
-          : <BarXAxis maxLabels={8} />}
-        <ChartTooltip />
-      </BarChart></>
+    mount(el, (
+      <div key={"vv" + type + replayKey} style={{ height: "100%", width: "100%" }}>
+        <VisualBarChart rows={barRows} series={series} horizontal={horizontal} selected={d.selectedIndices} />
+      </div>
     ));
     return true;
   }

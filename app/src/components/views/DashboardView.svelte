@@ -92,9 +92,11 @@
 
   const isCardLike = (v: VisualDto) => ['kpi', 'scorecard', 'cardVisual', 'card'].includes(v.visualType)
   const isHeaderText = (v: VisualDto) => isText(v) && v.position.y < 20 && v.position.width > 300
-  // Multi-measure cartesian charts and treemap/scatter render in SVG so
-  // every series gets a legend and labels truncate instead of colliding
-  // (the bklit island draws one series / untruncated labels there).
+  // Pie/donut/funnel/bar run as bklit islands on the full data (catalog
+  // counting centre, slice/bar hover, data labels); AnimatedVisual
+  // measures the real card body, so the width/height props below are
+  // only the pre-measure guess. Treemap/scatter/multi-measure line-area
+  // stay SVG (see svgOnlyForVisual).
   const svgOnlyFor = (v: VisualDto) => svgOnlyForVisual(v.visualType, v.fields.length)
   const textFont = $derived(stacked ? 13 : Math.max(10, Math.min(14, 13 * scale)))
   // Stacked (mobile) reading order is the page layout (top-to-bottom,
@@ -564,11 +566,8 @@
   .slicer-actions button:disabled { opacity: .55; cursor: default; }
   .include-today { display: flex; align-items: center; gap: 6px; font-size: 12px; text-transform: none; letter-spacing: 0; }
   .text-visual { margin: 0; font-size: 13px; line-height: 1.35; font-weight: 600; color: #173a5e; white-space: pre-wrap; overflow: hidden; max-height: 100%; }
-  /* bklit category labels: steepen + shrink so neighbouring labels
-     (Camping / Hiking / …) stop touching on narrow cards. */
-  .card-body :global(.react-island) { padding-bottom: 16px; box-sizing: border-box; }
-  .card-body :global(.react-island svg text) { font-size: 10px; }
-  .card-body :global(.react-island .text-chart-label) { font-size: 9px; display: inline-block; transform: translate(-2px, -10px) rotate(-38deg); transform-origin: 100% 50%; }
+  /* The island measures its real host and fits the card itself; the old
+     padding-bottom + rotated-label hacks shrank/offset every chart. */
   /* Mobile viewer (390px): tighter padding, title and page name stack
      instead of running off the right edge, and every stacked card /
      slicer control is capped at the board width (no horizontal clip). */

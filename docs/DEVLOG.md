@@ -5,7 +5,49 @@ every wave or merged change ([AGENTS.md §9](../AGENTS.md#9-dev-log)); details l
 the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by short hash
 (`git show <hash>`) once it is known; the entries below predate the current history and carry none.
 
+## 2026-12-23
+
+### Donut size, bar category labels (PC)
+- **What**: SquareLegend side legend 210/46% -> 156/38% with two-line
+  rows, pie hoverOffset 12 -> 9, hover geometry in animated.ts synced;
+  bar real/catalog labels full (no slice/shortCat truncation), BarXAxis
+  auto-rotates labels wider than their band, bottom margins raised.
+- **Why**: king screenshot: donut small beside right legend, bar
+  category labels truncated.
+- **Numbers**: npm run check 294/294, build green, PC viewer
+  screenshot 1440x1000 (donut 144 -> 152px square, labels full).
+
 ## 2026-12-22
+
+### All catalog/palette charts: effects, fit, datum selection (PC)
+- **What**: gauge/sunburst/sankey/boxplot/waterfall/heatmap/gantt/
+  choropleth/globebklit/scatter islands take real editor/view data
+  (cross-tab composite/matrix payload from AnimatedVisual);
+  24 SVG-only charts + fx gained datum index/value marks, counting
+  centres/labels, true-geometry hover, labelled caps, fit at
+  80x60..900x600; bklitFits opened with honest data conditions.
+- **Why**: king: not only sample dashboard charts — every Visuals/
+  Designs catalog chart and editor palette chart, Globe included.
+- **Numbers**: npm run check 294/294, build green, PC screenshots
+  viewer/visuals/designs/editor 1440x1000.
+
+### Catalog effects in editor/viewer, datum-shaped selection (PC)
+- **What**: pie/donut/funnel and all bar/column visuals (any size,
+  any series count, stacked included) route to bklit islands with
+  full `rows` data instead of static SVG; donut maps to pie/Donut
+  (was ring); island size measured from the host card
+  (ResizeObserver); bar value labels always on (compact when long),
+  pie centre NumberFlow counts total -> hovered slice, legend hover
+  dims; generic orange selection band deleted, selection is the
+  datum shape (slice pop/outline, bar outline/lift, line/area point
+  + segment, funnel segment) in islands and SVG fallback; hover
+  geometry synced to side-legend pie layout.
+- **Why**: king PC screenshots: chart size not fitting cards,
+  editor/view effects/data below landing Visuals/Designs, selection
+  box displaced right and rectangular for every chart.
+- **Numbers**: `npm run check` 291/291, `npm run build` green;
+  PC 1440x1000 screenshots viewer donut hover (centre 225.55K
+  Retail), bar hover labels, editor verified locally.
 
 ### Viewer visual leftovers (PC)
 - **What**: KPI layer `minTop` reserve below delta/target, donut
