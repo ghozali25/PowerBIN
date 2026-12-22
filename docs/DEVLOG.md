@@ -5,6 +5,19 @@ every wave or merged change ([AGENTS.md §9](../AGENTS.md#9-dev-log)); details l
 the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by short hash
 (`git show <hash>`) once it is known; the entries below predate the current history and carry none.
 
+## 2026-12-22
+
+### Landing page and catalog fixes
+
+- **What**: `crates/powerbin-web/landing/` search counter/trim/source match,
+  copy feedback and linked URL, slug placeholder and validation, publish
+  drop zone, heading order, contrast. Visuals/Designs split and catalog
+  design sync landed separately in 506da7a while this was in progress.
+- **Why**: live audit of powerbin.hiddenlab.me found the landing bugs and a
+  catalog shell that did not match the landing page.
+- **Numbers**: verified locally with screenshots (desktop and mobile) for
+  landing, Visuals and Designs; engine and editor untouched.
+
 ## 2026-12-21
 
 ### Ribbon wave: inactive menus activated (enabled-by-state)
