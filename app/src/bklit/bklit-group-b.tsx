@@ -250,7 +250,6 @@ function Radial({ d, design }: { d: Data; design: string }) {
     { dataKey: "revenue", label: "Revenue", color: "var(--chart-1)" },
     { dataKey: "invoice", label: "Invoice", color: "var(--chart-3)" },
   ];
-  const maxStack = Math.max(...data.map((x) => x.revenue + x.invoice), 1);
   const maxSingle = Math.max(...data.map((x) => Math.max(x.revenue, x.invoice)), 1);
   return (
     <Measure>
@@ -266,13 +265,16 @@ function Radial({ d, design }: { d: Data; design: string }) {
               xDataKey="month"
               series={series as any}
               angleType="band"
-              maxValue={design === "Lines" ? maxSingle : maxStack}
+              maxValue={maxSingle}
               maxWidth={Math.min(w, h - 28)}
               layout={{ bandOuter: 0.7, axisLabel: 0.84 } as any}
             >
               <RadialAxis labelOrientation="horizontal" />
               {design === "Dots" ? <RadialDotBar rows={12} /> : null}
               {design === "Bars" || design === "Glow" ? <RadialBar cornerRadius={3} stackGap={1} /> : null}
+              {design !== "Lines" && data.some((x) => x.invoice) ? (
+                <RadialLine dataKey="invoice" stroke="var(--chart-3)" strokeWidth={2} maxValue={maxSingle} />
+              ) : null}
               {design === "Lines" ? (
                 <>
                   <RadialLine dataKey="invoice" stroke="var(--chart-3)" strokeWidth={2} maxValue={maxSingle} />
@@ -305,6 +307,11 @@ function Radar({ d, design }: { d: Data; design: string }) {
      lower the polygon fill via a scoped style on the area paths only. */
   const cls = design === "Outline" ? "gb-radar-outline" : design === "Dots" ? "gb-radar-dots" : "";
   return (
+    <div style={{ width: "100%", height: "100%", display: "flex", flexDirection: "column" }}>
+      <div style={{ fontSize: 11.5, color: "var(--chart-label,#64748b)", padding: "0 4px 2px" }}>
+        Revenue vs Invoice by period · sqrt scale
+      </div>
+      <div style={{ flex: 1, minHeight: 0 }}>
     <SquareLegend>
       {(size) => (
         <div className={cls} style={design === "Glow" ? { filter: "drop-shadow(0 0 12px color-mix(in oklch, var(--chart-1) 55%, transparent))" } : undefined}>
@@ -328,6 +335,8 @@ function Radar({ d, design }: { d: Data; design: string }) {
         </div>
       )}
     </SquareLegend>
+      </div>
+    </div>
   );
 }
 

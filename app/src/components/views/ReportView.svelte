@@ -41,6 +41,7 @@
     snapToGrid = false,
     locked = false,
     mobile = false,
+    docScope = '',
   }: {
     report: ReportDto | null
     page: PageDto | null
@@ -78,6 +79,7 @@
     locked?: boolean
     /** Mobile layout preview: fit the page into a 420 px phone width. */
     mobile?: boolean
+    docScope?: string
   } = $props()
 
   const PAD = 24
@@ -91,9 +93,9 @@
     const h = Math.max(50, viewportHeight - 2 * PAD)
     switch (zoomMode) {
       case 'fitPage':
-        return Math.max(0.1, Math.min(w / page.width, h / page.height))
+        return Math.max(0.05, Math.min(w / page.width, h / page.height))
       case 'fitWidth':
-        return Math.max(0.1, (w - 12) / page.width)
+        return Math.max(0.05, (w - 12) / page.width)
       case 'actual':
         return 1
       case 'custom':
@@ -154,6 +156,7 @@
           {gridlines}
           {snapToGrid}
           {locked}
+          {docScope}
         />
       </div>
     </div>
@@ -232,6 +235,7 @@
     width: max-content;
     min-width: 100%;
     min-height: 100%;
+    box-sizing: border-box;
     padding: 24px;
   }
 

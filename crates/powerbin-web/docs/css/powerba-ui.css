@@ -16,7 +16,8 @@ body.pba-collapsed{--pba-nav:56px}
 body.pba-collapsed .pba-label{display:none}
 body.pba-collapsed .pba-drawer a{justify-content:center;padding:8px 0}
 .pba-overlay{display:none}
-aside{display:none!important}
+/* Legacy side nav only: a global aside rule hid the date-picker preset sidebar. */
+body>aside{display:none!important}
 @media(max-width:820px){
  body,body.pba-collapsed{--pba-nav:0px;padding-left:0}
  .pba-drawer{width:260px;transform:translateX(-100%);padding-top:16px}
@@ -230,3 +231,26 @@ html[data-theme=dark] .pba-globe-reset{background:rgba(24,24,27,.94)!important;b
    bklit-catalog.js); the legacy invert filter turned the dark globe
    pale and would invert treemap/gauge colours. */
 html[data-theme=dark] .chart canvas,html[data-theme=dark] .cat-chart canvas{filter:none!important}
+
+/* Docs catalog dark theme: the whole catalog surface follows data-theme,
+   not just the cards (half-dark audit). Light keeps the PowerBA gradient. */
+html[data-theme=dark] .catalog-container{background:linear-gradient(135deg,#0d1526,#0a101e)!important;color:#e8eef7}
+html[data-theme=dark] .catalog-container .card{background:#101828!important;border-color:#24365c!important;color:#e8eef7!important}
+html[data-theme=dark] .catalog-container .card h2,html[data-theme=dark] .catalog-container .card h3,
+html[data-theme=dark] .catalog-container .cat-card h3{color:#f4f7fc!important}
+html[data-theme=dark] .catalog-container .card small,html[data-theme=dark] .catalog-container .card p{color:#a8b8cc!important}
+html[data-theme=dark] .catalog-container .cat-card{background:#0d1526!important;border-color:#24365c!important;color:#e8eef7}
+html[data-theme=dark] .catalog-container .design-stage,html[data-theme=dark] .catalog-container .stage{background:#0a101e;border-color:#24365c;color:#e8eef7}
+html[data-theme=dark] .docs-anchor-nav{background:rgba(13,21,38,.94)!important;border-color:#24365c!important}
+html[data-theme=dark] .docs-anchor-nav a{background:#16213a;color:#c7d3e6;border-color:#24365c}
+html[data-theme=dark] .docs-anchor-nav a:hover{border-color:#f97316;color:#fb923c}
+html[data-theme=dark] .catalog-container .sel button{background:#16213a;border-color:#2c4066;color:#c7d3e6}
+html[data-theme=dark] .catalog-container .sel button.on{background:#f97316;border-color:#f97316;color:#1a0800}
+html[data-theme=dark] .catalog-container .docs-legend,html[data-theme=dark] .catalog-container .legend{color:#c7d3e6}
+html[data-theme=dark] .catalog-container .dp-white{background:#16213a;color:#e8eef7;border-color:#24365c}
+html[data-theme=dark] .catalog-container .dp-preset aside{background:rgba(249,115,22,.12)}
+.dp-preset aside{display:grid!important}
+html[data-theme=dark] .catalog-container .slicer-panel.p-light{background:#16213a;border-color:#24365c;color:#e8eef7}
+html[data-theme=dark] .catalog-container .slicer-panel select,html[data-theme=dark] .catalog-container .slicer-panel input[type=text]{background:#0d1526;color:#e8eef7;border-color:#2c4066}
+.theme-toggle{display:inline-flex;align-items:center;gap:7px;padding:8px 12px;border-radius:10px;font-size:14px;color:var(--fg-60,#c7d3e6);background:rgb(255 255 255/.04);border:1px solid rgb(255 255 255/.12);cursor:pointer}
+.theme-toggle:hover{color:#fff}

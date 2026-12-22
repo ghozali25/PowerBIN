@@ -203,11 +203,11 @@
       <h1>Export</h1>
       <p class="muted">Writes new files; the opened file is never changed. The <code>dashcraft</code> command-line tool runs the same commands (<code>convert.pbip</code>, <code>convert.pbit</code>) and also exports data.</p>
       <div class="open-actions">
-        <button class="action" disabled={!hasBackend || !canExport} onclick={() => onexport?.('pbip')} title={canExport ? 'Choose an empty folder for the project' : 'Open a document with a local model first'}>
+        <button class="action" disabled={!hasBackend || !canExport || readOnlySample} onclick={() => onexport?.('pbip')} title={readOnlySample ? 'Sample is read-only: Export is disabled' : canExport ? 'Choose an empty folder for the project' : 'Open a document with a local model first'}>
           <Icon name="folder" size={24} />
           <span><strong>Power BI project (PBIP)</strong><span class="muted">TMDL model and PBIR reports, into an empty folder</span></span>
         </button>
-        <button class="action" disabled={!hasBackend || !canExport} onclick={() => onexport?.('pbit')} title={canExport ? 'Save a template of the current report' : 'Open a document with a local model first'}>
+        <button class="action" disabled={!hasBackend || !canExport || readOnlySample} onclick={() => onexport?.('pbit')} title={readOnlySample ? 'Sample is read-only: Export is disabled' : canExport ? 'Save a template of the current report' : 'Open a document with a local model first'}>
           <Icon name="document" size={24} />
           <span><strong>Power BI template (PBIT)</strong><span class="muted">The model schema and the current report, without data</span></span>
         </button>
@@ -250,7 +250,7 @@
       {:else}
         <p class="muted">Publishing saves this document on this server and gives it its own shareable URL (<code>/d/&lt;slug&gt;</code>). <strong>Anyone with the link can view the dashboard and its data</strong> — there is no sign-in. You choose the title and slug next, and confirm before anything is published.</p>
         <div class="open-actions">
-          <button class="action" onclick={() => onpublish?.()}>
+          <button class="action" disabled={readOnlySample} title={readOnlySample ? 'Sample is read-only: Publish is disabled' : undefined} onclick={() => onpublish?.()}>
             <Icon name="publish" size={24} />
             <span><strong>Publish this dashboard…</strong><span class="muted">Choose a title and URL slug, then confirm</span></span>
           </button>
@@ -266,7 +266,7 @@
             <span class="muted">AI features (opt-in, {aiEnabled ? 'on' : 'off'}): providers, API keys in the OS keychain, consents; the current file's Auto date/time. Other Desktop options are not available.</span>
           </span>
         </button>
-        <button class="action" onclick={onchooseblobmap} disabled={!hasBackend}>
+        <button class="action" onclick={onchooseblobmap} disabled={!hasBackend || readOnlySample} title={readOnlySample ? 'Sample is read-only: data source settings are disabled' : undefined}>
           <Icon name="blob" size={24} />
           <span>
             <strong>Data source settings — Blob map…</strong>
@@ -278,7 +278,7 @@
           </span>
         </button>
         {#if blobMap?.path}
-          <button class="action" onclick={onclearblobmap}>
+          <button class="action" onclick={onclearblobmap} disabled={readOnlySample} title={readOnlySample ? 'Sample is read-only: data source settings are disabled' : undefined}>
             <Icon name="close" size={24} />
             <span><strong>Stop using the blob map</strong><span class="muted">Blob sources fail offline and offer “Load CSV manually…”.</span></span>
           </button>

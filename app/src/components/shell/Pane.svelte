@@ -62,20 +62,13 @@
     display: flex;
     flex: none;
     flex-direction: column;
+    /* Never crush the canvas: a pane caps at 38vw and shrinks before the
+       centre does; its content scrolls instead of overflowing. */
+    max-width: min(38vw, 320px);
+    min-width: 168px;
     min-height: 0;
     border-left: 1px solid var(--color-border);
     background: var(--color-pane);
-  }
-
-  /* Narrow windows: panes give up some width (down to a usable floor)
-     instead of pushing the last pane off-screen and crushing the canvas
-     to its minimum — at 1280px the Data pane was clipped by 20px and the
-     page tabs truncated; at 1024px it was gone entirely. */
-  @media (min-width: 641px) and (max-width: 1400px) {
-    .pane {
-      flex: 0 1 auto;
-      min-width: 176px;
-    }
   }
 
   header {

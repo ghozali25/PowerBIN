@@ -59,7 +59,7 @@ type ApiResult<T> = { status: 'ok'; data: T } | { status: 'error'; error: { kind
  * the server, and return the server path for `doc.open`. `null` when the
  * visitor cancels.
  */
-export function pickAndUpload(extensions: string[], onPicked?: () => void): Promise<string | null> {
+export function pickAndUpload(extensions: string[]): Promise<string | null> {
   return new Promise((resolve, reject) => {
     const input = document.createElement('input')
     input.type = 'file'
@@ -68,10 +68,6 @@ export function pickAndUpload(extensions: string[], onPicked?: () => void): Prom
     input.onchange = async () => {
       const file = input.files?.[0]
       if (!file) return resolve(null)
-      // Busy UI starts here, not when the dialog opens: showing the
-      // "Uploading…" overlay before the picker flashed it behind the
-      // dialog (and on cancel).
-      onPicked?.()
       try {
         const form = new FormData()
         form.append('file', file)

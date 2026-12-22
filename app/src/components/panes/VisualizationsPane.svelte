@@ -28,6 +28,7 @@
     canEdit = false,
     docId = null,
     reportName = null,
+    docScope = '',
     selectedField = null,
     onselectfield,
     onedited,
@@ -39,6 +40,7 @@
     canEdit?: boolean
     docId?: string | null
     reportName?: string | null
+    docScope?: string
     selectedField?: SelectedModelField | null
     /** A field chip was clicked: select the model object (by `Table[Field]`). */
     onselectfield?: (table: string | null, field: string | null) => void
@@ -69,13 +71,13 @@
   $effect(() => onStyleChange(() => styleVersion++))
   const visualStyle = $derived.by(() => {
     void styleVersion
-    return visual && page && reportName ? getStyle(reportName, page.name, visual.name) : null
+    return visual && page && reportName ? getStyle(docScope ? `${docScope}::${reportName}` : reportName, page.name, visual.name) : null
   })
 
   function applyAnimated(patch: Partial<{ chart: string | null; effect: string | null; gaugeVariant: string | null; design: string | null; theme: string | null }>) {
     if (!visual || !page || !reportName) return
-    const current = getStyle(reportName, page.name, visual.name)
-    setStyle(reportName, page.name, visual.name, { ...current, ...patch, mode: 'animated' })
+    const current = getStyle(docScope ? `${docScope}::${reportName}` : reportName, page.name, visual.name)
+    setStyle(docScope ? `${docScope}::${reportName}` : reportName, page.name, visual.name, { ...current, ...patch, mode: 'animated' })
     onstatus?.('Animated style applied to the selected visual', false)
   }
 
@@ -392,7 +394,7 @@
         </label>
       {/if}
       {#if visual && page && reportName && visualStyle?.mode === 'animated'}
-        <button class="animated-tile" onclick={() => visual && page && reportName && setStyle(reportName, page.name, visual.name, FIDELITY)}>
+        <button class="animated-tile" onclick={() => visual && page && reportName && setStyle(docScope ? `${docScope}::${reportName}` : reportName, page.name, visual.name, FIDELITY)}>
           Back to Fidelity
         </button>
       {/if}

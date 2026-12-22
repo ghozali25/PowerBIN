@@ -10,9 +10,13 @@ import {
   animatedFor,
   FIDELITY_VISUAL_TYPES,
   chartData,
-  countUpText,
+  convertPage,
+  docStyleScope,
   formatWithString,
+  getStyle,
   renderAnimated,
+  setStyle,
+  FIDELITY,
   KPI_THEMES,
 } from '../src/lib/animated.ts'
 
@@ -236,17 +240,6 @@ test('matrix: real labels/values survive (text, year, gauge min/max, multi-serie
         )
 })
 
-test('matrix: heat-cell values use a high-contrast inline ink, not .l grey', () => {
-  // Regression: fill="#fff" lost to the .l class fill (grey-blue on blue,
-  // ~2.3:1) and white on the default blue is only ~2.8:1, so heat cells
-  // take navy ink via inline style; a dark heat colour flips to white.
-  const svg = renderAnimated('matrix', chartData(MATRIX_DATASETS.normal), { width: 560, height: 320 })
-  assert.ok(svg.includes('style="fill:#0b2a4a;font-weight:700"'), 'navy heat ink')
-  assert.ok(!svg.includes('fill="#fff"'), 'no presentation-attribute fill')
-  const ocean = renderAnimated('matrix', chartData(MATRIX_DATASETS.normal), { width: 560, height: 320, theme: 'Ocean' })
-  assert.ok(ocean.includes('style="fill:#ffffff;font-weight:700"'), 'white ink on dark heat cells')
-})
-
 test('KPI Card: all 12 PowerBA designs render distinctly', () => {
   const svgs = ANIMATED_DESIGNS.kpi.map((design) =>
     renderAnimated('kpi', data, { width: 430, height: 240, design }))
@@ -260,83 +253,69 @@ test('KPI Card: all 12 PowerBA designs render distinctly', () => {
   assert.ok(svgs[ANIMATED_DESIGNS.kpi.indexOf('Mint')].includes('of target'))
 })
 
-test('table: month-prefix product names are not months (Top 10 stays sales-descending)', () => {
-  // Acme "Top 10 products by sales": the CSV arrives sales-descending, but
-  // a prefix month match read "Juniper" as June and re-sorted the table
-  // Alder-first (ascending-looking $11.6K, $15.7K, $17.1K…).
-  const csv = [
-    'Product Name,Total Sales,Units Sold,Margin %',
-    'Juniper Synthetic Bag,27670.95,94,0.40',
-    'Juniper Bag Liner,18900,106,0.46',
-    'Alder Pack 65L,17133.6,67,0.37',
-    'Alder Gaiters,15654.1,80,0.55',
-    'Alder Approach Shoe,11581.8,62,0.49',
-    'Juniper Kids Pack,11435.2,55,0.49',
-  ].join('\n')
-  const svg = renderAnimated('table', chartData(csv), { width: 620, height: 300 })
-  const at = (name: string) => svg.indexOf(name)
-  assert.ok(at('Juniper Synthetic Bag') >= 0 && at('Juniper Synthetic Bag') < at('Juniper Bag Liner'), 'largest first')
-  assert.ok(at('Juniper Bag Liner') < at('Alder Pack 65L'), 'descending across brands')
-  assert.ok(at('Alder Approach Shoe') < at('Juniper Kids Pack'), 'smallest last')
-  // Real month labels still sort chronologically, not by value.
-  const months = renderAnimated('table', chartData('Month,Sales\nApr,220\nJan,100\nMar,90\nFeb,160\n'), { width: 420, height: 300 })
-  assert.ok(months.indexOf('Jan') < months.indexOf('Feb') && months.indexOf('Feb') < months.indexOf('Mar') && months.indexOf('Mar') < months.indexOf('Apr'), 'months chronological')
-  const named = renderAnimated('table', chartData('Month,Sales\nApril 2024,220\nJanuary 2024,100\n'), { width: 420, height: 300 })
-  assert.ok(named.indexOf('January') < named.indexOf('April'), 'full month names chronological')
+test('percent title over currency value does not explode; top table sorts by sales', () => {
+  const card = renderAnimated('card', chartData('Margin %,Total Sales\n457432,457432'), { title: 'Margin %', width: 300, height: 180 })
+  assert.ok(!card.includes('45,743,200%'), card)
+  const table = renderAnimated('table', chartData('Product,Units,Sales\nA,9,100\nB,1,900\nC,5,300'), { title: 'Top products', width: 420, height: 260 })
+  assert.ok(table.indexOf('>B<') < table.indexOf('>C<') && table.indexOf('>C<') < table.indexOf('>A<'), table)
 })
 
-test('count-up frames keep the final display unit and never go negative', () => {
-  // A $25.0K card flashed $1,479.59 mid-animation, and a frame timestamp
-  // before the start showed -3.3K.
-  assert.equal(countUpText(1479.59, 25030.6, '\\$#,0.00'), '$1.5K')
-  assert.equal(countUpText(-3300, 457432.15, '#,0'), '0')
-  assert.equal(countUpText(999999, 457432.15, '#,0'), '457.4K')
-  assert.equal(countUpText(0.2, 0.453, '0.0%'), '20.0%')
-  assert.equal(countUpText(-5, -100, '#,0'), '-5')
-  assert.equal(countUpText(5, -100, '#,0'), '0')
+test('bklit effects: gradients, datum hover, smooth area, donut center label', () => {
+  const bar = renderAnimated('bar', data, { title: 'Sales', width: 560, height: 320 })
+  assert.ok(bar.includes('linearGradient') && bar.includes('datum') && bar.includes('rx="6"'))
+  const area = renderAnimated('area', data, { title: 'Sales', width: 560, height: 320 })
+  assert.ok(area.includes(' C') && area.includes('url(#pba-g'))
+  const ring = renderAnimated('ring', chartData('Channel,Sales\nRetail,351200\nOnline,72100\nOutlet,34100'), { title: 'Sales by channel', width: 560, height: 420 })
+  assert.ok(ring.includes('>Sales<') && ring.includes('datum'))
 })
 
-test('Animated KPI strip: Margin % in the auto title does not percent-format every measure', () => {
-  // Edit Animated, Acme Executive Summary cardVisual: auto title joins all
-  // measures, so the % hint leaked and Total Sales read 45,733,333%.
-  const csv = 'Total Sales,Order Count,Avg Order Value,Margin %,Active Customers\n457333.33,2024,226,0.453,374\n'
-  const svg = renderAnimated('card', chartData(csv), {
-    width: 613, height: 84,
-    title: 'Total Sales and Order Count and Avg Order Value and Margin % and Active Customers',
-    formats: { 'Total Sales': '\\$#,0.00', 'Order Count': '#,0', 'Avg Order Value': '\\$#,0.00', 'Margin %': '0.0%', 'Active Customers': '#,0' },
-  })
-  assert.ok(!svg.includes('45,733,333'), 'no percent-formatted sales')
-  assert.ok(svg.includes('$457.3K'), 'sales as currency')
-  assert.ok(svg.includes('45.3%'), 'margin still percent')
-  assert.ok(!/data-format="[^"]*%[^"]*">\$/.test(svg), 'count-up format is not percent for currency')
+test('gradient ids are unique per render; donut legend shows share', () => {
+  const a = renderAnimated('bar', data, { width: 420, height: 300 })
+  const b = renderAnimated('bar', data, { width: 420, height: 300 })
+  const idOf = (svg: string) => /linearGradient id="([^"]+)"/.exec(svg)?.[1]
+  assert.ok(idOf(a) && idOf(b) && idOf(a) !== idOf(b), `${idOf(a)} vs ${idOf(b)}`)
+  assert.ok(a.includes(`url(#${idOf(a)})`))
+  const ring = renderAnimated('ring', chartData('Channel,Sales\nRetail,75\nOnline,25'), { width: 560, height: 420 })
+  assert.ok(ring.includes('75.0%') && ring.includes('25.0%'), ring)
 })
 
-test('YoY card keeps +122.9% and dynamic-format KPI keeps its $ and full title', () => {
-  const yoy = renderAnimated('card', chartData('Total Sales\n1.229\n'), {
-    width: 200, height: 100, title: 'Total Sales - YoY %',
-    formats: { 'Total Sales': '\\$#,0.00' },
-  })
-  assert.ok(yoy.includes('+122.9%'), 'YoY percent with sign and %')
-  const dyn = 'IF(ABS(SELECTEDMEASURE()) >= 1000000, "\\$#,0.00,,\\M", IF(ABS(SELECTEDMEASURE()) >= 1000, "\\$#,0.0,\\K", "\\$#,0.00"))'
-  assert.equal(formatWithString(457432.15, dyn), '$457.4K')
-  assert.equal(formatWithString(1234567, dyn), '$1.23M')
-  assert.equal(formatWithString(789, dyn), '$789.00')
-  const card = renderAnimated('card', chartData('Sales (Scaled)\n457432.15\n'), {
-    width: 180, height: 100, title: 'Sales (dynamic format)',
-    formats: { 'Sales (Scaled)': dyn },
-  })
-  assert.ok(card.includes('$457.4K'), 'dynamic KPI shows $')
-  assert.ok(card.includes('SALES (DYNAMIC FORMAT)'), 'title not truncated')
-  assert.ok(!card.includes('FORMA…'), 'no ellipsis truncation')
+test('percent values never explode 100x', () => {
+  assert.ok(Math.abs(chartData('Cat,Margin\nA,45.3%\nB,10%').series[0].values[0] - 0.453) < 1e-9)
+  assert.equal(formatWithString(0.453, '0.0%'), '45.3%')
+  assert.equal(formatWithString(-0.123, '+0.0%;-0.0%'), '-12.3%')
+  assert.equal(formatWithString(0.123, '+0.0%;-0.0%'), '+12.3%')
+  const axis = renderAnimated('bar', chartData('Cat,Margin %\nA,0.45\nB,0.2'), { width: 420, height: 300, formats: { 'Margin %': '0.0%' } })
+  assert.ok(axis.includes('45.0%') && !axis.includes('4500'), axis)
 })
 
-test('slicer panel: numeric Year list shows years, short rectangle fits', () => {
-  const d = chartData('Year\n2024\n2025\n')
-  assert.deepEqual(d.labels, ['2024', '2025'])
-  assert.equal(d.series.length, 0)
-  const svg = renderAnimated('slicerpanel', d, { width: 217, height: 39, title: 'Year' })
-  assert.ok(svg.includes('2024') && svg.includes('2025'), 'years shown')
-  assert.ok(!svg.includes('Multi-select panel'), 'no footer spill in a 39px slicer')
-  const region = renderAnimated('slicerpanel', chartData('Region\nCentral\nEast\nOnline\nSouth\nWest\n'), { width: 180, height: 39, title: 'Region' })
-  assert.ok(region.includes('Central'), 'region labels shown')
+test('time labels render chronologically; table never sorts by metadata', () => {
+  const line = renderAnimated('line', chartData('Month,Sales\nDec,3\nJan,1\nApr,2'), { width: 560, height: 320 })
+  assert.ok(line.indexOf('>Jan<') < line.indexOf('>Apr<') && line.indexOf('>Apr<') < line.indexOf('>Dec<'), line)
+  const table = renderAnimated('table', chartData('Product,Rank,Units\nA,1,9\nB,2,90\nC,3,30'), { width: 420, height: 260 })
+  assert.ok(table.indexOf('>B<') < table.indexOf('>C<') && table.indexOf('>C<') < table.indexOf('>A<'), table)
+})
+
+test('style is per document and Back to Fidelity overrides a converted page', () => {
+  const store = new Map<string, string>()
+  const g = globalThis as Record<string, unknown>
+  const orig = g.localStorage
+  g.localStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => store.set(k, v),
+  }
+  try {
+    const docA = `${docStyleScope('/a/report.pbip')}::Report`
+    const docB = `${docStyleScope('/b/report.pbip')}::Report`
+    assert.notEqual(docA, docB)
+    convertPage(docA, 'Page 1', 'animated')
+    assert.equal(getStyle(docA, 'Page 1', 'v1').mode, 'animated')
+    assert.equal(getStyle(docB, 'Page 1', 'v1').mode, 'fidelity')
+    setStyle(docA, 'Page 1', 'v1', FIDELITY)
+    assert.equal(getStyle(docA, 'Page 1', 'v1').mode, 'fidelity')
+    assert.equal(getStyle(docA, 'Page 1', 'v2').mode, 'animated')
+    convertPage(docA, 'Page 1', 'fidelity')
+    assert.equal(getStyle(docA, 'Page 1', 'v2').mode, 'fidelity')
+  } finally {
+    g.localStorage = orig
+  }
 })

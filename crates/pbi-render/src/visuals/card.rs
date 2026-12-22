@@ -5,9 +5,7 @@
 //! BLANK shows `(Blank)`. An explicit display unit (`labels.labelDisplayUnits`
 //! on the legacy card, `value.labelDisplayUnits` on the new card; `None`, K,
 //! M, bn, T) scales numbers as data labels do, with `labelPrecision`
-//! decimals — except that a value of at least a trillion is promoted to
-//! `T` rather than shown as a trillion-scale `K` mantissa; `Auto` keeps
-//! the formatted text. Query errors never reach these renderers (see
+//! decimals; `Auto` keeps the formatted text. Query errors never reach these renderers (see
 //! [`super::common::error_content`]).
 //!
 //! # `cardVisual` (new card)
@@ -172,18 +170,6 @@ impl ValueUnits {
     }
 }
 
-/// The unit a card value is actually shown in: an explicit unit is a
-/// floor, but a value of at least a trillion is promoted to `T` instead
-/// of stacking a smaller suffix on a trillion-scale mantissa
-/// (`1,564,812,898K` → `1.56T`).
-fn card_unit(unit: DisplayUnit, v: f64) -> DisplayUnit {
-    if v.abs() >= 1e12 && unit.divisor < 1e12 {
-        DisplayUnit::auto(v.abs())
-    } else {
-        unit
-    }
-}
-
 /// A value's text: the formatted text, or the number scaled to `units`.
 fn value_text(dv: &DataView, meta: usize, cell: &CellValue, units: Option<ValueUnits>) -> String {
     let Some(u) = units else {
@@ -209,7 +195,7 @@ fn value_text(dv: &DataView, meta: usize, cell: &CellValue, units: Option<ValueU
         &cell.formatted,
         v.abs(),
         &style,
-        Some(card_unit(u.unit, v)),
+        Some(u.unit),
         u.precision,
         culture,
     )
@@ -704,7 +690,11 @@ fn draw_tile(ctx: &VisualCtx<'_>, g: &mut Group, tile: &CardTile, rect: Rect, s:
                 ),
             };
             let mut layer = Group::new().with_clip(Clip::rect(img_rect));
-            for node in crate::images::place(&image, img_rect, tile_scaling(scaling)) {
+            for node in crate::images::place(
+                &image,
+                img_rect,
+                scaling.unwrap_or(crate::images::ImageScaling::Fit),
+            ) {
                 layer.push(node);
             }
             g.push(layer);
@@ -746,21 +736,6 @@ fn tile_text(ctx: &VisualCtx<'_>, g: &mut Group, tile: &CardTile, inner: Rect, s
             owned.ref_title.size_pt *= f;
             owned.ref_value.size_pt *= f;
             owned.spacing *= f;
-        }
-        // Narrow tiles: shrink value+label together until both fit the
-        // width (floor 0.5×; anything still wider is ellipsized below
-        // instead of being clipped mid-glyph at the tile edge).
-        let widest = text_width(ctx.fonts, &tile.value, &owned.value).max(
-            if owned.show_label && !tile.label.is_empty() {
-                text_width(ctx.fonts, &tile.label, &owned.label)
-            } else {
-                0.0
-            },
-        );
-        if widest > inner.width && inner.width > 0.0 {
-            let f = (inner.width / widest).clamp(0.5, 1.0);
-            owned.value.size_pt *= f;
-            owned.label.size_pt *= f;
         }
     }
     let s = &owned;
@@ -814,18 +789,16 @@ fn tile_text(ctx: &VisualCtx<'_>, g: &mut Group, tile: &CardTile, inner: Rect, s
         line_at(g, &t, &header_style, (x, w), top, s.align, inner);
         top += header_h;
     }
-    let value = ellipsize(ctx.fonts, &tile.value, &s.value, w);
     let draw_label = |g: &mut Group, top: f64| {
-        let label = ellipsize(ctx.fonts, &tile.label, &s.label, w);
-        line_at(g, &label, &s.label, (x, w), top, s.align, inner);
+        line_at(g, &tile.label, &s.label, (x, w), top, s.align, inner);
     };
     if label_h > 0.0 && s.label_above {
         draw_label(g, top);
         top += label_h + s.spacing;
-        line_at(g, &value, &s.value, (x, w), top, s.align, inner);
+        line_at(g, &tile.value, &s.value, (x, w), top, s.align, inner);
         top += value_h;
     } else {
-        line_at(g, &value, &s.value, (x, w), top, s.align, inner);
+        line_at(g, &tile.value, &s.value, (x, w), top, s.align, inner);
         top += value_h;
         if label_h > 0.0 {
             top += s.spacing;
@@ -1204,17 +1177,6 @@ type TileImage = (
     f64,
 );
 
-/// Scaling of a tile image inside its `size` box: the box is the image's
-/// display size, so `Normal`/`Tile` (natural size, clipped — a 512px
-/// icon in a 50px box shows only a black chunk of it) fit inside it;
-/// only `Fill` covers (and crops) the box.
-fn tile_scaling(scaling: Option<crate::images::ImageScaling>) -> crate::images::ImageScaling {
-    match scaling {
-        Some(crate::images::ImageScaling::Fill) => crate::images::ImageScaling::Fill,
-        _ => crate::images::ImageScaling::Fit,
-    }
-}
-
 /// A tile's image: `(resource, scaling, position, size, padding)` from
 /// the `image` object entry of the tile's field (selector `metadata`),
 /// falling back to the default entry's `show`/`position`/`size`/
@@ -1248,43 +1210,6 @@ fn tile_image(ctx: &VisualCtx<'_>, tile: &CardTile) -> Option<TileImage> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::images::ImageScaling;
-
-    #[test]
-    fn trillion_values_promote_past_k_to_t() {
-        let k = DisplayUnit::from_setting(Some(1000.0)).unwrap();
-        // Below a trillion the explicit unit stands.
-        assert_eq!(card_unit(k, 999_999_999_999.0), k);
-        assert_eq!(card_unit(k, 2_842_573.0), k);
-        // At/above it, K/M/bn promote to T (no `1,564,812,898K`).
-        let t = DisplayUnit::from_setting(Some(1e12)).unwrap();
-        assert_eq!(card_unit(k, 1_564_812_898_000.0), t);
-        assert_eq!(card_unit(k, -1e12), t);
-        let bn = DisplayUnit::from_setting(Some(1e9)).unwrap();
-        assert_eq!(card_unit(bn, 1.5e12), t);
-        assert_eq!(card_unit(t, 1.5e12), t);
-        let style = NumberStyle::default();
-        let text = data_label_in(
-            1_564_812_898_000.0,
-            "",
-            1_564_812_898_000.0,
-            &style,
-            Some(card_unit(k, 1_564_812_898_000.0)),
-            None,
-            Culture::en_us(),
-        );
-        assert_eq!(text, "1.56T");
-    }
-
-    #[test]
-    fn tile_image_normal_fits_its_size_box() {
-        // `Normal` is natural size clipped: inside a tile's `size` box
-        // it must fit, or a 512px icon shows as a black chunk.
-        assert_eq!(tile_scaling(Some(ImageScaling::Normal)), ImageScaling::Fit);
-        assert_eq!(tile_scaling(Some(ImageScaling::Tile)), ImageScaling::Fit);
-        assert_eq!(tile_scaling(None), ImageScaling::Fit);
-        assert_eq!(tile_scaling(Some(ImageScaling::Fill)), ImageScaling::Fill);
-    }
 
     #[test]
     fn trend_area_needs_two_points() {

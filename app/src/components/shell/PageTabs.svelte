@@ -306,14 +306,4 @@
     color: var(--color-text-disabled);
     cursor: default;
   }
-
-  /* Mobile (390px): narrower tabs/controls so the active page name
-     fits the strip instead of being cut at the right edge. */
-  @media (max-width: 640px) {
-    .layouts, .nav { padding: 0 2px; }
-    .icon-btn { width: 22px; }
-    .tab-item { flex: 0 0 auto; }
-    .page-tab { max-width: 136px; padding: 0 8px; font-size: 12px; }
-    .new-page { width: 32px; }
-  }
 </style>

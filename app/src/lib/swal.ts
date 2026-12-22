@@ -42,24 +42,6 @@ export async function swalPrompt(
     // Validate inside the dialog so an invalid slug keeps the typed text
     // instead of closing and losing it to a toast.
     inputValidator: (v) => (v.trim() ? (opts?.validator?.(v) ?? null) : 'Required'),
-    // Live state: the confirm button is disabled while the value is
-    // invalid (it used to stay clickable and only complain on click),
-    // with the reason shown under the input as you type.
-    didOpen: (popup) => {
-      const input = popup.querySelector<HTMLInputElement>('.swal2-input')
-      const confirm = Swal.getConfirmButton()
-      if (!input || !confirm) return
-      const check = () => {
-        const v = input.value
-        const problem = v.trim() ? (opts?.validator?.(v) ?? null) : 'Required'
-        confirm.disabled = problem !== null
-        confirm.style.opacity = problem ? '0.55' : ''
-        if (problem && v.trim()) Swal.showValidationMessage(problem)
-        else Swal.resetValidationMessage()
-      }
-      input.addEventListener('input', check)
-      check()
-    },
   })
   return result.isConfirmed ? String(result.value).trim() : null
 }

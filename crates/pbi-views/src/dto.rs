@@ -611,10 +611,6 @@ pub struct FieldDto {
     /// Animated/viewer surface formats values exactly like the fidelity
     /// renderer; `None` when the model sets none.
     pub format_string: Option<String>,
-    /// The DAX of a dynamic format string (`formatStringDefinition`, e.g.
-    /// Sales (Scaled) → `$457.4K`); without it the Animated/viewer KPI
-    /// lost the currency and read a bare `457.4K`.
-    pub format_string_definition: Option<String>,
 }
 
 /// Where a filter applies.

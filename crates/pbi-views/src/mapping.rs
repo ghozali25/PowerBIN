@@ -632,48 +632,37 @@ pub fn field_with_model(p: &Projection, model: Option<&Model>) -> FieldDto {
         field: field_name,
         aggregation,
         query_ref: p.query_ref.clone(),
-        format_string: model.and_then(|m| model_format(m, &p.field).0),
-        format_string_definition: model.and_then(|m| model_format(m, &p.field).1),
+        format_string: model.and_then(|m| model_format_string(m, &p.field)),
     }
 }
 
-/// The (static, dynamic) format strings of the measure or column a
-/// projection binds to (through an aggregation/sparkline wrapper),
-/// case-insensitively.
-fn model_format(model: &Model, expr: &FieldExpr) -> (Option<String>, Option<String>) {
+/// The format string of the measure or column a projection binds to
+/// (through an aggregation/sparkline wrapper), case-insensitively.
+fn model_format_string(model: &Model, expr: &FieldExpr) -> Option<String> {
     let (entity, property) = match expr {
         FieldExpr::Column { entity, property } | FieldExpr::Measure { entity, property } => {
             (entity, property)
         }
-        FieldExpr::Aggregation { expr, .. } => return model_format(model, expr),
-        FieldExpr::Sparkline { measure, .. } => return model_format(model, measure),
-        _ => return (None, None),
+        FieldExpr::Aggregation { expr, .. } => return model_format_string(model, expr),
+        FieldExpr::Sparkline { measure, .. } => return model_format_string(model, measure),
+        _ => return None,
     };
-    let Some(table) = model
+    let table = model
         .tables
         .iter()
-        .find(|t| t.name.eq_ignore_ascii_case(entity))
-    else {
-        return (None, None);
-    };
+        .find(|t| t.name.eq_ignore_ascii_case(entity))?;
     if let Some(measure) = table
         .measures
         .iter()
         .find(|m| m.name.eq_ignore_ascii_case(property))
     {
-        return (
-            measure.format_string.clone(),
-            measure.format_string_definition(),
-        );
+        return measure.format_string.clone();
     }
-    (
-        table
-            .columns
-            .iter()
-            .find(|c| c.name.eq_ignore_ascii_case(property))
-            .and_then(|c| c.format_string.clone()),
-        None,
-    )
+    table
+        .columns
+        .iter()
+        .find(|c| c.name.eq_ignore_ascii_case(property))
+        .and_then(|c| c.format_string.clone())
 }
 
 /// `Stores[Channel]`, `'Web Sessions'[Device]`, `Sum(Orders[Quantity])`.

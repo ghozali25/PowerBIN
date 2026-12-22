@@ -75,6 +75,7 @@
     gridlines = false,
     snapToGrid = false,
     locked = false,
+    docScope = '',
   }: {
     report: ReportDto
     page: PageDto
@@ -96,6 +97,7 @@
     gridlines?: boolean
     snapToGrid?: boolean
     locked?: boolean
+    docScope?: string
   } = $props()
   const uid = $props.id()
   const editHelpId = `${uid}-edit-help`
@@ -921,14 +923,21 @@
     void setRange(visual, which === 'low' ? v : otherBound, which === 'low' ? otherBound : v)
   }
 
-  async function setRelative(visual: string, rel: RelativeOut, change: { anchor?: RelativeAnchorArg; duration?: number; period?: RelativePeriodArg }) {
+  async function setRelative(visual: string, rel: RelativeOut, change: { anchor?: RelativeAnchorArg; duration?: number; period?: RelativePeriodArg; includeToday?: boolean }) {
     if (!rendered) return
     const anchor = change.anchor ?? rel.anchor
     const duration = Math.max(1, Math.min(100_000, Math.round(change.duration ?? rel.duration ?? 1)))
     const period = periodFor(anchor, rel.time, change.period ?? rel.period)
     const { id: reportId } = report
     const { id: pageId } = page
-    accept(await run(() => backend.setRelativeDate(reportId, pageId, visual, { anchor, duration, period, includeToday: rel.includeToday })))
+    accept(await run(() => backend.setRelativeDate(reportId, pageId, visual, { anchor, duration, period, includeToday: change.includeToday ?? rel.includeToday })))
+  }
+
+  async function clearRelative(visual: string) {
+    if (!rendered) return
+    const { id: reportId } = report
+    const { id: pageId } = page
+    accept(await run(() => backend.setRelativeDate(reportId, pageId, visual, null)))
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -1055,6 +1064,7 @@
               reportId={report.id}
               pageId={page.id}
               reportName={report.name}
+              {docScope}
               pageName={page.name}
               visualName={info.name}
               visualType={info.visualType}
@@ -1334,6 +1344,31 @@
             <option value={o.value}>{o.label}</option>
           {/each}
         </select>
+        <label
+          class="chrome-control relative-include"
+          style:left={px(rel.anchorBox.x)}
+          style:top={px(rel.periodBox.y + rel.periodBox.height + 2)}
+          title="Include today in the relative period"
+          onclick={(e) => e.stopPropagation()}
+        >
+          <input
+            type="checkbox"
+            checked={rel.includeToday}
+            aria-label="Include today"
+            onchange={(e) => void setRelative(visual, rel, { includeToday: (e.currentTarget as HTMLInputElement).checked })}
+          />
+          Include today
+        </label>
+        <button
+          class="chrome-control relative-clear"
+          style:left={px(rel.periodBox.x + rel.periodBox.width - 52)}
+          style:top={px(rel.periodBox.y + rel.periodBox.height + 2)}
+          disabled={!rel.active}
+          title={rel.active ? 'Clear the relative date filter' : 'No relative date filter is applied'}
+          onclick={(e) => { e.stopPropagation(); void clearRelative(visual) }}
+        >
+          Clear
+        </button>
       {/each}
     </div>
 
@@ -1404,6 +1439,22 @@
   .animated-layer {
     position: absolute;
     pointer-events: none;
+  }
+  /* Animated charts take hover (bklit tooltip); clicks still bubble to
+     the page handler, which selects the visual underneath. */
+  .animated-layer :global(.animated-visual) {
+    pointer-events: auto;
+  }
+  /* Fidelity hover: dim sibling visuals and non-hovered data points.
+     Opacity/filter only, so Power BI geometry stays exact. */
+  .svg-layer :global(svg:has([data-hit]:hover) [data-hit]:not(:hover)) {
+    opacity: 0.35;
+  }
+  .page :global([data-hit]) {
+    transition: opacity 0.15s ease, filter 0.15s ease;
+  }
+  .page :global([data-hit]:hover) {
+    filter: brightness(1.15) saturate(1.15);
   }
 
   /* Popups overflow the page; only the popup itself takes pointer events. */
@@ -1680,6 +1731,26 @@
     font-size: 12px;
   }
 
+  .relative-include {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+    color: #252423;
+    background: rgb(255 255 255 / 0.9);
+    padding: 1px 4px;
+    border-radius: 3px;
+    cursor: pointer;
+  }
+  .relative-clear {
+    font-size: 11px;
+    padding: 1px 8px;
+    border: 1px solid #c8c6c4;
+    border-radius: 3px;
+    background: #fff;
+    cursor: pointer;
+  }
+  .relative-clear:disabled { opacity: 0.5; cursor: default; }
   .range-box:focus,
   .relative-box:focus {
     border-color: var(--color-brand);
@@ -1794,11 +1865,12 @@
     z-index: 300;
     max-width: 320px;
     padding: 8px 10px;
-    border: 1px solid #e1dfdd;
-    border-radius: 2px;
-    background: #fff;
-    box-shadow: 0 3.2px 7.2px rgb(0 0 0 / 0.13), 0 0.6px 1.8px rgb(0 0 0 / 0.11);
-    color: #252423;
+    border: 1px solid rgb(255 255 255 / 0.14);
+    border-radius: 10px;
+    background: rgb(15 23 42 / 0.94);
+    box-shadow: 0 10px 28px rgb(15 23 42 / 0.28);
+    backdrop-filter: blur(6px);
+    color: #f8fafc;
     font-family: 'Segoe UI', Selawik, sans-serif;
     font-size: 12px;
     pointer-events: none;
@@ -1826,7 +1898,7 @@
   }
 
   .tip-label {
-    color: #605e5c;
+    color: #cbd5e1;
   }
 
   .tip-value {
