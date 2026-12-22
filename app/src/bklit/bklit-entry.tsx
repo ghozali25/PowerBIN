@@ -206,11 +206,20 @@ function renderSpark(el: Element, values: number[], color: string) {
 const CATALOG: Record<string, (d: never, design: string) => React.ReactNode> = {
   ...GROUP_A, ...GROUP_B, ...GROUP_C,
 } as never;
+const uids = new WeakMap<Element, number>();
+let uidSeq = 0;
 function renderCatalog(el: Element, type: string, data: unknown, design: string) {
   const fn = CATALOG[type];
   if (!fn) return false;
+  // Skip identical re-renders (resize debounce, generation bump with the
+  // same CSV): a fresh root.render churns pattern ids and hover state.
+  const sig = type + '|' + design + '|' + el.clientWidth + 'x' + el.clientHeight + '|' +
+    JSON.stringify(data, (k, v) => (k === 'formatValue' ? undefined : v));
+  if (unchanged(el, sig)) return true;
+  if (!uids.has(el)) uids.set(el, ++uidSeq);
+  const d = { ...(data as Record<string, unknown>), __uid: uids.get(el) };
   mount(el, <div key={type + design + replayKey} style={{ height: "100%", width: "100%" }}>
-    {fn(data as never, design)}
+    {fn(d as never, design)}
   </div>);
   return true;
 }
