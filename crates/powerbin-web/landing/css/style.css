@@ -641,7 +641,7 @@ section{position:relative}
 /* Publish form and dashboard table fixes */
 .pub-form small{color:var(--fg-60);font-size:13px}
 .pub-form .field-error{color:#fda4af;min-height:1.2em}
-.pub-form input[aria-describedby]:invalid{border-color:#f43f5e}
+.pub-form input:user-invalid,.pub-form input[aria-invalid="true"]{border-color:#f43f5e}
 .drop-zone{border:1px dashed var(--line-2);border-radius:var(--r-lg);padding:18px;background:rgb(255 255 255/.03)}
 .drop-zone.dragging{border-color:var(--accent);background:rgb(255 106 43/.08)}
 .drop-zone span{color:var(--fg-80)}
