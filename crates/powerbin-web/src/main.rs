@@ -1695,7 +1695,17 @@ async fn docs_asset(UrlPath(path): UrlPath<String>) -> Response {
         ),
         _ => return (StatusCode::NOT_FOUND, "not found").into_response(),
     };
-    ([(header::CONTENT_TYPE, content_type)], body).into_response()
+    (
+        [
+            (header::CONTENT_TYPE, content_type),
+            (
+                header::CACHE_CONTROL,
+                "public, max-age=86400, stale-while-revalidate=604800",
+            ),
+        ],
+        body,
+    )
+        .into_response()
 }
 
 async fn landing() -> Html<&'static str> {
@@ -1852,13 +1862,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/", get(landing))
         .route("/landing/{*path}", get(landing_asset))
         .route("/visuals", get(|| async { Html(DOCS_VISUALS) }))
+        .route("/visuals/", get(|| async { Html(DOCS_VISUALS) }))
         .route("/designs", get(|| async { Html(DOCS_DESIGNS) }))
+        .route("/designs/", get(|| async { Html(DOCS_DESIGNS) }))
         .route("/docs-assets/{*path}", get(docs_asset))
         .route(
             "/assets/world.geo.json",
             get(|| async {
                 (
-                    [(axum::http::header::CONTENT_TYPE, "application/geo+json")],
+                    [
+                        (axum::http::header::CONTENT_TYPE, "application/geo+json"),
+                        (
+                            axum::http::header::CACHE_CONTROL,
+                            "public, max-age=86400, stale-while-revalidate=604800",
+                        ),
+                    ],
                     WORLD_GEOJSON,
                 )
             }),
