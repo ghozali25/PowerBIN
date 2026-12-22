@@ -375,9 +375,11 @@ export type FieldDto = {
 	/**  `sum`, `avg`, `distinctCount`, ... for implicit aggregations. */
 	aggregation: string | null,
 	queryRef: string,
-	/**  The measure's or column's format string (e.g. `0.0%`), so the
+	/**
+	 *  The measure's or column's format string (e.g. `0.0%`), so the
 	 *  Animated/viewer surface formats values exactly like the fidelity
-	 *  renderer; `None` when the model sets none. */
+	 *  renderer; `None` when the model sets none.
+	 */
 	formatString: string | null,
 };
 
@@ -827,12 +829,14 @@ export type VisualDto = {
 	fields: FieldDto[],
 	/**  Visual-level filters. */
 	filters: FilterDto[],
-	/**  Slicer mode (`Basic`, `Dropdown`, `Between`, `Relative`, …) from
+	/**
+	 *  Slicer mode (`Basic`, `Dropdown`, `Between`, `Relative`, …) from
 	 *  `objects.data.mode`; `None` for non-slicers. The viewer renders
 	 *  range/relative controls for `Between`/`Relative` instead of a
-	 *  value dropdown. */
+	 *  value dropdown.
+	 */
 	slicerMode: string | null,
-	/** Sync group name (`syncGroup.groupName`) of a synced slicer, else `None`. */
+	/**  Sync group name (`syncGroup.groupName`) of a synced slicer, else `None`. */
 	syncGroup: string | null,
 };
 
