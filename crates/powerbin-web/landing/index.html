@@ -38,8 +38,8 @@
   </a>
   <nav class="nav-links" aria-label="Primary">
     <a href="#dashboards" class="active">Dashboards</a>
-    <a href="/visuals#visuals">Visuals</a>
-    <a href="/visuals#designs">Designs</a>
+    <a href="/visuals">Visuals</a>
+    <a href="/designs">Designs</a>
     <a href="/app">Open app</a>
   </nav>
   <div class="nav-cta">
@@ -55,14 +55,13 @@
       <h1 class="display">Your Power BI files, <em>open anywhere.</em></h1>
       <p class="lead" data-hero-fade>PowerBIN opens PBIX, PBIP, PBIT and TMDL files in the browser, on the desktop and from the CLI — with its own DAX and Power Query M engines, slicers and cross-filtering. Self-hosted, no per-user license.</p>
       <div class="hero-ctas" data-hero-fade>
-        <a href="/d/acme-outfitters" class="btn btn-primary btn-lg magnetic">Open live demo
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 8h10M9 4l4 4-4 4"/></svg></a>
+        <a href="/d/acme-outfitters" class="btn btn-primary btn-lg magnetic">Open live demo</a>
         <a href="https://github.com/ghozali25/PowerBIN" class="btn btn-ghost btn-lg">GitHub</a>
       </div>
     </div>
 
     <div class="telemetry" data-hero-fade>
-      <div><span><i class="live"></i>Formats</span><b>PBIX · PBIP · PBIT · TMDL</b></div>
+      <div><span>Formats</span><b>PBIX · PBIP · PBIT · TMDL</b></div>
       <div><span>Engines</span><b>DAX + Power Query M</b></div>
       <div><span>Surfaces</span><b>Web · Desktop · CLI</b></div>
       <div><span>Licensing</span><b>Self-hosted, no seats</b></div>
@@ -73,7 +72,6 @@
 
 <section class="statement" data-gl>
   <div class="wrap">
-    <span class="eyebrow">Why PowerBIN</span>
     <p class="fill-text">A dashboard locked inside a file helps no one. PowerBIN turns your Power BI files into <em>links anyone can open</em> — on your own server, under your own rules.</p>
   </div>
 </section>
@@ -82,20 +80,17 @@
   <div class="wrap morph-inner">
     <div class="stages">
       <div class="stage on" data-stage="0">
-        <span class="num">01 / Open the file</span>
-        <h3>Drop in a PBIX. <em>It just opens.</em></h3>
+        <h2 class="stage-title">Drop in a PBIX. <em>It just opens.</em></h2>
         <p>PBIX, PBIP, PBIT and TMDL models are decoded locally by a clean-room VertiPaq reader — tables, measures, relationships and report pages, no Power BI Desktop required.</p>
-        <div class="chips"><span class="chip"><i></i>PBIX</span><span class="chip"><i></i>PBIP</span><span class="chip"><i></i>PBIT</span><span class="chip"><i></i>TMDL</span></div>
+        <div class="chips"><a class="chip" href="#publish">Publish a PBIX</a><a class="chip" href="/app">Open PBIP, PBIT or TMDL</a></div>
       </div>
       <div class="stage" data-stage="1">
-        <span class="num">02 / Explore the model</span>
-        <h3>Real DAX. <em>Real filtering.</em></h3>
+        <h2 class="stage-title">Real DAX. <em>Real filtering.</em></h2>
         <p>Measures evaluate through a built-in DAX engine, data refreshes through Power Query M, and slicers cross-filter every visual on the page — just like the original report.</p>
         <div class="stat"><b>DAX + M</b><span>engines built in,<br>offline-capable</span></div>
       </div>
       <div class="stage" data-stage="2">
-        <span class="num">03 / Publish a link</span>
-        <h3>Every dashboard <em>gets a URL.</em></h3>
+        <h2 class="stage-title">Every dashboard <em>gets a URL.</em></h2>
         <p>Publish a report to <span class="mono">/d/your-slug</span> and share the link. Viewers need no account and no license — the server is yours.</p>
         <div class="stat"><b>/d/&lt;slug&gt;</b><span>shareable dashboard<br>URLs, no sign-in</span></div>
       </div>
@@ -103,7 +98,7 @@
   </div>
   <div class="hud" aria-hidden="true">
     <span class="tag" data-hud="0" style="left:-6%;top:6%"><i style="background:var(--accent)"></i><b>report.pbix</b> decoded locally</span>
-    <span class="tag" data-hud="0" style="right:-4%;bottom:6%"><i></i><b>11 tables</b> · 33 measures</span>
+    <span class="tag" data-hud="0" style="right:-4%;bottom:6%"><i></i><b>11 tables</b> · measures</span>
     <span class="tag" data-hud="1" style="left:0;top:22%"><i></i><b>DAX</b> measure evaluated</span>
     <span class="tag" data-hud="1" style="right:2%;top:40%"><i></i><b>slicer</b> cross-filter on</span>
     <span class="tag" data-hud="1" style="left:12%;bottom:12%"><i></i><b>M query</b> refreshed</span>
@@ -155,7 +150,7 @@
       </div>
       <div class="dash-table-wrap">
         <table class="dash-table">
-          <thead><tr><th>Name</th><th>Source .pbix</th><th>URL</th><th>Updated</th><th>Actions</th></tr></thead>
+          <thead><tr><th>Name</th><th>Source file</th><th>URL</th><th>Updated</th><th>Actions</th></tr></thead>
           <tbody id="dashRows"><tr><td colspan="5">Loading dashboards…</td></tr></tbody>
         </table>
       </div>
@@ -174,10 +169,13 @@
       <label>Dashboard title
         <input name="title" required maxlength="120" placeholder="Sales overview 2026">
       </label>
-      <label>URL slug (optional — auto from title, unique per dashboard)
-        <input name="slug" pattern="[a-z0-9-]+" maxlength="64" placeholder="auto: sales-overview">
+      <label>URL slug (optional)
+        <input name="slug" pattern="[a-z0-9]+(-[a-z0-9]+)*" maxlength="64" placeholder="auto: sales-overview" aria-describedby="slugHelp slugError">
+        <small id="slugHelp">Leave empty to use the title. Lowercase letters, numbers and single hyphens.</small>
+        <small class="field-error" id="slugError" role="alert"></small>
       </label>
-      <label>Power BI file (.pbix / .pbit)
+      <label class="drop-zone" id="dropZone">Power BI file (.pbix / .pbit)
+        <span id="dropLabel">Drop the file here, or choose a file.</span>
         <input name="file" type="file" required accept=".pbix,.pbit">
       </label>
       <button type="submit" class="btn btn-primary btn-lg magnetic">Publish dashboard</button>
@@ -193,7 +191,6 @@
 <section class="faq solid alt" id="faq">
   <div class="wrap faq-grid">
     <div class="sec-head">
-      <span class="eyebrow">Questions</span>
       <h2 class="h2" data-split>The things people <em>ask first.</em></h2>
     </div>
     <div class="qas">
@@ -211,12 +208,10 @@
 
 <section class="cta" id="cta" data-gl>
   <div class="wrap cta-inner">
-    <span class="eyebrow">Ready when you are</span>
     <h2 data-split>Your dashboards, <em>your server.</em></h2>
-    <p class="lead" data-reveal-one>The Acme Outfitters sample is live on this server — 11 tables, 33 measures, real slicers.</p>
+    <p class="lead" data-reveal-one>The Acme Outfitters sample is live on this server — 11 tables, real slicers.</p>
     <div class="cta-ctas" data-reveal>
-      <a href="#dashboards" class="btn btn-primary btn-lg magnetic">Browse dashboards
-        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 8h10M9 4l4 4-4 4"/></svg></a>
+      <a href="#dashboards" class="btn btn-primary btn-lg magnetic">Browse dashboards</a>
       <a href="https://github.com/ghozali25/PowerBIN" class="btn btn-ghost btn-lg">View on GitHub</a>
     </div>
     <small>Self-hosted · No per-user license · Rust</small>
@@ -233,10 +228,10 @@
           <img class="brand-mark" src="/favicon.png" alt="" width="32" height="32">
           PowerBIN</a>
         <p>Open Power BI files anywhere — browser, desktop and CLI, on your own server.</p>
-        <span class="status"><i class="live"></i><span id="footStatus">Checking server…</span></span>
+        <span class="status"><span id="footStatus">Checking server…</span></span>
       </div>
-      <div><h5>Product</h5><ul><li><a href="#dashboards">Dashboards</a></li><li><a href="#publish">Publish</a></li><li><a href="/app">Open a file</a></li></ul></div>
-      <div><h5>Developers</h5><ul><li><a href="https://github.com/ghozali25/PowerBIN">GitHub</a></li><li><a href="#features">Features</a></li><li><a href="#platform">Platform</a></li><li><a href="#faq">FAQ</a></li></ul></div>
+      <div><h3>Product</h3><ul><li><a href="#dashboards">Dashboards</a></li><li><a href="#publish">Publish</a></li><li><a href="/visuals">Visuals</a></li><li><a href="/designs">Designs</a></li><li><a href="/app">Open a file</a></li></ul></div>
+      <div><h3>Developers</h3><ul><li><a href="https://github.com/ghozali25/PowerBIN">GitHub</a></li><li><a href="#features">Features</a></li><li><a href="#platform">Platform</a></li><li><a href="#faq">FAQ</a></li></ul></div>
     </div>
   </div>
   <div class="wordmark" aria-hidden="true">powerbin</div>
