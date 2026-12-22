@@ -515,6 +515,7 @@ fn visual(v: &Visual, model: Option<&Model>) -> VisualDto {
             .map(|f| filter(f, FilterScope::Visual))
             .collect(),
         slicer_mode: slicer_mode(v),
+        sync_group: sync_group(v),
     }
 }
 
@@ -532,6 +533,21 @@ fn slicer_mode(v: &Visual) -> Option<String> {
         Ok(LiteralValue::Text(text)) if !text.trim().is_empty() => Some(text.trim().to_owned()),
         _ => None,
     }
+}
+
+/// The sync group of a slicer (`syncGroup.groupName`, legacy
+/// `singleVisual.syncGroup`), for the Sync slicers pane's state indicator.
+fn sync_group(v: &Visual) -> Option<String> {
+    for key in ["syncGroup", "singleVisual.syncGroup"] {
+        if let Some(group) = v.extra.get(key) {
+            let json = group.to_json();
+            if let Some(name) = json.get("groupName").and_then(Value::as_str) {
+                return Some(name.to_owned());
+            }
+            return Some(String::new());
+        }
+    }
+    None
 }
 
 /// Best-effort label: group name, `visualContainerObjects.title` text, or textbox text.

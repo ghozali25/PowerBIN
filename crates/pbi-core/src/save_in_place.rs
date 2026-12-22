@@ -1289,6 +1289,7 @@ fn expected_reports(renamed: &[Report], current: &Document) -> Vec<Report> {
     for (i, report) in reports.iter_mut().enumerate() {
         if let Some(now) = current.reports.get(i) {
             report.active_page = now.active_page.clone();
+            report.bookmarks = now.bookmarks.clone();
             let base_pages: HashMap<ObjectId, Page> = report
                 .pages
                 .drain(..)
@@ -1532,6 +1533,14 @@ fn sync_legacy_report(
     }
 
     let layout = &mut legacy.layout;
+    if before.bookmarks != after.bookmarks {
+        let mut config = embedded_object(&layout.config).unwrap_or_default();
+        config.insert(
+            "bookmarks".into(),
+            Value::Array(after.bookmarks.iter().map(legacy_bookmark_json).collect()),
+        );
+        write_embedded(&mut layout.config, Value::Object(config));
+    }
     patch_legacy_filters(&mut layout.filters, &before.filters, &after.filters)
         .map_err(|what| legacy_error(after, &what))?;
     if before.active_page != after.active_page {
@@ -1872,6 +1881,7 @@ fn sync_pbir_report(
             "report `{report_name}`: {what} is not in the report files"
         ))
     };
+    sync_pbir_bookmarks(report, before, after)?;
     if before.filters != after.filters {
         let json = report
             .report
@@ -2302,6 +2312,111 @@ fn walk_native(value: &mut Value, table: &str, old: &str, new: &str, kind: &str)
 
 /// Writes the `filter` definition of every filter in `after` that differs
 /// from `before`; the error is the name of a filter not in `config`.
+/// Writes bookmark changes (`report.bookmark.add`) into the PBIR files:
+/// one `definition/bookmarks/<name>.bookmark.json` per added/changed
+/// bookmark and the `bookmarks.json` order. Unchanged bookmarks keep their
+/// files verbatim.
+fn sync_pbir_bookmarks(
+    report: &mut PbirReport,
+    before: &Report,
+    after: &Report,
+) -> Result<(), CoreError> {
+    if before.bookmarks == after.bookmarks {
+        return Ok(());
+    }
+    let fail = |e: serde_json::Error| CoreError::Save(format!("bookmarks: {e}"));
+    let flat = |r: &Report| r.all_bookmarks().cloned().collect::<Vec<_>>();
+    let (old, new) = (flat(before), flat(after));
+    for b in &new {
+        if old.iter().any(|o| o == b) {
+            continue;
+        }
+        let mut json = serde_json::Map::new();
+        json.insert("$schema".into(), Value::String(
+            "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/bookmark/1.4.0/schema.json".into()));
+        json.insert("displayName".into(), Value::String(b.display_name.clone()));
+        json.insert("name".into(), Value::String(b.name.clone()));
+        if !b.options.is_null() {
+            json.insert("options".into(), b.options.clone());
+        }
+        if !b.exploration_state.is_null() {
+            json.insert("explorationState".into(), b.exploration_state.clone());
+        }
+        let path = format!("definition/bookmarks/{}.bookmark.json", b.name);
+        let style = report
+            .files
+            .get(&path)
+            .map(|f| JsonStyle::detect(&f.bytes))
+            .unwrap_or_default();
+        let bytes = style.to_vec(&Value::Object(json)).map_err(fail)?;
+        report.files.insert(
+            path,
+            PbirFile {
+                bytes,
+                parsed: false,
+            },
+        );
+    }
+    for b in &old {
+        if !new.iter().any(|n| n.name == b.name) {
+            report
+                .files
+                .shift_remove(&format!("definition/bookmarks/{}.bookmark.json", b.name));
+        }
+    }
+    // Order/groups metadata: rebuild from the model (groups keep children).
+    let items: Vec<Value> = after.bookmarks.iter().map(|b| {
+        if b.is_group() {
+            serde_json::json!({
+                "name": b.name,
+                "displayName": b.display_name,
+                "children": b.children.iter().map(|c| serde_json::json!({ "name": c.name })).collect::<Vec<_>>(),
+            })
+        } else {
+            serde_json::json!({ "name": b.name })
+        }
+    }).collect();
+    let meta = serde_json::json!({
+        "$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/bookmarksMetadata/1.0.0/schema.json",
+        "items": items,
+    });
+    let path = "definition/bookmarks/bookmarks.json".to_owned();
+    let style = report
+        .files
+        .get(&path)
+        .map(|f| JsonStyle::detect(&f.bytes))
+        .unwrap_or_default();
+    let bytes = style.to_vec(&meta).map_err(fail)?;
+    report.files.insert(
+        path,
+        PbirFile {
+            bytes,
+            parsed: false,
+        },
+    );
+    Ok(())
+}
+
+/// One bookmark as legacy `config.bookmarks` JSON.
+fn legacy_bookmark_json(b: &pbi_model::Bookmark) -> Value {
+    let mut json = serde_json::Map::new();
+    json.insert("name".into(), Value::String(b.name.clone()));
+    json.insert("displayName".into(), Value::String(b.display_name.clone()));
+    if !b.options.is_null() {
+        json.insert("options".into(), b.options.clone());
+    }
+    if !b.exploration_state.is_null() {
+        json.insert("explorationState".into(), b.exploration_state.clone());
+    }
+    if !b.children.is_empty() {
+        json.insert(
+            "children".into(),
+            Value::Array(b.children.iter().map(legacy_bookmark_json).collect()),
+        );
+    }
+    Value::Object(json)
+}
+
 fn patch_filters(
     config: &mut Option<pbi_pbir::pbir::FilterConfigJson>,
     before: &[Filter],

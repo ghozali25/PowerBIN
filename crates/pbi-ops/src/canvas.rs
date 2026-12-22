@@ -1088,6 +1088,23 @@ impl CanvasStore {
         Ok(plan)
     }
 
+    /// The current interaction state of one page (for `report.bookmark.add`:
+    /// the slicer selections and visibility a new bookmark captures).
+    pub(crate) fn capture_state(
+        &self,
+        revision: &RevisionSnapshot,
+        index: usize,
+        page_index: usize,
+    ) -> Result<InteractionState, OpError> {
+        let report = resolve::report_in(&revision.document, index)?;
+        let page = report
+            .pages
+            .get(page_index)
+            .ok_or_else(|| OpError::not_found("no such page"))?;
+        let model = self.model(revision, &report);
+        Ok(self.update((index, page_index), page, &model, |e| e.state.clone()))
+    }
+
     /// Drops the filter overrides of report `index`'s pages that no longer
     /// change anything (their condition was saved into the report).
     pub(crate) fn drop_saved_overrides(&self, revision: &RevisionSnapshot, index: usize) {

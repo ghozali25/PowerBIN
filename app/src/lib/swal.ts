@@ -38,7 +38,7 @@ export async function swalPrompt(title: string, value: string, label?: string): 
   return result.isConfirmed ? String(result.value).trim() : null
 }
 
-export async function swalConfirm(title: string, text: string, confirmText = 'Delete'): Promise<boolean> {
+export async function swalConfirm(title: string, text: string, confirmText = 'Delete', destructive = true): Promise<boolean> {
   const result = await Swal.fire({
     ...base,
     title,
@@ -46,7 +46,7 @@ export async function swalConfirm(title: string, text: string, confirmText = 'De
     icon: 'warning',
     showCancelButton: true,
     confirmButtonText: confirmText,
-    confirmButtonColor: '#dc2626',
+    confirmButtonColor: destructive ? '#dc2626' : base.confirmButtonColor,
   })
   return result.isConfirmed
 }

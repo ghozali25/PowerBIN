@@ -5,7 +5,7 @@
   import { NOT_AVAILABLE } from '../../lib/shell'
   import type { SelectedId } from '../../lib/model'
 
-  // Filters pane (read-only, reading view): search, then "Filters on this visual" (with a visual
+  // Filters pane: search, then "Filters on this visual" (with a visual
   // selected), "Filters on this page" and "Filters on all pages" filter cards. Cards hidden in
   // reading view (`isHiddenInViewMode`) are not shown (a footnote can reveal them); locked
   // cards (`isLockedInViewMode`) carry a lock. Cards expand to the filter type and the DAX-like
@@ -20,6 +20,8 @@
     selections = [],
     onclearselection,
     onselectvisualname,
+    canEdit = false,
+    onclearfilter,
   }: {
     report: ReportDto | null
     page: PageDto | null
@@ -32,6 +34,10 @@
     onclearselection?: (visual: string) => void
     /** Selects a visual of the page by name. */
     onselectvisualname?: (name: string) => void
+    /** The document can be edited: filter cards get a clear (eraser) button. */
+    canEdit?: boolean
+    /** Clears a filter card's condition (`report.filter.clear`); the card stays. */
+    onclearfilter?: (scope: 'report' | 'page' | 'visual', filter: FilterDto) => void
   } = $props()
 
   let search = $state('')
@@ -106,6 +112,11 @@
               <span class="condition">{friendly(f)}</span>
             </button>
             <span class="flags">
+              {#if canEdit && onclearfilter && f.summary && f.summary !== 'All values (no condition)'}
+                <button class="chev" onclick={() => onclearfilter?.(s.id as 'report' | 'page' | 'visual', f)} title="Clear filter (the card stays, showing (All))" aria-label={`Clear filter ${title(f)}`}>
+                  <Icon name="close" size={14} />
+                </button>
+              {/if}
               {#if f.locked}<span title="Locked: report readers cannot change this filter"><Icon name="lock" size={14} /></span>{/if}
               {#if f.hidden}<span title="Hidden: report readers do not see this filter"><Icon name="hidden" size={14} /></span>{/if}
               <button class="chev" onclick={() => (open[f.id] = !expanded)} aria-expanded={expanded} aria-label={expanded ? 'Collapse the filter card' : 'Expand the filter card'}>

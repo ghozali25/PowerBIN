@@ -1,5 +1,5 @@
 <script module lang="ts">
-  export type BackstageSection = 'home' | 'open' | 'export' | 'compare' | 'options' | 'about'
+  export type BackstageSection = 'home' | 'open' | 'export' | 'compare' | 'publish' | 'options' | 'about'
 </script>
 
 <script lang="ts">
@@ -8,6 +8,7 @@
   import { baseName } from '../../lib/format'
   import { modal } from '../../lib/modal'
   import { NOT_AVAILABLE } from '../../lib/shell'
+  import { dashboardSlug, isWeb } from '../../lib/web'
 
   // File menu (backstage), as in Desktop: a left command column and a content page. Save writes
   // the edits into the opened PBIP project and Save as into a new one (`doc.save`, `doc.saveAs`);
@@ -87,7 +88,7 @@
     { id: 'import', label: 'Import', icon: 'importTheme', enabled: true, onclick: () => onimport?.(), title: 'About importing' },
     { id: 'export', label: 'Export', icon: 'export', section: 'export', enabled: true },
     { id: 'compare', label: 'Compare', icon: 'arrowBoth', section: 'compare', enabled: true },
-    { id: 'publish', label: 'Publish', icon: 'publish', enabled: hasDoc, onclick: () => onpublish?.(), title: 'Publish this dashboard to a shareable /d/<slug> URL' },
+    { id: 'publish', label: 'Publish', icon: 'publish', section: 'publish', enabled: true, title: isWeb ? 'Publish this dashboard to a shareable URL on this server' : 'Publish needs the PowerBIN web server: the desktop app has no server to publish to' },
     null,
     { id: 'options', label: 'Options and settings', icon: 'settings', section: 'options', enabled: true },
     { id: 'about', label: 'Get help', icon: 'help', section: 'about', enabled: true },
@@ -120,11 +121,11 @@
     <ul class="recent">
       {#each recent.slice(0, limit) as r (r.path)}
         <li class:missing={!r.exists}>
-          <button class="recent-item" disabled={!r.exists || !hasBackend} onclick={() => onopenpath(r.path)} title={r.exists ? r.path : `${r.path}\n(not found)`}>
+          <button class="recent-item" disabled={!r.exists || !hasBackend} onclick={() => onopenpath(r.path)} title={isWeb ? r.fileName : r.exists ? r.path : `${r.path}\n(not found)`}>
             <Icon name={/\.[a-z]+$/i.test(r.fileName) ? 'document' : 'folder'} size={20} />
             <span class="recent-text">
               <span class="name">{r.fileName}</span>
-              <span class="path">{dirName(r.path)}</span>
+              <span class="path">{isWeb ? 'On this server' : dirName(r.path)}</span>
             </span>
             <span class="date">{r.exists ? when(r.openedAtMs) : 'Not found'}</span>
           </button>
@@ -161,7 +162,7 @@
   <section class="page" aria-label={nav.find((n) => n?.section === section)?.label ?? 'File'}>
     {#if section === 'home'}
       <h1>Welcome to PowerBIN</h1>
-      <p class="lead muted">Opens Power BI files offline: PBIX, PBIT, PBIP, BIM and TMDL. Nothing leaves this computer.</p>
+      <p class="lead muted">{isWeb ? 'Opens Power BI files on this PowerBIN server: PBIX, PBIT, PBIP, BIM and TMDL. Files you open are uploaded to this server.' : 'Opens Power BI files offline: PBIX, PBIT, PBIP, BIM and TMDL. Nothing leaves this computer.'}</p>
       <div class="tiles">
         <button class="tile" onclick={() => onopen('file')} disabled={!hasBackend} title="Open a Power BI file (Ctrl+O)">
           <Icon name="open" size={28} />
@@ -183,11 +184,11 @@
       <div class="open-actions">
         <button class="action" onclick={() => onopen('file')} disabled={!hasBackend}>
           <Icon name="open" size={24} />
-          <span><strong>Browse this device</strong><span class="muted">PBIX, PBIT, PBIP, BIM, TMDL, ABF, VPAX… (Ctrl+O)</span></span>
+          <span><strong>{isWeb ? 'Upload from this device' : 'Browse this device'}</strong><span class="muted">PBIX, PBIT, PBIP, BIM, TMDL, ABF, VPAX… (Ctrl+O)</span></span>
         </button>
         <button class="action" onclick={() => onopen('folder')} disabled={!hasBackend}>
           <Icon name="folder" size={24} />
-          <span><strong>Open a folder</strong><span class="muted">A PBIP project or TMDL folder (Ctrl+Shift+O)</span></span>
+          <span><strong>Open a folder</strong><span class="muted">{isWeb ? 'A PBIP project or TMDL folder already on this server' : 'A PBIP project or TMDL folder (Ctrl+Shift+O)'}</span></span>
         </button>
       </div>
       <h2>
@@ -229,6 +230,29 @@
           <span><strong>With another folder</strong><span class="muted">A PBIP project or TMDL folder, for example another copy or branch</span></span>
         </button>
       </div>
+    {:else if section === 'publish'}
+      <h1>Publish</h1>
+      {#if !isWeb}
+        <p class="muted">Publish needs the PowerBIN web server: open this dashboard on your PowerBIN site, then File → Publish gives it a shareable URL. The desktop app has no server to publish to.</p>
+      {:else if !hasDoc}
+        <p class="muted">Open a document first, then publish it here.</p>
+      {:else if dashboardSlug()}
+        <p class="muted">This dashboard is already published at <code>/d/{dashboardSlug()}</code>. Anyone with that link can view it; edits you make in Edit mode auto-save to it.</p>
+        <div class="open-actions">
+          <button class="action" onclick={() => onpublish?.()}>
+            <Icon name="publish" size={24} />
+            <span><strong>Copy the published link</strong><span class="muted">/d/{dashboardSlug()}</span></span>
+          </button>
+        </div>
+      {:else}
+        <p class="muted">Publishing saves this document on this server and gives it its own shareable URL (<code>/d/&lt;slug&gt;</code>). <strong>Anyone with the link can view the dashboard and its data</strong> — there is no sign-in. You choose the title and slug next, and confirm before anything is published.</p>
+        <div class="open-actions">
+          <button class="action" onclick={() => onpublish?.()}>
+            <Icon name="publish" size={24} />
+            <span><strong>Publish this dashboard…</strong><span class="muted">Choose a title and URL slug, then confirm</span></span>
+          </button>
+        </div>
+      {/if}
     {:else if section === 'options'}
       <h1>Options and settings</h1>
       <div class="open-actions">
@@ -259,7 +283,7 @@
       </div>
     {:else}
       <h1>About PowerBIN</h1>
-      <p><strong>PowerBIN {version}</strong> — opens Power BI files offline. Files change only when you save; no telemetry, no network.</p>
+      <p><strong>PowerBIN {version}</strong> — {isWeb ? 'opens Power BI files on this self-hosted server; published dashboards are viewable by anyone with their link.' : 'opens Power BI files offline. Files change only when you save; no telemetry, no network.'}</p>
       <h2>Notice</h2>
       <p class="muted small">PowerBIN is an independent project. It is not affiliated with, endorsed or sponsored by Microsoft. “Power BI” and “Microsoft” are trademarks of Microsoft Corporation, used only to describe which files PowerBIN opens. PowerBIN is not affiliated with storytold/ArtCraft or with other products named “PowerBIN”. The full notice is the <code>NOTICE</code> file installed with the app (<code>licenses/NOTICE</code>). PowerBIN is open source under the MIT License (<code>licenses/LICENSE-MIT</code>) or the Apache License, Version 2.0 (<code>licenses/LICENSE-APACHE</code>), at your option.</p>
       <h2>Third-party assets</h2>

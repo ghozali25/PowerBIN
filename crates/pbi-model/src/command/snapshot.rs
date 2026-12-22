@@ -8,7 +8,7 @@ use crate::document::{Document, ObjectKind, ObjectPath};
 use crate::ids::ObjectId;
 use crate::props::Annotation;
 use crate::query::Filter;
-use crate::report::{DisplayOption, ReportMeasure, Visual};
+use crate::report::{Bookmark, DisplayOption, ReportMeasure, Visual};
 use crate::semantic::{
     Column, Culture, Function, Hierarchy, Measure, NamedExpression, Perspective, Relationship,
     Role, Table,
@@ -34,6 +34,11 @@ pub enum Snapshot {
     ReportFilters {
         report: ObjectId,
         filters: Vec<Filter>,
+    },
+    /// Bookmark list of the report with this ID.
+    ReportBookmarks {
+        report: ObjectId,
+        bookmarks: Vec<Bookmark>,
     },
     /// Report-level measures of the report with this ID.
     ReportMeasures {
@@ -75,9 +80,9 @@ impl Snapshot {
             Snapshot::Culture(x) => x.id,
             Snapshot::Function(x) => x.id,
             Snapshot::Visual(x) => x.id,
-            Snapshot::ReportFilters { report, .. } | Snapshot::ReportMeasures { report, .. } => {
-                *report
-            }
+            Snapshot::ReportFilters { report, .. }
+            | Snapshot::ReportBookmarks { report, .. }
+            | Snapshot::ReportMeasures { report, .. } => *report,
             Snapshot::PageFilters { page, .. } | Snapshot::PageProperties { page, .. } => *page,
             Snapshot::ModelAnnotations { model, .. } => *model,
         }
@@ -96,7 +101,9 @@ impl Snapshot {
             Snapshot::Culture(_) => ObjectKind::Culture,
             Snapshot::Function(_) => ObjectKind::Function,
             Snapshot::Visual(_) => ObjectKind::Visual,
-            Snapshot::ReportFilters { .. } | Snapshot::ReportMeasures { .. } => ObjectKind::Report,
+            Snapshot::ReportFilters { .. }
+            | Snapshot::ReportBookmarks { .. }
+            | Snapshot::ReportMeasures { .. } => ObjectKind::Report,
             Snapshot::PageFilters { .. } | Snapshot::PageProperties { .. } => ObjectKind::Page,
             Snapshot::ModelAnnotations { .. } => ObjectKind::Model,
         }
@@ -227,6 +234,10 @@ fn swap_in(doc: &mut Document, value: &mut Snapshot) -> Result<(), CommandError>
         (ObjectPath::Report { report }, Snapshot::ReportFilters { filters, .. }) => {
             let r = doc.reports.get_mut(report).ok_or_else(missing)?;
             mem::swap(&mut r.filters, filters);
+        }
+        (ObjectPath::Report { report }, Snapshot::ReportBookmarks { bookmarks, .. }) => {
+            let r = doc.reports.get_mut(report).ok_or_else(missing)?;
+            mem::swap(&mut r.bookmarks, bookmarks);
         }
         (ObjectPath::Report { report }, Snapshot::ReportMeasures { measures, .. }) => {
             let r = doc.reports.get_mut(report).ok_or_else(missing)?;
@@ -370,6 +381,15 @@ fn diff_events(old: &Snapshot, new: &Snapshot, events: &mut Vec<ChangeEvent>) {
                 measures: a,
             },
             Snapshot::ReportMeasures { measures: b, .. },
+        ) if a != b => {
+            events.push(ChangeEvent::ObjectChanged { id: *id });
+        }
+        (
+            Snapshot::ReportBookmarks {
+                report: id,
+                bookmarks: a,
+            },
+            Snapshot::ReportBookmarks { bookmarks: b, .. },
         ) if a != b => {
             events.push(ChangeEvent::ObjectChanged { id: *id });
         }

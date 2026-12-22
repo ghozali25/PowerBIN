@@ -273,6 +273,27 @@ export interface BatchStepResult {
 /** The unit of a bin size. */
 export type BinUnitParam = 'year' | 'month' | 'day' | 'hour' | 'minute' | 'second' | 'number'
 
+/** Result of `report.bookmark.add`. */
+export interface BookmarkAddOut {
+  changed: boolean
+  revision: number
+  dirty: boolean
+  changedObjectIds: number[]
+  /** Internal bookmark name. */
+  bookmark: string
+  displayName: string
+  /** Page the bookmark shows. */
+  page: string
+}
+
+export interface BookmarkAddParams {
+  docId: string
+  report?: string | null
+  page?: string | null
+  /** Display name in the Bookmarks pane (default: `Bookmark N`). */
+  displayName?: string | null
+}
+
 /** A bookmark of a report. */
 export interface BookmarkOut {
   /** Internal name (bookmark buttons and `canvas.applyBookmark` use it). */
@@ -3824,6 +3845,29 @@ export interface FileChangeOut {
   /** Path relative to the project folder. */
   path: string
   change: FileChangeKind
+}
+
+/** Result of `report.filter.clear` / `report.bookmark.add`. */
+export interface FilterClearOut {
+  changed: boolean
+  revision: number
+  dirty: boolean
+  changedObjectIds: number[]
+  /** The filter card that was cleared (it stays, showing (All)). */
+  filter: string
+  scope: string
+}
+
+export interface FilterClearParams {
+  docId: string
+  report?: string | null
+  page?: string | null
+  /** The visual holding the card (`scope: "visual"`). */
+  visual?: string | null
+  /** `report`, `page` or `visual`. */
+  scope: string
+  /** Internal filter name (as `report.filters` returns it). */
+  filter: string
 }
 
 export interface FilterOut {
@@ -8648,6 +8692,10 @@ export interface OpsCommands {
   'report.visual.copyFormat': { params: CopyFormatParams; output: VisualEditOut }
   /** Puts every slicer over the same field(s) into one sync group (or removes the group), so a selection on one page applies on all, as one undoable edit. */
   'report.visual.setSyncGroup': { params: SetSyncGroupParams; output: SyncGroupOut }
+  /** Clears one report, page or visual filter card's condition (the card stays, showing (All)) as one undoable edit. */
+  'report.filter.clear': { params: FilterClearParams; output: FilterClearOut }
+  /** Adds a bookmark capturing the current page and its slicer selections, as one undoable edit. */
+  'report.bookmark.add': { params: BookmarkAddParams; output: BookmarkAddOut }
   /** Sets a page's size, background color and wallpaper color as one undoable edit. */
   'report.page.update': { params: UpdatePageParams; output: PageUpdateOut }
   /** Writes the applied slicer selections and changed filters into the report as one undoable edit, so a save keeps them; refused when persistent filters are off. */
@@ -8937,6 +8985,8 @@ export const OPS_META = {
   'report.visual.duplicate': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'report.visual.copyFormat': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'report.visual.setSyncGroup': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.filter.clear': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.bookmark.add': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'report.page.update': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'report.state.persist': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'doc.applyEdits': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
@@ -9264,6 +9314,10 @@ export function makeOps<O = undefined>(run: OpsRunner<O>) {
     reportVisualCopyFormat: (params: CopyFormatParams, options?: O) => run('report.visual.copyFormat', params, options),
     /** Puts every slicer over the same field(s) into one sync group (or removes the group), so a selection on one page applies on all, as one undoable edit. */
     reportVisualSetSyncGroup: (params: SetSyncGroupParams, options?: O) => run('report.visual.setSyncGroup', params, options),
+    /** Clears one report, page or visual filter card's condition (the card stays, showing (All)) as one undoable edit. */
+    reportFilterClear: (params: FilterClearParams, options?: O) => run('report.filter.clear', params, options),
+    /** Adds a bookmark capturing the current page and its slicer selections, as one undoable edit. */
+    reportBookmarkAdd: (params: BookmarkAddParams, options?: O) => run('report.bookmark.add', params, options),
     /** Sets a page's size, background color and wallpaper color as one undoable edit. */
     reportPageUpdate: (params: UpdatePageParams, options?: O) => run('report.page.update', params, options),
     /** Writes the applied slicer selections and changed filters into the report as one undoable edit, so a save keeps them; refused when persistent filters are off. */

@@ -461,6 +461,16 @@ impl Ctx<'_> {
         let mut ptr = "/visual/visualContainerObjects".to_owned();
         walk_json(&v.container_objects, &mut ptr, 0, &mut refs);
         for (pointer, field) in &refs.fields {
+            // Desktop writes a placeholder `Measure` expr in a card visual's
+            // per-field `image` object (`imageUrl` naming the card's display
+            // label, e.g. `Sales[Revenue]`); the selector metadata is the
+            // real field, so this is not a missing measure.
+            if v.visual_type == "cardVisual"
+                && pointer.contains("/image/")
+                && pointer.contains("/properties/imageUrl/")
+            {
+                continue;
+            }
             if let Some(problem) = self.problem(field) {
                 let rule = if problem.missing_table {
                     rules::MISSING_TABLE

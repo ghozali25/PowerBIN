@@ -624,7 +624,13 @@ function share(ctx: RibbonContext): RibbonGroup[] {
           title: 'Publish this dashboard to its own shareable URL on this server',
           onclick: ctx.act.publish,
         })
-      : off('publish', 'Publish', 'publish')
+      : isWeb
+        ? button('publish', 'Publish', 'publish', {
+            enabled: false,
+            title: 'Publish: open a document first, then publish it to a shareable URL on this server',
+            unavailable: 'Open a document first, then Share → Publish gives it a shareable URL on this server.',
+          })
+        : off('publish', 'Publish', 'publish')
   return [group('sensitivity', 'Sensitivity', off('sensitivity', 'Sensitivity', 'sensitivity')), group('share', 'Share', publish)]
 }
 

@@ -465,9 +465,6 @@
           {/each}
         {/if}
       </p>
-      {#if info.error}
-        <p class="filter-error" role="alert"><Icon name="error" size={14} /> {info.error}</p>
-      {/if}
       <div class="grid-area">
         <div class="grid-wrap">
           <DataGrid

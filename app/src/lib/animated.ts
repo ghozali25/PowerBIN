@@ -337,7 +337,27 @@ let PAL = ANIMATED_THEMES.Default.pal
 let DESIGN: string | null = null
 /** Format strings by series name for the render in progress (View/Edit parity). */
 let FORMATS: Record<string, string | null> = {}
+/** Visual title for the render in progress; KPI/card use it as their label
+ * (e.g. "Total Sales - YoY %" instead of the measure name "Total Sales"). */
+let TITLE: string | null = null
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+/** Truncate with an ellipsis so text fits `maxWidth` px at `fontSize`
+ * (approx. 0.58em average glyph width for system-ui). Full text belongs
+ * in a <title> next to the truncated label. */
+const fitText = (s: string, maxWidth: number, fontSize = 10, tracking = 0): string => {
+  const maxChars = Math.max(2, Math.floor(maxWidth / (fontSize * 0.58 + tracking)))
+  return s.length > maxChars ? `${s.slice(0, Math.max(1, maxChars - 1))}…` : s
+}
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
+/** Chronological month index for "Apr", "April", "2024-04", "Apr 2024"; -1 if none. */
+const monthIndex = (s: string): number => {
+  const t = String(s).trim().toLowerCase()
+  const named = MONTHS.findIndex((m) => t.startsWith(m) || t.includes(` ${m}`) || t.includes(`-${m}`))
+  if (named >= 0) return named
+  const iso = /^\d{4}[-/](\d{1,2})/.exec(t) ?? /^(\d{1,2})[-/]\d{4}$/.exec(t)
+  if (iso) { const n = Number(iso[1]); if (n >= 1 && n <= 12) return n - 1 }
+  return -1
+}
 const compact = (v: number) =>
   Math.abs(v) >= 1e9 ? `${(v / 1e9).toFixed(1)}B` : Math.abs(v) >= 1e6 ? `${(v / 1e6).toFixed(1)}M`
   : Math.abs(v) >= 1e3 ? `${(v / 1e3).toFixed(1)}K` : Number.isInteger(v) ? String(v) : String(Math.round(v * 100) / 100)
@@ -385,6 +405,7 @@ export function renderAnimated(
   PAL = theme.pal
   DESIGN = opts.design ?? null
   FORMATS = opts.formats ?? {}
+  TITLE = opts.title ?? null
   const kpiTheme = (chartId === 'kpi' || chartId === 'card') ? KPI_THEMES[opts.design ?? 'Light'] : undefined
   const dark = theme.bg === '#09090b' || ['Dark', 'Navy', 'Neon', 'Sunset', 'Forest'].includes(opts.design ?? '')
   const ink = kpiTheme ? kpiTheme.ink : dark ? '#e4e4e7' : '#173f5f'
@@ -392,8 +413,10 @@ export function renderAnimated(
     : ['Dark', 'Neon'].includes(opts.design ?? '') ? '#09090b' : opts.design === 'Navy' ? '#0f2040' : theme.bg
   const vals = data.series[0]?.values ?? []
   const labels = data.labels
-  const title = opts.title ? `<text x="12" y="20" class="t">${esc(opts.title)}</text>` : ''
-  const top = opts.title ? 30 : 10
+  // KPI/card show the title as their own label, not a separate heading.
+  const titleAsLabel = chartId === 'kpi' || chartId === 'card'
+  const title = opts.title && !titleAsLabel ? `<text x="12" y="20" class="t">${esc(fitText(opts.title, w - 24, 13))}</text>` : ''
+  const top = opts.title && !titleAsLabel ? 30 : 10
   const body = renderBody(chartId, data, w, h, top, opts.gaugeVariant ?? null)
   // Effects are live canvas loops (lib/fx.ts, ported from PowerBA), drawn
   // over this SVG by AnimatedVisual — no static SVG overlay dots.
@@ -449,6 +472,17 @@ function pts(vals: number[], L: number, pw: number, T: number, ph: number, max: 
 }
 const pathOf = (p: [number, number][]) => p.map((q, i) => `${i ? 'L' : 'M'}${q[0].toFixed(1)},${q[1].toFixed(1)}`).join(' ')
 
+/** Legend row for multi-measure cartesian charts (e.g. Sales vs Target),
+ * drawn in the band the caller reserved above the plot. */
+function seriesLegend(names: string[], colors: string[], w: number, y: number): string {
+  if (names.length < 2) return ''
+  const cw = (w - 24) / names.length
+  return names.map((name, i) => {
+    const x = 12 + i * cw
+    return `<rect x="${x}" y="${y - 8}" width="10" height="10" rx="2" fill="${colors[i % colors.length]}"/><text x="${x + 14}" y="${y}" class="l"><title>${esc(name)}</title>${esc(fitText(name, cw - 20, 10))}</text>`
+  }).join('')
+}
+
 function renderBody(id: string, d: ChartData, w: number, h: number, top: number, variant: string | null): string {
   const labels = d.labels
   // Text-only visuals (slicer values, narrative, text table): render the
@@ -490,10 +524,10 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
           return `<text x="${lx - 6}" y="${top + 8 + i * rh + rh / 2 + 3}" text-anchor="end" class="l">${esc(String(labels[i] ?? '').slice(0, 14))}</text><rect class="fade" x="${Math.min(x0, x1)}" y="${top + 8 + i * rh + 2}" width="${Math.max(2, Math.abs(x1 - x0))}" height="${Math.max(3, rh - 5)}" rx="4" fill="${PAL[i % 10]}"><title>${esc(labels[i] ?? '')}: ${fmtSeries(d.series[0]?.name, v)}</title></rect><text x="${w - 10}" y="${top + 8 + i * rh + rh / 2 + 3}" text-anchor="end" class="l">${compact(v)}</text>`
         }).join('') + moreNote(shown)
       }
-      const a = axes(w, h, top, bhi, labels, blo, true)
+      const a = axes(w, h, d.series.length > 1 ? top + 16 : top, bhi, labels, blo, true)
       const groupW = a.pw / vals.length
       const bw = Math.max(2, (groupW * 0.62) / d.series.length)
-      return a.s + d.series.map((sr, si) => sr.values.map((v, i) => {
+      return seriesLegend(d.series.map((sr) => sr.name), PAL, w, top + 10) + a.s + d.series.map((sr, si) => sr.values.map((v, i) => {
         const x = a.L + groupW * i + groupW * 0.19 + si * bw
         const y0 = a.y(0), y1 = a.y(v)
         const glitch = id === 'fx-glitch'
@@ -504,13 +538,14 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
     case 'line': case 'area': case 'sparkline': case 'composed': case 'live': case 'particle': case 'fx-lightband': case 'fx-aurora': {
       const allL = d.series.flatMap((sr) => sr.values)
       const llo = Math.min(0, ...allL), lhi = Math.max(0, ...allL) || 1
-      const a = axes(w, h, top, lhi, labels, llo)
+      const multi = (id === 'line' || id === 'area' || id === 'composed') && d.series.length > 1
+      const a = axes(w, h, multi ? top + 16 : top, lhi, labels, llo)
       const p = pts(vals, a.L, a.pw, a.T, a.ph, lhi, llo)
-      let s = a.s
+      let s = (multi ? seriesLegend(d.series.map((sr) => sr.name), id === 'composed' ? [PAL[0], PAL[2]] : PAL, w, top + 10) : '') + a.s
       if (id === 'composed') {
         const bw = Math.max(3, (a.pw / vals.length) * 0.55)
         s += vals.map((v, i) => `<rect class="bar" x="${a.L + (a.pw * (i + 0.5)) / vals.length - bw / 2}" y="${Math.min(a.y(0), a.y(v))}" width="${bw}" height="${Math.max(1, Math.abs(a.y(v) - a.y(0)))}" rx="4" fill="${PAL[0]}" opacity=".8"/>`).join('')
-        if (vals2.length) s += `<path class="line" d="${pathOf(pts(vals2, a.L, a.pw, a.T, a.ph, Math.max(0, ...vals2) || 1, Math.min(0, ...vals2)))}" fill="none" stroke="${PAL[2]}" stroke-width="2.5"/>`
+        if (vals2.length) s += `<path class="line" d="${pathOf(pts(vals2, a.L, a.pw, a.T, a.ph, lhi, llo))}" fill="none" stroke="${PAL[2]}" stroke-width="2.5"><title>${esc(d.series[1]?.name ?? '')}</title></path>`
         return s
       }
       if (id === 'area' || id === 'sparkline' || id === 'fx-lightband')
@@ -594,12 +629,26 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       const ys = vals2.length ? vals2 : vals
       const xlo = Math.min(0, ...xs), xhi = Math.max(0, ...xs) || 1
       const ylo = Math.min(0, ...ys), yhi = Math.max(0, ...ys) || 1
-      const a = axes(w, h, top, yhi, [], ylo)
-      return a.s + xs.map((v, i) => {
+      const a = axes(w, h, top + 14, yhi, [], ylo)
+      // Point labels, truncated with the full name in <title>; a label is
+      // skipped when it would collide with an already-placed one.
+      const placed: { x: number; y: number; w: number }[] = []
+      const pointLabels = xs.map((v, i) => {
+        if (!labels[i]) return ''
+        const x = a.L + (a.pw * (v - xlo)) / (xhi - xlo || 1), y = a.y(ys[i])
+        const text = fitText(String(labels[i]), 92, 9)
+        const tw = text.length * 5.2
+        const lx = Math.min(Math.max(x + 8, a.L), w - 14 - tw), ly = Math.max(top + 22, y - 8)
+        if (placed.some((p) => Math.abs(p.y - ly) < 11 && lx < p.x + p.w + 4 && p.x < lx + tw + 4)) return ''
+        placed.push({ x: lx, y: ly, w: tw })
+        return `<text x="${lx}" y="${ly}" font-size="9" fill="#475569"><title>${esc(String(labels[i]))}</title>${esc(text)}</text>`
+      }).join('')
+      const axisNames = `<text x="${a.L}" y="${top + 8}" class="l">${esc(fitText(d.series[1]?.name ?? d.series[0]?.name ?? '', w * 0.45, 10))}</text>${vals2.length ? `<text x="${w - 12}" y="${h - 7}" text-anchor="end" class="l">${esc(fitText(d.series[0]?.name ?? '', w * 0.45, 10))}</text>` : ''}`
+      return axisNames + a.s + xs.map((v, i) => {
         const x = a.L + (a.pw * (v - xlo)) / (xhi - xlo || 1), y = a.y(ys[i])
         const glow = id === 'fx-glow' ? `<circle cx="${x}" cy="${y}" r="26" fill="#f59e0b" opacity=".28" style="animation:pulse 1.6s infinite"/>` : ''
         return `${glow}<circle class="pop" style="animation-delay:${i * 40}ms" cx="${x}" cy="${y}" r="6" fill="${PAL[i % 10]}" opacity=".85"><title>${esc(labels[i] ?? '')}: ${compact(vals[i])}${vals2.length ? `, ${compact(vals2[i])}` : ''}</title></circle>`
-      }).join('')
+      }).join('') + pointLabels
     }
     case 'radar': {
       const n = Math.min(vals.length, 12)
@@ -741,8 +790,13 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
           const circ = 2 * Math.PI * r
           return `<circle cx="${cxd}" cy="${cyd}" r="${r}" fill="none" stroke="rgba(127,127,127,.25)" stroke-width="12"/><circle class="fade" cx="${cxd}" cy="${cyd}" r="${r}" fill="none" stroke="${kt.accent}" stroke-width="12" stroke-dasharray="${circ * Math.min(1, Math.max(0, pct / 100))} ${circ}" transform="rotate(-90 ${cxd} ${cyd})"/><text x="${cxd}" y="${cyd + 4}" text-anchor="middle" font-size="12" font-weight="800" fill="${kt.ink}">${Math.round(pct)}%</text><text x="${cxd + r + 14}" y="${cyd - 2}" font-size="11" fill="${kt.ink}">Target</text><text x="${cxd + r + 14}" y="${cyd + 14}" font-size="12" font-weight="700" fill="${kt.ink}">${compact(target)}</text>`
         }
-        const sp = pts(seriesVals.length > 1 ? seriesVals : [seriesVals[0] ?? 0, seriesVals[0] ?? 0], x + 16, Math.max(20, cw - 32), ly, lh, Math.max(...seriesVals, 1), Math.min(0, ...seriesVals))
-        return `<path class="fade" d="${pathOf(sp)} L${x + cw - 16},${ly + lh} L${x + 16},${ly + lh} Z" fill="${kt.accent}" opacity=".2"/><path class="line" d="${pathOf(sp)}" fill="none" stroke="${kt.accent}" stroke-width="3" stroke-linejoin="round"/>`
+        const sMax = Math.max(...seriesVals, pct !== null ? target : 1, 1)
+        const sMin = Math.min(0, ...seriesVals)
+        const sp = pts(seriesVals.length > 1 ? seriesVals : [seriesVals[0] ?? 0, seriesVals[0] ?? 0], x + 16, Math.max(20, cw - 32), ly, lh, sMax, sMin)
+        const targetLine = pct !== null
+          ? `<line x1="${x + 16}" y1="${ly + lh - (lh * (target - sMin)) / ((sMax - sMin) || 1)}" x2="${x + cw - 16}" y2="${ly + lh - (lh * (target - sMin)) / ((sMax - sMin) || 1)}" stroke="#e5484d" stroke-width="2" stroke-dasharray="5 4"><title>Target ${compact(target)}</title></line>`
+          : ''
+        return `<path class="fade" d="${pathOf(sp)} L${x + cw - 16},${ly + lh} L${x + 16},${ly + lh} Z" fill="${kt.accent}" opacity=".2"/><path class="line" d="${pathOf(sp)}" fill="none" stroke="${kt.accent}" stroke-width="3" stroke-linejoin="round"/>${targetLine}`
       }
       // New card visual with several measures (FMCG KPI strip): a row of
       // themed KPI cards, one per measure.
@@ -751,7 +805,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         return d.series.map((sr, i) => {
           const v = sr.values[sr.values.length - 1] ?? 0
           const x = 12 + i * cw, y = top + 4, ch = Math.max(10, h - top - 14)
-          return `${cardBg(x + 4, y, cw - 8, ch)}<text x="${x + 16}" y="${y + 20}" font-size="10" letter-spacing=".08em" fill="${kt.ink}" opacity=".75">${esc(sr.name.slice(0, 22).toUpperCase())}</text><text x="${x + 16}" y="${y + Math.max(46, Math.min(62, ch - 40))}" class="countup" font-family="${kt.font ?? 'system-ui'}" font-weight="800" fill="${kt.ink}" style="font-size:${Math.max(15, Math.min(26, cw / 7, h * 0.34))}px" data-value="${v}" data-format="${esc(FORMATS[sr.name] ?? '')}">${fmtSeries(sr.name, v)}</text>${layer(x + 4, y, cw - 8, ch, sr.values, null, v)}`
+          return `${cardBg(x + 4, y, cw - 8, ch)}<text x="${x + 16}" y="${y + 20}" font-size="10" letter-spacing=".08em" fill="${kt.ink}" opacity=".75"><title>${esc(sr.name)}</title>${esc(fitText(sr.name.toUpperCase(), cw - 36, 10, 0.8))}</text><text x="${x + 16}" y="${y + Math.max(46, Math.min(62, ch - 40))}" class="countup" font-family="${kt.font ?? 'system-ui'}" font-weight="800" fill="${kt.ink}" style="font-size:${Math.max(15, Math.min(26, cw / 7, h * 0.34))}px" data-value="${v}" data-format="${esc(FORMATS[sr.name] ?? '')}">${fmtSeries(sr.name, v)}</text>${layer(x + 4, y, cw - 8, ch, sr.values, null, v)}`
         }).join('')
       }
       const v = vals[vals.length - 1] ?? vals[0]
@@ -760,20 +814,34 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       const target = vals2.length ? vals2[vals2.length - 1] : max
       const pct = vals2.length && target ? (v / target) * 100 : null
       const ch = Math.max(10, h - top - 12)
+      const label = TITLE?.trim() || d.series[0]?.name || 'KPI'
+      const valueY = top + Math.min(56, Math.max(48, h * 0.4))
+      const deltaY = valueY + 20
+      const targetY = deltaY + (delta !== null ? 16 : 0)
+      const targetName = d.series[1]?.name || 'Target'
+      const targetRow = pct !== null
+        ? `<rect x="24" y="${targetY - 8}" width="10" height="10" rx="2" fill="${kt.accent}"/><text x="38" y="${targetY}" font-size="11" fill="${kt.ink}" opacity=".85">${esc(fitText(d.series[0]?.name ?? 'Actual', w * 0.26, 11))}</text><line x1="${w * 0.42}" y1="${targetY - 3}" x2="${w * 0.42 + 14}" y2="${targetY - 3}" stroke="#e5484d" stroke-width="2" stroke-dasharray="4 3"/><text x="${w * 0.42 + 18}" y="${targetY}" font-size="11" font-weight="700" fill="${kt.ink}"><title>${esc(targetName)}: ${fmtSeries(targetName, target)} (${pct.toFixed(1)}% of target)</title>${esc(fitText(`${targetName} ${fmtSeries(targetName, target)} · ${pct.toFixed(0)}%`, w * 0.58 - 42, 11))}</text>`
+        : ''
       return `${cardBg(8, top + 4, w - 16, ch)}
-<text x="24" y="${top + 28}" font-size="11" letter-spacing=".12em" fill="${kt.ink}" opacity=".75">${esc((d.series[0]?.name ?? 'KPI').toUpperCase())}</text>
-<text x="24" y="${top + Math.min(78, Math.max(58, h * 0.52))}" class="countup" font-family="${kt.font ?? 'system-ui'}" font-weight="800" fill="${kt.ink}" font-size="${DESIGN === 'IBCS' ? 34 : Math.max(22, Math.min(42, h * 0.32))}" data-value="${v}" data-format="${esc(FORMATS[d.series[0]?.name ?? ''] ?? '')}">${fmtSeries(d.series[0]?.name, v)}</text>
-${delta !== null ? `<text x="24" y="${top + Math.min(102, Math.max(80, h * 0.52 + 24))}" font-size="13" font-weight="700" fill="${delta >= 0 ? '#16a34a' : '#e5484d'}">${delta >= 0 ? '▲' : '▼'} ${Math.abs(delta).toFixed(1)}%</text><text x="92" y="${top + Math.min(102, Math.max(80, h * 0.52 + 24))}" font-size="12" fill="${kt.ink}" opacity=".75">vs previous (${fmtSeries(d.series[0]?.name, prev ?? 0)})</text>` : ''}
+<text x="24" y="${top + 20}" font-size="11" letter-spacing=".12em" fill="${kt.ink}" opacity=".75"><title>${esc(label)}</title>${esc(fitText(label.toUpperCase(), w - 48, 11, 1.3))}</text>
+<text x="24" y="${valueY}" class="countup" font-family="${kt.font ?? 'system-ui'}" font-weight="800" fill="${kt.ink}" font-size="${DESIGN === 'IBCS' ? 32 : Math.max(20, Math.min(34, h * 0.26))}" data-value="${v}" data-format="${esc(FORMATS[d.series[0]?.name ?? ''] ?? '')}">${fmtSeries(d.series[0]?.name, v)}</text>
+${delta !== null ? `<text x="24" y="${deltaY}" font-size="13" font-weight="700" fill="${delta >= 0 ? '#16a34a' : '#e5484d'}">${delta >= 0 ? '▲' : '▼'} ${Math.abs(delta).toFixed(1)}%</text><text x="92" y="${deltaY}" font-size="12" fill="${kt.ink}" opacity=".75">vs previous (${fmtSeries(d.series[0]?.name, prev ?? 0)})</text>` : ''}
+${targetRow}
 ${layer(8, top + 4, w - 16, ch, vals, pct, target)}`
     }
     case 'multirow': {
-      const cells = d.rows?.length && !d.series.length
-        ? d.rows.map((r) => [r[0] ?? '', r.slice(1).join(' · ')] as const)
-        : vals.map((v, i) => [labels[i] ?? '', compact(v)] as const)
+      // Several measures, one row (multi-row card of measures): one cell
+      // per measure, not one row labelled "1".
+      const cells = d.series.length > 1 && labels.length <= 2
+        ? d.series.map((sr) => [sr.name, fmtSeries(sr.name, sr.values[sr.values.length - 1] ?? 0)] as const)
+        : d.rows?.length && !d.series.length
+          ? d.rows.map((r) => [r[0] ?? '', r.slice(1).join(' · ')] as const)
+          : vals.map((v, i) => [labels[i] ?? '', fmtSeries(d.series[0]?.name, v)] as const)
       const shown = Math.min(cells.length, fitRows(18))
-      const rh = (h - top - 12) / Math.max(shown, 1)
-      return cells.slice(0, shown).map(([lab, val], i) => `<text x="18" y="${top + 8 + i * rh + rh / 2}" class="l">${esc(String(lab).slice(0, 22))}</text><text x="${w - 18}" y="${top + 8 + i * rh + rh / 2}" text-anchor="end" class="v">${esc(String(val).slice(0, 24))}</text><line x1="14" y1="${top + 8 + (i + 1) * rh}" x2="${w - 14}" y2="${top + 8 + (i + 1) * rh}" stroke="rgba(100,116,139,.2)"/>`).join('')
-        + (cells.length > shown ? `<text x="${w - 12}" y="${h - 6}" text-anchor="end" class="l">+${cells.length - shown} more</text>` : '')
+      const footerH = cells.length > shown ? 16 : 0
+      const rh = (h - top - 12 - footerH) / Math.max(shown, 1)
+      return cells.slice(0, shown).map(([lab, val], i) => `<text x="18" y="${top + 8 + i * rh + rh / 2}" class="l"><title>${esc(String(lab))}</title>${esc(fitText(String(lab), w * 0.58, 10))}</text><text x="${w - 18}" y="${top + 8 + i * rh + rh / 2}" text-anchor="end" class="v">${esc(fitText(String(val), w * 0.34, 12))}</text><line x1="14" y1="${top + 8 + (i + 1) * rh}" x2="${w - 14}" y2="${top + 8 + (i + 1) * rh}" stroke="rgba(100,116,139,.2)"/>`).join('')
+        + (cells.length > shown ? `<rect x="0" y="${h - 18}" width="${w}" height="18" fill="#fff"/><text x="${w - 12}" y="${h - 6}" text-anchor="end" class="l">+${cells.length - shown} more</text>` : '')
     }
     case 'table': case 'matrix': {
       // Drop a numeric column identical to an earlier one (a sparkline
@@ -782,28 +850,52 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target)}`
       const rawRows = d.rows?.length ? d.rows : labels.map((l, i) => [l, ...d.series.map((sr) => compact(sr.values[i] ?? 0))])
       const keep = rawHeaders.map((_, c) => c === 0 || !rawHeaders.some((_, p) => p < c && rawRows.length > 0 && rawRows.every((r) => r[p] === r[c])))
       const headers = rawHeaders.filter((_, c) => keep[c])
-      const rows = rawRows.map((r) => r.filter((_, c) => keep[c]))
+      let rows = rawRows.map((r) => r.filter((_, c) => keep[c]))
+      // Chronological months: summarized rows arrive alphabetically
+      // (Apr, Aug, Dec, Feb…); sort by year then month when present.
+      const monthCol = headers.findIndex((hd, c) => /month/i.test(hd) || rows.filter((r) => monthIndex(r[c] ?? '') >= 0).length >= Math.min(3, rows.length))
+      if (monthCol >= 0 && rows.some((r) => monthIndex(r[monthCol] ?? '') >= 0)) {
+        const yearCol = headers.findIndex((hd) => /^year$/i.test(hd.trim()))
+        rows = rows.slice().sort((a, b) =>
+          (yearCol >= 0 ? (num(a[yearCol]) || 0) - (num(b[yearCol]) || 0) : 0)
+          || monthIndex(a[monthCol] ?? '') - monthIndex(b[monthCol] ?? '')
+          || String(a[monthCol]).localeCompare(String(b[monthCol])))
+      }
       const cols = Math.max(headers.length, 1)
-      const cw = Math.max(24, (w - 28) / cols)
-      const shown = Math.min(rows.length, Math.max(1, Math.floor((h - top - 36) / 18)))
-      // Rows stretch to fill the card (no empty band under a short matrix).
-      const rh = Math.max(14, (h - top - 34) / Math.max(shown, 1))
+      // Text columns (Category, Subcategory, Month…) are left-aligned and
+      // wider; only numeric columns right-align into the heat cells.
+      const numericCol = headers.map((_, c) => rows.length > 0 && rows.every((r) => (r[c] ?? '') === '' || !Number.isNaN(num(r[c] ?? ''))) && rows.some((r) => !Number.isNaN(num(r[c] ?? ''))))
+      const weights = headers.map((_, c) => (numericCol[c] ? 1 : 1.45))
+      const weightSum = weights.reduce((a, b) => a + b, 0) || 1
+      const colW = weights.map((wt) => Math.max(30, ((w - 28) * wt) / weightSum))
+      const colX = colW.map((_, c) => 14 + colW.slice(0, c).reduce((a, b) => a + b, 0))
+      const shown = Math.min(rows.length, Math.max(1, Math.floor((h - top - 50) / 16)))
+      // Reserve a footer band for "+N more rows" so it never overlaps the
+      // last row; rows stretch to fill the rest of the card.
+      const footerH = rows.length > shown ? 16 : 0
+      const rh = Math.max(14, (h - top - 34 - footerH) / Math.max(shown, 1))
       const colMax = headers.map((_, c) => Math.max(...rows.map((r) => Math.abs(num(r[c] ?? '')) || 0), 1e-9))
-      let s = headers.map((hd, c) => `<text x="${14 + c * cw + (c ? cw - 8 : 0)}" y="${top + 14}" ${c ? 'text-anchor="end"' : ''} class="v">${esc(hd.slice(0, Math.max(4, Math.floor(cw / 7))))}</text>`).join('')
+      const cellX = (c: number) => (numericCol[c] ? colX[c] + colW[c] - 8 : colX[c] + 2)
+      const anchor = (c: number) => (numericCol[c] ? ' text-anchor="end"' : '')
+      let s = `<rect x="8" y="${top + 2}" width="${w - 16}" height="20" rx="5" fill="#e8eff7"/>`
+        + headers.map((hd, c) => `<text x="${cellX(c)}" y="${top + 16}"${anchor(c)} class="v"><title>${esc(hd)}</title>${esc(fitText(hd, colW[c] - 10, 12))}</text>`).join('')
       s += rows.slice(0, shown).map((row, i) => {
-        const y = top + 22 + (i + 1) * rh - 4
+        const y = top + 26 + (i + 1) * rh - 4
         return row.slice(0, cols).map((cell, c) => {
-          const heat = id === 'matrix' && c > 0 && !Number.isNaN(num(cell))
-            ? `<rect x="${14 + c * cw}" y="${y - rh + 5}" width="${Math.max(1, cw - 3)}" height="${Math.max(1, rh - 3)}" rx="3" fill="${PAL[0]}" opacity="${0.08 + 0.75 * (Math.abs(num(cell)) / colMax[c])}"/>` : ''
-          const shownCell = c > 0 && !Number.isNaN(num(cell)) && d.rows?.length ? formatWithString(num(cell), FORMATS[headers[c]]) : cell
-          const strong = id === 'matrix' && c > 0 && !Number.isNaN(num(cell)) && Math.abs(num(cell)) / colMax[c] > 0.55
-          return `${heat}<text x="${14 + c * cw + (c ? cw - 8 : 0)}" y="${y}" ${c ? 'text-anchor="end"' : ''} class="l" ${strong ? 'fill="#fff" font-weight="700"' : ''}>${esc(String(shownCell).slice(0, Math.max(4, Math.floor(cw / 6))))}</text>`
+          const yearLike = /^(year|id|code|rank)$/i.test(headers[c].trim())
+          const heat = id === 'matrix' && numericCol[c] && !yearLike && !Number.isNaN(num(cell))
+            ? `<rect x="${colX[c]}" y="${y - rh + 5}" width="${Math.max(1, colW[c] - 3)}" height="${Math.max(1, rh - 3)}" rx="3" fill="${PAL[0]}" opacity="${0.08 + 0.75 * (Math.abs(num(cell)) / colMax[c])}"/>` : ''
+          const shownCell = numericCol[c] && !yearLike && !Number.isNaN(num(cell)) && d.rows?.length ? formatWithString(num(cell), FORMATS[headers[c]]) : cell
+          const strong = id === 'matrix' && numericCol[c] && !yearLike && !Number.isNaN(num(cell)) && Math.abs(num(cell)) / colMax[c] > 0.55
+          return `${heat}<text x="${cellX(c)}" y="${y}"${anchor(c)} class="l" ${strong ? 'fill="#fff" font-weight="700"' : ''}><title>${esc(String(cell))}</title>${esc(fitText(String(shownCell), colW[c] - 10, 10))}</text>`
         }).join('')
       }).join('')
-      return s + (rows.length > shown ? `<text x="${w - 12}" y="${h - 6}" text-anchor="end" class="l">+${rows.length - shown} more rows</text>` : '')
+      return s + (rows.length > shown ? `<rect x="0" y="${h - 18}" width="${w}" height="18" fill="#fff"/><text x="${w - 12}" y="${h - 6}" text-anchor="end" class="l">+${rows.length - shown} more rows</text>` : '')
     }
     case 'treemap': {
-      let x = 12
+      // Two proportional rows (largest first) instead of one strip where
+      // small categories become unlabelled slivers. Labels are truncated
+      // to the tile with the full name in <title>.
       const y = top + 8
       const W = Math.max(20, w - 24), H = Math.max(20, h - top - 20)
       const sortedAll = vals.map((v, i) => [Math.abs(v), labels[i], v] as const).sort((a, b) => b[0] - a[0])
@@ -811,14 +903,32 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target)}`
         ? [...sortedAll.slice(0, 11), [sortedAll.slice(11).reduce((a, b) => a + b[0], 0), 'Other', sortedAll.slice(11).reduce((a, b) => a + b[2], 0)] as const]
         : sortedAll
       const weights = magTotal > 0 ? sorted.map((t) => t[0]) : sorted.map(() => 1)
-      const wTotal = weights.reduce((a, b) => a + b, 0)
-      let remaining = wTotal, remW = W
-      return sorted.map(([, lab, v], i) => {
-        const frac = remaining > 0 ? weights[i] / remaining : 0
-        const bw = i === sorted.length - 1 ? remW : Math.max(0, Math.min(remW, Math.max(24, remW * Math.min(0.72, frac * 1.35))))
-        const s = `<rect class="fade" style="animation-delay:${i * 50}ms" x="${x}" y="${y}" width="${Math.max(1, bw - 3)}" height="${Math.max(1, H - 3)}" rx="6" fill="${PAL[i % 10]}"><title>${esc(String(lab))}: ${fmtSeries(d.series[0]?.name, v)}</title></rect>${bw > 52 ? `<text x="${x + 8}" y="${y + 20}" fill="#fff" font-size="11" font-weight="700">${esc(String(lab).slice(0, 14))}</text><text x="${x + 8}" y="${y + 36}" fill="#fff" font-size="10">${compact(v)}</text>` : ''}`
-        x += bw; remW -= bw; remaining -= weights[i]
-        return s
+      const wTotal = weights.reduce((a, b) => a + b, 0) || 1
+      const rowCount = sorted.length > 4 && H > 90 ? 2 : 1
+      const rows: { items: typeof sorted; weight: number }[] = []
+      if (rowCount === 1) rows.push({ items: sorted, weight: wTotal })
+      else {
+        let acc = 0, split = 1
+        while (split < sorted.length - 1 && acc + weights[split - 1] < wTotal / 2) { acc += weights[split - 1]; split++ }
+        rows.push({ items: sorted.slice(0, split), weight: weights.slice(0, split).reduce((a, b) => a + b, 0) })
+        rows.push({ items: sorted.slice(split), weight: weights.slice(split).reduce((a, b) => a + b, 0) })
+      }
+      let index = 0
+      return rows.map((row, r) => {
+        const rh = (H * row.weight) / wTotal
+        const ry = y + rows.slice(0, r).reduce((a, x) => a + (H * x.weight) / wTotal, 0)
+        let x = 12
+        return row.items.map(([, lab, v], j) => {
+          const bw = (W * weights[index]) / (row.weight || 1)
+          const i = index++
+          const label = bw > 34 && rh > 26
+            ? `<text x="${x + 7}" y="${ry + 17}" fill="#fff" font-size="11" font-weight="700"><title>${esc(String(lab))}: ${fmtSeries(d.series[0]?.name, v)}</title>${esc(fitText(String(lab), bw - 14, 11))}</text>${rh > 44 ? `<text x="${x + 7}" y="${ry + 33}" fill="#fff" font-size="10">${esc(fitText(fmtSeries(d.series[0]?.name, v), bw - 14, 10))}</text>` : ''}`
+            : ''
+          const s = `<rect class="fade" style="animation-delay:${i * 50}ms" x="${x}" y="${ry}" width="${Math.max(1, bw - 3)}" height="${Math.max(1, rh - 3)}" rx="6" fill="${PAL[i % 10]}"><title>${esc(String(lab))}: ${fmtSeries(d.series[0]?.name, v)}</title></rect>${label}`
+          x += bw
+          void j
+          return s
+        }).join('')
       }).join('')
     }
     case 'chord': case 'network': case 'decomposition': {
@@ -980,13 +1090,14 @@ function legend(labels: string[], vals: number[], w: number, h: number, seriesNa
   const items = labels.slice(0, 6)
   const perRow = w < 340 ? 2 : 3, cw = (w - 24) / perRow
   const rows = Math.ceil(items.length / perRow)
-  const maxChars = Math.max(6, Math.floor((cw - 18) / 6))
-  return items.map((lab, i) => {
-    const x = 12 + (i % perRow) * cw, y = h - 8 - rows * 15 + Math.floor(i / perRow) * 15
-    const text = `${String(lab)} ${fmtSeries(seriesName, vals[i])}`
-    const shown = text.length > maxChars ? text.slice(0, maxChars - 1) + '…' : text
-    return `<rect x="${x}" y="${y}" width="9" height="9" rx="2" fill="${PAL[i % 10]}"/><text x="${x + 13}" y="${y + 8}" class="l">${esc(shown)}</text>`
-  }).join('')
+  const bandY = h - 8 - rows * 15
+  // Opaque band so legend text never sits on top of the chart itself.
+  return `<rect x="6" y="${bandY - 3}" width="${w - 12}" height="${rows * 15 + 8}" rx="6" fill="#fff" opacity=".92"/>`
+    + items.map((lab, i) => {
+      const x = 12 + (i % perRow) * cw, y = bandY + Math.floor(i / perRow) * 15
+      const text = `${String(lab)} ${fmtSeries(seriesName, vals[i])}`
+      return `<rect x="${x}" y="${y}" width="9" height="9" rx="2" fill="${PAL[i % 10]}"/><text x="${x + 13}" y="${y + 8}" class="l"><title>${esc(text)}</title>${esc(fitText(text, cw - 20, 10))}</text>`
+    }).join('')
 }
 
 function gauge(value: number, max: number, cx: number, cy: number, R: number, variant: string, name: string, min = 0): string {

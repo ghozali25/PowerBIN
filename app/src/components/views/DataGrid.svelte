@@ -202,6 +202,7 @@
   function headerKey(event: KeyboardEvent, c: GridColumn) {
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault()
+      onselectcolumn(c)
       onsort(c.name)
     } else if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
       event.preventDefault()
@@ -231,10 +232,15 @@
         aria-sort={sorted}
         tabindex="0"
         title={columnTooltip(c)}
-        onclick={() => performance.now() - resizedAt > 250 && onsort(c.name)}
+        onclick={() => {
+          if (performance.now() - resizedAt <= 250) return
+          onselectcolumn(c)
+          onsort(c.name)
+        }}
         onkeydown={(e) => headerKey(e, c)}
         oncontextmenu={(e) => {
           e.preventDefault()
+          onselectcolumn(c)
           oncolumnmenu(c, e.clientX, e.clientY)
         }}
       >
@@ -259,6 +265,9 @@
       </div>
     {/each}
   </div>
+  {#if error}
+    <p class="grid-error" role="alert">{error.replaceAll('?table?', `"${table}"`)}</p>
+  {/if}
   <div class="body" style:height={`${contentHeight}px`} style:width={`${totalWidth}px`}>
     <div class="window" style:transform={`translateY(${windowTop}px)`}>
       {#each visibleRows as r (r)}
@@ -290,6 +299,15 @@
 </div>
 
 <style>
+  .grid-error {
+    margin: 12px;
+    padding: 10px 12px;
+    border: 1px solid var(--color-danger, #c00);
+    border-radius: 4px;
+    color: var(--color-danger, #c00);
+    background: var(--color-pane);
+  }
+
   .scroller {
     position: relative;
     height: 100%;

@@ -832,6 +832,8 @@ export type VisualDto = {
 	 *  range/relative controls for `Between`/`Relative` instead of a
 	 *  value dropdown. */
 	slicerMode: string | null,
+	/** Sync group name (`syncGroup.groupName`) of a synced slicer, else `null`. */
+	syncGroup: string | null,
 };
 
 /**

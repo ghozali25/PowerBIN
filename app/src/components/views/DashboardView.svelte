@@ -74,6 +74,31 @@
     if (!stacked && surfaceW > 0) onzoom?.(Math.round(scale * 1000) / 10)
   })
 
+  // Switching page starts at the top: the previous page's scroll offset
+  // must not carry over (the component is reused across pages).
+  let dashboardEl = $state<HTMLDivElement | null>(null)
+  let shownPageId = $state<number | null>(null)
+  $effect(() => {
+    if (page.id !== shownPageId) {
+      shownPageId = page.id
+      if (dashboardEl) {
+        dashboardEl.scrollTop = 0
+        dashboardEl.scrollLeft = 0
+      }
+    }
+  })
+
+  const isCardLike = (v: VisualDto) => ['kpi', 'scorecard', 'cardVisual', 'card'].includes(v.visualType)
+  const isHeaderText = (v: VisualDto) => isText(v) && v.position.y < 20 && v.position.width > 300
+  // Multi-measure cartesian charts and treemap/scatter render in SVG so
+  // every series gets a legend and labels truncate instead of colliding
+  // (the bklit island draws one series / untruncated labels there).
+  const svgOnlyFor = (v: VisualDto) =>
+    ['pieChart', 'donutChart', 'tableEx', 'pivotTable', 'kpi', 'scorecard', 'cardVisual', 'card', 'multiRowCard', 'treemap', 'scatterChart'].includes(v.visualType) ||
+    (v.fields.length >= 3 &&
+      ['clusteredBarChart', 'barChart', 'clusteredColumnChart', 'columnChart', 'stackedBarChart', 'stackedColumnChart', 'lineChart', 'areaChart', 'stackedAreaChart', 'lineClusteredColumnComboChart', 'lineStackedColumnComboChart'].includes(v.visualType))
+  const textFont = $derived(stacked ? 13 : Math.max(10, Math.min(14, 13 * scale)))
+
   // Slicer dropdown options from the visual's own summarized data.
   let slicerOptions = $state<Record<string, string[]>>({})
   $effect(() => {
@@ -169,7 +194,7 @@
     ['clusteredColumnChart', 'columnChart', 'clusteredBarChart', 'barChart', 'pieChart', 'donutChart', 'treemap', 'funnel'].includes(v.visualType)
 </script>
 
-<div class="dashboard" bind:clientWidth={surfaceW} bind:clientHeight={surfaceH}>
+<div class="dashboard" bind:this={dashboardEl} bind:clientWidth={surfaceW} bind:clientHeight={surfaceH}>
   <header>
     <h1>{title}</h1>
     <span class="page-name">{page.displayName}</span>
@@ -188,12 +213,13 @@
       <section
         class="card"
         class:slicer-card={isSlicer(v)}
+        class:header-card={isHeaderText(v)}
         class:stacked-card={stacked}
         style={stacked
           ? `animation-delay:${Math.min(i * 70, 560)}ms`
           : `left:${pct(v.position.x, page.width)};top:${pct(v.position.y, page.height)};width:${pct(v.position.width, page.width)};height:${pct(v.position.height, page.height)};animation-delay:${Math.min(i * 70, 560)}ms`}
       >
-        {#if v.title && !isText(v) && !isSlicer(v)}<h2>{v.title}</h2>{/if}
+        {#if v.title && !isText(v) && !isSlicer(v) && !isCardLike(v)}<h2 style="font-size:{textFont}px">{v.title}</h2>{/if}
         <div class="card-body" style={stacked && !isSlicer(v) && !isText(v) ? `height:${Math.min(360, Math.max(150, v.position.height))}px` : ''}>
           {#if isSlicer(v)}
             {#if v.slicerMode === 'Between'}
@@ -215,9 +241,11 @@
               </div>
             {:else if v.slicerMode === 'Relative'}
               {@const d = relOf(v)}
-              <div class="slicer range-slicer">
-                <span>{v.title ?? v.fields[0]?.displayName ?? 'Date'} (relative)</span>
+              <!-- Compact two-row layout: fits the visual's own rectangle
+                   instead of growing over the KPI row below it. -->
+              <div class="slicer range-slicer relative-slicer">
                 <div class="range-row">
+                  <span class="slicer-label">{v.title ?? v.fields[0]?.displayName ?? 'Date'} (relative)</span>
                   <select aria-label="Relative anchor" value={d.anchor}
                     onchange={(e) => (relativeDraft = { ...relativeDraft, [v.name]: { ...d, anchor: (e.target as HTMLSelectElement).value as RelativeDraft['anchor'] } })}>
                     <option value="last">Last</option>
@@ -234,14 +262,16 @@
                     <option value="years">years</option>
                   </select>
                 </div>
-                <label class="include-today">
-                  <input type="checkbox" checked={d.includeToday}
-                    onchange={(e) => (relativeDraft = { ...relativeDraft, [v.name]: { ...d, includeToday: (e.target as HTMLInputElement).checked } })} />
-                  Include today
-                </label>
-                <div class="slicer-actions">
-                  <button type="button" disabled={busySlicer === v.name} onclick={() => void applyRelative(v)}>Apply</button>
-                  <button type="button" class="ghost" disabled={busySlicer === v.name} onclick={() => void clearRelative(v)}>Clear</button>
+                <div class="range-row">
+                  <label class="include-today">
+                    <input type="checkbox" checked={d.includeToday}
+                      onchange={(e) => (relativeDraft = { ...relativeDraft, [v.name]: { ...d, includeToday: (e.target as HTMLInputElement).checked } })} />
+                    Include today
+                  </label>
+                  <div class="slicer-actions">
+                    <button type="button" disabled={busySlicer === v.name} onclick={() => void applyRelative(v)}>Apply</button>
+                    <button type="button" class="ghost" disabled={busySlicer === v.name} onclick={() => void clearRelative(v)}>Clear</button>
+                  </div>
                 </div>
               </div>
             {:else}
@@ -256,7 +286,7 @@
               </label>
             {/if}
           {:else if isText(v)}
-            <p class="text-visual">{v.title ?? ''}</p>
+            <p class="text-visual" style="font-size:{isHeaderText(v) ? Math.max(13, textFont + 3) : textFont}px">{v.title ?? ''}</p>
           {:else}
             <AnimatedVisual
               reportId={report.id}
@@ -265,13 +295,13 @@
               pageName={page.name}
               visualName={v.name}
               visualType={v.visualType}
-              title={null}
+              title={isCardLike(v) ? v.title : null}
               width={stacked ? 536 : Math.max(v.position.width, 120)}
               height={stacked ? Math.min(360, Math.max(150, v.position.height)) : Math.max(v.position.height - 28, 80)}
               {generation}
               fields={v.title?.includes('%') ? v.fields.map((f) => ({ ...f, formatString: '0.0%' })) : v.fields}
               forceAnimated
-              svgOnly={['pieChart','donutChart','tableEx','pivotTable','kpi','scorecard','cardVisual','card','multiRowCard'].includes(v.visualType)}
+              svgOnly={svgOnlyFor(v)}
               onpointclick={clickable(v) ? (index) => void pointClick(v, index) : undefined}
               selectedPoint={selected?.visual === v.name ? selected.index : null}
             />
@@ -299,24 +329,34 @@
   }
   .card.stacked-card { position: static; width: 100%; height: auto; }
   /* Slicer controls (dropdown / range / relative) must never clip inside
-     the visual's page rectangle: the card grows past it instead. */
-  .card.slicer-card { height: auto !important; min-height: 64px; z-index: 2; }
+     the visual's page rectangle: the card grows past it instead, but the
+     controls themselves are compact so growth stays within the gap to
+     the next row instead of covering the KPI cards below. */
+  .card.slicer-card { height: auto !important; min-height: 0; z-index: 2; padding: 8px 10px; }
+  /* Page header textbox sits on the report's dark header shape in
+     fidelity; render the band dark with white text, not white-on-white. */
+  .card.header-card { background: #0f3556; box-shadow: none; }
+  .card.header-card .text-visual { color: #fff; display: flex; align-items: center; height: 100%; }
   .card.slicer-card .card-body { flex: none; }
   .card.stacked-card .card-body { flex: none; }
   @media (prefers-reduced-motion: reduce) { .card { animation: none; } }
   .card h2 { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: #173a5e; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .card-body { position: relative; flex: 1; min-height: 0; }
   .slicer { display: flex; flex-direction: column; gap: 4px; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #5b7186; }
-  .slicer select, .range-row input, .range-row select { padding: 5px 8px; border: 1px solid #cbd8e6; border-radius: 9px; background: #fff; font-size: 13px; color: #173a5e; min-width: 0; }
+  .slicer select, .range-row input, .range-row select { padding: 4px 7px; border: 1px solid #cbd8e6; border-radius: 8px; background: #fff; font-size: 12px; color: #173a5e; min-width: 0; }
   .range-row { display: flex; align-items: center; gap: 6px; }
   .range-row input, .range-row select { flex: 1; width: 100%; }
-  .slicer-actions { display: flex; gap: 6px; }
-  .slicer-actions button { padding: 4px 12px; border: none; border-radius: 8px; background: #f97316; color: #fff; font-size: 13px; font-weight: 600; cursor: pointer; }
+  .relative-slicer { gap: 5px; }
+  .relative-slicer .slicer-label { white-space: nowrap; font-size: 10px; letter-spacing: .03em; }
+  .relative-slicer .range-row input[type='number'] { flex: 0 1 52px; }
+  .slicer-actions { display: flex; gap: 6px; margin-left: auto; }
+  .slicer-actions button { padding: 3px 11px; border: none; border-radius: 8px; background: #f97316; color: #fff; font-size: 12px; font-weight: 600; cursor: pointer; }
   .slicer-actions button.ghost { background: #eef3f9; color: #173a5e; }
   .slicer-actions button:disabled { opacity: .55; cursor: default; }
   .include-today { display: flex; align-items: center; gap: 6px; font-size: 12px; text-transform: none; letter-spacing: 0; }
-  .text-visual { margin: 0; font-size: 13px; line-height: 1.4; font-weight: 600; color: #173a5e; white-space: pre-wrap; overflow-y: auto; max-height: 100%; }
-  /* bklit category labels: keep them from colliding on narrow cards. */
+  .text-visual { margin: 0; font-size: 13px; line-height: 1.35; font-weight: 600; color: #173a5e; white-space: pre-wrap; overflow: hidden; max-height: 100%; }
+  /* bklit category labels: steepen + shrink so neighbouring labels
+     (Camping / Hiking / …) stop touching on narrow cards. */
   .card-body :global(.react-island svg text) { font-size: 10px; }
-  .card-body :global(.react-island .text-chart-label) { font-size: 10px; display: inline-block; transform: rotate(-24deg); transform-origin: 100% 50%; }
+  .card-body :global(.react-island .text-chart-label) { font-size: 9px; display: inline-block; transform: translate(-2px, -10px) rotate(-38deg); transform-origin: 100% 50%; }
 </style>

@@ -569,6 +569,8 @@ pub struct VisualDto {
     /// range/relative controls for `Between`/`Relative` instead of a
     /// value dropdown.
     pub slicer_mode: Option<String>,
+    /// Sync group name (`syncGroup.groupName`) of a synced slicer, else `None`.
+    pub sync_group: Option<String>,
 }
 
 /// What a projected field refers to.

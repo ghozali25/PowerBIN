@@ -598,6 +598,24 @@ pub fn format_number_in(value: &Digits, fmt: &str, culture: &Culture) -> String 
     if minus { format!("-{text}") } else { text }
 }
 
+/// The shortest decimal (≤12 significant digits) within 32 ULP of `value`,
+/// else `value` itself.
+fn snap_short_decimal(value: f64) -> f64 {
+    if value == 0.0 || !value.is_finite() {
+        return value;
+    }
+    let ulp = f64::from_bits(value.abs().to_bits() + 1) - value.abs();
+    for digits in 1..=12 {
+        let candidate: f64 = format!("{:.*e}", digits - 1, value)
+            .parse()
+            .unwrap_or(value);
+        if candidate != value && (candidate - value).abs() <= 32.0 * ulp {
+            return candidate;
+        }
+    }
+    value
+}
+
 /// `General Number` text of a double in `en-US`: up to 15 significant digits, no
 /// grouping, scientific notation outside `1E-5 ≤ |x| < 1E+15`.
 #[must_use]
@@ -614,6 +632,11 @@ pub fn general_double_in(value: f64, culture: &Culture) -> String {
     if value.is_infinite() {
         return if value > 0.0 { "Infinity" } else { "-Infinity" }.to_owned();
     }
+    // Snap accumulated float noise to a shorter decimal within a few dozen
+    // ULP (894300.500000001 from summing prices shows as 894300.5, as in
+    // Desktop's query view; a genuine 15-digit value like 5/11 is far from
+    // any shorter decimal in ULP terms and is untouched).
+    let value = snap_short_decimal(value);
     let Some(d) = Digits::from_f64(value) else {
         return value.to_string();
     };
@@ -730,6 +753,7 @@ mod tests {
     fn general_numbers() {
         assert_eq!(general_double(12345.67), "12345.67");
         assert_eq!(general_double(0.1 + 0.2), "0.3");
+        assert_eq!(general_double(894_300.500_000_001), "894300.5");
         assert_eq!(general_double(5.0 / 11.0), "0.454545454545455");
         assert_eq!(general_double(-2.5), "-2.5");
         assert_eq!(general_double(1e20), "1E+20");

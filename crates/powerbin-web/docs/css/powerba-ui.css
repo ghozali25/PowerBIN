@@ -207,3 +207,26 @@ html[data-theme=dark] .cat-card .sel button.on{background:#fafafa;color:#09090b;
 .pba-btn{background:#16213a;border-color:#2c4066;color:#e8eef7}
 .pba-search{background:#16213a!important;border-color:#2c4066!important;color:#c7d3e6!important}
 h1{color:#0f3556}
+
+/* Catalog tooltip + globe overlay contrast (audit: Globe tooltip
+   white-on-white in dark mode). The bklit tooltip panel/text colours
+   come from --chart-tooltip-* vars; pin them so a missing/overridden
+   var can never pair a white panel with white text. Canvas catalog
+   tooltips (.pba-tip) and globe overlays bake inline colours at
+   render time, so dark overrides must win over the inline style. */
+.bg-chart-tooltip-background{background-color:#0f2739!important}
+.text-chart-tooltip-foreground{color:#fff!important}
+.text-chart-tooltip-muted{color:#c3cedb!important}
+.pba-tip{background:#101828!important;color:#fff!important;border:1px solid rgba(255,255,255,.18)}
+html[data-theme=dark] .pba-tip{background:#18181b!important;color:#fafafa!important;border-color:#3f3f46}
+html[data-theme=dark] .pba-facing{background:rgba(24,24,27,.94)!important;border-color:#3f3f46!important;color:#fafafa!important}
+html[data-theme=dark] .pba-facing div,html[data-theme=dark] .pba-facing span{color:#fafafa!important}
+html[data-theme=dark] .pba-globe-bar{background:rgba(24,24,27,.94)!important;border-color:#3f3f46!important}
+html[data-theme=dark] .pba-globe-bar button{color:#d4d4d8!important}
+html[data-theme=dark] .pba-globe-bar button[aria-pressed=true]{background:#3f3f46!important;color:#fafafa!important}
+html[data-theme=dark] .pba-globe-legend{background:rgba(24,24,27,.88)!important;color:#d4d4d8!important}
+html[data-theme=dark] .pba-globe-reset{background:rgba(24,24,27,.94)!important;border-color:#3f3f46!important;color:#fafafa!important}
+/* Canvas catalog charts are dark-aware themselves (ink()/dark() in
+   bklit-catalog.js); the legacy invert filter turned the dark globe
+   pale and would invert treemap/gauge colours. */
+html[data-theme=dark] .chart canvas,html[data-theme=dark] .cat-chart canvas{filter:none!important}

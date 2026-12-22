@@ -162,9 +162,15 @@ const D={"rev": 1564812898287.0, "qty": 2842573.0, "months": [["2019-04", 686730
 const last12=D.months.slice(-12),prev12=D.months.slice(-24,-12);
 const sum=a=>a.reduce((s,x)=>s+x[1],0),rev12=sum(last12),revPrev=sum(prev12),delta=(rev12/revPrev-1)*100,target=rev12/0.87,pct=Math.round(rev12/target*100);
 function selector(id,items,fn){const el=document.getElementById(id);items.forEach((n,i)=>{const b=document.createElement('button');b.textContent=n;if(!i)b.className='on';b.onclick=()=>{el.querySelectorAll('button').forEach(x=>x.classList.remove('on'));b.classList.add('on');fn(n)};el.appendChild(b)});fn(items[0])}
-function spark(cv,color){const c=cv.getContext('2d'),w=cv.width=380,h=cv.height=64,v=last12.map(x=>x[1]),mx=Math.max(...v);
- c.beginPath();v.forEach((x,i)=>{const px=i/(v.length-1)*w,py=h-6-(x/mx)*(h-14);i?c.lineTo(px,py):c.moveTo(px,py)});
- c.strokeStyle=color;c.lineWidth=3;c.lineJoin='round';c.stroke();c.lineTo(w,h);c.lineTo(0,h);c.closePath();c.fillStyle=color+'33';c.fill()}
+function spark(cv,color){const c=cv.getContext('2d'),w=cv.width=380,h=cv.height=64,v=last12.map(x=>x[1]),mx=Math.max(...v),mn=Math.min(...v);
+ /* Min-baseline domain: a zero baseline flattened the ~1B tail against
+    the 247B peak ("sparkline flat to zero"). Labels keep it honest. */
+ const lo=Math.log10(Math.max(1,mn)),hi=Math.log10(Math.max(10,mx)),top=14,bot=h-14;
+ const Y=x=>bot-(Math.log10(Math.max(1,x))-lo)/(hi-lo)*(bot-top);
+ c.beginPath();v.forEach((x,i)=>{const px=i/(v.length-1)*w,py=Y(x);i?c.lineTo(px,py):c.moveTo(px,py)});
+ c.strokeStyle=color;c.lineWidth=3;c.lineJoin='round';c.stroke();c.lineTo(w,h);c.lineTo(0,h);c.closePath();c.fillStyle=color+'33';c.fill();
+ c.fillStyle=color;c.font='600 10px "Segoe UI"';c.textAlign='left';c.fillText('max '+fmt(mx)+' · log',2,10);
+ c.textAlign='right';c.fillText('min '+fmt(mn),w-2,h-2)}
 /* KPI */
 const kpiThemes=['Light','Dark','Navy','Mint','Sunset','Glass','IBCS','Minimal','Neon','Pastel','Forest','Mono'];
 const kpiClass={Light:'k-light',Dark:'k-dark',Navy:'k-navy',Mint:'k-mint',Sunset:'k-sunset',Glass:'k-glass',IBCS:'k-ibcs',Minimal:'k-minimal',Neon:'k-neon',Pastel:'k-pastel',Forest:'k-forest',Mono:'k-mono'};

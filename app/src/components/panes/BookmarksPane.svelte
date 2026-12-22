@@ -2,20 +2,25 @@
   import Icon from '../Icon.svelte'
   import type { BookmarkOut } from '../../lib/backend'
 
-  // Bookmarks pane in reading view: the report's bookmarks and groups in pane order; a click
-  // applies one, View starts the slideshow. Adding and updating bookmarks is authoring (M20.3).
+  // Bookmarks pane: the report's bookmarks and groups in pane order; a click
+  // applies one, View starts the slideshow, Add captures the current page
+  // and its slicer selections as a new bookmark (`report.bookmark.add`).
   let {
     bookmarks,
     error = null,
     active = null,
     onapply,
     onview,
+    canEdit = false,
+    onadd,
   }: {
     bookmarks: BookmarkOut[] | null
     error?: string | null
     active?: string | null
     onapply: (name: string) => void
     onview: () => void
+    canEdit?: boolean
+    onadd?: () => void
   } = $props()
 
   interface Section {
@@ -52,13 +57,17 @@
       <Icon name="play" size={14} />
       <span>View</span>
     </button>
+    <button class="view" onclick={() => onadd?.()} disabled={!canEdit || !onadd} title={canEdit ? 'Add a bookmark capturing the current page and its slicer selections' : 'Add needs an editable document with a local model'}>
+      <Icon name="add" size={14} />
+      <span>Add</span>
+    </button>
   </div>
   {#if error}
     <p class="empty-hint" role="alert">{error}</p>
   {:else if bookmarks == null}
     <p class="empty-hint">Loading bookmarks…</p>
   {:else if bookmarks.length === 0}
-    <p class="empty-hint">This report has no bookmarks.</p>
+    <p class="empty-hint">This report has no bookmarks.{canEdit ? ' Use Add to capture the current page.' : ''}</p>
   {/if}
   <ul aria-label="Bookmarks">
     {#each sections as section, i (i)}

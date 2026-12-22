@@ -139,7 +139,41 @@ async function call<T>(invoke: () => Promise<Result<T>>): Promise<Outcome<T>> {
 
 /** An app-only command: Tauri IPC on desktop, `POST /api/app` on the web. */
 function appCall<T>(command: string, args: Record<string, unknown>, tauri: () => Promise<Result<T>>): Promise<Outcome<T>> {
+  // File → Recent on the web is per-browser (localStorage): the server has no
+  // per-visitor settings store, so its stub always answered an empty list.
+  if (isWeb && (command === 'recentFiles' || command === 'addRecentFile' || command === 'removeRecentFile')) {
+    return Promise.resolve({ ok: true, value: webRecent(command, args) as T })
+  }
   return call(() => (isWeb ? webPost<Result<T>>('/api/app', { command, args }) : tauri()))
+}
+
+const RECENT_KEY = 'powerbin.recentFiles'
+
+function webRecent(command: string, args: Record<string, unknown>): RecentFileDto[] {
+  let list: RecentFileDto[] = []
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(RECENT_KEY) ?? '[]')
+    if (Array.isArray(parsed)) list = parsed.filter((r): r is RecentFileDto => !!r && typeof r === 'object' && typeof (r as RecentFileDto).path === 'string')
+  } catch {
+    list = []
+  }
+  if (command === 'addRecentFile' && typeof args.path === 'string' && args.path) {
+    const path = args.path
+    list = [
+      { path, fileName: path.split(/[\\/]/).filter(Boolean).at(-1) ?? path, exists: true, openedAtMs: Date.now() },
+      ...list.filter((r) => r.path !== path),
+    ].slice(0, 20)
+  } else if (command === 'removeRecentFile') {
+    list = typeof args.path === 'string' ? list.filter((r) => r.path !== args.path) : []
+  } else {
+    return list
+  }
+  try {
+    localStorage.setItem(RECENT_KEY, JSON.stringify(list))
+  } catch {
+    // Storage full/blocked: the list still shows for this session's caller.
+  }
+  return list
 }
 
 function map<T, U>(outcome: Outcome<T>, f: (value: T) => U): Outcome<U> {
@@ -237,6 +271,11 @@ export async function newDocument(name = 'Untitled'): Promise<Outcome<LoadedDocu
 
 /** The newest document the backend already holds (survives a webview reload). */
 export async function currentDocument(): Promise<LoadedDocument | null> {
+  // On the web the workspace is shared by every visitor of this dashboard:
+  // adopting its newest document would inherit someone else's edits and
+  // undo/redo history (Redo was active on a fresh load of the sample).
+  // The published dashboard is opened fresh from its path instead.
+  if (isWeb) return null
   const listed = await ops.docList({})
   const last = listed.ok ? listed.value.documents.at(-1) : undefined
   if (!last) return null

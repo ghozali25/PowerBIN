@@ -179,6 +179,17 @@ fn is_text(t: &ArrowType) -> bool {
     )
 }
 
+/// DataFusion names an unnamed table provider `?table?` in its errors;
+/// that placeholder must not leak to the UI — name the real table.
+fn clean_table_placeholder(table: &str, e: EngineError) -> EngineError {
+    let message = e.to_string();
+    if message.contains("?table?") {
+        EngineError::InvalidArgument(message.replace("?table?", &format!("\"{table}\"")))
+    } else {
+        e
+    }
+}
+
 impl EngineSnapshot {
     /// A DataFusion session with every table registered (for `pbi-dax`
     /// plans and tools). Each call returns an independent session state over
@@ -257,6 +268,7 @@ impl EngineSnapshot {
             Ok(concat_batches(&schema, &batches)?)
         })
         .await
+        .map_err(|e| clean_table_placeholder(&request.table, e))
     }
 
     /// Number of rows of `table` passing `filter` (the grid's total).
@@ -278,6 +290,7 @@ impl EngineSnapshot {
             Ok(df.count().await?)
         })
         .await
+        .map_err(|e| clean_table_placeholder(table, e))
     }
 
     /// The rows of `table` passing `filter` (a SQL boolean expression, as
@@ -301,7 +314,8 @@ impl EngineSnapshot {
             }
             Ok(df.select(vec![ident(ROW_ID_COLUMN)])?.collect().await?)
         })
-        .await?;
+        .await
+        .map_err(|e| clean_table_placeholder(table, e))?;
         let mut rows = RowSet::empty(universe);
         for batch in &batches {
             let Some(ids) = batch

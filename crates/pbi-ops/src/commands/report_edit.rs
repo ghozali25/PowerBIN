@@ -1435,6 +1435,357 @@ impl Command for ReportVisualSetSyncGroup {
     }
 }
 
+/// Result of `report.filter.clear` / `report.bookmark.add`.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FilterClearOut {
+    pub changed: bool,
+    pub revision: u64,
+    pub dirty: bool,
+    pub changed_object_ids: Vec<u64>,
+    /// The filter card that was cleared (it stays, showing (All)).
+    pub filter: String,
+    pub scope: String,
+}
+
+/// `report.filter.clear` (Filters pane eraser): clears one filter card's
+/// condition, keeping the card, as one undoable edit.
+#[derive(Debug)]
+pub struct ReportFilterClear;
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FilterClearParams {
+    pub doc_id: String,
+    #[serde(default)]
+    pub report: Option<String>,
+    #[serde(default)]
+    pub page: Option<String>,
+    /// The visual holding the card (`scope: "visual"`).
+    #[serde(default)]
+    pub visual: Option<String>,
+    /// `report`, `page` or `visual`.
+    pub scope: String,
+    /// Internal filter name (as `report.filters` returns it).
+    pub filter: String,
+}
+
+impl Command for ReportFilterClear {
+    type Params = FilterClearParams;
+    type Output = FilterClearOut;
+
+    fn meta() -> CommandMeta {
+        CommandMeta {
+            id: "report.filter.clear",
+            title: "Clear a filter card",
+            summary: "Clears one report, page or visual filter card's condition (the card stays, showing (All)) as one undoable edit.",
+            category: Category::Edit,
+            mutates_document: true,
+            examples: &[(
+                "Clear the page's Region filter",
+                r#"{"docId": "d1", "page": "1", "scope": "page", "filter": "Region"}"#,
+            )],
+            since: SINCE_0_6_0,
+            ..BASE
+        }
+    }
+
+    async fn run(ws: &Workspace, p: Self::Params, ctx: &Ctx) -> Result<Self::Output, OpError> {
+        let entry = doc(ws, &p.doc_id)?;
+        let session = entry.session();
+        let (rep, _, pg) = page_target(session, p.report.as_deref(), p.page.as_deref())?;
+        let cleared = |f: &pbi_model::Filter| {
+            pbi_render::query::persist::filter_with(f, None).map_err(|e| {
+                OpError::invalid_params(format!("filter '{}' cannot be cleared: {e}", f.name))
+            })
+        };
+        let (items, label) = match p.scope.as_str() {
+            "report" => {
+                let f = rep
+                    .filters
+                    .iter()
+                    .find(|f| f.name == p.filter)
+                    .ok_or_else(|| {
+                        OpError::not_found(format!("no report filter '{}'", p.filter))
+                    })?;
+                let mut filters = rep.filters.clone();
+                for x in &mut filters {
+                    if x.name == p.filter {
+                        *x = cleared(x)?;
+                    }
+                }
+                (
+                    vec![Snapshot::ReportFilters {
+                        report: rep.id,
+                        filters,
+                    }],
+                    format!(
+                        "Clear filter '{}'",
+                        f.display_name.as_deref().unwrap_or(&f.name)
+                    ),
+                )
+            }
+            "page" => {
+                let f = pg
+                    .filters
+                    .iter()
+                    .find(|f| f.name == p.filter)
+                    .ok_or_else(|| OpError::not_found(format!("no page filter '{}'", p.filter)))?;
+                let mut filters = pg.filters.clone();
+                for x in &mut filters {
+                    if x.name == p.filter {
+                        *x = cleared(x)?;
+                    }
+                }
+                (
+                    vec![Snapshot::PageFilters {
+                        page: pg.id,
+                        filters,
+                    }],
+                    format!(
+                        "Clear filter '{}'",
+                        f.display_name.as_deref().unwrap_or(&f.name)
+                    ),
+                )
+            }
+            "visual" => {
+                let visual_name = p.visual.as_deref().ok_or_else(|| {
+                    OpError::invalid_params("scope \"visual\" needs the visual name")
+                })?;
+                let mut v = pg
+                    .visual(visual_name)
+                    .ok_or_else(|| OpError::not_found(format!("no visual '{visual_name}'")))?
+                    .clone();
+                let f = v
+                    .filters
+                    .iter()
+                    .find(|f| f.name == p.filter)
+                    .ok_or_else(|| {
+                        OpError::not_found(format!("no visual filter '{}'", p.filter))
+                    })?;
+                let label = format!(
+                    "Clear filter '{}'",
+                    f.display_name.as_deref().unwrap_or(&f.name)
+                );
+                for x in &mut v.filters {
+                    if x.name == p.filter {
+                        *x = cleared(x)?;
+                    }
+                }
+                (vec![Snapshot::Visual(v)], label)
+            }
+            other => {
+                return Err(OpError::invalid_params(format!(
+                    "scope must be report, page or visual, not '{other}'"
+                )));
+            }
+        };
+        let result = session
+            .execute_document_command(ReplaceObjects { label, items })
+            .await?;
+        let edit = DocumentEditOut::committed(ctx, &entry, &result);
+        Ok(FilterClearOut {
+            changed: edit.changed,
+            revision: edit.revision,
+            dirty: edit.dirty,
+            changed_object_ids: edit.changed_object_ids,
+            filter: p.filter,
+            scope: p.scope,
+        })
+    }
+}
+
+/// Result of `report.bookmark.add`.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct BookmarkAddOut {
+    pub changed: bool,
+    pub revision: u64,
+    pub dirty: bool,
+    pub changed_object_ids: Vec<u64>,
+    /// Internal bookmark name.
+    pub bookmark: String,
+    pub display_name: String,
+    /// Page the bookmark shows.
+    pub page: String,
+}
+
+/// `report.bookmark.add` (Bookmarks pane Add): captures the current page,
+/// its slicer selections and bookmark visibility as a new bookmark, as one
+/// undoable edit.
+#[derive(Debug)]
+pub struct ReportBookmarkAdd;
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BookmarkAddParams {
+    pub doc_id: String,
+    #[serde(default)]
+    pub report: Option<String>,
+    #[serde(default)]
+    pub page: Option<String>,
+    /// Display name in the Bookmarks pane (default: `Bookmark N`).
+    #[serde(default)]
+    pub display_name: Option<String>,
+}
+
+impl Command for ReportBookmarkAdd {
+    type Params = BookmarkAddParams;
+    type Output = BookmarkAddOut;
+
+    fn meta() -> CommandMeta {
+        CommandMeta {
+            id: "report.bookmark.add",
+            title: "Add a bookmark",
+            summary: "Adds a bookmark capturing the current page and its slicer selections, as one undoable edit.",
+            category: Category::Edit,
+            mutates_document: true,
+            examples: &[(
+                "Bookmark the current page",
+                r#"{"docId": "d1", "page": "1", "displayName": "West only"}"#,
+            )],
+            since: SINCE_0_6_0,
+            ..BASE
+        }
+    }
+
+    async fn run(ws: &Workspace, p: Self::Params, ctx: &Ctx) -> Result<Self::Output, OpError> {
+        let entry = doc(ws, &p.doc_id)?;
+        let session = entry.session();
+        let ri = resolve::report_index(session, p.report.as_deref())?;
+        let (rep, pi, pg) = page_target(session, p.report.as_deref(), p.page.as_deref())?;
+        let state = entry
+            .canvas
+            .capture_state(&session.revision_snapshot(), ri, pi)?;
+        // Captured visual state as a bookmark diff: slicer selections merge
+        // their general.filter, a cleared slicer removes it, visibility
+        // overrides set the display mode.
+        let mut containers = serde_json::Map::new();
+        for v in &pg.visuals {
+            let mut single = serde_json::Map::new();
+            if pbi_render::query::is_slicer_type(&v.visual_type) {
+                let selection = state.slicer_selections.get(&v.name);
+                match pbi_render::query::persist::slicer_objects(v, selection) {
+                    Ok(objects) => {
+                        let filter = objects.pointer("/general/0/properties/filter").cloned();
+                        let inverted = objects
+                            .pointer("/general/0/properties/isInvertedSelectionMode")
+                            .cloned();
+                        if let Some(filter) = filter {
+                            let mut props = serde_json::Map::new();
+                            props.insert("filter".into(), filter);
+                            if let Some(inv) = inverted {
+                                props.insert("isInvertedSelectionMode".into(), inv);
+                            }
+                            single.insert(
+                                "objects".into(),
+                                serde_json::json!({
+                                    "merge": { "general": [{ "properties": props }] }
+                                }),
+                            );
+                        } else {
+                            single.insert("objects".into(), serde_json::json!({
+                                "remove": [{ "object": "general", "property": "filter", "selector": {} }]
+                            }));
+                        }
+                    }
+                    Err(reason) => {
+                        return Err(OpError::invalid_params(format!(
+                            "slicer '{}' cannot be captured: {reason}",
+                            v.name
+                        )));
+                    }
+                }
+            }
+            if let Some(hidden) = state.visibility.get(&v.name) {
+                single.insert(
+                    "display".into(),
+                    serde_json::json!({
+                        "mode": if *hidden { "hidden" } else { "visible" }
+                    }),
+                );
+            }
+            if !single.is_empty() {
+                single.insert(
+                    "visualType".into(),
+                    serde_json::Value::String(v.visual_type.clone()),
+                );
+                containers.insert(
+                    v.name.clone(),
+                    serde_json::json!({ "singleVisual": single }),
+                );
+            }
+        }
+        let display_name = p
+            .display_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                let mut n = rep.all_bookmarks().count() + 1;
+                loop {
+                    let candidate = format!("Bookmark {n}");
+                    if !rep
+                        .all_bookmarks()
+                        .any(|b| names_eq(&b.display_name, &candidate))
+                    {
+                        break candidate;
+                    }
+                    n += 1;
+                }
+            });
+        if rep
+            .all_bookmarks()
+            .any(|b| names_eq(&b.display_name, &display_name))
+        {
+            return Err(OpError::invalid_params(format!(
+                "a bookmark named '{display_name}' already exists"
+            )));
+        }
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let mut name = format!("{stamp:020x}");
+        while rep.all_bookmarks().any(|b| b.name == name) {
+            name.push('0');
+        }
+        let bookmark = pbi_model::Bookmark {
+            name: name.clone(),
+            display_name: display_name.clone(),
+            children: Vec::new(),
+            options: serde_json::Value::Null,
+            exploration_state: serde_json::json!({
+                "version": "1.3",
+                "activeSection": pg.name,
+                "sections": { pg.name.clone(): { "visualContainers": containers } }
+            }),
+        };
+        let mut bookmarks = rep.bookmarks.clone();
+        bookmarks.push(bookmark);
+        let result = session
+            .execute_document_command(ReplaceObjects {
+                label: format!("Add bookmark '{display_name}'"),
+                items: vec![Snapshot::ReportBookmarks {
+                    report: rep.id,
+                    bookmarks,
+                }],
+            })
+            .await?;
+        let edit = DocumentEditOut::committed(ctx, &entry, &result);
+        Ok(BookmarkAddOut {
+            changed: edit.changed,
+            revision: edit.revision,
+            dirty: edit.dirty,
+            changed_object_ids: edit.changed_object_ids,
+            bookmark: name,
+            display_name,
+            page: pg.name,
+        })
+    }
+}
+
 /// `report.page.update` (Design → Page size / Page background / Wallpaper).
 #[derive(Debug)]
 pub struct ReportPageUpdate;

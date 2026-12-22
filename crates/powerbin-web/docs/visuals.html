@@ -288,10 +288,14 @@ const catData={months:D.ym.map(x=>[x[0],x[1][0],x[1][2]||0,x[1][1]||0]),cats:D.c
  destNames:{IRQ:'Irak',AFG:'Afganistan',AZE:'Azerbaijan',PAK:'Pakistan',BHR:'Bahrain',
  ROU:'Rumania',KWT:'Kuwait',ARE:'Uni Emirat Arab',UAE:'Uni Emirat Arab',AUS:'Australia',
  OMN:'Oman',FIN:'Finlandia',DJI:'Djibouti'}};
-cards.map(c=>c[2]).concat(['globe','globebklit','choropleth','live','particle','ring','radial','profitloss','fx-lightband','fx-aurora','fx-glitch','fx-glyph','fx-sparks','fx-glow']).forEach(t=>{
- const el=document.getElementById(t);const alias={bullet:'bar',chord:'sankey',treemap:'sunburst',calendar:'heatmap',wordcloud:'bar',network:'sankey',candle:'candlestick',parallel:'radar',stream:'area',activity:'gauge',horizon:'area',ridge:'area',lollipop:'bar',rose:'ring',linear:'gauge',datepicker:'slicer',slicerpanel:'slicer',kpipro:'kpi',pictogram:'bar'};if(el&&!el.dataset.done){el.dataset.done=1;PowerBACatalog.render(el,alias[t]||t,catData)}});
-addEventListener('powerba:replay',()=>cards.map(c=>c[2]).concat(['globe','globebklit','choropleth','live','particle','ring','radial','profitloss','fx-lightband','fx-aurora','fx-glitch','fx-glyph','fx-sparks','fx-glow'])
- .forEach(t=>{const el=document.getElementById(t);const alias={bullet:'bar',chord:'sankey',treemap:'sunburst',calendar:'heatmap',wordcloud:'bar',network:'sankey',candle:'candlestick',parallel:'radar',stream:'area',activity:'gauge',horizon:'area',ridge:'area',lollipop:'bar',rose:'ring',linear:'gauge',datepicker:'slicer',slicerpanel:'slicer',kpipro:'kpi',pictogram:'bar'};if(el&&!el.dataset.done){el.dataset.done=1;PowerBACatalog.render(el,alias[t]||t,catData)}}));
+/* treemap/kpi render as themselves now (canvas catalog); aliasing
+   treemap->sunburst made the Treemap card draw a sunburst. Rendering
+   is lazy (IntersectionObserver in bklit-catalog.js): offscreen cards
+   stay empty until scrolled near, instead of ~5,000 DOM nodes up front. */
+const renderCards=()=>cards.map(c=>c[2]).forEach(t=>{
+ const el=document.getElementById(t);const alias={bullet:'bar',chord:'sankey',calendar:'heatmap',wordcloud:'bar',network:'sankey',candle:'candlestick',parallel:'radar',stream:'area',activity:'gauge',horizon:'area',ridge:'area',lollipop:'bar',rose:'ring',linear:'gauge',datepicker:'slicer',slicerpanel:'slicer',kpipro:'kpi',pictogram:'bar'};if(el)PowerBACatalog.render(el,alias[t]||t,catData)});
+renderCards();
+addEventListener('powerba:replay',renderCards);
 
 addEventListener('resize',()=>document.querySelectorAll('.chart').forEach(el=>{const i=echarts.getInstanceByDom(el);i&&i.resize();}));
 

@@ -202,6 +202,8 @@ pub fn catalog() -> Registry {
         .with::<report_edit::ReportVisualDuplicate>()
         .with::<report_edit::ReportVisualCopyFormat>()
         .with::<report_edit::ReportVisualSetSyncGroup>()
+        .with::<report_edit::ReportFilterClear>()
+        .with::<report_edit::ReportBookmarkAdd>()
         .with::<report_edit::ReportPageUpdate>()
         .with::<edit::ReportStatePersist>()
         .with::<edit::DocumentApplyEdits>()

@@ -46,7 +46,7 @@
   import * as ai from './lib/ai'
   import * as backend from './lib/backend'
   import { dashboardSlug, isWeb, newDraftDir, publishDashboard, renameDashboard, setEditMode } from './lib/web'
-  import { swalInfo, swalPrompt, swalToast } from './lib/swal'
+  import { swalConfirm, swalInfo, swalPrompt, swalToast } from './lib/swal'
   import type {
     BlobMapDto,
     BookmarkOut,
@@ -533,7 +533,7 @@
   const qat = $derived.by((): { save: QatAction; undo: QatAction; redo: QatAction } => {
     const titles = editing.historyTitles(history, isMac)
     return {
-      save: { enabled: canEdit && !saving, title: `Save (${isMac ? '⌘S' : 'Ctrl+S'})`, run: () => void saveDocument() },
+      save: { enabled: canEdit && !saving && !isSample, title: isSample ? 'Sample is read-only: changes are not saved' : `Save (${isMac ? '⌘S' : 'Ctrl+S'})`, run: () => void saveDocument() },
       undo: { enabled: canEdit && !saving && (history?.canUndo ?? false), title: titles.undo, run: () => void stepHistory('undo') },
       redo: { enabled: canEdit && !saving && (history?.canRedo ?? false), title: titles.redo, run: () => void stepHistory('redo') },
     }
@@ -878,6 +878,13 @@
       fail(`Slug "${slug}" is not valid: use lowercase letters, digits and dashes.`)
       return
     }
+    const confirmed = await swalConfirm(
+      'Publish dashboard?',
+      `"${title}" will be saved on this server at ${location.origin}/d/${slug}. Anyone with that link can view the dashboard and its data — there is no sign-in.`,
+      'Publish',
+      false,
+    )
+    if (!confirmed) return
     try {
       // A new document may not exist on disk yet: save it as a draft first.
       if (!(await saveDocument())) return
@@ -996,7 +1003,7 @@
     // Load what Power BI Desktop shows on open: a PBIX's saved data and a PBIP's local data cache
     // (no M), or a template's refresh (a PBIT saves no data). A PBIP without a cache stays empty.
     if (backend.hasBackend && summary.onOpen !== 'none') {
-      templateNote = summary.onOpen === 'query' && views.tree.expressions.some((e) => e.isParameter)
+      templateNote = summary.format === 'pbit' && summary.onOpen === 'query' && views.tree.expressions.some((e) => e.isParameter)
       void startRefresh(null, summary.onOpen === 'query' ? 'query' : 'cache')
     }
   }
@@ -2254,6 +2261,42 @@
     await afterEdit()
   }
 
+  /** Filters pane eraser: clear one filter card's condition (card stays). */
+  async function clearFilterCard(scope: 'report' | 'page' | 'visual', filter: { name: string; displayName: string | null; field: string | null }) {
+    if (!canEdit || !doc || !report || !page) return
+    const r = await ops.reportFilterClear({
+      docId: doc.summary.docId,
+      report: report.name,
+      page: page.name,
+      visual: scope === 'visual' ? (selectedVisual?.name ?? null) : null,
+      scope,
+      filter: filter.name,
+    })
+    if (!r.ok) {
+      fail(r.error)
+      return
+    }
+    status = { message: `Cleared filter '${filter.displayName ?? filter.field?.replace(/^'?([^'[]*)'?\[(.*)\]$/, '$2') ?? filter.name}'`, isError: false }
+    canvasInfo = null
+    dataVersion += 1
+    await afterEdit()
+  }
+
+  /** Bookmarks pane Add: capture the current page + slicer selections. */
+  async function addBookmark() {
+    if (!canEdit || !doc || !report || !page) return
+    const name = (await swalPrompt('Add bookmark', `Bookmark ${(bookmarks?.length ?? 0) + 1}`, 'Bookmark name'))?.trim()
+    if (!name) return
+    const r = await ops.reportBookmarkAdd({ docId: doc.summary.docId, report: report.name, page: page.name, displayName: name })
+    if (!r.ok) {
+      fail(r.error)
+      return
+    }
+    status = { message: `Added bookmark '${r.value.displayName}' (current page and slicer selections)`, isError: false }
+    // The bookmarks effect reloads the list when the history revision moves.
+    await afterEdit()
+  }
+
   async function addPage() {
     if (!canEdit || !doc || !report) return
     const r = await ops.reportPageAdd({ docId: doc.summary.docId, report: report.name })
@@ -2351,6 +2394,10 @@
    * as a new project (Save as) after saying so. Resolves `true` once saved.
    */
   async function saveDocument(): Promise<boolean> {
+    if (isSample) {
+      toast('info', 'Sample is read-only: changes are not saved. Open your own file to keep edits.')
+      return false
+    }
     if (!doc || !canEdit || saving) return false
     if (!editing.canSaveInPlace(doc.summary.format)) return saveAsProject(true)
     const fileName = doc.summary.fileName
@@ -2618,6 +2665,17 @@
   // ---------------------------------------------------------------------------------------------
 
   function setView(view: ViewId) {
+    // Model view's Properties pane is about model objects: a visual (or page /
+    // filter) selected on the canvas must not linger there as stale context.
+    if (view === 'model' && selected != null && !owners.has(selected)) {
+      const table = dataTable
+      if (table) void select(table.id)
+      else {
+        selected = null
+        details = null
+        detailsError = null
+      }
+    }
     activeView = view
     backstage = null
     // Only the Report and Table views have the formula bar.
@@ -2805,15 +2863,18 @@
 
   // The Bookmarks pane lists the current report's bookmarks; they are read when it opens.
   $effect(() => {
-    const key = doc && report ? `${doc.summary.docId}:${report.id}` : null
+    const key = doc && report ? `${doc.summary.docId}:${report.id}:${history?.revision ?? 0}` : null
     const open = panes.bookmarks
     untrack(() => {
       if (key !== bookmarksKey) {
+        const sameReport = key != null && bookmarksKey != null && key.split(':').slice(0, 2).join(':') === bookmarksKey.split(':').slice(0, 2).join(':')
         bookmarksKey = key
         bookmarks = null
         bookmarksError = null
-        activeBookmark = null
-        slideshow = null
+        if (!sameReport) {
+          activeBookmark = null
+          slideshow = null
+        }
       }
       if (key != null && open && bookmarks == null && bookmarksError == null && report) void loadBookmarks(report.id, key)
     })
@@ -3705,13 +3766,13 @@
         <div class="welcome">
           <div class="welcome-card">
             <h2>Open a Power BI file</h2>
-            <p class="muted">PBIX, PBIT, PBIP, BIM and TMDL files or a PBIP / TMDL folder — read offline, nothing leaves this computer.</p>
+            <p class="muted">{isWeb ? 'PBIX, PBIT, PBIP, BIM and TMDL files — uploaded to this PowerBIN server and opened there.' : 'PBIX, PBIT, PBIP, BIM and TMDL files or a PBIP / TMDL folder — read offline, nothing leaves this computer.'}</p>
             <div class="welcome-actions">
               <button onclick={() => pickAndOpen('file')} disabled={!backend.hasBackend} title="Ctrl+O"><Icon name="open" size={28} /><span>Open file</span></button>
               <button onclick={() => pickAndOpen('folder')} disabled={!backend.hasBackend} title="Ctrl+Shift+O"><Icon name="folder" size={28} /><span>Open folder</span></button>
               <button onclick={() => openBackstage('home')}><Icon name="recent" size={28} /><span>Recent files</span></button>
             </div>
-            <p class="muted small">Or drop a file on the window, or start with <code>powerbin-app &lt;path&gt;</code>.</p>
+            <p class="muted small">{isWeb ? 'Or drop a file on this page to upload and open it.' : 'Or drop a file on the window, or start with powerbin-app <path>.'}</p>
           </div>
         </div>
       {:else}
@@ -3850,7 +3911,7 @@
         {#if panes.properties}{@render propertiesPane(true)}{/if}
         {#if panes.bookmarks}
           <Pane title="Bookmarks" icon="bookmarks" collapsed={collapsed.bookmarks} ontogglecollapse={() => (collapsed = { ...collapsed, bookmarks: !collapsed.bookmarks })} onclose={() => (panes = { ...panes, bookmarks: false })}>
-            <BookmarksPane {bookmarks} error={bookmarksError} active={activeBookmark} onapply={(name) => void applyBookmark(name)} onview={() => void startSlideshow()} />
+            <BookmarksPane {bookmarks} error={bookmarksError} active={activeBookmark} onapply={(name) => void applyBookmark(name)} onview={() => void startSlideshow()} {canEdit} onadd={() => void addBookmark()} />
           </Pane>
         {/if}
         {#if panes.selection}
@@ -3879,9 +3940,17 @@
               {#each report?.pages ?? [] as pg}
                 {#each pg.visuals.filter((v) => v.visualType === 'slicer' || v.visualType === 'advancedSlicerVisual') as v}
                   <div class="ribbon-row">
-                    <span>{pg.displayName}: {v.title ?? v.fields[0]?.field ?? 'Slicer'}</span>
-                    <button disabled={!canEdit} onclick={() => void setSlicerSync(v.name, pg.name, true)}>Sync</button>
-                    <button disabled={!canEdit} onclick={() => void setSlicerSync(v.name, pg.name, false)}>Unsync</button>
+                    <span>
+                      {pg.displayName}: {v.title ?? v.fields[0]?.field ?? 'Slicer'}
+                      <span class="sync-state" class:on={v.syncGroup != null} title={v.syncGroup ? `Synced in group ${v.syncGroup}` : 'Not synced'}>
+                        {v.syncGroup != null ? `● Synced${v.syncGroup ? ` (${v.syncGroup})` : ''}` : '○ Not synced'}
+                      </span>
+                    </span>
+                    {#if v.syncGroup != null}
+                      <button disabled={!canEdit} onclick={() => void setSlicerSync(v.name, pg.name, false)}>Unsync</button>
+                    {:else}
+                      <button disabled={!canEdit} onclick={() => void setSlicerSync(v.name, pg.name, true)}>Sync</button>
+                    {/if}
                   </div>
                 {/each}
               {/each}
@@ -3902,6 +3971,8 @@
               selections={canvasInfo?.selections ?? []}
               onclearselection={(v) => void clearCanvasSelection(v)}
               onselectvisualname={selectVisualByName}
+              {canEdit}
+              onclearfilter={(scope, f) => void clearFilterCard(scope, f)}
             />
           </Pane>
         {/if}
@@ -4366,13 +4437,16 @@
     display: flex;
     flex: 1;
     min-height: 0;
+    overflow-x: auto;
   }
 
   .center {
     display: flex;
     flex: 1;
     flex-direction: column;
-    min-width: 0;
+    /* With every pane open the canvas used to shrink to the 10% zoom floor;
+       keep a usable minimum and let the pane row scroll horizontally. */
+    min-width: 520px;
     min-height: 0;
     background: var(--color-canvas);
   }
@@ -4591,6 +4665,8 @@
   .ribbon-pane { padding: 8px; display: flex; flex-direction: column; gap: 8px; }
   .ribbon-row { display: flex; align-items: center; gap: 6px; }
   .ribbon-row span { flex: 1; }
+  .sync-state { display: block; font-size: 11px; color: var(--color-text-muted); }
+  .sync-state.on { color: var(--color-brand, #f97316); font-weight: 600; }
   .ribbon-table { border-collapse: collapse; font-size: 12px; }
   .ribbon-table th, .ribbon-table td { padding: 2px 6px; text-align: left; }
 </style>
