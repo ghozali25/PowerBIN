@@ -1228,6 +1228,23 @@ impl Session {
             .is_dirty()
     }
 
+    /// The document as opened or last saved (the baseline
+    /// [`edited_opened`](Self::edited_opened) diffs against), as opposed
+    /// to [`document`](Self::document), the current edited state. A
+    /// caller writing edits back somewhere that cannot hold all of them
+    /// (a PBIX's embedded model) compares the two to refuse what it
+    /// would silently drop.
+    #[must_use]
+    pub fn saved_document(&self) -> Document {
+        self.inner
+            .saved
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .opened
+            .document
+            .clone()
+    }
+
     /// Marks the current semantic revision as saved.
     pub fn mark_document_saved(&self) {
         self.inner

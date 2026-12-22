@@ -42,9 +42,6 @@ export interface Data {
   cats: [string, number][];
   dests: [string, number][];
   destNames?: Record<string, string>;
-  /** Real measure names behind the values (PowerBIN visual data). */
-  series?: string[];
-  formatValue?: (series: number, value: number) => string;
 }
 
 const PAL = ["var(--chart-1)", "var(--chart-2)", "var(--chart-3)", "var(--chart-4)", "var(--chart-5)"];
@@ -136,10 +133,9 @@ function SquareLegend({ legend, children }: {
   );
 }
 
-function SideLegend({ items, progress, format }: {
+function SideLegend({ items, progress }: {
   items: { label: string; value: number; maxValue: number; color: string }[];
   progress?: boolean;
-  format?: (v: number) => string;
 }) {
   return (
     <Legend items={items as any} className="!gap-0.5">
@@ -148,7 +144,7 @@ function SideLegend({ items, progress, format }: {
         <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
           <LegendMarker className="h-2.5 w-2.5 shrink-0" />
           <LegendLabel className="min-w-0 flex-1 truncate text-xs font-medium" />
-          <LegendValue className="shrink-0 text-[11px] tabular-nums" formatValue={format ?? compact} showPercentage />
+          <LegendValue className="shrink-0 text-[11px] tabular-nums" formatValue={compact} showPercentage />
         </div>
         {progress ? <LegendProgress height="h-0.5" /> : null}
       </LegendItem>
@@ -165,7 +161,7 @@ function Pie({ d, design }: { d: Data; design: string }) {
   }));
   const patterns = ["diagonal-up", "grid-dotted", "horizontal", "diagonal-down", "vertical", "grid"];
   const legend = design === "Labels" ? (
-    <SideLegend items={data.map((x) => ({ ...x, maxValue: total }))} format={(v) => d.formatValue ? d.formatValue(0, v) : compact(v)} />
+    <SideLegend items={data.map((x) => ({ ...x, maxValue: total }))} />
   ) : undefined;
   return (
     <SquareLegend legend={legend}>
@@ -196,7 +192,7 @@ function Pie({ d, design }: { d: Data; design: string }) {
               />
             ))}
             {design !== "Pie" ? (
-              <PieCenter defaultLabel={d.series?.[0] || "Revenue"} prefix="" formatOptions={{ notation: "compact", maximumFractionDigits: 1 } as any} />
+              <PieCenter defaultLabel="Revenue" prefix="" formatOptions={{ notation: "compact", maximumFractionDigits: 1 } as any} />
             ) : null}
           </PieChart>
         </div>
@@ -214,7 +210,7 @@ function RingView({ d, design }: { d: Data; design: string }) {
   }));
   const wanted = design === "Thin" ? 6 : design === "Thick" ? 22 : 14;
   return (
-    <SquareLegend legend={<SideLegend progress items={data} format={(v) => d.formatValue ? d.formatValue(0, v) : compact(v)} />}>
+    <SquareLegend legend={<SideLegend progress items={data} />}>
       {(size) => {
         /* Rings grow outward from baseInnerRadius: solve it so the outermost
            ring lands inside the square (padding 8) at any stroke width. */
@@ -251,9 +247,10 @@ function Radial({ d, design }: { d: Data; design: string }) {
      made the axis labels collide. */
   const data = d.months.slice(-12).map(([m, rev, inv]) => ({ month: monthLabel(m), revenue: rev, invoice: inv }));
   const series = [
-    { dataKey: "revenue", label: d.series?.[0] || "Revenue", color: "var(--chart-1)" },
-    { dataKey: "invoice", label: d.series?.[1] || "Invoice", color: "var(--chart-3)" },
+    { dataKey: "revenue", label: "Revenue", color: "var(--chart-1)" },
+    { dataKey: "invoice", label: "Invoice", color: "var(--chart-3)" },
   ];
+  const maxStack = Math.max(...data.map((x) => x.revenue + x.invoice), 1);
   const maxSingle = Math.max(...data.map((x) => Math.max(x.revenue, x.invoice)), 1);
   return (
     <Measure>
@@ -269,24 +266,21 @@ function Radial({ d, design }: { d: Data; design: string }) {
               xDataKey="month"
               series={series as any}
               angleType="band"
-              maxValue={maxSingle}
+              maxValue={design === "Lines" ? maxSingle : maxStack}
               maxWidth={Math.min(w, h - 28)}
               layout={{ bandOuter: 0.7, axisLabel: 0.84 } as any}
             >
               <RadialAxis labelOrientation="horizontal" />
               {design === "Dots" ? <RadialDotBar rows={12} /> : null}
               {design === "Bars" || design === "Glow" ? <RadialBar cornerRadius={3} stackGap={1} /> : null}
-              {design !== "Lines" && data.some((x) => x.invoice) ? (
-                <RadialLine dataKey="invoice" stroke="var(--chart-3)" strokeWidth={2} maxValue={maxSingle} />
-              ) : null}
               {design === "Lines" ? (
                 <>
                   <RadialLine dataKey="invoice" stroke="var(--chart-3)" strokeWidth={2} maxValue={maxSingle} />
                   <RadialLine dataKey="revenue" stroke="var(--chart-1)" strokeWidth={2.5} maxValue={maxSingle} />
                 </>
               ) : null}
-              <RadialCenter defaultLabel={d.series?.[0] || "Revenue"} formatOptions={{ notation: "compact", maximumFractionDigits: 1 } as any} />
-              <RadialLegend formatValue={(v: number) => d.formatValue ? d.formatValue(0, v) : compact(v)} />
+              <RadialCenter defaultLabel="Revenue" formatOptions={{ notation: "compact", maximumFractionDigits: 1 } as any} />
+              <RadialLegend formatValue={compact} />
             </RadialChart>
           </div>
         </div>
@@ -304,18 +298,13 @@ function Radar({ d, design }: { d: Data; design: string }) {
   const maxRev = Math.max(...buckets.map((m) => m[1]), 1);
   const maxInv = Math.max(...buckets.map((m) => m[2]), 1);
   const data = [
-    { label: d.series?.[0] || "Revenue", color: "var(--chart-1)", values: Object.fromEntries(buckets.map(([, r], i) => [`b${i}`, Math.sqrt(r / maxRev) * 88])) },
-    { label: d.series?.[1] || "Invoice", color: "var(--chart-3)", values: Object.fromEntries(buckets.map(([, , v], i) => [`b${i}`, Math.sqrt(v / maxInv) * 88])) },
+    { label: "Revenue", color: "var(--chart-1)", values: Object.fromEntries(buckets.map(([, r], i) => [`b${i}`, Math.sqrt(r / maxRev) * 88])) },
+    { label: "Invoice", color: "var(--chart-3)", values: Object.fromEntries(buckets.map(([, , v], i) => [`b${i}`, Math.sqrt(v / maxInv) * 88])) },
   ];
   /* RadarArea has no fillOpacity prop (fill is fixed at 0.15); Outline/Dots
      lower the polygon fill via a scoped style on the area paths only. */
   const cls = design === "Outline" ? "gb-radar-outline" : design === "Dots" ? "gb-radar-dots" : "";
   return (
-    <div style={{ width: "100%", height: "100%", display: "flex", flexDirection: "column" }}>
-      <div style={{ fontSize: 11.5, color: "var(--chart-label,#64748b)", padding: "0 4px 2px" }}>
-        {`${d.series?.[0] || "Revenue"} vs ${d.series?.[1] || "Invoice"} by period · sqrt scale`}
-      </div>
-      <div style={{ flex: 1, minHeight: 0 }}>
     <SquareLegend>
       {(size) => (
         <div className={cls} style={design === "Glow" ? { filter: "drop-shadow(0 0 12px color-mix(in oklch, var(--chart-1) 55%, transparent))" } : undefined}>
@@ -339,8 +328,6 @@ function Radar({ d, design }: { d: Data; design: string }) {
         </div>
       )}
     </SquareLegend>
-      </div>
-    </div>
   );
 }
 
@@ -376,7 +363,7 @@ function Funnel({ d, design }: { d: Data; design: string }) {
            bottom segments; the value is in the legend/tooltip surfaces. */
         showValues={false}
         showLabels
-        formatValue={(v: number) => d.formatValue ? d.formatValue(0, v) : compact(v)}
+        formatValue={compact}
         labelLayout="grouped"
         labelOrientation="horizontal"
         labelAlign="center"

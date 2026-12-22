@@ -6,9 +6,10 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use pbi_core::container::Container;
 use pbi_core::{
-    ChangeKind, CoreError, FileChange, OpenOptions, OpenedDocument, ProjectFingerprint, open_path,
-    save_as_project, save_in_place,
+    ChangeKind, CoreError, FileChange, OpenOptions, OpenedDocument, ProjectFingerprint,
+    edited_document, open_bytes, open_path, pbix_bytes, save_as_project, save_in_place,
 };
 use pbi_model::{
     AddPage, AddVisual, AddVisualField, ChangeVisualType, Command, Condition, DeletePage,
@@ -1177,8 +1178,11 @@ fn legacy_layout_visual_edits_save_and_reopen() {
     );
 }
 
+/// A projection change on a legacy layout is written by rewriting the
+/// visual's `prototypeQuery` (it used to be refused, which made every
+/// field edit of a PBIX dashboard unsaveable).
 #[test]
-fn legacy_layout_projection_changes_are_refused() {
+fn legacy_layout_projection_changes_are_written() {
     let Some(pbix) = microsoft_samples()
         .into_iter()
         .find(|p| p.to_string_lossy().contains("Regional Sales"))
@@ -1192,20 +1196,36 @@ fn legacy_layout_projection_changes_are_refused() {
         .iter_mut()
         .flat_map(|r| &mut r.pages)
         .flat_map(|p| &mut p.visuals)
-        .find(|v| !v.projections.is_empty())
+        .find(|v| v.projections.len() > 1)
         .unwrap();
+    let visual_name = visual.name.clone();
     visual.projections.pop();
+    let want: Vec<(String, String)> = visual
+        .projections
+        .iter()
+        .map(|p| (p.role.clone(), format!("{:?}", p.field)))
+        .collect();
     let dir = tempfile::Builder::new()
         .prefix("pbi-core-save-as-")
         .tempdir_in(env!("CARGO_TARGET_TMPDIR"))
         .unwrap();
     let out = dir.path().join("legacy");
-    let err = save_as_project(&opened, &edited, &out, false, &OpenOptions::default()).unwrap_err();
-    assert!(
-        matches!(&err, CoreError::Save(m) if m.contains("legacy layout")),
-        "{err}"
-    );
-    assert!(!out.exists());
+    let outcome = save_as_project(&opened, &edited, &out, false, &OpenOptions::default()).unwrap();
+    let reopened = open(&out.join(&outcome.pbip_file));
+    let visual = reopened
+        .document
+        .reports
+        .iter()
+        .flat_map(|r| &r.pages)
+        .flat_map(|p| &p.visuals)
+        .find(|v| v.name == visual_name)
+        .unwrap();
+    let got: Vec<(String, String)> = visual
+        .projections
+        .iter()
+        .map(|p| (p.role.clone(), format!("{:?}", p.field)))
+        .collect();
+    assert_eq!(got, want);
 }
 
 #[test]
@@ -1600,4 +1620,73 @@ fn a_deleted_page_restored_after_a_save_keeps_its_filters_and_properties() {
             path.display()
         );
     }
+}
+
+/// A report edit written back into a PBIX keeps the embedded data: the
+/// `DataModel` part is byte-identical and the reopened file shows the
+/// edited visual type with the same model. (Converting the dashboard to
+/// a PBIP project instead — the old web auto-save — dropped the data.)
+#[test]
+fn pbix_write_back_keeps_the_embedded_data_model() {
+    let path = std::env::var_os("DASHCRAFT_REFERENCE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../reference"))
+        .join("samples/microsoft/Regional Sales Sample.pbix");
+    if !path.exists() {
+        println!("SKIP: {} missing", path.display());
+        return;
+    }
+    let original = std::fs::read(&path).unwrap();
+    let opened = open(&path);
+    assert_eq!(opened.document.source.format, SourceFormat::Pbix);
+    let data_model = opened.container.read("DataModel").unwrap();
+    assert!(!data_model.is_empty());
+
+    // Convert the first chart visual to a donut, as the gallery does.
+    let visual = opened
+        .document
+        .reports
+        .iter()
+        .flat_map(|r| &r.pages)
+        .flat_map(|p| &p.visuals)
+        .find(|v| v.visual_type.ends_with("Chart") && v.visual_type != "donutChart")
+        .expect("the sample has a chart visual")
+        .clone();
+    let mut edited = opened.document.clone();
+    ChangeVisualType {
+        visual: visual.id,
+        visual_type: "donutChart".into(),
+    }
+    .apply(&mut edited)
+    .unwrap();
+    let synced = edited_document(&opened, &edited).unwrap();
+    let bytes = pbix_bytes(&synced, &original).unwrap();
+
+    let reopened = open_bytes("sample.pbix", bytes, &OpenOptions::default()).unwrap();
+    assert_eq!(reopened.document.source.format, SourceFormat::Pbix);
+    assert_eq!(reopened.container.read("DataModel").unwrap(), data_model);
+    assert_eq!(
+        reopened.document.model.as_ref().map(|m| m.tables.len()),
+        opened.document.model.as_ref().map(|m| m.tables.len())
+    );
+    let converted = reopened
+        .document
+        .reports
+        .iter()
+        .flat_map(|r| &r.pages)
+        .flat_map(|p| &p.visuals)
+        .find(|v| v.name == visual.name)
+        .expect("the converted visual reopens");
+    assert_eq!(converted.visual_type, "donutChart");
+    // The type change may remap wells; the fields themselves stay.
+    let fields = |v: &Visual| {
+        let mut fields: Vec<String> = v
+            .projections
+            .iter()
+            .map(|p| format!("{:?}", p.field))
+            .collect();
+        fields.sort();
+        fields
+    };
+    assert_eq!(fields(converted), fields(&visual));
 }

@@ -7,62 +7,32 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 
 ## 2026-12-22
 
-### Chart hover data + catalog dedupe (chart-bklit)
+### Published PBIX auto-save keeps its embedded data
 
-- **What**: shared hover model in `app/src/lib/animated.ts` (48 types:
-  category + series + format-string values, share %, snap geometry) drives
-  spring-follow tooltips, crosshair and sibling dim in AnimatedVisual
-  (editor + dashboard) and Fidelity ReportCanvas; bklit island receives
-  series names + `formatValue`, roots persist across generations for
-  morph. Catalog: `process.env.NODE_ENV` shim fixes the bklit bundle
-  crash (Combo was empty), duplicate Composed card removed (Designs
-  39→38, Visuals 42 unique), subtitles/notes corrected to drawn data.
-- **Why**: king audit 2026-12-22: hover showed no data and movement did
-  not match PowerBA/bklit; Designs/Visuals doubled charts.
-- **Numbers**: animated tests 21/21 (5 new); catalog console errors 0.
-
-### Backend read-only sample gate + slug case handling (chart-bklit)
-
-- **What**: `crates/powerbin-web/src/main.rs` only. New pure `ops_gate`:
-  on the bundled sample slug every `mutates_document` command except
-  `canvas.*`/`data.refresh` (plus `doc.save`/`doc.saveAs` regardless of
-  metadata) is refused even with `edit: true`; other published dashboards
-  keep the view-mode gate and Edit-mode auto-save. Slugs canonicalise
-  case-insensitively in ops/app workspaces and the dashboard API,
-  `/d/<Slug>` 308-redirects to the canonical slug, and publishing a
-  mixed-case slug suggests the lowercase form. Error sanitising now also
-  covers quoted/`=`-assigned/colon-suffixed and relative document paths
-  and the structured error `data`. Delete resolves the canonical slug
-  before touching the filesystem.
-- **Why**: live audit 2026-12-22: sample auto-save failed on the
-  read-only volume and leaked the server path; the UI-only read-only
-  state could be bypassed by sending `edit: true` to `/api/ops`.
-- **Numbers**: 3 new unit tests (gate matrix sample/published, slug
-  suggestion, path sanitising); YoY fixture and `EXPECTED.md` untouched.
-
-### Animated bklit effects + audit bug batch (chart-bklit)
-
-- **What**: shared Animated SVG renderer gains palette gradients, rounded
-  bars, smooth (Catmull-Rom) line/area with markers, donut center total +
-  series label, datum hover highlight/dim; pie/donut/scatter use the bklit
-  island in the dashboard view and its hover is no longer blocked by the
-  cross-filter point overlay. Animated style no longer covers slicers or
-  decorative visuals. KPI count-up runs on first entrance only and percent
-  titles cannot explode currency values. Relative-date/range slicers reset
-  busy state in `finally` and Clear tracks the applied filter. Top-N tables
-  sort by the sales-like measure. Sample read-only disables Refresh, Load
-  CSV and blob-map edits. Fit-to-page pad uses border-box; dashboard fit
-  reserves the header. Visuals catalog keeps its own Chord/Funnel/Radar/
-  Parallel/Streamgraph/Pictogram renderers (bklit aliases no longer
-  overwrite them), anchors de-duplicate nested cards, country names are
-  English. Fidelity geometry is untouched (opacity/filter hover only).
-- **Why**: live audit 2026-12-22: Animated broke slicers and KPI cards,
-  relative-date Clear stuck disabled, charts lacked PowerBA/bklit effects.
-- **Numbers**: `npm run check` 260 tests pass (2 new animated tests),
-  `npm run build` succeeds; before/after chart screenshots plus landing,
-  documentation, Visuals, Designs and editor shells at desktop and mobile
-  widths. YoY matrix total left as recorded in EXPECTED.md (+122.9% total
-  vs +22.9% for the 2025 row) pending ground-truth evidence.
+- **What**: web auto-save of a published PBIX wrote a PBIP project into
+  the dashboard folder and repointed the registry at the `.pbip`, which
+  carries no embedded data — reopening showed "No data" everywhere and
+  refresh failed on the author's local `File.Contents` paths. Now
+  `doc.save` for a published PBIX writes report edits back into the
+  `.pbix` itself (`pbi_core::pbix_bytes`: edited report parts merged
+  into the original archive, `DataModel` byte-identical, result verified
+  to reopen, atomic replace; registry stays on the `.pbix`). Model
+  edits are refused with the file untouched. Guards refuse the old
+  conversion (`doc.saveAs` into the slug folder, repointing the registry
+  at a `.pbip` beside a `.pbix`) so a stale front end cannot re-break a
+  dashboard. `change_visual_type` remaps fields onto the new type's
+  wells (table `Values` → donut `Category`/`Y`; dropping them was the
+  empty-donut bug), and legacy-layout sync rewrites a visual's
+  `prototypeQuery` for projection/sort edits instead of refusing them.
+- **Why**: critical data-loss bug on the live portfolio dashboards.
+- **Numbers**: local E2E against the FMCG PBIX (publish → refresh
+  Sales 7701 rows → tableEx→donutChart → auto-save → reopen): registry
+  still `.pbix`, `DataModel` hash unchanged, donut reopens with
+  Category/Y fields, render has 0 "No data", model-edit save refused
+  with the file byte-identical. Targeted tests: pbi-core
+  save_in_place 24/24, pbi-model report_authoring 7/7, pbi-ops
+  report_authoring 3/3, app check 268/268; clippy clean on touched
+  crates. Full nextest not run (per instruction for this fix).
 
 ### Landing page and catalog fixes
 

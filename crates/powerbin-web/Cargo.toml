@@ -14,6 +14,7 @@ path = "src/main.rs"
 
 [dependencies]
 pbi-ai = { workspace = true }
+pbi-core = { workspace = true }
 pbi-model = { workspace = true }
 pbi-ops = { workspace = true }
 pbi-session = { workspace = true }

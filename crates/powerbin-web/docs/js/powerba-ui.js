@@ -2,23 +2,7 @@
  var q=new URLSearchParams(location.search);var theme=q.get('theme')||localStorage.getItem('powerba-theme')||'light';
  document.documentElement.dataset.theme=theme;
  if(q.get('collapsed')==='1'||localStorage.getItem('powerba-collapsed')==='1')document.body.classList.add('pba-collapsed');
- var page=location.pathname.replace(/\/$/,'')||'/';
- /* Docs pages already carry the landing header: injecting the drawer +
-    topbar too left hidden chrome, a 232px body offset and a second nav.
-    Only apply the theme and wire the page's own toggle there. */
- if(document.querySelector('header.nav')){
-  document.body.classList.add('pba-public');
-  var toggle=document.getElementById('themeToggle');
-  var paint=function(){if(!toggle)return;var dark=document.documentElement.dataset.theme==='dark';
-   toggle.textContent=dark?'Light':'Dark';toggle.setAttribute('aria-label',dark?'Switch to light theme':'Switch to dark theme')};
-  paint();
-  window.powerbaToggleTheme=function(){
-   var next=document.documentElement.dataset.theme==='dark'?'light':'dark';
-   document.documentElement.dataset.theme=next;localStorage.setItem('powerba-theme',next);paint();
-   window.dispatchEvent(new Event('resize'))};
-  if(toggle)toggle.onclick=window.powerbaToggleTheme;
-  return;
- }
+ var page=location.pathname;
  var links=[['/','D','Dashboards'],['/visuals','V','Visuals'],['/designs','S','Designs'],['/app','A','Open app']];
  var drawer=document.createElement('nav');drawer.className='pba-drawer';drawer.setAttribute('aria-label','PowerBIN documentation');
  drawer.innerHTML=links.map(function(l){return '<a href="'+l[0]+'"'+(page===l[0]?' class="active"':'')+' title="'+l[2]+'"><span class="pba-ico">'+l[1]+'</span><span class="pba-label">'+l[2]+'</span></a>'}).join('');

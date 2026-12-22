@@ -35,41 +35,16 @@ import {
 import { Grid } from "./bklit-src/charts/grid";
 import { XAxis } from "./bklit-src/charts/x-axis";
 import { YAxis } from "./bklit-src/charts/y-axis";
-import { ChartTooltip, TooltipContent } from "./bklit-src/charts/tooltip";
+import { ChartTooltip } from "./bklit-src/charts/tooltip";
 import { PatternPreset } from "./bklit-src/charts/pattern-preset";
 import { LinearGradient } from "./bklit-src/charts/gradients";
 
 export interface Data {
-  months: [string, number, number, number?][]; // [label, revenue, invoice, qty]
+  months: [string, number, number][]; // [label "YYYY-MM", revenue, invoice]
   cats: [string, number][];
   dests: [string, number][];
   destNames?: Record<string, string>;
-  /** Real monthly category stacks for the Composed "Stacked" design. */
-  combo?: { label: string; revenue: number; invoice: number; qty: number;
-    cat4: number; cat7: number; cat8: number; other: number }[];
-  /** Real measure names behind revenue/invoice (PowerBIN visual data);
-   * absent in the PowerBA catalog, where the generic names are right. */
-  series?: string[];
-  /** Format a measure value with its model format string. */
-  formatValue?: (series: number, value: number) => string;
 }
-
-/** Tooltip panel with the real category as title and real measure names
- * + formatted values as rows (the default panel titles line/area charts
- * with the synthetic spread date and labels rows revenue/invoice). */
-const tipContent = (d: Data, keys: [string, number, string][]) =>
-  ({ point }: { point: Record<string, unknown> }) => (
-    <TooltipContent
-      title={String(point.label ?? point.fullName ?? point.name ?? "")}
-      rows={keys
-        .filter(([k]) => point[k] != null)
-        .map(([k, si, color]) => ({
-          color,
-          label: d.series?.[si] || k,
-          value: d.formatValue ? d.formatValue(si, Number(point[k])) : compact(Number(point[k])),
-        }))}
-    />
-  );
 
 const C = [
   "var(--chart-1)",
@@ -130,17 +105,15 @@ interface MonthRow {
   label: string;
   revenue: number;
   invoice: number;
-  qty: number;
   pnl: number;
 }
 const monthRows = (d: Data): MonthRow[] =>
   (d.months || [])
-    .map(([label, revenue, invoice, qty], i, arr) => ({
+    .map(([label, revenue, invoice], i, arr) => ({
       date: parseMonth(label, i),
       label,
       revenue,
       invoice,
-      qty: qty || 0,
       // month-over-month revenue change: crosses zero like a P/L series
       pnl: i === 0 ? 0 : revenue - arr[i - 1][1],
     }))
@@ -242,7 +215,7 @@ function renderArea(d: Data, design: string): React.ReactNode {
         <YAxis yAxisId="right" orientation="right" formatValue={compact} />
       )}
       <XAxis numTicks={TICKS as any} labels={xLabels(rows)} />
-      <ChartTooltip content={tipContent(d, invoice ? [["revenue", 0, C[0]], ["invoice", 1, C[2]]] : [["revenue", 0, C[0]]])} />
+      <ChartTooltip />
     </AreaChart>
   );
 }
@@ -265,15 +238,10 @@ function renderBar(d: Data, design: string): React.ReactNode {
             ([label, revenue]) =>
               [fmtLabel(label), revenue] as [string, number],
           );
-  // Real visual data (series supplied) keeps its saved order and every
-  // category; only the catalog demo aggregates to top-6 + Other.
-  const barSource = d.series?.length ? source : top6Other(source);
-  const rows = barSource.map(([name, value], i) => ({
+  const rows = top6Other(source).map(([name, value], i) => ({
     // horizontal destination names stay full (BarYAxis truncates visually);
     // vertical category labels must be short or they run offside
     name: horizontal ? name : shortCat(name),
-    fullName: name,
-    label: name,
     value,
     color: name === "Other" ? C[4] : C[i % C.length],
   }));
@@ -356,7 +324,7 @@ function renderBar(d: Data, design: string): React.ReactNode {
         ) : (
           <BarXAxis maxLabels={7} />
         )}
-        <ChartTooltip content={tipContent(d, [["value", 0, C[0]]])} />
+        <ChartTooltip />
       </BarChart>
     </div>
   );
@@ -415,63 +383,27 @@ function renderLine(d: Data, design: string): React.ReactNode {
         <YAxis yAxisId="right" orientation="right" formatValue={compact} />
       )}
       <XAxis numTicks={TICKS as any} labels={xLabels(rows)} />
-      <ChartTooltip content={tipContent(d, invoice ? [["revenue", 0, C[0]], ["invoice", 1, C[2]]] : [["revenue", 0, C[0]]])} />
+      <ChartTooltip />
     </LineChart>
   );
 }
 
 /* -------------------------------------------------------------- composed */
 function renderComposed(d: Data, design: string): React.ReactNode {
+  const rows = monthRows(d);
+  if (!rows.length) return empty;
   const has = matcher(design);
   const minimal = has("minimal", "clean");
   const gradientId = nextId("composed-gradient");
   const glow = has("glow", "neon", "powerviz");
-  const areaLine = has("area");
-  const dual = has("dual");
-  const stacked = has("stacked", "stack");
-  /* Stacked uses the real category split when supplied (combo rows);
-     otherwise it falls back to bar+line rather than inventing a split. */
-  const comboRows = stacked && d.combo?.length
-    ? d.combo.map((r) => ({ date: parseMonth(r.label), label: r.label,
-        revenue: r.revenue, invoice: r.invoice, qty: r.qty, pnl: 0,
-        cat4: r.cat4, cat7: r.cat7, cat8: r.cat8, other: r.other }))
-    : null;
-  const rows = comboRows || monthRows(d);
-  if (!rows.length) return empty;
-  const invoice = hasInvoice(rows as MonthRow[]);
-  const hasQty = rows.some((r: any) => r.qty);
-  const lineKey = dual ? "revenue" : areaLine && hasQty ? "qty" : "invoice";
-  const showLine = dual || (lineKey === "qty" ? hasQty : invoice);
-  const legend = (
-    <div style={{ display: "flex", gap: 14, flexWrap: "wrap", fontSize: 11.5,
-      color: "var(--chart-label,#64748b)", padding: "0 4px 2px" }}>
-      {(stacked && comboRows
-        ? [["Category4", C[0]], ["Category7", C[1]], ["Category8", C[3]],
-           ["Other", C[4]], ["Invoice", C[2]]]
-        : dual
-          ? [[`${d.series?.[1] || "QTY"} (left)`, C[1]], [`${d.series?.[0] || "Revenue"} (right)`, C[2]]]
-          : [[d.series?.[0] || "Revenue", C[0]],
-             [d.series?.[1] || (lineKey === "qty" ? "QTY" : "Invoice"), C[2]]]
-      ).map(([name, color]) => (
-        <span key={name} style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
-          <span style={{ width: 9, height: 9, borderRadius: "50%", background: color }} />
-          {name}
-        </span>
-      ))}
-    </div>
-  );
+  const invoice = hasInvoice(rows);
   return (
-    <div style={{ ...FILL, display: "flex", flexDirection: "column" }}>
-      {legend}
-      <div style={{ flex: 1, minHeight: 0 }}>
     <ComposedChart
       data={rows as any}
       aspectRatio=""
       style={FILL}
-      margin={{ top: 18, right: showLine && !minimal ? 58 : 24, bottom: 28, left: 58 }}
+      margin={{ top: 18, right: invoice && !minimal ? 58 : 24, bottom: 28, left: 58 }}
       maxBarSize={42}
-      stacked={!!comboRows}
-      stackGap={comboRows ? 2 : 0}
       yDomains={
         {
           left: ([, max]: [number, number]) =>
@@ -491,24 +423,7 @@ function renderComposed(d: Data, design: string): React.ReactNode {
         />
       )}
       {!minimal && <Grid horizontal />}
-      {comboRows ? (
-        <>
-          <SeriesBar dataKey="cat4" yAxisId="left" radius={4}
-            fill={`color-mix(in oklch, ${C[0]} 72%, transparent)`} stroke={C[0]} />
-          <SeriesBar dataKey="cat7" yAxisId="left" radius={4}
-            fill={`color-mix(in oklch, ${C[1]} 72%, transparent)`} stroke={C[1]} />
-          <SeriesBar dataKey="cat8" yAxisId="left" radius={4}
-            fill={`color-mix(in oklch, ${C[3]} 72%, transparent)`} stroke={C[3]} />
-          <SeriesBar dataKey="other" yAxisId="left" radius={4}
-            fill={`color-mix(in oklch, ${C[4]} 72%, transparent)`} stroke={C[4]} />
-        </>
-      ) : areaLine ? (
-        <Area dataKey="revenue" yAxisId="left" fill={C[0]} stroke={C[0]}
-          fillOpacity={0.38} curve={curveMonotoneX} showMarkers />
-      ) : dual ? (
-        <SeriesBar dataKey="qty" yAxisId="left" radius={5}
-          fill={`color-mix(in oklch, ${C[1]} 72%, transparent)`} stroke={C[1]} />
-      ) : has("lollipop", "dots", "marker") ? (
+      {has("lollipop", "dots", "marker") ? (
         <Scatter
           dataKey="revenue"
           yAxisId="left"
@@ -531,9 +446,9 @@ function renderComposed(d: Data, design: string): React.ReactNode {
           stroke={C[0]}
         />
       )}
-      {showLine && (
+      {invoice && (
         <Line
-          dataKey={lineKey}
+          dataKey="invoice"
           yAxisId="right"
           stroke={C[2]}
           curve={has("step") ? curveStep : curveMonotoneX}
@@ -545,16 +460,12 @@ function renderComposed(d: Data, design: string): React.ReactNode {
         />
       )}
       {!minimal && <YAxis yAxisId="left" formatValue={compact} />}
-      {!minimal && showLine && (
+      {!minimal && invoice && (
         <YAxis yAxisId="right" orientation="right" formatValue={compact} />
       )}
-      <XAxis numTicks={TICKS as any} labels={xLabels(rows as MonthRow[])} />
-      <ChartTooltip content={tipContent(d, dual
-        ? [["qty", 1, C[1]], ["revenue", 0, C[2]]]
-        : showLine ? [["revenue", 0, C[0]], [lineKey, 1, C[2]]] : [["revenue", 0, C[0]]])} />
+      <XAxis numTicks={TICKS as any} labels={xLabels(rows)} />
+      <ChartTooltip />
     </ComposedChart>
-      </div>
-    </div>
   );
 }
 
@@ -574,7 +485,6 @@ function renderCandlestick(d: Data, design: string): React.ReactNode {
         label,
         revenue,
         invoice: 0,
-        qty: 0,
         pnl: 0,
         open,
         close,
@@ -616,7 +526,7 @@ function renderCandlestick(d: Data, design: string): React.ReactNode {
         />
       )}
       <Candlestick
-        positiveFill={has("hollow") ? "transparent" : glow ? `url(#${gradPos})` : C[1]}
+        positiveFill={glow ? `url(#${gradPos})` : C[1]}
         negativeFill={glow ? `url(#${gradNeg})` : C[4]}
         fadedOpacity={0.25}
         {...(pattern
@@ -625,13 +535,13 @@ function renderCandlestick(d: Data, design: string): React.ReactNode {
               bodyPatternNegative: `url(#${patternNeg})`,
             }
           : {})}
-        {...(has("hollow", "sharp", "outline")
-          ? { insideStrokeWidth: 1.8 }
+        {...(has("sharp", "outline")
+          ? { insideStrokeWidth: 1.5 }
           : {})}
       />
       {!minimal && <YAxis formatValue={compact} />}
       <XAxis numTicks={TICKS as any} labels={xLabels(rows)} />
-      <ChartTooltip showCrosshair={false} showDots={false} content={tipContent(d, [["revenue", 0, C[0]]])} />
+      <ChartTooltip showCrosshair={false} showDots={false} />
     </CandlestickChart>
   );
 }
@@ -683,7 +593,7 @@ function renderScatter(d: Data, design: string): React.ReactNode {
           <YAxis yAxisId="right" orientation="right" formatValue={compact} />
         )}
         <XAxis numTicks={TICKS as any} labels={xLabels(rows)} />
-        <ChartTooltip content={tipContent(d, invoice ? [["revenue", 0, C[0]], ["invoice", 1, C[2]]] : [["revenue", 0, C[0]]])} />
+        <ChartTooltip />
       </ScatterChart>
     </div>
   );
@@ -695,39 +605,6 @@ function renderProfitLoss(d: Data, design: string): React.ReactNode {
   if (!rows.length) return empty;
   const has = matcher(design);
   const minimal = has("minimal", "clean");
-  if (has("bar")) {
-    const barRows = rows.map((r) => ({ ...r,
-      pnlUp: Math.max(r.pnl, 0), pnlDown: Math.min(r.pnl, 0) }));
-    return (
-      <div style={{ ...FILL, display: "flex", flexDirection: "column" }}>
-        <div style={{ fontSize: 11.5, color: "var(--chart-label,#64748b)", padding: "0 4px 2px" }}>
-          {`${d.series?.[0] || "MoM revenue"} change · green up, red down`}
-        </div>
-        <div style={{ flex: 1, minHeight: 0 }}>
-          <ComposedChart data={barRows as any} aspectRatio="" style={FILL}
-            margin={MARGIN} maxBarSize={30} stacked>
-            <Grid highlightRowValues={[0]} horizontal={!minimal} />
-            <SeriesBar dataKey="pnlUp" yAxisId="left" radius={3}
-              fill="var(--chart-2)" stroke="var(--chart-2)" />
-            <SeriesBar dataKey="pnlDown" yAxisId="left" radius={3}
-              fill="var(--chart-5)" stroke="var(--chart-5)" />
-            {!minimal && <YAxis yAxisId="left" formatValue={compact} />}
-            <XAxis numTicks={TICKS as any} labels={xLabels(rows)} />
-            <ChartTooltip
-              indicatorColor={(point: any) => profitLossColor(point.pnl ?? 0)}
-              content={({ point }: any) => (
-                <TooltipContent title={String(point.label ?? "")} rows={[{
-                  color: profitLossColor(point.pnl ?? 0),
-                  label: resolveProfitLossTooltipLabel(`${d.series?.[0] || "MoM Revenue"} change`),
-                  value: `${(point.pnl ?? 0) > 0 ? "+" : ""}${d.formatValue ? d.formatValue(0, point.pnl ?? 0) : compact(point.pnl ?? 0)}`,
-                }]} />
-              )}
-            />
-          </ComposedChart>
-        </div>
-      </div>
-    );
-  }
   return (
     <LineChart data={rows as any} aspectRatio="" style={FILL} margin={MARGIN}>
       <Grid highlightRowValues={[0]} horizontal={!minimal} />
@@ -757,13 +634,13 @@ function renderProfitLoss(d: Data, design: string): React.ReactNode {
       <XAxis numTicks={TICKS as any} labels={xLabels(rows)} />
       <ChartTooltip
         indicatorColor={(point: any) => profitLossColor(point.pnl ?? 0)}
-        content={({ point }: any) => (
-          <TooltipContent title={String(point.label ?? "")} rows={[{
+        rows={(point: any) => [
+          {
             color: profitLossColor(point.pnl ?? 0),
-            label: resolveProfitLossTooltipLabel(`${d.series?.[0] || "MoM Revenue"} change`),
-            value: `${(point.pnl ?? 0) > 0 ? "+" : ""}${d.formatValue ? d.formatValue(0, point.pnl ?? 0) : compact(point.pnl ?? 0)}`,
-          }]} />
-        )}
+            label: resolveProfitLossTooltipLabel("MoM Revenue"),
+            value: point.pnl ?? 0,
+          },
+        ]}
       />
     </LineChart>
   );
@@ -793,11 +670,6 @@ function renderLive(d: Data, design: string): React.ReactNode {
     return label ? fmtLabel(label) : "";
   };
   return (
-    <div style={{ ...FILL, display: "flex", flexDirection: "column" }}>
-      <div style={{ fontSize: 11.5, color: "var(--chart-label,#64748b)", padding: "0 4px 2px" }}>
-        {d.series?.[0] ? `${d.series[0]} · replaying periods, not a live feed` : "Replaying sample months, not a live feed"}
-      </div>
-      <div style={{ flex: 1, minHeight: 0, position: "relative" }}>
     <div className="bklit-group-a-live" style={{ ...FILL, position: "relative", ["--popover" as any]: "var(--chart-tooltip-background,#111827)", ["--popover-foreground" as any]: "var(--chart-tooltip-foreground,#f9fafb)" }}>
       {/* Axis text follows the theme foreground, but the live badge sits on
           the dark tooltip pill in both themes: its monospace text must stay
@@ -818,7 +690,7 @@ function renderLive(d: Data, design: string): React.ReactNode {
         stroke={C[0]}
         strokeWidth={has("glow", "neon", "solid", "flat") ? 3 : 2.5}
         curve={has("step") ? curveStep : curveMonotoneX}
-        fill={has("area") || (!has("line", "solid", "flat") && !minimal)}
+        fill={!has("solid", "flat") && !minimal}
         pulse={!minimal}
         badge={!minimal}
         dotSize={has("dots", "marker", "point") ? 6 : 4}
@@ -834,16 +706,14 @@ function renderLive(d: Data, design: string): React.ReactNode {
           rows={(point: any) => [
             {
               color: C[0],
-              label: d.series?.[0] || "Revenue",
-              value: d.formatValue ? d.formatValue(0, Number(point.value ?? 0)) : compact(Number(point.value ?? 0)),
+              label: "Revenue",
+              value: compact(Number(point.value ?? 0)),
             },
           ]}
         />
         <LiveXAxis numTicks={4} formatTime={labelAt} />
         {!minimal && <LiveYAxis position="left" formatValue={compact} />}
       </LiveLineChart>
-    </div>
-      </div>
     </div>
   );
 }
@@ -869,7 +739,7 @@ function renderParticle(d: Data, design: string): React.ReactNode {
   if (!rows.length) return empty;
   const has = matcher(design);
   const minimal = has("minimal", "clean");
-  const effect = has("comet", "trail")
+  const effect = has("comet")
     ? "comet"
     : has("stardust", "sparkle", "dots")
       ? "stardust"
@@ -884,13 +754,12 @@ function renderParticle(d: Data, design: string): React.ReactNode {
         effect={effect as any}
         curve={has("step") ? curveStep : curveMonotoneX}
         strokeWidth={has("glow", "neon") ? 3 : 2.5}
-        density={minimal ? 3 : has("glow", "neon", "dense", "trail") ? 10 : 7}
-        {...(has("trail") ? { trail: 160 } : {})}
+        density={minimal ? 3 : has("glow", "neon", "dense") ? 10 : 7}
         spread={minimal ? 80 : 150}
       />
       {!minimal && <YAxis formatValue={compact} />}
       <XAxis numTicks={TICKS as any} labels={xLabels(rows)} />
-      <ChartTooltip content={tipContent(d, [["revenue", 0, C[0]]])} />
+      <ChartTooltip />
     </LineChart>
   );
 }

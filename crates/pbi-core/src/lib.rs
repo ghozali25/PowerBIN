@@ -82,7 +82,7 @@ pub use reader::{
     ExtraModel, FormatOutline, MetadataPart, ModelSource, OpenOptions, OpenedDocument,
     REMOTE_DESCRIPTION, ReportSource, blank_report_source, codes, open_bytes, open_path,
 };
-pub use save::{SaveOptions, export_pbit, pbip_files, pbit_bytes, save_as_pbip};
+pub use save::{SaveOptions, export_pbit, pbip_files, pbit_bytes, pbix_bytes, save_as_pbip};
 pub use save_in_place::{
     ChangeKind, FileChange, ProjectFingerprint, SaveAsOutcome, SaveOutcome, edited_document,
     save_as_project, save_in_place,

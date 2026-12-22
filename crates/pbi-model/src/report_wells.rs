@@ -350,7 +350,10 @@ pub fn move_projection(
     Ok(())
 }
 
-/// Changes `visual.visual_type`, dropping unsupported wells, excess fields,
+/// Changes `visual.visual_type`, remapping fields whose well the new type
+/// does not have onto the equivalent well (a table's `Values` become a
+/// donut's `Category`/`Y`, as Desktop's gallery conversion does — dropping
+/// them left the converted visual empty), then dropping excess fields,
 /// conflicting `Series`/multi-`Y` entries, and unprojected sorts.
 pub fn change_visual_type(visual: &mut Visual, visual_type: &str) -> Result<(), CommandError> {
     if visual.kind == VisualKind::Group {
@@ -362,6 +365,14 @@ pub fn change_visual_type(visual: &mut Visual, visual_type: &str) -> Result<(), 
         return Err(CommandError::InvalidName(visual_type.to_owned()));
     }
     visual.visual_type = visual_type.to_owned();
+    let wells = wells_for_visual_type(visual_type);
+    for p in &mut visual.projections {
+        if well_spec(visual_type, &p.role).is_none()
+            && let Some(role) = remapped_role(wells, &p.field)
+        {
+            role.clone_into(&mut p.role);
+        }
+    }
     let mut counts: HashMap<&str, usize> = HashMap::new();
     visual.projections.retain(|p| {
         let Some(spec) = well_spec(visual_type, &p.role) else {
@@ -382,6 +393,40 @@ pub fn change_visual_type(visual: &mut Visual, visual_type: &str) -> Result<(), 
     }
     prune_sort(visual);
     Ok(())
+}
+
+/// The well of the new visual type a field moves to when its old well does
+/// not exist there: measures and aggregations go to the value well,
+/// columns and hierarchy levels to the category well, each falling back
+/// to the other kind of well when the type has only one (a card's
+/// `Values`). `None` when the type has no wells at all (a textbox).
+fn remapped_role(wells: &[WellSpec], field: &FieldExpr) -> Option<&'static str> {
+    const VALUE_ROLES: &[&str] = &["Y", "Values", "Data", "Indicator", "Size", "X"];
+    const CATEGORY_ROLES: &[&str] = &[
+        "Category",
+        "Group",
+        "Rows",
+        "Series",
+        "TrendLine",
+        "Details",
+        "Columns",
+    ];
+    let is_value = field.is_measure() || matches!(field, FieldExpr::Aggregation { .. });
+    let (first, second) = if is_value {
+        (VALUE_ROLES, CATEGORY_ROLES)
+    } else {
+        (CATEGORY_ROLES, VALUE_ROLES)
+    };
+    for roles in [first, second] {
+        for role in roles {
+            if let Some(spec) = wells.iter().find(|w| w.role == *role)
+                && (!is_value || spec.accepts_measures)
+            {
+                return Some(spec.role);
+            }
+        }
+    }
+    wells.first().map(|w| w.role)
 }
 
 fn position_in_role(projections: &[Projection], role: &str, index: usize) -> Option<usize> {

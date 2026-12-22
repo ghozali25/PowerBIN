@@ -1217,11 +1217,13 @@ export async function pickFile(title: string, filters: Array<{ name: string; ext
   return typeof selected === 'string' ? selected : null
 }
 
-/** Native "Open" dialog. Returns `null` when cancelled or without a backend. */
-export async function pickPath(kind: 'file' | 'folder', title?: string): Promise<string | null> {
+/** Native "Open" dialog. Returns `null` when cancelled or without a backend.
+ * `onPicked` fires once a file is chosen (web: upload starts), so callers
+ * show busy UI then — not as a flash behind the still-open picker. */
+export async function pickPath(kind: 'file' | 'folder', title?: string, onPicked?: () => void): Promise<string | null> {
   if (!hasBackend) return null
   // Web: no folder picker; a file upload stands in for both.
-  if (isWeb) return pickAndUpload(POWER_BI_EXTENSIONS)
+  if (isWeb) return pickAndUpload(POWER_BI_EXTENSIONS, onPicked)
   const selected = await open(
     kind === 'folder'
       ? { directory: true, multiple: false, title: title ?? 'Open PBIP / TMDL folder' }
@@ -1235,6 +1237,7 @@ export async function pickPath(kind: 'file' | 'folder', title?: string): Promise
           ],
         },
   )
+  if (typeof selected === 'string') onPicked?.()
   return typeof selected === 'string' ? selected : null
 }
 

@@ -34,7 +34,7 @@
 
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
 /* Color scheme dark signals native form controls and scrollbars to render with dark user-agent styling */
-html{background:var(--bg-0);color-scheme:dark;-webkit-text-size-adjust:100%;scroll-padding-top:96px}
+html{background:var(--bg-0);color-scheme:dark;-webkit-text-size-adjust:100%}
 html.lenis,html.lenis body{height:auto}
 .lenis.lenis-smooth{scroll-behavior:auto!important}
 body{background:var(--bg-0);color:var(--fg);font-family:var(--font);font-size:16px;line-height:1.6;
@@ -129,17 +129,6 @@ section{position:relative}
 .menu-btn{display:none;width:40px;height:40px;border-radius:10px;place-items:center;background:rgb(255 255 255/.05)}
 .menu-btn span{display:block;width:16px;height:1.5px;background:var(--fg);transition:transform .3s}
 .menu-btn span+span{margin-top:5px}
-.mobile-nav{display:none}
-@media (max-width:1080px){
-  .menu-btn{display:grid}
-  .mobile-nav{position:absolute;top:calc(100% + 8px);left:0;right:0;display:none;flex-direction:column;gap:2px;
-    padding:10px;border-radius:16px;background:rgb(10 12 16/.96);border:1px solid var(--line-2);
-    box-shadow:0 24px 60px rgb(0 0 0/.55)}
-  .nav.open .mobile-nav{display:flex}
-  .mobile-nav a{padding:12px 14px;border-radius:10px;font-size:15px;color:var(--fg-80)}
-  .mobile-nav a:hover,.mobile-nav a.active{background:rgb(255 255 255/.06);color:var(--fg)}
-  .mobile-nav a.active{color:var(--accent-2)}
-}
 
 /* ============ Hero ============ */
 .hero{min-height:100svh;display:flex;flex-direction:column;justify-content:center;padding:112px 0 36px;overflow:hidden}
@@ -551,9 +540,7 @@ section{position:relative}
 @media (max-width:560px){.promo{left:12px;right:12px;bottom:12px;justify-content:space-between}.promo-txt{font-size:12px}}
 
 /* ============ Reveal defaults (JS adds motion) ============ */
-/* Hero fade only once GSAP is confirmed running (main.js adds .gsap-ready);
-   a failed CDN must never leave the hero invisible. */
-html.gsap-ready [data-hero-fade]{opacity:0}
+.js [data-hero-fade]{opacity:0}
 
 /* ============ Responsive ============ */
 /* Tablet breakpoint: hides desktop nav links, simplifies console sidebar and floating badges */
@@ -618,22 +605,6 @@ html.gsap-ready [data-hero-fade]{opacity:0}
   .grain{display:none}
 }
 
-/* No GSAP / reduced motion: the morph stages are a pinned scroll sequence
-   only when GSAP drives them; otherwise stack all three, fully visible. */
-html.no-gsap .morph{height:auto;overflow:visible;padding:clamp(80px,12vh,140px) 0}
-html.no-gsap .morph-inner{grid-template-columns:1fr;height:auto}
-html.no-gsap .stages{height:auto;display:grid;gap:56px}
-html.no-gsap .stage{position:static;opacity:1;visibility:visible}
-html.no-gsap .hud,html.no-gsap .rail{display:none}
-@media (prefers-reduced-motion:reduce){
-  .morph{height:auto;overflow:visible;padding:clamp(80px,12vh,140px) 0}
-  .morph-inner{grid-template-columns:1fr;height:auto}
-  .stages{height:auto;display:grid;gap:56px}
-  .stage{position:static;opacity:1;visibility:visible}
-  .hud,.rail,.scroll-cue{display:none}
-  .fill-text .line{background-position:0% 0}
-}
-
 /* ============ PowerBIN adaptations (navy/orange identity) ============ */
 :root{--bg-0:#060a14;--bg-1:#0a101e;--bg-2:#101828;--bg-3:#16213a;--accent:#f97316;--accent-2:#fb923c}
 .dash-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:16px}
@@ -670,7 +641,7 @@ html.no-gsap .hud,html.no-gsap .rail{display:none}
 /* Publish form and dashboard table fixes */
 .pub-form small{color:var(--fg-60);font-size:13px}
 .pub-form .field-error{color:#fda4af;min-height:1.2em}
-.pub-form input:user-invalid,.pub-form input[aria-invalid="true"]{border-color:#f43f5e}
+.pub-form input[aria-describedby]:invalid{border-color:#f43f5e}
 .drop-zone{border:1px dashed var(--line-2);border-radius:var(--r-lg);padding:18px;background:rgb(255 255 255/.03)}
 .drop-zone.dragging{border-color:var(--accent);background:rgb(255 106 43/.08)}
 .drop-zone span{color:var(--fg-80)}

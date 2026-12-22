@@ -60,12 +60,14 @@
 
   .pane {
     display: flex;
-    flex: none;
+    /* Panes give up width (down to a usable floor) instead of pushing the
+       last pane off-screen: at 800px the Data pane was clipped by 112px,
+       and at 1600px opening Properties+Bookmarks+Selection pushed Data
+       entirely off the right edge. Shrinking only kicks in on overflow,
+       so normal widths keep each pane's declared width. */
+    flex: 0 1 auto;
     flex-direction: column;
-    /* Never crush the canvas: a pane caps at 38vw and shrinks before the
-       centre does; its content scrolls instead of overflowing. */
-    max-width: min(38vw, 320px);
-    min-width: 168px;
+    min-width: 120px;
     min-height: 0;
     border-left: 1px solid var(--color-border);
     background: var(--color-pane);

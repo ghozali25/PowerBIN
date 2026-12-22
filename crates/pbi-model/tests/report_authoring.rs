@@ -504,3 +504,49 @@ fn added_pages_and_visuals_get_fresh_distinct_ids_and_safe_names() {
     assert!(is_valid_pbir_name("ReportSection_1-a"));
     assert!(is_valid_pbir_name("f7a9c9413fef68532313"));
 }
+
+/// Converting a table to a donut remaps its `Values` fields onto the
+/// donut's wells instead of dropping them all (an empty donut): columns
+/// become the category, measures the values.
+#[test]
+fn table_to_donut_remaps_values_onto_category_and_y() {
+    let mut doc = fixture_doc();
+    doc.reports[0].pages[0].visuals[0].visual_type = "tableEx".into();
+    let visual = doc.reports[0].pages[0].visuals[0].id;
+    let mut history = History::new();
+    for field in [col("Sales", "Region"), measure("Sales", "Revenue")] {
+        history
+            .execute(
+                &mut doc,
+                AddVisualField {
+                    visual,
+                    role: "Values".into(),
+                    field,
+                    index: None,
+                },
+            )
+            .unwrap();
+    }
+    history
+        .execute(
+            &mut doc,
+            ChangeVisualType {
+                visual,
+                visual_type: "donutChart".into(),
+            },
+        )
+        .unwrap();
+    let v = &doc.reports[0].pages[0].visuals[0];
+    assert_eq!(
+        v.projections_for("Category")
+            .map(|p| p.field.property().unwrap())
+            .collect::<Vec<_>>(),
+        vec!["Region"]
+    );
+    assert_eq!(
+        v.projections_for("Y")
+            .map(|p| p.field.property().unwrap())
+            .collect::<Vec<_>>(),
+        vec!["Revenue"]
+    );
+}

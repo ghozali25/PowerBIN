@@ -400,10 +400,13 @@ impl<'a> FilterBuilder<'a> {
         // One tuple is the AND of its column values: filter the columns
         // (like TREATAS), not the rows of a common table, whose expanded
         // table would also filter its other dimensions (dates).
-        if let Pred::In { keys, .. } = &pred
+        if let Pred::In {
+            cols: pred_cols,
+            keys,
+        } = &pred
             && keys.len() == 1
         {
-            return Ok((per_column_in(&cols, keys), Vec::new()));
+            return Ok((per_column_in(&cols, pred_cols, keys), Vec::new()));
         }
         let graph = self.snapshot.graph();
         let covers = |base: &str| {
@@ -423,10 +426,14 @@ impl<'a> FilterBuilder<'a> {
             ));
         }
         // No common table: a tuple IN is applied per column.
-        let Pred::In { keys, .. } = &pred else {
+        let Pred::In {
+            cols: pred_cols,
+            keys,
+        } = &pred
+        else {
             return Err("the condition spans tables without a relationship path".into());
         };
-        let filters = per_column_in(&cols, keys);
+        let filters = per_column_in(&cols, pred_cols, keys);
         let approx = if keys.len() > 1 {
             vec![
                 "the multi-column selection spans unrelated tables; applied column by column"
@@ -485,22 +492,36 @@ impl<'a> FilterBuilder<'a> {
 }
 
 /// An `IN` over the values of each column of the tuples `keys`.
-fn per_column_in(cols: &[ColumnRef], keys: &HashSet<Vec<ValueKey>>) -> Vec<EngineFilter> {
-    cols.iter()
+/// `pred_cols` maps each tuple position to its column in `cols` (a column
+/// may appear more than once in the condition, e.g. `(A, A) IN ((1, 2))`,
+/// which must keep nothing: the two `IN`s intersect).
+fn per_column_in(
+    cols: &[ColumnRef],
+    pred_cols: &[usize],
+    keys: &HashSet<Vec<ValueKey>>,
+) -> Vec<EngineFilter> {
+    pred_cols
+        .iter()
         .enumerate()
-        .map(|(i, col)| {
+        .filter_map(|(i, &col_idx)| {
+            let col = cols.get(col_idx)?;
             let values: HashSet<ValueKey> = keys.iter().filter_map(|t| t.get(i).cloned()).collect();
-            EngineFilter::Column(ColumnFilter::in_keys(
+            Some(EngineFilter::Column(ColumnFilter::in_keys(
                 col.table.as_str(),
                 col.column.as_str(),
                 values,
-            ))
+            )))
         })
         .collect()
 }
 
 fn single_column_filter(col: &ColumnRef, pred: Pred) -> EngineFilter {
-    if let Pred::In { keys, .. } = &pred {
+    // Only a plain `column IN (…)` becomes an `IN` filter; the same column
+    // twice (`(A, A) IN ((1, 2))`) needs the predicate, or the second
+    // value would be dropped and rows kept that the condition excludes.
+    if let Pred::In { cols, keys } = &pred
+        && cols.as_slice() == [0]
+    {
         let keys: HashSet<ValueKey> = keys.iter().filter_map(|t| t.first().cloned()).collect();
         return EngineFilter::Column(ColumnFilter::in_keys(
             col.table.as_str(),
@@ -966,6 +987,49 @@ mod tests {
             "2026-01-02T03:04:05.x",
         ] {
             assert_eq!(parse_datetime(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_column_twice_in_a_tuple_in_keeps_both_values() {
+        // `(List Price, List Price) IN ((10, 20))` can never hold; the
+        // per-column form must intersect `IN (10)` with `IN (20)`, not
+        // drop the second position.
+        let cols = vec![ColumnRef {
+            table: "Products".into(),
+            column: "List Price".into(),
+            data_type: DataType::Decimal,
+        }];
+        let keys: HashSet<Vec<ValueKey>> = [vec![
+            ValueKey::from(&Value::Integer(10)),
+            ValueKey::from(&Value::Integer(20)),
+        ]]
+        .into_iter()
+        .collect();
+        let filters = per_column_in(&cols, &[0, 0], &keys);
+        assert_eq!(filters.len(), 2);
+        let sets: Vec<HashSet<ValueKey>> = filters
+            .iter()
+            .map(|f| match f {
+                EngineFilter::Column(c) => match &c.kind {
+                    pbi_engine::FilterKind::In(set) => (**set).clone(),
+                    other => panic!("expected IN, got {other:?}"),
+                },
+                other => panic!("expected a column filter, got {other:?}"),
+            })
+            .collect();
+        assert!(sets[0].contains(&ValueKey::from(&Value::Integer(10))));
+        assert!(sets[1].contains(&ValueKey::from(&Value::Integer(20))));
+        // And the single-column form falls back to the predicate.
+        let pred = Pred::In {
+            cols: vec![0, 0],
+            keys: Arc::new(keys),
+        };
+        match single_column_filter(&cols[0], pred) {
+            EngineFilter::Column(c) => {
+                assert!(matches!(c.kind, pbi_engine::FilterKind::Predicate(_)));
+            }
+            other => panic!("expected a column filter, got {other:?}"),
         }
     }
 }

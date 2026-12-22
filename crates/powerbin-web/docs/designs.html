@@ -9,7 +9,7 @@ header{padding:28px 32px 6px}h1{margin:0;font-size:30px;letter-spacing:-.02em}he
 .card h3{margin:0 0 2px;font-size:16px}.card small{color:#6b8a99}.chart{height:320px;margin-top:8px}
 .wc span{display:inline-block;margin:4px 8px;font-weight:700}
 .picto{display:flex;gap:6px}.picto i{width:24px;height:24px;border-radius:4px;background:#e2e8f0}.picto i.on{background:#118dff}
-</style><link rel="stylesheet" href="/docs-assets/css/powerba-ui.css"><script>document.documentElement.dataset.theme=localStorage.getItem("powerba-theme")||"light"</script><link rel="stylesheet" href="/docs-assets/css/bklit.css"><script>window.process=window.process||{env:{NODE_ENV:"production"}}</script><script src="/docs-assets/js/bklit-charts.js"></script><style>
+</style><link rel="stylesheet" href="/docs-assets/css/powerba-ui.css"><script>document.documentElement.dataset.theme=new URLSearchParams(location.search).get("theme")||localStorage.getItem("powerba-theme")||"light"</script><script>window.echarts=window.echarts||{init:function(){return{setOption:function(){},resize:function(){}}},getInstanceByDom:function(){return null},graphic:{LinearGradient:function(){return{}}}};</script><link rel="stylesheet" href="/docs-assets/css/bklit.css"><script src="/docs-assets/js/bklit-charts.js"></script><style>
 .catalog-container{max-width:1440px;margin:0 auto;padding:8px 0 24px}
 .catalog-tabs{display:flex;gap:10px;padding:18px 32px 0}
 .catalog-tabs a{padding:8px 18px;border-radius:999px;background:#fff;color:#173a5e;font-weight:700;text-decoration:none;border:1px solid #dbe4ec}
@@ -38,19 +38,41 @@ main{padding:18px 36px 40px;display:grid;gap:22px}.card{background:#fff;border:1
 .bullet{position:relative;height:22px;background:rgba(127,127,127,.2);margin-top:14px}.bullet i{position:absolute;left:0;top:5px;height:12px;background:#0f7ea8}.bullet b{position:absolute;top:0;width:3px;height:22px;background:#e5484d}
 .donut-wrap{display:flex;gap:18px;align-items:center}.donut{width:96px;height:96px;border-radius:50%;background:conic-gradient(#14b8a6 0 87%,rgba(127,127,127,.25) 87%);display:grid;place-items:center}.donut span{background:#fff;color:#173f5f;width:62px;height:62px;border-radius:50%;display:grid;place-items:center;font-weight:800}
 
+/* Combo chart designs: bklit composed chart, entrance + morph on variant switch.
+   Rows: [month, revenue, invoice, qty, Category4, Category7, Category8, Other] last 12 months. */
+const COMBO=[["2021-10", 136579958888, 23836, 69998, 58707500997, 53461320261, 4572923197, 19838214433], ["2021-11", 100171280532, 60951, 115063, 46510641710, 22262832553, 13254523034, 18143283235], ["2021-12", 207881120944, 70726, 205885, 84705882704, 51380338204, 9814527006, 61980373030], ["2022-01", 247646069747, 96687, 185457, 99938084972, 72692318328, 18230603249, 56785063198], ["2022-02", 127099348014, 78181, 167479, 17696268093, 50128791117, 40377628882, 18896659922], ["2022-03", 217174899799, 142278, 240394, 77155675161, 108763061957, 8692670693, 22563491988], ["2022-04", 1271449052, 2473, 78973, 152607000, 1042866036, 7437873, 68538143], ["2022-05", 2107909827, 12592, 119796, 189466448, 1780783980, 16084313, 121575086], ["2022-06", 4363056622, 20907, 177409, 1639852371, 2209987237, 259898451, 253318563], ["2022-07", 4292927419, 46765, 106468, 2085661686, 1069637164, 355537973, 782090596], ["2022-08", 899405328, 46633, 138956, 245560131, 471625654, 120122467, 62097076], ["2022-09", 1838761264, 38535, 112349, 146941255, 1219607580, 198110457, 274101972]];
+/* Day-of-month = 2-digit year, so the bundle's "MMM d" tick labels
+   read as month-year ("Oct 21", "Feb 22") like every other chart,
+   instead of "Oct 1" / "Feb 1" which read as a day number. */
+const comboRows=COMBO.map(r=>({date:new Date(r[0]+'-'+r[0].slice(2,4)+'T00:00:00'),revenue:r[1],invoice:r[2],qty:r[3],cat4:r[4],cat7:r[5],cat8:r[6],other:r[7]}));
+const comboLegend={'Bar + Line':[['Total Price','var(--chart-1)'],['Invoice Number','var(--chart-3)']],
+ 'Area + Line':[['Total Price','var(--chart-1)'],['QTY','var(--chart-3)']],
+ 'Stacked Bar + Line':[['Category4','var(--chart-1)'],['Category7','var(--chart-2)'],['Category8','var(--chart-4)'],['Other','var(--chart-5)'],['Invoice Number','var(--chart-3)']],
+ 'Dual Axis':[['QTY (left)','var(--chart-2)'],['Total Price (right)','var(--chart-3)']],
+ 'Powerviz':[['Total Price','var(--chart-1)'],['Invoice Number','var(--chart-3)']]};
+let comboVariant='Bar + Line';
+function drawCombo(){
+ const st=document.getElementById('comboStage');
+ if(!document.getElementById('comboChart'))st.innerHTML='<div id="comboChart" style="width:100%;height:340px"></div>';
+ document.getElementById('comboLegend').innerHTML=comboLegend[comboVariant]
+  .map(([n,c])=>`<span><i class="dot" style="background:${c}"></i>${n}</span>`).join('');
+ if(window.PowerBABklit)PowerBABklit.renderDesignCombo(document.getElementById('comboChart'),comboVariant,comboRows);
+}
+selector('comboSel',['Bar + Line','Area + Line','Stacked Bar + Line','Dual Axis','Powerviz'],t=>{comboVariant=t;drawCombo()});
+addEventListener('powerba:replay',drawCombo);
 /* Date picker */
-.dp{width:380px;max-width:100%;border-radius:16px;padding:18px;box-shadow:0 14px 34px rgba(0,0,0,.12)}
+.dp{width:min(380px,100%);max-width:100%;border-radius:16px;padding:18px;box-shadow:0 14px 34px rgba(0,0,0,.12)}
 .dp h3{margin:0 0 12px;display:flex;justify-content:space-between}.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:5px;text-align:center;font-size:13px}
-.cal b{opacity:.6;font-size:11px}.cal span{padding:8px 0;border-radius:9px;cursor:pointer}.cal span:hover{outline:2px solid currentColor}
+.cal b{opacity:.6;font-size:11px}.cal span{padding:8px 0;border-radius:9px;cursor:pointer;display:grid;place-items:center;min-height:34px}.cal span:hover{outline:2px solid currentColor}
 .cal .sel-d{background:#0f7ea8;color:#fff;font-weight:800}.cal .range{background:rgba(15,126,168,.18)}
 .dp-cream{background:#fff7e6;color:#6b4e16}.dp-darkyellow{background:#171717;color:#facc15}.dp-darkyellow .sel-d{background:#facc15;color:#111}
 .dp-white{background:#fff;color:#173f5f;border:1px solid #dbe4ec}.dp-teal{background:linear-gradient(160deg,#0f4c5c,#0f7ea8);color:#fff}.dp-teal .sel-d{background:#fff;color:#0f4c5c}
-.dp-popup-wrap{text-align:center}.dp-preset{display:flex;gap:0;padding:0;overflow:hidden;width:520px}.dp-preset aside{background:rgba(15,126,168,.12);padding:16px;display:grid;gap:8px;align-content:start}
+.dp-popup-wrap{text-align:center}.dp-preset{display:flex;gap:0;padding:0;overflow:hidden;width:min(520px,100%)}.dp-preset aside{background:rgba(15,126,168,.12);padding:16px;display:grid;gap:8px;align-content:start}
 .dp-preset aside button{border:0;background:transparent;text-align:left;padding:8px 10px;border-radius:8px;cursor:pointer;font:600 13px "Segoe UI";color:inherit}.dp-preset aside button.on{background:#0f7ea8;color:#fff}
 .dp-preset .inner{padding:18px;flex:1}.bigbtn{background:#0f7ea8;color:#fff;border:0;border-radius:12px;padding:13px 20px;font:700 14px "Segoe UI";cursor:pointer}
 /* Slicer */
 .slicer-panel{width:760px;max-width:100%;border-radius:16px;padding:18px;display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
-.slicer-panel h3{margin:0 0 8px;font-size:12px;text-transform:uppercase;letter-spacing:.08em;opacity:.7}
+.slicer-panel h4{margin:0 0 8px;font-size:12px;text-transform:uppercase;letter-spacing:.08em;opacity:.7}
 .slicer-panel label{display:block;font-size:13px;margin:5px 0;cursor:pointer}.slicer-panel select,.slicer-panel input[type=text]{width:100%;padding:9px;border-radius:9px;border:1px solid #c8d6e2}
 .p-light{background:#fff;border:1px solid #dbe4ec;color:#173f5f}.p-dark{background:#151a22;color:#e5eef6}.p-dark select,.p-dark input{background:#222b36;color:#fff;border-color:#374151}
 .p-navy{background:linear-gradient(160deg,#0b2a4a,#0f4c5c);color:#fff}.p-mint{background:#ecfdf5;color:#065f46;border:1px solid #a7f3d0}
@@ -66,7 +88,7 @@ main{padding:18px 36px 40px;display:grid;gap:22px}.card{background:#fff;border:1
 .thermo:after{content:"";position:absolute;left:50%;transform:translateX(-50%);bottom:-52px;width:72px;height:72px;background:#e5484d;border:4px solid #94a3b8;border-radius:50%}
 .cyl{width:110px;height:240px;border:3px solid #94a3b8;border-radius:50%/12%;position:relative;overflow:hidden;background:#f1f5f9}.cyl i{position:absolute;bottom:0;width:100%;background:linear-gradient(90deg,#0e7490,#22d3ee,#0e7490)}
 .docs-legend{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;margin-top:10px}.dot{width:11px;height:11px;border-radius:50%;display:inline-block;margin-right:6px}
-.cat-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(330px,1fr));gap:16px}.cat-card{border:1px solid #dbe4ec;border-radius:14px;padding:14px;background:#f7fafc}.cat-card h3{margin:0 0 8px;font-size:15px}.cat-chart{height:250px}.cat-chart.tall{height:420px}@media(max-width:800px){main{padding:14px}.slicer-panel{grid-template-columns:1fr 1fr}}
+.cat-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(330px,1fr));gap:16px}.cat-card{border:1px solid #dbe4ec;border-radius:14px;padding:14px;background:#f7fafc}.cat-card h3{margin:0 0 8px;font-size:15px}.cat-chart{height:250px}.cat-chart.tall{height:420px}@media(max-width:800px){main{padding:14px}.slicer-panel{grid-template-columns:1fr 1fr}}@media(max-width:640px){.slicer-panel{grid-template-columns:minmax(0,1fr);padding:14px}.slicer-panel>*{min-width:0}.slicer-panel select,.slicer-panel input[type=text]{min-width:0;box-sizing:border-box}.dp-preset{flex-direction:column}.dp-preset aside{display:flex!important;flex-wrap:wrap}.design-stage{padding:12px}#agStage svg{max-width:100%;height:auto}#comboStage{padding:4px!important}#comboChart span.text-chart-label{font-size:10px!important}}
 .var-sel{flex-wrap:wrap;gap:4px;margin:6px 0}.var-sel button{padding:3px 8px;font-size:11px;border-radius:999px}
 </style><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400&family=Instrument+Serif:ital@1&display=swap" rel="stylesheet">
@@ -93,9 +115,27 @@ html,body{background:#060a14!important;color:#f4f7fc}
 .pba-topbar,.pba-drawer,.pba-overlay{display:none!important}
 .docs-hero h1{color:#f4f7fc}
 .catalog-container{color:#173f5f}
-.brand{color:#f4f7fc!important}
+.catalog-container .card{color:#173f5f}
+.brand{color:#f4f7fc!important}.catalog-container .card h2,.catalog-container .card h3{color:#173f5f}
 .catalog-container header h1{color:#173f5f}
-</style></head><body><header class="nav" id="nav">
+/* Docs header has no hamburger, so keep the primary links reachable where
+   the landing CSS hides .nav-links (<=1080px): a second, scrollable row. */
+@media (max-width:1080px){
+  .nav{flex-wrap:wrap;row-gap:4px}
+  .nav-links{display:flex;order:3;flex:1 1 100%;overflow-x:auto;scrollbar-width:none}
+  .nav-links::-webkit-scrollbar{display:none}
+  .nav-links a{white-space:nowrap;padding:7px 11px}
+  .docs-hero{padding-top:152px}
+}
+</style><script>/* Footer status: start the fetch in <head> and apply it the moment
+   the footer is parsed; the end-of-body script ran after the heavy
+   catalog render, so "Checking server…" sat there for seconds. */
+window.__pbStatus=fetch('/api/version').then(r=>r.json())
+ .then(v=>`${v.name} ${v.version} online`).catch(()=>'Server status unknown');
+new MutationObserver((_,o)=>{const e=document.getElementById('footStatus');
+ if(e){o.disconnect();window.__pbStatus.then(t=>{e.textContent=t})}})
+ .observe(document.documentElement,{childList:true,subtree:true});</script></head><body><script>history.scrollRestoration="manual";addEventListener("load",()=>setTimeout(()=>scrollTo(0,0),50))</script>
+<header class="nav" id="nav">
   <a href="/" class="brand" aria-label="PowerBIN home"><img class="brand-mark" src="/favicon.png" alt="" width="32" height="32">PowerBIN</a>
   <nav class="nav-links" aria-label="Primary">
     <a href="/#dashboards">Dashboards</a>
@@ -103,22 +143,12 @@ html,body{background:#060a14!important;color:#f4f7fc}
     <a href="/designs" class="active">Designs</a>
     <a href="/app">Open app</a>
   </nav>
-  <div class="nav-cta"><a href="https://github.com/ghozali25/PowerBIN" class="link">GitHub</a>
-    <button class="theme-toggle" id="themeToggle" type="button">Dark</button>
-    <button class="menu-btn" id="menuBtn" type="button" aria-label="Open menu" aria-expanded="false" aria-controls="mobileNav"><span></span><span></span></button>
-  </div>
-  <nav class="mobile-nav" id="mobileNav" aria-label="Mobile">
-    <a href="/#dashboards">Dashboards</a>
-    <a href="/visuals">Visuals</a>
-    <a href="/designs" class="active">Designs</a>
-    <a href="/app">Open app</a>
-    <a href="https://github.com/ghozali25/PowerBIN">GitHub</a>
-  </nav>
+  <div class="nav-cta"><a href="https://github.com/ghozali25/PowerBIN" class="link">GitHub</a></div>
 </header><main><section class="docs-hero"><div class="wrap">
 <div class="crumbs"><a href="/">Home</a> / <span>Designs</span></div>
 <h1 class="display">Designs <em>catalog.</em></h1>
 <p class="lead">KPI cards, gauges, rings and surface styles you can apply to a dashboard.</p>
-<div class="docs-search"><input id="docsSearch" type="search" placeholder="Search designs…" aria-label="Search Designs"><button type="button" id="paletteBtn" aria-label="Open search palette"><kbd>⌘K</kbd></button><span class="docs-count" id="docsCount"></span></div>
+<div class="docs-search"><input id="docsSearch" type="search" placeholder="Search designs…" aria-label="Search Designs"><button type="button" id="paletteBtn" aria-label="Open search palette"><kbd>⌘K</kbd></button><button type="button" id="docsThemeBtn" aria-label="Toggle dark theme">Dark</button><span class="docs-count" id="docsCount"></span></div>
 </div></section><div class="catalog-container"><section class="catalog-page" id="designs"><style>
 .pbin-nav{position:sticky;top:0;z-index:50;display:flex;align-items:center;gap:22px;padding:10px 32px;background:#101a30;color:#e8eef7;box-shadow:0 2px 14px rgba(16,26,48,.35)}
 .pbin-nav .brand{display:flex;align-items:center;gap:10px;font-weight:800;font-size:18px;color:#fff;text-decoration:none}
@@ -133,10 +163,11 @@ h1{color:#0f3556}
 </style>
 
 <nav class="docs-anchor-nav" id="docsAnchorNav" aria-label="Designs on this page"></nav>
-<div class="catalog-grid">
+<div class="docs-noresults" id="docsNoResults" role="status">No matches — try another search, or clear it to see everything.</div>
+<main>
 <section class="card"><h2>KPI Card</h2><div class="sel" id="kpiSel"></div><div class="design-stage" id="kpiStage"></div></section>
 <section class="card"><h2>Combo Chart</h2><div class="sel" id="comboSel"></div><div class="design-stage" id="comboStage" style="display:block;padding:10px"></div><div class="docs-legend" id="comboLegend"></div></section>
-<section class="card"><h2>Globe Chart PowerBA</h2><div class="design-stage" style="display:block;padding:10px"><div class="cat-chart tall" id="globeStage"></div></div></section>
+<section class="card"><h2>Globe Chart</h2><div class="design-stage" style="display:block;padding:10px"><div class="cat-chart tall" id="globeStage"></div></div></section>
 <section class="card"><h2>Globe Chart Bklit</h2><div class="design-stage" style="display:block;padding:10px"><div class="cat-chart tall" id="globeBklitStage"></div></div></section>
 <section class="card"><h2>Bklit Catalog</h2><div class="cat-grid" id="catGrid"></div></section>
 <section class="card"><h2>Effects</h2><div class="cat-grid" id="fxGrid"></div></section>
@@ -144,7 +175,7 @@ h1{color:#0f3556}
 <section class="card"><h2>Activity Gauge</h2><div class="sel" id="agSel"></div><div class="design-stage" id="agStage"></div></section>
 <section class="card"><h2>Slicer Panel</h2><div class="sel" id="spSel"></div><div class="design-stage" id="spStage"></div></section>
 <section class="card"><h2>Linear Gauge</h2><div class="sel" id="lgSel"></div><div class="design-stage" id="lgStage"></div></section>
-</div>
+</main>
 <script>(function(){
 
 const D={"rev": 1564812898287.0, "qty": 2842573.0, "months": [["2019-04", 686730251.0], ["2019-05", 829573480.0], ["2019-06", 440303622.0], ["2019-07", 2705606163.0], ["2019-08", 2305747732.0], ["2019-09", 28449778.0], ["2019-10", 1876494852.0], ["2019-11", 3101688949.0], ["2019-12", 5868161154.0], ["2020-01", 7006714548.0], ["2020-02", 5853809444.0], ["2020-03", 41115832.0], ["2020-04", 43528278.0], ["2020-05", 167063180.0], ["2020-06", 1204275899.0], ["2020-07", 605196605.0], ["2020-08", 1875417632.0], ["2020-09", 8368002544.0], ["2020-10", 3927354550.0], ["2020-11", 2784572058.0], ["2020-12", 2599374152.0], ["2021-01", 5749696132.0], ["2021-02", 42531866659.0], ["2021-03", 88048054397.0], ["2021-04", 28259621414.0], ["2021-05", 51098364108.0], ["2021-06", 69489026667.0], ["2021-07", 16596962319.0], ["2021-08", 92407343634.0], ["2021-09", 66986594818.0], ["2021-10", 136579958888.0], ["2021-11", 100171280532.0], ["2021-12", 207881120944.0], ["2022-01", 247646069747.0], ["2022-02", 127099348014.0], ["2022-03", 217174899799.0], ["2022-04", 1271449052.0], ["2022-05", 2107909827.0], ["2022-06", 4363056622.0], ["2022-07", 4292927419.0], ["2022-08", 899405328.0], ["2022-09", 1838761264.0]], "cats": [["Category4", 627548043032.0], ["Category7", 518018821489.0], ["Category8", 139657454091.0], ["Category2", 116276913418.0], ["Category6", 86345597677.0], ["Category5", 65011989645.0], ["Category3", 9979107418.0], ["Category9", 1678457592.0], ["Category1", 284553276.0], ["Category10", 11960649.0]], "dests": [["IRQ", 836898370465.0], ["AFG", 201005874548.0], ["AZE", 199478418230.0], ["PAK", 104658754776.0], ["BHR", 83444357979.0], ["ROU", 34077814586.0], ["KWT", 31381835052.0], ["UAE", 26177845155.0]], "rows": 7701},fmt=v=>v>=1e12?(v/1e12).toFixed(2)+'T':v>=1e9?(v/1e9).toFixed(1)+'B':v>=1e6?(v/1e6).toFixed(1)+'M':Math.round(v).toLocaleString();
@@ -158,8 +189,8 @@ function spark(cv,color){const c=cv.getContext('2d'),w=cv.width=380,h=cv.height=
  const Y=x=>bot-(Math.log10(Math.max(1,x))-lo)/(hi-lo)*(bot-top);
  c.beginPath();v.forEach((x,i)=>{const px=i/(v.length-1)*w,py=Y(x);i?c.lineTo(px,py):c.moveTo(px,py)});
  c.strokeStyle=color;c.lineWidth=3;c.lineJoin='round';c.stroke();c.lineTo(w,h);c.lineTo(0,h);c.closePath();c.fillStyle=color+'33';c.fill();
- c.fillStyle=color;c.font='600 10px "Segoe UI"';c.textAlign='left';c.fillText('max '+fmt(mx)+' · log',2,10);
- c.textAlign='right';c.fillText('min '+fmt(mn),w-2,h-2)}
+ c.fillStyle=color;c.font='600 10px "Segoe UI"';c.textAlign='left';c.fillText('max '+fmt(mx)+' · log',4,10);
+ c.textAlign='right';c.fillText('min '+fmt(mn),w-4,h-2)}
 /* KPI */
 const kpiThemes=['Light','Dark','Navy','Mint','Sunset','Glass','IBCS','Minimal','Neon','Pastel','Forest','Mono'];
 const kpiClass={Light:'k-light',Dark:'k-dark',Navy:'k-navy',Mint:'k-mint',Sunset:'k-sunset',Glass:'k-glass',IBCS:'k-ibcs',Minimal:'k-minimal',Neon:'k-neon',Pastel:'k-pastel',Forest:'k-forest',Mono:'k-mono'};
@@ -168,7 +199,7 @@ selector('kpiSel',kpiThemes,t=>{
  const layer=kpiLayer[t];let extra='';
  if(layer==='spark')extra='<canvas id="kcv"></canvas>';
  if(layer==='bar'){const mx=Math.max(...last12.map(x=>x[1]));extra='<div class="bar-row">'+last12.map(x=>`<i style="height:${Math.max(8,x[1]/mx*100)}%"></i>`).join('')+'</div>'}
- if(layer==='progress')extra=`<div class="progress"><i style="width:${pct}%"></i></div><div style="margin-top:6px;font-size:12px">${pct}% of illustrative target ${fmt(target)}</div>`;
+ if(layer==='progress')extra=`<div class="progress"><i style="width:${pct}%"></i></div><div style="margin-top:6px;font-size:12px">${pct}% of target ${fmt(target)}</div>`;
  if(layer==='bullet')extra=`<div class="bullet"><i style="width:${pct}%"></i><b style="left:100%"></b></div><div style="font-size:12px;margin-top:5px">Actual vs target (red tick)</div>`;
  if(layer==='donut')extra=`<div class="donut-wrap"><div class="donut"><span>${pct}%</span></div><div>Target<br><b>${fmt(target)}</b></div></div>`;
  document.getElementById('kpiStage').innerHTML=`<div class="kpi-card ${kpiClass[t]}"><div class="lab">Total Revenue · last 12 months</div><div class="val">${fmt(rev12)}</div>
@@ -179,7 +210,7 @@ selector('kpiSel',kpiThemes,t=>{
 /* Combo chart designs: bklit composed chart, entrance + morph on variant switch.
    Rows: [month, revenue, invoice, qty, Category4, Category7, Category8, Other] last 12 months. */
 const COMBO=[["2021-10", 136579958888, 23836, 69998, 58707500997, 53461320261, 4572923197, 19838214433], ["2021-11", 100171280532, 60951, 115063, 46510641710, 22262832553, 13254523034, 18143283235], ["2021-12", 207881120944, 70726, 205885, 84705882704, 51380338204, 9814527006, 61980373030], ["2022-01", 247646069747, 96687, 185457, 99938084972, 72692318328, 18230603249, 56785063198], ["2022-02", 127099348014, 78181, 167479, 17696268093, 50128791117, 40377628882, 18896659922], ["2022-03", 217174899799, 142278, 240394, 77155675161, 108763061957, 8692670693, 22563491988], ["2022-04", 1271449052, 2473, 78973, 152607000, 1042866036, 7437873, 68538143], ["2022-05", 2107909827, 12592, 119796, 189466448, 1780783980, 16084313, 121575086], ["2022-06", 4363056622, 20907, 177409, 1639852371, 2209987237, 259898451, 253318563], ["2022-07", 4292927419, 46765, 106468, 2085661686, 1069637164, 355537973, 782090596], ["2022-08", 899405328, 46633, 138956, 245560131, 471625654, 120122467, 62097076], ["2022-09", 1838761264, 38535, 112349, 146941255, 1219607580, 198110457, 274101972]];
-const comboRows=COMBO.map(r=>({date:new Date(r[0]+'-01T00:00:00'),revenue:r[1],invoice:r[2],qty:r[3],cat4:r[4],cat7:r[5],cat8:r[6],other:r[7]}));
+const comboRows=COMBO.map(r=>({date:new Date(r[0]+'-'+r[0].slice(2,4)+'T00:00:00'),revenue:r[1],invoice:r[2],qty:r[3],cat4:r[4],cat7:r[5],cat8:r[6],other:r[7]}));
 const comboLegend={'Bar + Line':[['Total Price','var(--chart-1)'],['Invoice Number','var(--chart-3)']],
  'Area + Line':[['Total Price','var(--chart-1)'],['QTY','var(--chart-3)']],
  'Stacked Bar + Line':[['Category4','var(--chart-1)'],['Category7','var(--chart-2)'],['Category8','var(--chart-4)'],['Other','var(--chart-5)'],['Invoice Number','var(--chart-3)']],
@@ -221,11 +252,11 @@ function drawAG(){
  let paths='';
  top.forEach((c,i)=>{const r=150-i*26,share=c[1]/D.rev;
   paths+=`<path d="${arc(190,190,r,start,start+span)}" stroke="#e2e8f0" stroke-width="19" fill="none" stroke-linecap="round"/>`;
-  paths+=`<path d="${arc(190,190,r,start,start+span*Math.min(1,share))}" stroke="${agPattern?'url(#pat'+i+')':agColors[i]}" stroke-width="19" fill="none" stroke-linecap="round"><title>${c[0]} ${fmt(c[1])} (${(share*100).toFixed(1)}%)</title></path>`});
+  paths+=`<path d="${arc(190,190,r,start,start+span*Math.min(1,Math.min(1,share/0.45)))}" stroke="${agPattern?'url(#pat'+i+')':agColors[i]}" stroke-width="19" fill="none" stroke-linecap="round"><title>${c[0]} ${fmt(c[1])} (${(share*100).toFixed(1)}%)</title></path>`});
  const defs=agColors.map((c,i)=>`<pattern id="pat${i}" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="8" height="8" fill="${c}"/><rect width="4" height="8" fill="#ffffff" opacity=".55"/></pattern>`).join('');
- document.getElementById('agStage').innerHTML=`<div><svg width="380" height="380" viewBox="0 0 380 380"><defs>${defs}</defs>${paths}
- <text x="190" y="185" text-anchor="middle" font-size="15" fill="currentColor" opacity=".65">Top category share</text>
- <text x="190" y="215" text-anchor="middle" font-size="26" font-weight="800" fill="currentColor">${(top[0][1]/D.rev*100).toFixed(1)}%</text></svg>
+ document.getElementById('agStage').innerHTML=`<div style="max-width:100%"><svg width="380" height="380" viewBox="0 0 380 380" style="max-width:100%;height:auto;display:block;margin:auto"><defs>${defs}</defs>${paths}
+ <text x="190" y="185" text-anchor="middle" font-size="15" fill="#5b7186">Revenue share</text>
+ <text x="190" y="215" text-anchor="middle" font-size="26" font-weight="800" fill="#173f5f">${(top[0][1]/D.rev*100).toFixed(1)}%</text></svg>
  <div class="docs-legend">${top.map((c,i)=>`<span><i class="dot" style="background:${agColors[i]}"></i>${c[0]} ${(c[1]/D.rev*100).toFixed(1)}%</span>`).join('')}</div></div>`;
 }
 selector('agSel',['Full','270°','Semi','Pattern fill'],t=>{if(t==='Pattern fill'){agPattern=!agPattern}else agMode=t;drawAG()});
@@ -234,21 +265,21 @@ const spThemes=['Light','Dark','Navy','Mint'];
 selector('spSel',spThemes,t=>{
  const cats=D.cats.map(c=>c[0]),dests=D.dests.map(d=>d[0]);
  document.getElementById('spStage').innerHTML=`<div class="slicer-panel p-${t.toLowerCase()}">
- <div><h3>1 · Dropdown</h3><select>${cats.map(c=>`<option>${c}</option>`).join('')}</select>
- <h3 style="margin-top:16px">2 · Checkbox list</h3>${cats.slice(0,4).map((c,i)=>`<label><input type="checkbox" ${i<2?'checked':''}> ${c}</label>`).join('')}
- <h3 style="margin-top:16px">3 · Radio</h3>${['All years','2021','2022'].map((y,i)=>`<label><input type="radio" name="yr" ${!i?'checked':''}> ${y}</label>`).join('')}</div>
- <div><h3>4 · Buttons</h3>${dests.slice(0,5).map((d,i)=>`<button class="chipbtn ${!i?'on':''}">${d}</button>`).join('')}
- <h3 style="margin-top:16px">5 · Range slider</h3><input type="range" min="0" max="100" value="65" style="width:100%"><div style="font-size:12px">Revenue ≥ 65th percentile</div>
- <h3 style="margin-top:16px">6 · Date range</h3><input type="text" value="2021-10-01 → 2022-09-19"></div>
- <div><h3>7 · Search</h3><input type="text" placeholder="Search destination…">
- <h3 style="margin-top:16px">8 · Toggle switch</h3><label><span class="switch on" onclick="this.classList.toggle('on')"></span> Only top destinations</label>
- <h3 style="margin-top:16px">9 · Hierarchy tree</h3><div class="tree">▾ 2022<div>▾ Q1<div>Jan · Feb · Mar</div></div><div>▸ Q2</div><div>▸ Q3</div></div>▸ 2021</div></div></div>`;
+ <div><h4>1 · Dropdown</h4><select>${cats.map(c=>`<option>${c}</option>`).join('')}</select>
+ <h4 style="margin-top:16px">2 · Checkbox list</h4>${cats.slice(0,4).map((c,i)=>`<label><input type="checkbox" ${i<2?'checked':''}> ${c}</label>`).join('')}
+ <h4 style="margin-top:16px">3 · Radio</h4>${['All years','2021','2022'].map((y,i)=>`<label><input type="radio" name="yr" ${!i?'checked':''}> ${y}</label>`).join('')}</div>
+ <div><h4>4 · Buttons</h4>${dests.slice(0,5).map((d,i)=>`<button class="chipbtn ${!i?'on':''}">${d}</button>`).join('')}
+ <h4 style="margin-top:16px">5 · Range slider</h4><input type="range" min="0" max="100" value="65" style="width:100%"><div style="font-size:12px">Revenue ≥ 65th percentile</div>
+ <h4 style="margin-top:16px">6 · Date range</h4><input type="text" value="2021-10-01 → 2022-09-19"></div>
+ <div><h4>7 · Search</h4><input type="text" placeholder="Search destination…">
+ <h4 style="margin-top:16px">8 · Toggle switch</h4><label><span class="switch on" onclick="this.classList.toggle('on')"></span> Only top destinations</label>
+ <h4 style="margin-top:16px">9 · Hierarchy tree</h4><div class="tree">▾ 2022<div>▾ Q1<div>Jan · Feb · Mar</div></div><div>▸ Q2</div><div>▸ Q3</div></div>▸ 2021</div></div></div>`;
  document.querySelectorAll('.chipbtn').forEach(b=>b.onclick=()=>b.classList.toggle('on'));
 });
 /* Linear gauge */
 const lgTypes=['Linear','Bar in Bar','Cylinder','Thermometer','Linear Vertical','Bar in Bar Vertical'];
 selector('lgSel',lgTypes,t=>{
- const st=document.getElementById('lgStage'),label=`<div style="margin-top:12px;font-size:14px"><b>${fmt(rev12)}</b> of illustrative target ${fmt(target)} · <b>${pct}%</b></div>`;
+ const st=document.getElementById('lgStage'),label=`<div style="margin-top:12px;font-size:14px"><b>${fmt(rev12)}</b> of target ${fmt(target)} · <b>${pct}%</b></div>`;
  if(t==='Linear')st.innerHTML=`<div class="lg"><div class="track"><div class="fill" style="width:${pct}%"></div><div class="target" style="left:99%"></div></div>${label}</div>`;
  else if(t==='Bar in Bar')st.innerHTML=`<div class="lg"><div class="track" style="height:38px"><div class="fill" style="width:100%;opacity:.28"></div><div class="fill" style="width:${pct}%;position:absolute;top:8px;height:22px"></div></div>${label}</div>`;
  else if(t==='Cylinder')st.innerHTML=`<div style="text-align:center"><div class="cyl"><i style="height:${pct}%"></i></div>${label}</div>`;
@@ -258,49 +289,34 @@ selector('lgSel',lgTypes,t=>{
 });
 
 /* Bklit catalog: all 24 components, FMCG data */
-const combo=COMBO.map(r=>({label:r[0],revenue:r[1],invoice:r[2],qty:r[3],cat4:r[4],cat7:r[5],cat8:r[6],other:r[7]}));
-/* Catalog months are the 12 combo months, the only rows with a real
-   invoice + qty series (was [label, revenue, 0, 0]: invoice/qty flat 0).
-   KPI keeps all 42 revenue months for a real previous-12 delta. */
-const catData={months:combo.map(r=>[r.label,r.revenue,r.invoice,r.qty]),
- combo,cats:D.cats,dests:D.dests,
- destNames:{IRQ:'Iraq',AFG:'Afghanistan',AZE:'Azerbaijan',PAK:'Pakistan',BHR:'Bahrain',
- ROU:'Romania',KWT:'Kuwait',ARE:'United Arab Emirates',UAE:'United Arab Emirates'}};
+const catData={months:D.months.map(m=>[m[0],m[1],0,0]),cats:D.cats,dests:D.dests,
+ destNames:{IRQ:'Irak',AFG:'Afganistan',AZE:'Azerbaijan',PAK:'Pakistan',BHR:'Bahrain',
+ ROU:'Rumania',KWT:'Kuwait',ARE:'Uni Emirat Arab',UAE:'Uni Emirat Arab',AUS:'Australia',OMN:'Oman',FIN:'Finlandia',DJI:'Djibouti',CHN:'Tiongkok',TKM:'Turkmenistan'}};
 const VAR_BG={Default:'',Ocean:'#f0f9ff',Sunset:'#fff7ed',Forest:'#f0fdf4',Neon:'#09090b',Pastel:'#fdf4ff',Mono:'#fafafa',IBCS:'#ffffff'};
 function variantCard(type,label){
  const card=document.createElement('div');card.className='cat-card';
- const notes={area:'Revenue + Invoice by month, dual axis',
-  line:'Revenue + Invoice by month, dual axis',
-  bar:'Revenue by category',pie:'Revenue by category',
-  boxplot:'Distribution derived from category revenue',
-  candlestick:'OHLC derived from monthly revenue',
-  choropleth:'Destination revenue by country, compressed scale',
-  funnel:'Top destinations by revenue',
-  gantt:'Illustrative schedule from category share',
-  heatmap:'Daily values derived from monthly revenue',
-  profitloss:'Monthly revenue change',
-  radial:'Monthly revenue cycle',
-  scatter:'Revenue + Invoice by month',
-  sparkline:'Monthly revenue, log scale',
-  waterfall:'Monthly revenue change, running total',
-  kpi:'Target is illustrative',gauge:'Top category share of revenue',
-  ring:'Share of total revenue',sunburst:'Outer ring split by destination share',
-  sankey:'Flows split by destination share (no cross-tab)'};
- card.innerHTML=`<h3>${label}</h3>${notes[type]?`<small class="card-sub">${notes[type]}</small>`:''}
+ const sub={funnel:'Top destinations by revenue',gauge:'Top destination share of top-12 revenue',
+  waterfall:'Revenue build-up by destination',radial:'Revenue by destination',
+  radar:'Revenue vs invoice by period'}[type];
+ card.innerHTML=`<h3>${label}</h3>${sub?`<small style="color:#6b8a99">${sub}</small>`:''}
   <div class="sel var-sel" role="group" aria-label="${label} design"></div>
   <div class="sel theme-sel" role="group" aria-label="${label} theme"></div>
   <div class="cat-chart"></div>`;
  const dsel=card.querySelector('.var-sel'),tsel=card.querySelector('.theme-sel'),
   host=card.querySelector('.cat-chart');
  let design=type==='gauge'?'Semicircle':PowerBACatalog.designsFor(type)[0],theme='Default';
- const draw=()=>{card.style.background=theme==='Neon'?'#09090b':'';
+ const draw=()=>{card.classList.toggle('cat-neon',theme==='Neon');card.style.background=theme==='Neon'?'#09090b':'';
   card.querySelector('h3').style.color=theme==='Neon'?'#fafafa':'';
   host.style.background=VAR_BG[theme]||'';host.style.borderRadius='10px';
   /* Funnel: four destination stages only. Feeding every category made
      the catalog append an "Other" stage (26%) below a 19% stage, so
      the percents went back up instead of narrowing. */
-  const data=type==='funnel'?{...catData,cats:catData.dests.slice(0,4)}
-   :type==='kpi'?{...catData,months:D.months.map(m=>[m[0],m[1],0,0])}:catData;
+  const named=rows=>rows.map(([c,v])=>[catData.destNames[c]||c,v]);
+  const data=type==='funnel'?{...catData,cats:named(catData.dests.slice(0,4))}
+   :type==='gauge'?{...catData,cats:named(catData.dests)}
+   :type==='waterfall'?{...catData,buildup:true,months:named(catData.dests.slice(0,8)).map(([n,v])=>[n,v,0,0])}
+   :type==='radial'?{...catData,months:named(catData.dests.slice(0,10)).map(([n,v])=>[n,v,0,0])}
+   :catData;
   PowerBACatalog.render(host,type,data,theme,design)};
  PowerBACatalog.designsFor(type).forEach(name=>{
   const b=document.createElement('button');b.type='button';b.textContent=name;
@@ -321,16 +337,13 @@ function drawCatalog(){
  PowerBACatalog.render(document.getElementById('globeStage'),'globe',catData);
  PowerBACatalog.render(document.getElementById('globeBklitStage'),'globebklit',catData);
  const grid=document.getElementById('catGrid');grid.innerHTML='';
- /* Globe/Globe Bklit have their own tall cards above, Particle Line
-    lives in Effects, and Composed is the Combo Chart card above
-    (same bar/line/stacked/dual-axis variants): listing any of them
-    again here duplicated the card. */
- PowerBACatalog.TYPES.filter(([type])=>!['globe','globebklit','particle','composed'].includes(type))
-  .forEach(([type,label])=>grid.appendChild(variantCard(type,type==='heatmap'?'Calendar Heatmap':label)));
+ PowerBACatalog.TYPES.forEach(([type,label])=>grid.appendChild(variantCard(type,type==='heatmap'?'Calendar Heatmap':label)));
 }
-drawCatalog();
-(function(){const grid=document.getElementById('fxGrid');
- PowerBACatalog.EFFECTS.forEach(([type,label])=>grid.appendChild(variantCard(type,label)));})();
+/* Defer one tick so the footer (and its server status) parses and
+   paints before 32 catalog cards block the main thread. */
+setTimeout(()=>{drawCatalog();
+ const grid=document.getElementById('fxGrid');
+ PowerBACatalog.EFFECTS.forEach(([type,label])=>grid.appendChild(variantCard(type,label)));},0);
 addEventListener('powerba:replay',drawCatalog);
 
 })();</script></section>
@@ -338,13 +351,15 @@ addEventListener('powerba:replay',drawCatalog);
 <script src="/docs-assets/js/powerba-ui.js"></script>
 <style>html,body{background:#060a14!important;color:#f4f7fc}body{padding-left:0!important}.docs-hero h1{color:#f4f7fc}.catalog-container .card h2,.catalog-container .card h3,.catalog-container .cat-card h3{color:#173f5f}
 main>*{min-width:0}.catalog-container{min-width:0}
-.card,.cat-card{scroll-margin-top:152px}.card-sub{display:block;color:#6b8a99;font-size:13px;margin:2px 0 8px}html[data-theme=dark] .card-sub{color:#a8b8cc}section.catalog-page{scroll-margin-top:84px}
+.card{scroll-margin-top:152px}section.catalog-page{scroll-margin-top:84px}
 .docs-anchor-nav{position:sticky;top:80px;z-index:40;display:flex;gap:8px;overflow-x:auto;margin:16px 36px 0;padding:10px 14px;background:rgba(219,231,243,.94);backdrop-filter:blur(8px);border:1px solid #dbe4ec;border-radius:14px;scrollbar-width:thin}
 .docs-anchor-nav a{flex:0 0 auto;padding:6px 13px;border-radius:999px;background:#fff;color:#173a5e;font:600 12px "Segoe UI",system-ui,sans-serif;text-decoration:none;border:1px solid #dbe4ec}
 .docs-anchor-nav a:hover{border-color:#f97316;color:#f97316}
-footer.footer h3{color:#f4f7fc}
-.design-stage>*{min-width:0}.catalog-grid{padding:18px 36px 40px;display:grid;gap:22px}@media(max-width:800px){.catalog-grid{padding:14px}}
-@media(max-width:800px){.docs-anchor-nav{margin-left:14px;margin-right:14px}}html{scroll-padding-top:128px}</style></main>
+.docs-crumb{flex:0 0 auto;align-self:center;font:600 12px "Segoe UI",system-ui,sans-serif;color:#5b7186;padding-right:4px}
+.docs-crumb a{border:none;background:none;padding:0;color:#173a5e}
+footer.footer h5{color:#f4f7fc}
+.design-stage>*{min-width:0}
+@media(max-width:800px){.docs-anchor-nav{margin-left:14px;margin-right:14px}}</style></main>
 <footer class="footer">
   <div class="wrap">
     <div class="foot-grid">
@@ -355,148 +370,122 @@ footer.footer h3{color:#f4f7fc}
         <p>Open Power BI files anywhere — browser, desktop and CLI, on your own server.</p>
         <span class="status"><i class="live"></i><span id="footStatus">Checking server…</span></span>
       </div>
-      <div><h3>Product</h3><ul><li><a href="/#dashboards">Dashboards</a></li><li><a href="/visuals">Visuals</a></li><li><a href="/designs">Designs</a></li><li><a href="/#publish">Publish</a></li><li><a href="/app">Open a file</a></li></ul></div>
-      <div><h3>Developers</h3><ul><li><a href="https://github.com/ghozali25/PowerBIN">GitHub</a></li><li><a href="/#features">Features</a></li><li><a href="/#platform">Platform</a></li><li><a href="/#faq">FAQ</a></li></ul></div>
+      <div><h5>Product</h5><ul><li><a href="/#dashboards">Dashboards</a></li><li><a href="/visuals">Visuals</a></li><li><a href="/designs">Designs</a></li><li><a href="/#publish">Publish</a></li><li><a href="/app">Open a file</a></li></ul></div>
+      <div><h5>Developers</h5><ul><li><a href="https://github.com/ghozali25/PowerBIN">GitHub</a></li><li><a href="/#features">Features</a></li><li><a href="/#platform">Platform</a></li><li><a href="/#faq">FAQ</a></li></ul></div>
     </div>
   </div>
   <div class="wordmark" aria-hidden="true">powerbin</div>
   <div class="wrap legal"><span>© 2026 PowerBIN contributors</span></div>
 </footer>
 <div class="palette" id="palette" role="dialog" aria-label="Search this page"><div class="palette-box">
-<input id="paletteInput" type="search" placeholder="Search visuals and designs…" aria-label="Search">
+<input id="paletteInput" type="search" placeholder="Search designs…" aria-label="Search">
 <div class="palette-list" id="paletteList"></div></div></div>
 <script>
 (() => {
-  /* Mobile menu (landing header pattern) */
-  const navEl = document.getElementById('nav'), menuBtn = document.getElementById('menuBtn');
-  if (menuBtn && navEl) {
-    const setMenu = (open) => {
-      navEl.classList.toggle('open', open);
-      menuBtn.setAttribute('aria-expanded', String(open));
-      menuBtn.setAttribute('aria-label', open ? 'Close menu' : 'Open menu');
-    };
-    menuBtn.addEventListener('click', () => setMenu(!navEl.classList.contains('open')));
-    navEl.querySelectorAll('#mobileNav a').forEach((a) =>
-      a.addEventListener('click', () => setMenu(false)));
-    document.addEventListener('click', (e) => {
-      if (navEl.classList.contains('open') && !navEl.contains(e.target)) setMenu(false);
-    });
-  }
-
-  const cards = [...document.querySelectorAll('.card, .cat-card')];
-  const name = (c) => (c.querySelector(':scope > h2, :scope > h3')?.textContent || '').trim();
-  const used = new Set([...document.querySelectorAll('[id]')].map((e) => e.id));
-  cards.forEach((c, i) => {
-    if (c.id) return;
-    const base = name(c).toLowerCase().normalize('NFKD')
-      .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || ('card-' + i);
-    let id = base, k = 2;
-    while (used.has(id)) id = base + '-' + (k++);
-    used.add(id); c.id = id;
-  });
-  const anchorNav = document.getElementById('docsAnchorNav');
-  const topCards = cards.filter((c) => !c.parentElement.closest('.card'));
-  if (anchorNav) {
-    anchorNav.innerHTML = topCards
-      .map((c) => `<a href="#${c.id}" data-card="${c.id}">${name(c)}</a>`).join('');
-  }
-  const jump = (el) => {
-    if (!el) return;
-    el.scrollIntoView({ block: 'start' });
-    history.replaceState(null, '', '#' + el.id);
-  };
-  if (location.hash.length > 1) {
-    const t = document.getElementById(decodeURIComponent(location.hash.slice(1)));
-    if (t && (t.classList.contains('card') || t.classList.contains('cat-card'))) {
-      requestAnimationFrame(() => jump(t));
-    }
-  }
-  anchorNav?.addEventListener('click', (e) => {
-    const a = e.target.closest('a[data-card]');
-    if (!a) return;
-    e.preventDefault();
-    jump(document.getElementById(a.dataset.card));
-  });
-
-  const input = document.getElementById('docsSearch');
-  const count = document.getElementById('docsCount');
-  const apply = (q) => {
-    q = q.trim().toLowerCase();
-    let n = 0;
-    /* A parent card stays visible when any child matches; a child stays
-       visible when it matches itself. Counting only leaf/top cards that
-       match by their own heading + subtitle, not inherited text. */
-    const ownText = (c) => {
-      const clone = c.cloneNode(true);
-      clone.querySelectorAll('.cat-card').forEach((x) => x.remove());
-      return clone.textContent.toLowerCase();
-    };
-    const hits = new Set(cards.filter((c) => !q || ownText(c).includes(q)));
-    cards.forEach((c) => {
-      const childHit = [...c.querySelectorAll('.cat-card')].some((x) => hits.has(x));
-      const show = hits.has(c) || childHit;
-      c.style.display = show ? '' : 'none';
-      if (show && hits.has(c) && !c.querySelector('.cat-card')) n++;
-      else if (show && hits.has(c) && c.classList.contains('cat-card')) n++;
-    });
-    if (!q) n = cards.filter((c) => !c.querySelector('.cat-card')).length;
-    anchorNav?.querySelectorAll('[data-card]').forEach((a) => {
-      const c = document.getElementById(a.dataset.card);
-      a.style.display = c && c.style.display !== 'none' ? '' : 'none';
-    });
-    const total = cards.filter((c) => !c.querySelector('.cat-card')).length;
-    count.textContent = q ? `${n} of ${total} shown` : `${total} items`;
-    return n;
-  };
-  input.addEventListener('input', () => apply(input.value));
-  apply('');
-
-  const pal = document.getElementById('palette');
-  const pin = document.getElementById('paletteInput');
-  const list = document.getElementById('paletteList');
-  let sel = 0;
-  const render = (q) => {
-    q = q.trim().toLowerCase();
-    const hits = cards.filter((c) => !q || name(c).toLowerCase().includes(q)).slice(0, 30);
-    sel = Math.min(sel, Math.max(0, hits.length - 1));
-    list.innerHTML = hits.map((c, i) =>
-      `<button type="button" role="option" aria-selected="${i === sel}" class="${i === sel ? 'sel' : ''}" data-id="${c.id}">${name(c)}</button>`
-    ).join('') || '<button type="button" disabled>No matches</button>';
-    list.querySelectorAll('[data-id]').forEach((b) => b.onclick = () => {
-      close(); input.value = ''; apply('');
-      jump(document.getElementById(b.dataset.id));
-    });
-  };
-  const open = () => { pal.classList.add('open'); pin.value = ''; sel = 0; render(''); pin.focus(); };
-  const close = () => pal.classList.remove('open');
-  window.openPalette = open;
-  pin.addEventListener('input', () => { sel = 0; render(pin.value); });
-  pin.addEventListener('keydown', (e) => {
-    const btns = [...list.querySelectorAll('[data-id]')];
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      e.preventDefault();
-      sel = Math.max(0, Math.min(btns.length - 1, sel + (e.key === 'ArrowDown' ? 1 : -1)));
-      render(pin.value);
-      list.querySelectorAll('[data-id]')[sel]?.scrollIntoView({ block: 'nearest' });
-    } else if (e.key === 'Enter') btns[sel]?.click();
-    else if (e.key === 'Escape') close();
-  });
-  pal.addEventListener('click', (e) => { if (e.target === pal) close(); });
-  addEventListener('keydown', (e) => {
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); open(); }
-    if (e.key === 'Escape') { close(); navEl?.classList.remove('open'); }
-  });
-  document.getElementById('paletteBtn').onclick = open;
-
-  fetch('/api/version').then((r) => r.json())
-    .then((v) => {
-      const e = document.getElementById('footStatus');
-      if (e) e.textContent = `${v.name} ${v.version} online`;
-    })
-    .catch(() => {
-      const e = document.getElementById('footStatus');
-      if (e) e.textContent = 'Server status unknown';
-    });
+  /* The 32 Bklit Catalog/Effects sub-cards are items too: search,
+     anchor nav, palette and the count used to see only the 10 top
+     sections, so searching "Area" hid the catalog entirely.
+     Catalog cards render in a setTimeout(0), so init after it. */
+  let cards=[];
+  const name=c=>(c.querySelector('h2,h3')?.textContent||'').trim();
+  const anchorNav=document.getElementById('docsAnchorNav');
+  const input=document.getElementById('docsSearch'), count=document.getElementById('docsCount');
+  const apply=q=>{ q=q.trim().toLowerCase(); let n=0;
+    const topCards=[...document.querySelectorAll('.card')];
+    const catCards=[...document.querySelectorAll('.cat-card')];
+    catCards.forEach(c=>{ const hit=!q||c.textContent.toLowerCase().includes(q);
+      c.style.display=hit?'':'none'; if(hit)n++; });
+    topCards.forEach(c=>{ const cats=[...c.querySelectorAll('.cat-card')];
+      let hit;
+      if(cats.length){ const headHit=!q||name(c).toLowerCase().includes(q);
+        if(headHit&&q) cats.forEach(x=>{ if(x.style.display==='none'){x.style.display='';n++;} });
+        hit=headHit||cats.some(x=>x.style.display!=='none'); }
+      else { hit=!q||c.textContent.toLowerCase().includes(q); if(hit)n++; }
+      c.style.display=hit?'':'none'; });
+    anchorNav?.querySelectorAll('[data-card]').forEach(a=>{ const c=document.getElementById(a.dataset.card);
+      a.style.display=c&&c.style.display!=='none'?'':'none'; });
+    count.textContent=q?`${n} of ${cards.length} shown`:`${cards.length} items`;
+    document.getElementById('docsNoResults')?.classList.toggle('show',n===0); return n; };
+  setTimeout(()=>{
+    const topCards=[...document.querySelectorAll('.card')];
+    const catCards=[...document.querySelectorAll('.cat-card')];
+    topCards.forEach((c,i)=>{ if(!c.id) c.id='card-'+i; });
+    catCards.forEach((c,i)=>{ if(!c.id) c.id='cat-'+i; });
+    cards=[...topCards.filter(c=>!c.querySelector('.cat-card')),...catCards];
+    if(anchorNav) anchorNav.innerHTML=`<span class="docs-crumb"><a href="/">Home</a> / <b>Designs</b></span>`+
+      topCards.flatMap(c=>[c,...c.querySelectorAll('.cat-card')])
+        .map(c=>`<a href="#${c.id}" data-card="${c.id}">${name(c)}</a>`).join('');
+    apply(input.value);
+  },0);
+  input.addEventListener('input',()=>apply(input.value));
+  const pal=document.getElementById('palette'), pin=document.getElementById('paletteInput'), list=document.getElementById('paletteList');
+  const render=q=>{ q=q.trim().toLowerCase();
+    const hits=cards.filter(c=>!q||name(c).toLowerCase().includes(q));
+    list.innerHTML=hits.map(c=>`<button type="button" data-id="${c.id}">${name(c)}</button>`).join('')||'<button type="button" disabled>No matches</button>';
+    list.querySelectorAll('[data-id]').forEach(b=>b.onclick=()=>{ close(); input.value=''; apply('');
+      document.getElementById(b.dataset.id)?.scrollIntoView({behavior:'smooth',block:'start'}); }); };
+  const open=()=>{ pal.classList.add('open'); pin.value=''; render(''); pin.focus(); };
+  const close=()=>pal.classList.remove('open');
+  pin.addEventListener('input',()=>render(pin.value));
+  pin.addEventListener('keydown',e=>{ if(e.key==='Enter') list.querySelector('[data-id]')?.click(); if(e.key==='Escape') close(); });
+  pal.addEventListener('click',e=>{ if(e.target===pal) close(); });
+  addEventListener('keydown',e=>{ if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){ e.preventDefault(); open(); } });
+  document.getElementById('paletteBtn').onclick=open;
+  const themeBtn=document.getElementById('docsThemeBtn');
+  const syncTheme=()=>{if(themeBtn)themeBtn.textContent=document.documentElement.dataset.theme==='dark'?'Light':'Dark'};
+  syncTheme();
+  if(themeBtn)themeBtn.onclick=()=>{const next=document.documentElement.dataset.theme==='dark'?'light':'dark';
+    document.documentElement.dataset.theme=next;localStorage.setItem('powerba-theme',next);syncTheme();
+    dispatchEvent(new Event('resize'))};
+  /* Footer server status (the landing script that fills this is not
+     loaded on docs pages, so it sat on "Checking server…" forever). */
+  (window.__pbStatus||Promise.resolve('Server status unknown')).then(t=>{
+    const e=document.getElementById('footStatus'); if(e) e.textContent=t; });
 })();
 </script>
+
+<style>/* audit25: docs chrome — search/palette/anchor/theme/mobile/dark */
+.docs-search{flex-wrap:wrap;max-width:660px}
+.docs-search input{min-width:170px}
+.docs-count{white-space:nowrap}
+#paletteBtn,#docsThemeBtn{background:#0d1526;border:1px solid #24365c;border-radius:10px;padding:8px 11px;cursor:pointer;color:#c7d3e6;font:600 13px inherit;min-height:42px}
+#paletteBtn:hover,#docsThemeBtn:hover{border-color:#f97316;color:#f97316}
+.docs-noresults{display:none;margin:18px 32px;padding:26px;border:1px dashed #b9cddd;border-radius:14px;text-align:center;color:#5b7186;background:#fff;font-size:14px}
+.docs-noresults.show{display:block}
+html[data-theme=dark] .catalog-container{background:linear-gradient(135deg,#0d1526,#101a30)!important;color:#e8eef7}
+html[data-theme=dark] .docs-anchor-nav{background:rgba(13,21,38,.94)!important;border-color:#24365c!important}
+html[data-theme=dark] .docs-anchor-nav a{background:#16213a;color:#c7d3e6;border-color:#24365c}
+html[data-theme=dark] .docs-crumb{color:#93a7c4}
+html[data-theme=dark] .docs-crumb a{color:#e8eef7}
+html[data-theme=dark] .catalog-container .card{background:#101012!important;color:#fafafa}
+html[data-theme=dark] .catalog-container .card h2,html[data-theme=dark] .catalog-container .card h3{color:#fafafa!important}
+html[data-theme=dark] .card small,html[data-theme=dark] .card p{color:#a1a1aa!important}
+html[data-theme=dark] .design-stage,html[data-theme=dark] .stage{background:#0c0c0e!important;border-color:#27272a!important;color:#e4e4e7}
+html[data-theme=dark] .sel button{background:#1c1c1f;border-color:#3f3f46;color:#e4e4e7}
+html[data-theme=dark] .sel button.on{background:#0f7ea8;border-color:#0f7ea8;color:#fff}
+html[data-theme=dark] .cat-card{background:#101012!important;border-color:#27272a!important;color:#fafafa}
+html[data-theme=dark] .docs-noresults{background:#101012;border-color:#3f3f46;color:#a1a1aa}
+.cat-neon .sel button{background:#1c1c1f!important;border-color:#3f3f46!important;color:#e4e4e7!important}
+.cat-neon .sel button.on{background:#0f7ea8!important;border-color:#0f7ea8!important;color:#fff!important}
+.cat-neon small{color:#a1a1aa!important}
+@media(max-width:1080px){
+ .nav-cta{display:flex!important}
+ .nav-cta .link{display:block!important}
+ /* Two-row header is ~110px tall; the anchor bar stuck at top:80px
+    slid underneath it and was unreadable on mobile. */
+ .docs-anchor-nav{top:126px!important}
+ .card,.cat-card{scroll-margin-top:186px!important}
+}
+@media(max-width:640px){
+ .catalog-container{width:calc(100% - 16px)!important;border-radius:16px;margin-top:18px}
+ .grid{padding:14px 12px 28px!important;gap:14px}
+ .catalog-container main{padding:14px 12px 28px!important}
+ .card{padding:14px!important}
+ .docs-anchor-nav{margin:12px 12px 0!important}
+ .docs-search input{flex:1 1 150px}
+ .cat-grid{grid-template-columns:minmax(0,1fr)!important}
+ .docs-noresults{margin:14px 12px}
+ .sel button{min-height:36px}
+}
+</style>
 </body></html>

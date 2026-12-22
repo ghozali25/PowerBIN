@@ -247,7 +247,11 @@ fn display_general(value: &Value, culture: &Culture) -> String {
     match value {
         Value::Integer(i) => i.to_string(),
         Value::Double(d) if d.is_finite() => {
-            if *d != 0.0 && d.abs() < 0.000_05 {
+            if *d == 0.0 {
+                // Also -0.0, which the fixed rendering shows as "-0".
+                return "0".to_owned();
+            }
+            if d.abs() < 0.000_05 {
                 return format!("{d:.3e}").replace('.', &culture.decimal.to_string());
             }
             let text = format!("{d:.4}");
@@ -490,6 +494,8 @@ mod tests {
             format_value(&Value::Integer(1_234_567), None, "en-US"),
             "1234567"
         );
+        assert_eq!(format_value(&Value::Double(-0.0), None, "en-US"), "0");
+        assert_eq!(format_value(&Value::Double(-0.25), None, "en-US"), "-0.25");
     }
 
     #[test]

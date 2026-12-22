@@ -1064,6 +1064,29 @@ async fn page_sorts_filters_and_counts() {
         .await
         .is_err()
     );
+
+    // The hidden row-id column is not filterable, and no error names it:
+    // not the rejection, not DataFusion's "Valid fields are …" list.
+    for filter in ["\"__pbi_row_id\" < 3", "Nope = 1"] {
+        let err = e
+            .page(
+                &PageRequest::new("Orders", 0, 1).filter(filter),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap_err();
+        assert!(!err.to_string().contains("__pbi_row_id"), "{filter}: {err}");
+        let err = count(Some(filter)).await.unwrap_err();
+        assert!(
+            !err.to_string().contains("__pbi_row_id"),
+            "count {filter}: {err}"
+        );
+    }
+    // A text literal that merely spells it is still a plain comparison.
+    assert_eq!(
+        count(Some("\"Ship Mode\" = '__pbi_row_id'")).await.unwrap(),
+        0
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

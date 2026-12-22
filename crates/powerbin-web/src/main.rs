@@ -166,30 +166,14 @@ impl AppState {
         std::fs::write(self.dashboards_file(), text)
     }
 
-    /// The published slug matching `slug` case-insensitively, if any.
-    /// Slugs are stored lowercase (`valid_slug`), but a visitor typing
-    /// `/d/Acme-Outfitters` or an API client sending that slug should land
-    /// on the same dashboard — and, for the sample, on the same read-only
-    /// gate — instead of a 404 or, worse, an ungated workspace.
-    fn canonical_slug(&self, slug: &str) -> Option<String> {
-        self.list_dashboards()
-            .iter()
-            .find(|d| d.slug.eq_ignore_ascii_case(slug))
-            .map(|d| d.slug.clone())
-    }
-
     /// The workspace of one dashboard slug (created on first use), or the
     /// default workspace when no slug is given. Unknown slugs are refused
     /// so a typo cannot mint unbounded workspaces.
     fn workspace_for(&self, slug: Option<&str>) -> Result<Arc<Workspace>, Value> {
-        let key = match slug {
-            None | Some("") => String::new(),
-            Some(s) => match self.canonical_slug(s) {
-                Some(canonical) => canonical,
-                None => return Err(app_error("notFound", format!("no dashboard '{s}'"))),
-            },
-        };
-        let key = key.as_str();
+        let key = slug.unwrap_or_default();
+        if !key.is_empty() && !self.list_dashboards().iter().any(|d| d.slug == key) {
+            return Err(app_error("notFound", format!("no dashboard '{key}'")));
+        }
         let mut map = lock(&self.workspaces);
         if let Some(ws) = map.get(key) {
             return Ok(Arc::clone(ws));
@@ -207,11 +191,19 @@ impl AppState {
 /// The bundled sample's slug: read-only (no auto-save, no overwrite).
 const SAMPLE_SLUG: &str = "acme-outfitters";
 
+/// Canonical slug for a case-variant request (`/d/FMCG` → `fmcg`), so the
+/// page handler can redirect instead of 404ing a link someone typed or
+/// pasted with capitals. Slugs are stored lowercase-only (`valid_slug`).
+fn canonical_slug<'a>(dashboards: &'a [Dashboard], slug: &str) -> Option<&'a str> {
+    dashboards
+        .iter()
+        .find(|d| d.slug.eq_ignore_ascii_case(slug.trim_end_matches('/')))
+        .map(|d| d.slug.as_str())
+}
+
 /// Strips server filesystem paths from a message shown in the UI: any
-/// absolute Unix/Windows path (also quoted, after `=`, or with a trailing
-/// `:`/`,`/`.`) and any relative path ending in a document extension
-/// collapses to its file name, so an error can never leak where files
-/// live on this server (`/srv/powerbin/…`). URLs are left alone.
+/// absolute Unix/Windows path collapses to its file name, so an error can
+/// never leak where files live on this server (`/srv/powerbin/…`).
 fn sanitize_message(message: &str) -> String {
     let mut out = String::with_capacity(message.len());
     for token in message.split_inclusive(|c: char| c.is_whitespace()) {
@@ -223,67 +215,71 @@ fn sanitize_message(message: &str) -> String {
     out
 }
 
+/// One whitespace-delimited token with any absolute path or URL in it
+/// collapsed to its file name. The path may carry a prefix (`path=/srv/…`,
+/// `(/srv/…)`, `` `/srv/…` ``): only the path part is replaced.
 fn sanitize_token(token: &str) -> String {
-    if token.contains("://") {
-        return token.to_owned();
-    }
-    // Find where a path starts inside the token: at the start, or right
-    // after a quote/bracket/`=` (`path=/srv/…`, `"/srv/…"`, `(/srv/…)`).
-    let bytes = token.as_bytes();
-    let mut start = None;
-    for i in 0..bytes.len() {
-        let prev_ok = i == 0 || matches!(bytes[i - 1], b'"' | b'\'' | b'(' | b'[' | b'=');
-        let unix = bytes[i] == b'/' && prev_ok;
-        let windows = prev_ok
-            && i + 2 < bytes.len()
-            && bytes[i].is_ascii_alphabetic()
-            && bytes[i + 1] == b':'
-            && (bytes[i + 2] == b'\\' || bytes[i + 2] == b'/');
-        if unix || windows {
-            start = Some(i);
-            break;
-        }
-    }
-    let Some(start) = start else {
-        // Relative server path (`published/x/report.pbix`): only collapse
-        // tokens that end in a document extension, so prose like
-        // `canvas/render` survives untouched.
-        let core = token
-            .trim_matches(|c| matches!(c, '"' | '\'' | '(' | ')' | '[' | ']'))
-            .trim_end_matches([':', ',', '.']);
-        let lower = core.to_ascii_lowercase();
-        let doc_ext = [".pbip", ".pbix", ".pbit", ".tmdl", ".json", ".csv", ".xlsx"]
-            .iter()
-            .any(|ext| lower.ends_with(ext));
-        if core.contains('/') && doc_ext {
-            let base = core.rsplit('/').next().unwrap_or("file");
-            return token.replacen(core, base, 1);
-        }
-        return token.to_owned();
+    // Trailing punctuation and quotes belong to the sentence, not the path.
+    let core_end = token
+        .trim_end_matches(|c| {
+            matches!(
+                c,
+                ',' | ';' | ':' | '!' | '?' | ')' | ']' | '}' | '"' | '\'' | '`'
+            )
+        })
+        .len();
+    let (core, tail) = token.split_at(core_end);
+    let bytes = core.as_bytes();
+    let is_sep = |i: usize| {
+        i == 0
+            || matches!(
+                bytes[i - 1],
+                b'=' | b':' | b'"' | b'\'' | b'`' | b'(' | b'[' | b'{' | b'<'
+            )
     };
-    // The path runs until a closing delimiter; trailing sentence
-    // punctuation (`/srv/x/report.pbix:`) is not part of it.
-    let rest = &token[start..];
-    let end = rest
-        .find(|c| matches!(c, '"' | '\'' | ')' | ']' | ',' | ';'))
-        .unwrap_or(rest.len());
-    let path = rest[..end].trim_end_matches([':', '.']);
-    let is_unix_path = path.starts_with('/') && path[1..].contains('/');
-    let is_windows_path = path.len() > 3
-        && path.as_bytes()[1] == b':'
-        && (path.as_bytes()[2] == b'\\' || path.as_bytes()[2] == b'/');
-    if !is_unix_path && !is_windows_path {
-        return token.to_owned();
+    // A URL (`https://host/container/file.csv?sig=…`): keep only the file
+    // name, never the host, container or query (which may carry a SAS).
+    if let Some(scheme) = core.find("://") {
+        let after = &core[scheme + 3..];
+        if after.contains('/') {
+            let path = after.split(['?', '#']).next().unwrap_or(after);
+            let base = path
+                .rsplit('/')
+                .find(|part| !part.is_empty())
+                .unwrap_or("file");
+            return format!("{base}{tail}");
+        }
     }
-    let base = path
-        .rsplit(['/', '\\'])
-        .find(|part| !part.is_empty())
-        .unwrap_or("file");
-    format!("{}{base}{}", &token[..start], &rest[path.len()..])
+    // Windows drive path (`C:\data\…` or `C:/data/…`), possibly prefixed.
+    for i in 0..bytes.len().saturating_sub(2) {
+        if bytes[i].is_ascii_alphabetic()
+            && bytes[i + 1] == b':'
+            && matches!(bytes[i + 2], b'\\' | b'/')
+            && is_sep(i)
+        {
+            let base = core[i..]
+                .rsplit(['/', '\\'])
+                .find(|part| !part.is_empty())
+                .unwrap_or("file");
+            return format!("{}{base}{tail}", &core[..i]);
+        }
+    }
+    // Unix absolute path: a `/` at a separator whose remainder has another
+    // `/` (so a lone `/` or a relative `a/b` is left alone).
+    for i in 0..bytes.len() {
+        if bytes[i] == b'/' && is_sep(i) && core[i + 1..].contains('/') {
+            let base = core[i..]
+                .rsplit('/')
+                .find(|part| !part.is_empty())
+                .unwrap_or("file");
+            return format!("{}{base}{tail}", &core[..i]);
+        }
+    }
+    token.to_owned()
 }
 
-/// `sanitize_message` over every string in an error's structured data, so
-/// a path cannot slip out beside the (already sanitised) message.
+/// [`sanitize_message`] applied to every string in an error's `data`, so a
+/// structured payload cannot leak a server path the message hid.
 fn sanitize_value(value: &Value) -> Value {
     match value {
         Value::String(s) => Value::String(sanitize_message(s)),
@@ -361,46 +357,6 @@ struct OpsRequest {
     params: Value,
 }
 
-/// Why a registry command on a published dashboard is refused, if it is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum OpsGate {
-    Allow,
-    /// The bundled sample is read-only, Edit mode or not.
-    SampleReadOnly,
-    /// A published dashboard in view mode (no explicit Edit).
-    ViewMode,
-}
-
-/// The read-only/view gate for `POST /api/ops` on a published slug.
-///
-/// Rendering needs `data.refresh` (loads the tables) and `canvas.*`
-/// (render, slicer, cross-filter, drill, tooltip): both are flagged
-/// `mutates_document` because they change session/interaction state, but
-/// they never edit the document or the published file, so they are always
-/// allowed. Every other mutating command — and `doc.save`/`doc.saveAs`
-/// whatever their metadata says — is refused on the bundled sample even
-/// with `edit: true` (the sample workspace is shared by every visitor, so
-/// in-memory edits would leak into the next visitor's view and auto-save
-/// would write to a read-only volume). On any other published dashboard
-/// the same commands need explicit Edit mode.
-fn ops_gate(is_sample: bool, edit: bool, id: &str, mutates_document: bool) -> OpsGate {
-    let view_safe = id == "data.refresh" || id.starts_with("canvas.");
-    if view_safe {
-        return OpsGate::Allow;
-    }
-    let writes = mutates_document || matches!(id, "doc.save" | "doc.saveAs");
-    if !writes {
-        return OpsGate::Allow;
-    }
-    if is_sample {
-        OpsGate::SampleReadOnly
-    } else if edit {
-        OpsGate::Allow
-    } else {
-        OpsGate::ViewMode
-    }
-}
-
 async fn ops_execute(
     State(state): State<Arc<AppState>>,
     Json(req): Json<OpsRequest>,
@@ -423,50 +379,66 @@ async fn ops_execute(
     }
     // Progress events have no HTTP channel yet (MVP): refresh still runs,
     // the UI just gets no per-table progress in web mode.
-    // Canonicalise the slug first (case-insensitive), so the gate below
-    // sees the same slug the workspace lookup does: `ACME-OUTFITTERS`
-    // must hit the sample's read-only gate, not slip past it.
-    let slug = req
-        .slug
-        .as_deref()
-        .map(|s| state.canonical_slug(s).unwrap_or_else(|| s.to_owned()));
-    let workspace = match state.workspace_for(slug.as_deref()) {
+    let workspace = match state.workspace_for(req.slug.as_deref()) {
         Ok(ws) => ws,
         Err(e) => {
             lock(&state.requests).remove(&req.request_id);
             return Json(e);
         }
     };
-    // Published dashboards are gated (see `ops_gate`): the sample refuses
-    // every mutating command even in Edit mode; any other published
-    // dashboard refuses them in view mode and allows them (auto-save
-    // included, writing back to the /data volume) in Edit mode.
-    if let Some(slug) = &slug {
+    // View mode: a published dashboard refuses mutating commands unless the
+    // visitor explicitly entered Edit mode. In Edit mode doc.save/saveAs
+    // are allowed: auto-save writes back to the published dashboard on
+    // this server (the /data volume).
+    if req.slug.is_some() {
         let mutates = state
             .registry
             .list()
             .iter()
             .find(|spec| spec.meta.id == req.id)
             .is_some_and(|spec| spec.meta.mutates_document);
-        // The sample is the bundled one only while no published dashboard
-        // overrides its slug (publishing that slug is refused, but a
-        // hand-edited registry could still contain it).
-        let is_sample = slug == SAMPLE_SLUG
+        // The bundled sample is read-only: edits explore in memory, but
+        // nothing is ever written back (auto-save included), so no
+        // read-only-volume error can surface either.
+        let is_sample = req.slug.as_deref() == Some(SAMPLE_SLUG)
             && !lock(&state.dashboards)
                 .iter()
                 .any(|d| d.slug == SAMPLE_SLUG);
-        let refusal = match ops_gate(is_sample, req.edit, &req.id, mutates) {
-            OpsGate::Allow => None,
-            OpsGate::SampleReadOnly => {
-                Some("the bundled sample is read-only; publish your own copy to make changes")
-            }
-            OpsGate::ViewMode => {
-                Some("this published dashboard is in view mode; click Edit to make changes")
-            }
-        };
-        if let Some(message) = refusal {
+        if is_sample && matches!(req.id.as_str(), "doc.save" | "doc.saveAs") {
             lock(&state.requests).remove(&req.request_id);
-            return Json(op_error_json(&OpError::invalid_params(message)));
+            return Json(op_error_json(&OpError::invalid_params(
+                "the bundled sample is read-only; publish your own copy to save changes",
+            )));
+        }
+        let always_refused = matches!(req.id.as_str(), "doc.save" | "doc.saveAs") && !req.edit;
+        // Rendering a published dashboard needs data.refresh (loads the
+        // tables) and canvas.* (render, slicer, cross-filter, drill,
+        // tooltip): both are flagged mutates_document because they change
+        // session/interaction state, but they never edit the document or
+        // the published file, so view mode must allow them.
+        let view_safe = req.id == "data.refresh" || req.id.starts_with("canvas.");
+        if always_refused || (mutates && !req.edit && !view_safe) {
+            lock(&state.requests).remove(&req.request_id);
+            return Json(op_error_json(&OpError::invalid_params(
+                "this published dashboard is in view mode; click Edit to make changes",
+            )));
+        }
+    }
+    // A published PBIX auto-saves back into its own `.pbix` file (report
+    // edits only; the embedded `DataModel` is carried over untouched).
+    // It must never go through `doc.saveAs`: a PBIP project has no
+    // embedded data, so converting the dashboard to one — the old
+    // auto-save — left every visual with "No data" and refresh chasing
+    // the author's local `File.Contents` paths.
+    if let Some(slug) = req.slug.as_deref().filter(|_| req.edit) {
+        let intercepted = match req.id.as_str() {
+            "doc.save" => save_published_pbix(&state, slug, &workspace, &req.params),
+            "doc.saveAs" => refuse_pbip_conversion(&state, slug, &req.params),
+            _ => None,
+        };
+        if let Some(result) = intercepted {
+            lock(&state.requests).remove(&req.request_id);
+            return Json(result);
         }
     }
     let ctx = Ctx::new(CallerKind::App).with_cancel(cancel);
@@ -479,6 +451,139 @@ async fn ops_execute(
         Ok(data) => ok(data),
         Err(e) => op_error_json(&e),
     })
+}
+
+/// The published dashboard `slug` when its source is a `.pbix` file.
+fn published_pbix(state: &AppState, slug: &str) -> Option<Dashboard> {
+    state.list_dashboards().into_iter().find(|d| {
+        d.slug == slug
+            && Path::new(&d.path)
+                .extension()
+                .is_some_and(|x| x.eq_ignore_ascii_case("pbix"))
+    })
+}
+
+/// `doc.save` of a published PBIX dashboard: writes the report edits back
+/// into the published `.pbix` itself ([`pbi_core::pbix_bytes`] keeps the
+/// embedded `DataModel` byte for byte and verifies the result reopens),
+/// atomically replacing the file; the registry keeps pointing at the
+/// `.pbix`, so reopening shows the edits with their data. `None` when
+/// this is not that case (the registry command then runs as usual).
+/// Model edits cannot be written into a PBIX's embedded model, so they
+/// are refused with the file untouched — never silently dropped, and
+/// never "saved" by converting the dashboard to a data-less PBIP.
+fn save_published_pbix(
+    state: &AppState,
+    slug: &str,
+    workspace: &Workspace,
+    params: &Value,
+) -> Option<Value> {
+    let dashboard = published_pbix(state, slug)?;
+    let doc_id = params.get("docId").and_then(Value::as_str)?;
+    let entry = workspace.find(doc_id)?;
+    let session = entry.session();
+    if !session.is_pbix() {
+        return None;
+    }
+    let path = PathBuf::from(&dashboard.path);
+    let same_file = entry
+        .path()
+        .canonicalize()
+        .ok()
+        .zip(path.canonicalize().ok())
+        .is_some_and(|(a, b)| a == b);
+    if !same_file {
+        return None;
+    }
+    let refuse = |message: &str| Some(op_error_json(&OpError::unsupported(message)));
+    if session.saved_document().model != session.document().model {
+        return refuse(
+            "auto-save cannot write model edits into a PBIX: its embedded data model is \
+             read-only here, so the published file was not changed. Undo the model edit to \
+             keep auto-saving report edits, or use Save as project to keep the model edit \
+             (a project does not carry the imported data)",
+        );
+    }
+    if session.document().reports.len() != 1 {
+        return refuse(
+            "auto-save cannot write a document with more than one report back into a PBIX; \
+             the published file was not changed",
+        );
+    }
+    let edited = match session.edited_opened() {
+        Ok(edited) => edited,
+        Err(e) => return Some(op_error_json(&OpError::from(e))),
+    };
+    let original = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            return Some(op_error_json(&OpError::unsupported(format!(
+                "cannot read the published file to save into it: {e}"
+            ))));
+        }
+    };
+    let bytes = match pbi_core::pbix_bytes(&edited, &original) {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            return Some(op_error_json(&OpError::unsupported(format!(
+                "auto-save did not change the published file: {e}"
+            ))));
+        }
+    };
+    // Replace atomically: a crash mid-write must not truncate the only
+    // copy of the dashboard and its embedded data.
+    let dir = path
+        .parent()
+        .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let tmp = dir.join(format!(".autosave-{}-{stamp}.tmp", std::process::id()));
+    let written = std::fs::write(&tmp, &bytes).and_then(|()| std::fs::rename(&tmp, &path));
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&tmp);
+        return Some(op_error_json(&OpError::unsupported(format!(
+            "auto-save could not replace the published file: {e}"
+        ))));
+    }
+    session.mark_document_saved();
+    {
+        let mut list = lock(&state.dashboards);
+        if let Some(d) = list.iter_mut().find(|d| d.slug == slug) {
+            d.updated = Some(now_iso());
+        }
+    }
+    let _ = state.save_dashboards();
+    Some(ok(json!({
+        "projectDir": dir.to_string_lossy(),
+        "written": [path.file_name().map_or_else(|| "dashboard.pbix".into(), |n| n.to_string_lossy().into_owned())],
+        "deleted": [],
+        "overwritten": [],
+        "revision": session.document_revision(),
+        "dirty": false,
+    })))
+}
+
+/// `doc.saveAs` aimed into a published PBIX dashboard's own folder: that
+/// is the old auto-save conversion, which replaced the dashboard with a
+/// PBIP project carrying no embedded data. Refuse it (a stale cached
+/// front end must not be able to re-break a dashboard); Save as to any
+/// other folder is the user's explicit project export and still runs.
+fn refuse_pbip_conversion(state: &AppState, slug: &str, params: &Value) -> Option<Value> {
+    let dashboard = published_pbix(state, slug)?;
+    let out_dir = params.get("outDir").and_then(Value::as_str)?;
+    let slug_dir = Path::new(&dashboard.path).parent()?;
+    let resolved = |p: &Path| {
+        p.canonicalize()
+            .unwrap_or_else(|_| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf()))
+    };
+    if !resolved(Path::new(out_dir)).starts_with(resolved(slug_dir)) {
+        return None;
+    }
+    Some(op_error_json(&OpError::unsupported(
+        "saving this published PBIX as a PBIP project inside its dashboard folder would \
+         drop its embedded data; auto-save writes report edits back into the .pbix instead",
+    )))
 }
 
 #[derive(Debug, Deserialize)]
@@ -755,17 +860,6 @@ fn valid_slug(slug: &str) -> bool {
         && !slug.ends_with('-')
 }
 
-/// Why a slug was refused, suggesting the lowercase form when that alone
-/// would make it valid (`Sales-2026` → try `sales-2026`).
-fn slug_error(slug: &str) -> String {
-    let lower = slug.to_ascii_lowercase();
-    if lower != slug && valid_slug(&lower) {
-        format!("slug must be lowercase letters, digits and dashes (max 64); try '{lower}'")
-    } else {
-        "slug must be lowercase letters, digits and dashes (max 64)".into()
-    }
-}
-
 fn safe_file_name(name: &str) -> String {
     let base = Path::new(name).file_name().map_or_else(
         || "upload.pbix".to_owned(),
@@ -872,11 +966,7 @@ async fn get_dashboard(
     State(state): State<Arc<AppState>>,
     UrlPath(slug): UrlPath<String>,
 ) -> Response {
-    match state
-        .list_dashboards()
-        .iter()
-        .find(|d| d.slug.eq_ignore_ascii_case(&slug))
-    {
+    match state.list_dashboards().iter().find(|d| d.slug == slug) {
         Some(d) => Json(ok(
             json!({"slug": d.slug, "title": d.title, "path": d.path, "source": d.source, "updated": d.updated.clone().or_else(|| file_mtime_iso(Path::new(&d.path))), "readOnly": d.slug == SAMPLE_SLUG}),
         ))
@@ -897,11 +987,7 @@ async fn export_dashboard(
     State(state): State<Arc<AppState>>,
     UrlPath(slug): UrlPath<String>,
 ) -> Response {
-    let Some(d) = state
-        .list_dashboards()
-        .into_iter()
-        .find(|d| d.slug.eq_ignore_ascii_case(&slug))
-    else {
+    let Some(d) = state.list_dashboards().into_iter().find(|d| d.slug == slug) else {
         return (
             StatusCode::NOT_FOUND,
             Json(app_error("notFound", format!("no dashboard '{slug}'"))),
@@ -927,10 +1013,11 @@ async fn export_dashboard(
         .is_some_and(|x| x.eq_ignore_ascii_case("pbip"));
     if !is_pbip {
         return match std::fs::read(&path) {
+            // The registry's `source` is a file name, but never trust it in
+            // a header: quotes or CRLF would break (or inject into) the
+            // Content-Disposition.
             Ok(bytes) => download(
-                d.source
-                    .clone()
-                    .unwrap_or_else(|| format!("{}.pbix", d.slug)),
+                safe_file_name(&d.source.clone().unwrap_or_else(|| format!("{slug}.pbix"))),
                 bytes,
             ),
             Err(e) => (
@@ -949,25 +1036,77 @@ async fn export_dashboard(
         )
             .into_response();
     };
+    match collect_project_files(&dir) {
+        Ok(files) => download(format!("{slug}.zip"), zip_stored(&files)),
+        Err(reason) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(app_error("io", format!("export: {reason}"))),
+        )
+            .into_response(),
+    }
+}
+
+/// Caps for a PBIP export zip (stored entries are held in memory, and the
+/// ZIP fields written by [`zip_stored`] are 16/32-bit).
+const MAX_EXPORT_FILES: usize = 10_000;
+const MAX_EXPORT_BYTES: u64 = 512 * 1024 * 1024;
+
+/// The files of a PBIP project folder for [`export_dashboard`], sorted by
+/// relative path. Symbolic links are never followed (a link inside the
+/// project must not pull files from outside it into the download), the
+/// dashboard registry and stale `.pbix`/`.pbit` sources left beside the
+/// project by auto-save are left out, and the total size is capped.
+fn collect_project_files(dir: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
-    let mut stack = vec![dir.clone()];
+    let mut total: u64 = 0;
+    let mut stack = vec![dir.to_path_buf()];
     while let Some(cur) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&cur) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let p = entry.path();
-            if p.is_dir() {
-                stack.push(p);
-            } else if let Ok(bytes) = std::fs::read(&p)
-                && let Ok(rel) = p.strip_prefix(&dir)
-            {
-                files.push((rel.to_string_lossy().replace('\\', "/"), bytes));
+        let entries =
+            std::fs::read_dir(&cur).map_err(|e| format!("cannot read the project folder: {e}"))?;
+        for entry in entries {
+            let entry = entry.map_err(|e| format!("cannot read the project folder: {e}"))?;
+            let kind = entry
+                .file_type()
+                .map_err(|e| format!("cannot read the project folder: {e}"))?;
+            if kind.is_symlink() {
+                continue;
             }
+            let p = entry.path();
+            if kind.is_dir() {
+                stack.push(p);
+                continue;
+            }
+            if !kind.is_file() {
+                continue;
+            }
+            let rel = p
+                .strip_prefix(dir)
+                .map_err(|_| "a project file lies outside the project folder".to_owned())?;
+            let name = rel.to_string_lossy().replace('\\', "/");
+            let stale_source = p
+                .extension()
+                .is_some_and(|x| x.eq_ignore_ascii_case("pbix") || x.eq_ignore_ascii_case("pbit"));
+            if name == "dashboards.json" || stale_source {
+                continue;
+            }
+            if name.len() > usize::from(u16::MAX) || files.len() >= MAX_EXPORT_FILES {
+                return Err("the project has too many files to export".into());
+            }
+            let size = entry
+                .metadata()
+                .map_err(|e| format!("cannot read a project file: {e}"))?
+                .len();
+            total = total.saturating_add(size);
+            if total > MAX_EXPORT_BYTES {
+                return Err("the project is too large to export".into());
+            }
+            let bytes =
+                std::fs::read(&p).map_err(|e| format!("cannot read a project file: {e}"))?;
+            files.push((name, bytes));
         }
     }
     files.sort_by(|a, b| a.0.cmp(&b.0));
-    download(format!("{}.zip", d.slug), zip_stored(&files))
+    Ok(files)
 }
 
 /// Minimal ZIP writer (stored entries, CRC-32): enough for a project
@@ -1041,7 +1180,10 @@ async fn publish_dashboard(
         let (fields, file) = read_multipart(multipart, state.config.max_upload_bytes).await?;
         let slug = fields.get("slug").cloned().unwrap_or_default();
         if !valid_slug(&slug) {
-            return Err(app_error("invalidArgument", slug_error(&slug)));
+            return Err(app_error(
+                "invalidArgument",
+                "slug must be lowercase letters, digits and dashes (max 64)",
+            ));
         }
         if slug == SAMPLE_SLUG {
             return Err(app_error(
@@ -1068,9 +1210,26 @@ async fn publish_dashboard(
             }
         }
         let dir = state.config.data_dir.join("published").join(&slug);
+        if dir
+            .symlink_metadata()
+            .is_ok_and(|m| m.file_type().is_symlink())
+        {
+            return Err(app_error(
+                "pathDenied",
+                "the dashboard folder is a symbolic link",
+            ));
+        }
         std::fs::create_dir_all(&dir)
             .map_err(|e| app_error("io", format!("{}: {e}", dir.display())))?;
         let path = dir.join(&file.file_name);
+        // Never write through a planted symlink to outside the slug folder.
+        if path
+            .symlink_metadata()
+            .is_ok_and(|m| m.file_type().is_symlink())
+        {
+            std::fs::remove_file(&path)
+                .map_err(|e| app_error("io", format!("{}: {e}", path.display())))?;
+        }
         std::fs::write(&path, &file.bytes)
             .map_err(|e| app_error("io", format!("{}: {e}", path.display())))?;
         let dashboard = Dashboard {
@@ -1085,6 +1244,10 @@ async fn publish_dashboard(
             list.retain(|d| d.slug != slug);
             list.push(dashboard.clone());
         }
+        // Drop the slug's workspace: it may still hold the replaced file
+        // open, and its auto-save would write the old document back over
+        // the new upload (as `publish_from_path` already prevents).
+        lock(&state.workspaces).remove(&slug);
         state
             .save_dashboards()
             .map_err(|e| app_error("io", format!("dashboards registry: {e}")))?;
@@ -1115,17 +1278,15 @@ async fn rename_dashboard(
         ))
         .into_response();
     }
-    // Case-insensitive like every other slug lookup; the bundled sample
-    // is not in the persisted list, so it still cannot be renamed.
-    let (slug, updated) = {
+    let updated = {
         let mut list = lock(&state.dashboards);
-        match list.iter_mut().find(|d| d.slug.eq_ignore_ascii_case(&slug)) {
+        match list.iter_mut().find(|d| d.slug == slug) {
             Some(d) => {
                 d.title = title.clone();
                 d.updated = Some(now_iso());
-                (d.slug.clone(), Some(d.updated.clone()))
+                Some(d.updated.clone())
             }
-            None => (slug, None),
+            None => None,
         }
     };
     match updated {
@@ -1166,7 +1327,10 @@ async fn publish_from_path(
 ) -> Json<Value> {
     let result = (|| -> Result<Value, Value> {
         if !valid_slug(&req.slug) {
-            return Err(app_error("invalidArgument", slug_error(&req.slug)));
+            return Err(app_error(
+                "invalidArgument",
+                "slug must be lowercase letters, digits and dashes (max 64)",
+            ));
         }
         if req.slug == SAMPLE_SLUG {
             return Err(app_error(
@@ -1207,14 +1371,61 @@ async fn publish_from_path(
                 ));
             }
         }
+        let dir = state.config.data_dir.join("published").join(&req.slug);
+        // The old auto-save converted a published PBIX to a PBIP project
+        // in its own folder and repointed the registry at the `.pbip`,
+        // which carries no embedded data (every visual "No data"). A
+        // `.pbip` already inside the slug's folder beside a `.pbix` is
+        // that conversion; never point the dashboard at it. Publishing
+        // a project from anywhere else is unaffected.
+        if canon
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("pbip"))
+            && canon.parent().is_some_and(|parent| {
+                parent
+                    == dir
+                        .canonicalize()
+                        .unwrap_or_else(|_| std::path::absolute(&dir).unwrap_or(dir.clone()))
+            })
+            && std::fs::read_dir(&dir).is_ok_and(|entries| {
+                entries.filter_map(Result::ok).any(|e| {
+                    e.path()
+                        .extension()
+                        .is_some_and(|x| x.eq_ignore_ascii_case("pbix"))
+                })
+            })
+        {
+            return Err(app_error(
+                "unsupported",
+                "that PBIP project sits beside the published .pbix and carries no embedded \
+                 data; the dashboard stays on the .pbix, whose report edits auto-save \
+                 writes back into it",
+            ));
+        }
         let file_name = safe_file_name(&canon.file_name().map_or_else(
             || "dashboard.pbix".into(),
             |n| n.to_string_lossy().into_owned(),
         ));
-        let dir = state.config.data_dir.join("published").join(&req.slug);
+        if dir
+            .symlink_metadata()
+            .is_ok_and(|m| m.file_type().is_symlink())
+        {
+            return Err(app_error(
+                "pathDenied",
+                "the dashboard folder is a symbolic link",
+            ));
+        }
         std::fs::create_dir_all(&dir)
             .map_err(|e| app_error("io", format!("{}: {e}", dir.display())))?;
         let dest = dir.join(&file_name);
+        if !canon.is_dir()
+            && dest
+                .symlink_metadata()
+                .is_ok_and(|m| m.file_type().is_symlink())
+        {
+            std::fs::remove_file(&dest)
+                .map_err(|e| app_error("io", format!("{}: {e}", dest.display())))?;
+        }
         if canon.is_dir() {
             copy_dir(&canon, &dest).map_err(|e| app_error("io", e))?;
         } else if canon != dest.canonicalize().unwrap_or_default() {
@@ -1222,15 +1433,37 @@ async fn publish_from_path(
                 .map_err(|e| app_error("io", format!("{}: {e}", dest.display())))?;
             // A .pbip project is more than its file: copy the sibling
             // .Report/.SemanticModel folders too, or the published
-            // dashboard cannot reopen.
-            if canon.extension().is_some_and(|e| e == "pbip")
+            // dashboard cannot reopen. The destination folders take the
+            // (sanitised) destination file's stem, which is what the
+            // copied .pbip will look for. When the project already lives
+            // in the slug's folder (auto-save), each sibling is its own
+            // destination and `copy_dir` leaves it untouched.
+            if canon
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("pbip"))
                 && let (Some(parent), Some(stem)) =
                     (canon.parent(), canon.file_stem().and_then(|n| n.to_str()))
             {
+                let dest_stem = Path::new(&file_name)
+                    .file_stem()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or(stem);
                 for suffix in ["Report", "SemanticModel"] {
                     let sibling = parent.join(format!("{stem}.{suffix}"));
+                    // A symlinked sibling could point outside the data
+                    // dir; copying it would publish files the path
+                    // policy never approved.
+                    if sibling
+                        .symlink_metadata()
+                        .is_ok_and(|m| m.file_type().is_symlink())
+                    {
+                        return Err(app_error(
+                            "pathDenied",
+                            "a project folder next to the .pbip is a symbolic link",
+                        ));
+                    }
                     if sibling.is_dir() {
-                        copy_dir(&sibling, &dir.join(format!("{stem}.{suffix}")))
+                        copy_dir(&sibling, &dir.join(format!("{dest_stem}.{suffix}")))
                             .map_err(|e| app_error("io", e))?;
                     }
                 }
@@ -1265,15 +1498,69 @@ async fn publish_from_path(
     })
 }
 
+/// Copies a folder tree. Copying a folder onto itself is a no-op and
+/// copying it into itself is refused: `std::fs::copy` of a file onto
+/// itself truncates it to empty, which is exactly what auto-save's
+/// publish step did to a PBIP project's `.Report`/`.SemanticModel`
+/// folders when the project already lived in the slug's folder.
+/// Symbolic links are skipped, never followed out of the tree.
 fn copy_dir(src: &Path, dest: &Path) -> Result<(), String> {
+    let src_canon = src
+        .canonicalize()
+        .map_err(|e| format!("{}: {e}", src.display()))?;
+    // The destination as it will resolve once created (its parent may
+    // already exist even when it does not).
+    let dest_abs = std::path::absolute(dest).unwrap_or_else(|_| dest.to_path_buf());
+    let dest_resolved = match dest_abs.canonicalize() {
+        Ok(p) => p,
+        Err(_) => {
+            let parent = dest_abs.parent().unwrap_or_else(|| Path::new("."));
+            let parent = parent
+                .canonicalize()
+                .unwrap_or_else(|_| parent.to_path_buf());
+            match dest_abs.file_name() {
+                Some(name) => parent.join(name),
+                None => parent,
+            }
+        }
+    };
+    if dest
+        .symlink_metadata()
+        .is_ok_and(|m| m.file_type().is_symlink())
+    {
+        return Err("the destination folder is a symbolic link".into());
+    }
+    if dest_resolved == src_canon {
+        return Ok(());
+    }
+    if dest_resolved.starts_with(&src_canon) {
+        return Err(format!(
+            "cannot copy {} into itself",
+            src.file_name()
+                .map_or_else(|| "the folder".into(), |n| n.to_string_lossy().into_owned())
+        ));
+    }
     std::fs::create_dir_all(dest).map_err(|e| format!("{}: {e}", dest.display()))?;
     for entry in std::fs::read_dir(src).map_err(|e| format!("{}: {e}", src.display()))? {
         let entry = entry.map_err(|e| e.to_string())?;
+        let kind = entry.file_type().map_err(|e| e.to_string())?;
+        if kind.is_symlink() {
+            continue;
+        }
         let to = dest.join(entry.file_name());
-        if entry.path().is_dir() {
+        if kind.is_dir() {
             copy_dir(&entry.path(), &to)?;
-        } else {
-            std::fs::copy(entry.path(), &to).map_err(|e| format!("{}: {e}", to.display()))?;
+        } else if kind.is_file() {
+            // Never copy a file onto itself (see above).
+            let same = entry
+                .path()
+                .canonicalize()
+                .ok()
+                .zip(to.canonicalize().ok())
+                .is_some_and(|(a, b)| a == b);
+            if !same {
+                std::fs::copy(entry.path(), &to).map_err(|e| format!("{}: {e}", to.display()))?;
+            }
         }
     }
     Ok(())
@@ -1296,40 +1583,48 @@ async fn delete_dashboard(
     State(state): State<Arc<AppState>>,
     UrlPath(slug): UrlPath<String>,
 ) -> Response {
-    // Resolve case-insensitively against the persisted list and delete by
-    // the canonical slug only: the raw URL segment never reaches the
-    // filesystem path below. The sample is not persisted, so it still
-    // cannot be deleted.
-    let slug = {
-        let mut list = lock(&state.dashboards);
-        match list
-            .iter()
-            .find(|d| d.slug.eq_ignore_ascii_case(&slug))
-            .map(|d| d.slug.clone())
-        {
-            Some(canonical) => {
-                list.retain(|d| d.slug != canonical);
-                Some(canonical)
-            }
-            None => None,
-        }
-    };
-    let Some(slug) = slug else {
+    // The slug becomes a folder under `published/` below: only a slug
+    // `valid_slug` accepts may reach `remove_dir_all`, even if the
+    // registry file was hand-edited to contain `../…`.
+    if !valid_slug(&slug) {
         return (
             StatusCode::NOT_FOUND,
             Json(app_error(
                 "notFound",
-                "no published dashboard with that slug (the bundled sample cannot be deleted)",
+                format!("no published dashboard '{slug}' (the bundled sample cannot be deleted)"),
             )),
         )
             .into_response();
+    }
+    let removed = {
+        let mut list = lock(&state.dashboards);
+        let before = list.len();
+        list.retain(|d| d.slug != slug);
+        before != list.len()
     };
+    if !removed {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(app_error(
+                "notFound",
+                format!("no published dashboard '{slug}' (the bundled sample cannot be deleted)"),
+            )),
+        )
+            .into_response();
+    }
     if let Err(e) = state.save_dashboards() {
         return Json(app_error("io", format!("dashboards registry: {e}"))).into_response();
     }
     lock(&state.workspaces).remove(&slug);
     let dir = state.config.data_dir.join("published").join(&slug);
-    let _ = std::fs::remove_dir_all(&dir);
+    if dir
+        .symlink_metadata()
+        .is_ok_and(|m| m.file_type().is_symlink())
+    {
+        let _ = std::fs::remove_file(&dir);
+    } else {
+        let _ = std::fs::remove_dir_all(&dir);
+    }
     Json(ok(json!({"slug": slug, "deleted": true}))).into_response()
 }
 
@@ -1454,19 +1749,23 @@ async fn static_file(State(state): State<Arc<AppState>>, uri: Uri) -> Response {
     let file = if inside {
         candidate
     } else if let Some(slug) = path.strip_prefix("d/") {
-        // Slugs are lowercase; a case-variant address redirects to the
-        // canonical one instead of 404ing.
-        if let Some(canonical) = state.canonical_slug(slug)
+        // Case-variant slug (/d/FMCG): redirect to the canonical lowercase
+        // address (query kept, e.g. ?edit=1) instead of a 404.
+        let dashboards = state.list_dashboards();
+        if let Some(canonical) = canonical_slug(&dashboards, slug)
             && canonical != slug
         {
-            let query = uri.query().map_or_else(String::new, |q| format!("?{q}"));
+            let location = match uri.query() {
+                Some(q) => format!("/d/{canonical}?{q}"),
+                None => format!("/d/{canonical}"),
+            };
             return (
                 StatusCode::PERMANENT_REDIRECT,
-                [(header::LOCATION, format!("/d/{canonical}{query}"))],
+                [(header::LOCATION, location)],
             )
                 .into_response();
         }
-        if !state.list_dashboards().iter().any(|d| d.slug == slug) {
+        if !dashboards.iter().any(|d| d.slug == slug) {
             return (
                 StatusCode::NOT_FOUND,
                 Html(
@@ -1633,6 +1932,21 @@ mod tests {
     }
 
     #[test]
+    fn slug_case_variants_resolve_to_the_canonical_slug() {
+        let dashboards = vec![Dashboard {
+            slug: "fmcg".into(),
+            title: "FMCG".into(),
+            path: "x".into(),
+            source: None,
+            updated: None,
+        }];
+        assert_eq!(canonical_slug(&dashboards, "FMCG"), Some("fmcg"));
+        assert_eq!(canonical_slug(&dashboards, "Fmcg/"), Some("fmcg"));
+        assert_eq!(canonical_slug(&dashboards, "fmcg"), Some("fmcg"));
+        assert_eq!(canonical_slug(&dashboards, "nope"), None);
+    }
+
+    #[test]
     fn server_paths_never_reach_the_ui() {
         assert_eq!(
             sanitize_message("cannot write /srv/powerbin/sample/AcmeOutfitters.pbip: read-only"),
@@ -1643,101 +1957,8 @@ mod tests {
             "failed report.pbix today"
         );
         assert_eq!(sanitize_message("no dashboard 'x'"), "no dashboard 'x'");
-        // Quoted, assigned, colon-suffixed and relative paths collapse too.
-        assert_eq!(
-            sanitize_message("cannot open \"/srv/powerbin/sample/Acme.pbip\" today"),
-            "cannot open \"Acme.pbip\" today"
-        );
-        assert_eq!(
-            sanitize_message("write path=/srv/powerbin/data/published/x: denied"),
-            "write path=x: denied"
-        );
-        assert_eq!(
-            sanitize_message("failed published/sales-2026/report.pbix: denied"),
-            "failed report.pbix: denied"
-        );
-        // URLs and prose with slashes are not paths.
-        assert_eq!(
-            sanitize_message("see https://example.com/d/acme-outfitters for canvas/render"),
-            "see https://example.com/d/acme-outfitters for canvas/render"
-        );
-        // Structured error data is sanitised beside the message.
-        assert_eq!(
-            sanitize_value(&json!({"path": "/srv/powerbin/sample/Acme.pbip", "n": 1})),
-            json!({"path": "Acme.pbip", "n": 1})
-        );
         assert_eq!(iso_from_unix(0), "1970-01-01T00:00:00Z");
         assert_eq!(iso_from_unix(1_767_225_600), "2026-01-01T00:00:00Z");
-    }
-
-    #[test]
-    fn sample_gate_refuses_mutations_even_in_edit_mode() {
-        // Mutating commands: refused on the sample whatever `edit` says.
-        for edit in [false, true] {
-            for id in [
-                "model.measure.update",
-                "data.loadCsv",
-                "doc.applyEdits",
-                "doc.undo",
-                "doc.close",
-                "doc.save",
-                "doc.saveAs",
-            ] {
-                assert_eq!(
-                    ops_gate(true, edit, id, true),
-                    OpsGate::SampleReadOnly,
-                    "{id} edit={edit}"
-                );
-            }
-            // Rendering/interaction stays allowed on the sample.
-            for id in ["data.refresh", "canvas.render", "canvas.setSlicer"] {
-                assert_eq!(ops_gate(true, edit, id, true), OpsGate::Allow, "{id}");
-            }
-            // Reads stay allowed.
-            assert_eq!(ops_gate(true, edit, "doc.open", false), OpsGate::Allow);
-            assert_eq!(ops_gate(true, edit, "doc.inspect", false), OpsGate::Allow);
-        }
-        // Save is refused even if its metadata ever stops flagging it.
-        assert_eq!(
-            ops_gate(true, true, "doc.save", false),
-            OpsGate::SampleReadOnly
-        );
-    }
-
-    #[test]
-    fn published_gate_needs_edit_mode_for_mutations() {
-        // View mode: mutations and saves refused, rendering allowed.
-        assert_eq!(
-            ops_gate(false, false, "model.measure.update", true),
-            OpsGate::ViewMode
-        );
-        assert_eq!(ops_gate(false, false, "doc.save", true), OpsGate::ViewMode);
-        assert_eq!(
-            ops_gate(false, false, "doc.saveAs", false),
-            OpsGate::ViewMode
-        );
-        assert_eq!(ops_gate(false, false, "data.refresh", true), OpsGate::Allow);
-        assert_eq!(ops_gate(false, false, "canvas.click", true), OpsGate::Allow);
-        assert_eq!(ops_gate(false, false, "doc.open", false), OpsGate::Allow);
-        // Edit mode: everything allowed (auto-save writes back).
-        assert_eq!(
-            ops_gate(false, true, "model.measure.update", true),
-            OpsGate::Allow
-        );
-        assert_eq!(ops_gate(false, true, "doc.save", true), OpsGate::Allow);
-        assert_eq!(ops_gate(false, true, "doc.saveAs", true), OpsGate::Allow);
-    }
-
-    #[test]
-    fn slug_errors_suggest_the_lowercase_form() {
-        assert_eq!(
-            slug_error("Sales-2026"),
-            "slug must be lowercase letters, digits and dashes (max 64); try 'sales-2026'"
-        );
-        assert_eq!(
-            slug_error("a b"),
-            "slug must be lowercase letters, digits and dashes (max 64)"
-        );
     }
 
     #[test]
@@ -1745,5 +1966,97 @@ mod tests {
         assert_eq!(safe_file_name("../../etc/passwd"), "passwd");
         assert_eq!(safe_file_name("My Report.pbix"), "My Report.pbix");
         assert_eq!(safe_file_name(".hidden"), "upload.pbix");
+        // A registry `source` with header-breaking characters.
+        let cleaned = safe_file_name("x\"\r\nSet-Cookie: y");
+        assert!(!cleaned.contains(['"', '\r', '\n', ':']), "{cleaned}");
+    }
+
+    #[test]
+    fn prefixed_paths_and_urls_do_not_leak() {
+        assert_eq!(
+            sanitize_message("open failed path=/srv/powerbin/published/fmcg/report.pbix"),
+            "open failed path=report.pbix"
+        );
+        assert_eq!(
+            sanitize_message("cannot write (/srv/powerbin/sample/report.pbip) today"),
+            "cannot write (report.pbip) today"
+        );
+        assert_eq!(
+            sanitize_message(r"failed path=C:\data\published\x\report.pbix, retry"),
+            "failed path=report.pbix, retry"
+        );
+        assert_eq!(
+            sanitize_message(
+                "fetch https://acct.blob.core.windows.net/data/sales.csv?sv=2024&sig=secret failed"
+            ),
+            "fetch sales.csv failed"
+        );
+        // Relative paths and plain text stay as they are.
+        assert_eq!(
+            sanitize_message("definition/model.tmdl changed"),
+            "definition/model.tmdl changed"
+        );
+        let data = sanitize_value(&json!({"conflicts": [{"path": "/srv/x/y.tmdl"}]}));
+        assert_eq!(data, json!({"conflicts": [{"path": "y.tmdl"}]}));
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let base =
+            option_env!("CARGO_TARGET_TMPDIR").map_or_else(std::env::temp_dir, PathBuf::from);
+        let dir = base.join(format!(
+            "powerbin-web-{name}-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn copy_dir_onto_itself_keeps_every_file() {
+        // The auto-save publish step: the PBIP project already lives in
+        // the slug's folder, so each sibling folder is copied onto
+        // itself. That must not truncate its files.
+        let root = scratch("copy-self");
+        let report = root.join("Sales.Report/definition");
+        std::fs::create_dir_all(&report).unwrap();
+        std::fs::write(report.join("report.json"), b"{\"name\":\"Sales\"}").unwrap();
+        copy_dir(&root.join("Sales.Report"), &root.join("Sales.Report")).unwrap();
+        assert_eq!(
+            std::fs::read(report.join("report.json")).unwrap(),
+            b"{\"name\":\"Sales\"}"
+        );
+        // Into itself is refused, and nothing is created.
+        assert!(copy_dir(&root, &root.join("nested/copy")).is_err());
+        assert!(!root.join("nested").exists());
+        // A normal copy still copies.
+        let dest = scratch("copy-dest");
+        copy_dir(&root.join("Sales.Report"), &dest.join("Sales.Report")).unwrap();
+        assert_eq!(
+            std::fs::read(dest.join("Sales.Report/definition/report.json")).unwrap(),
+            b"{\"name\":\"Sales\"}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&dest);
+    }
+
+    #[test]
+    fn export_zip_skips_stale_sources_registry_and_links() {
+        let root = scratch("export");
+        std::fs::create_dir_all(root.join("Sales.Report")).unwrap();
+        std::fs::write(root.join("Sales.pbip"), b"{}").unwrap();
+        std::fs::write(root.join("Sales.Report/report.json"), b"{}").unwrap();
+        // Left beside the project by auto-save / the registry itself.
+        std::fs::write(root.join("Sales.pbix"), b"stale").unwrap();
+        std::fs::write(root.join("dashboards.json"), b"[]").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("/etc/hostname", root.join("Sales.Report/linked")).unwrap();
+        let files = collect_project_files(&root).unwrap();
+        let names: Vec<&str> = files.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["Sales.Report/report.json", "Sales.pbip"]);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

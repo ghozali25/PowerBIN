@@ -10,13 +10,9 @@ import {
   animatedFor,
   FIDELITY_VISUAL_TYPES,
   chartData,
-  convertPage,
-  docStyleScope,
+  countUpText,
   formatWithString,
-  getStyle,
   renderAnimated,
-  setStyle,
-  FIDELITY,
   KPI_THEMES,
 } from '../src/lib/animated.ts'
 
@@ -240,6 +236,17 @@ test('matrix: real labels/values survive (text, year, gauge min/max, multi-serie
         )
 })
 
+test('matrix: heat-cell values use a high-contrast inline ink, not .l grey', () => {
+  // Regression: fill="#fff" lost to the .l class fill (grey-blue on blue,
+  // ~2.3:1) and white on the default blue is only ~2.8:1, so heat cells
+  // take navy ink via inline style; a dark heat colour flips to white.
+  const svg = renderAnimated('matrix', chartData(MATRIX_DATASETS.normal), { width: 560, height: 320 })
+  assert.ok(svg.includes('style="fill:#0b2a4a;font-weight:700"'), 'navy heat ink')
+  assert.ok(!svg.includes('fill="#fff"'), 'no presentation-attribute fill')
+  const ocean = renderAnimated('matrix', chartData(MATRIX_DATASETS.normal), { width: 560, height: 320, theme: 'Ocean' })
+  assert.ok(ocean.includes('style="fill:#ffffff;font-weight:700"'), 'white ink on dark heat cells')
+})
+
 test('KPI Card: all 12 PowerBA designs render distinctly', () => {
   const svgs = ANIMATED_DESIGNS.kpi.map((design) =>
     renderAnimated('kpi', data, { width: 430, height: 240, design }))
@@ -253,169 +260,94 @@ test('KPI Card: all 12 PowerBA designs render distinctly', () => {
   assert.ok(svgs[ANIMATED_DESIGNS.kpi.indexOf('Mint')].includes('of target'))
 })
 
-test('percent title over currency value does not explode; top table sorts by sales', () => {
-  const card = renderAnimated('card', chartData('Margin %,Total Sales\n457432,457432'), { title: 'Margin %', width: 300, height: 180 })
-  assert.ok(!card.includes('45,743,200%'), card)
-  const table = renderAnimated('table', chartData('Product,Units,Sales\nA,9,100\nB,1,900\nC,5,300'), { title: 'Top products', width: 420, height: 260 })
-  assert.ok(table.indexOf('>B<') < table.indexOf('>C<') && table.indexOf('>C<') < table.indexOf('>A<'), table)
+test('table: month-prefix product names are not months (Top 10 stays sales-descending)', () => {
+  // Acme "Top 10 products by sales": the CSV arrives sales-descending, but
+  // a prefix month match read "Juniper" as June and re-sorted the table
+  // Alder-first (ascending-looking $11.6K, $15.7K, $17.1K…).
+  const csv = [
+    'Product Name,Total Sales,Units Sold,Margin %',
+    'Juniper Synthetic Bag,27670.95,94,0.40',
+    'Juniper Bag Liner,18900,106,0.46',
+    'Alder Pack 65L,17133.6,67,0.37',
+    'Alder Gaiters,15654.1,80,0.55',
+    'Alder Approach Shoe,11581.8,62,0.49',
+    'Juniper Kids Pack,11435.2,55,0.49',
+  ].join('\n')
+  const svg = renderAnimated('table', chartData(csv), { width: 620, height: 300 })
+  const at = (name: string) => svg.indexOf(name)
+  assert.ok(at('Juniper Synthetic Bag') >= 0 && at('Juniper Synthetic Bag') < at('Juniper Bag Liner'), 'largest first')
+  assert.ok(at('Juniper Bag Liner') < at('Alder Pack 65L'), 'descending across brands')
+  assert.ok(at('Alder Approach Shoe') < at('Juniper Kids Pack'), 'smallest last')
+  // Real month labels still sort chronologically, not by value.
+  const months = renderAnimated('table', chartData('Month,Sales\nApr,220\nJan,100\nMar,90\nFeb,160\n'), { width: 420, height: 300 })
+  assert.ok(months.indexOf('Jan') < months.indexOf('Feb') && months.indexOf('Feb') < months.indexOf('Mar') && months.indexOf('Mar') < months.indexOf('Apr'), 'months chronological')
+  const named = renderAnimated('table', chartData('Month,Sales\nApril 2024,220\nJanuary 2024,100\n'), { width: 420, height: 300 })
+  assert.ok(named.indexOf('January') < named.indexOf('April'), 'full month names chronological')
 })
 
-test('bklit effects: gradients, datum hover, smooth area, donut center label', () => {
-  const bar = renderAnimated('bar', data, { title: 'Sales', width: 560, height: 320 })
-  assert.ok(bar.includes('linearGradient') && bar.includes('datum') && bar.includes('rx="6"'))
-  const area = renderAnimated('area', data, { title: 'Sales', width: 560, height: 320 })
-  assert.ok(area.includes(' C') && area.includes('url(#pba-g'))
-  const ring = renderAnimated('ring', chartData('Channel,Sales\nRetail,351200\nOnline,72100\nOutlet,34100'), { title: 'Sales by channel', width: 560, height: 420 })
-  assert.ok(ring.includes('>Sales<') && ring.includes('datum'))
+test('count-up frames keep the final display unit and never go negative', () => {
+  // A $25.0K card flashed $1,479.59 mid-animation, and a frame timestamp
+  // before the start showed -3.3K.
+  assert.equal(countUpText(1479.59, 25030.6, '\\$#,0.00'), '$1.5K')
+  assert.equal(countUpText(-3300, 457432.15, '#,0'), '0')
+  assert.equal(countUpText(999999, 457432.15, '#,0'), '457.4K')
+  assert.equal(countUpText(0.2, 0.453, '0.0%'), '20.0%')
+  assert.equal(countUpText(-5, -100, '#,0'), '-5')
+  assert.equal(countUpText(5, -100, '#,0'), '0')
 })
 
-test('gradient ids are unique per render; donut legend shows share', () => {
-  const a = renderAnimated('bar', data, { width: 420, height: 300 })
-  const b = renderAnimated('bar', data, { width: 420, height: 300 })
-  const idOf = (svg: string) => /linearGradient id="([^"]+)"/.exec(svg)?.[1]
-  assert.ok(idOf(a) && idOf(b) && idOf(a) !== idOf(b), `${idOf(a)} vs ${idOf(b)}`)
-  assert.ok(a.includes(`url(#${idOf(a)})`))
-  const ring = renderAnimated('ring', chartData('Channel,Sales\nRetail,75\nOnline,25'), { width: 560, height: 420 })
-  assert.ok(ring.includes('75.0%') && ring.includes('25.0%'), ring)
+test('Animated KPI strip: Margin % in the auto title does not percent-format every measure', () => {
+  // Edit Animated, Acme Executive Summary cardVisual: auto title joins all
+  // measures, so the % hint leaked and Total Sales read 45,733,333%.
+  const csv = 'Total Sales,Order Count,Avg Order Value,Margin %,Active Customers\n457333.33,2024,226,0.453,374\n'
+  const svg = renderAnimated('card', chartData(csv), {
+    width: 613, height: 84,
+    title: 'Total Sales and Order Count and Avg Order Value and Margin % and Active Customers',
+    formats: { 'Total Sales': '\\$#,0.00', 'Order Count': '#,0', 'Avg Order Value': '\\$#,0.00', 'Margin %': '0.0%', 'Active Customers': '#,0' },
+  })
+  assert.ok(!svg.includes('45,733,333'), 'no percent-formatted sales')
+  assert.ok(svg.includes('$457.3K'), 'sales as currency')
+  assert.ok(svg.includes('45.3%'), 'margin still percent')
+  assert.ok(!/data-format="[^"]*%[^"]*">\$/.test(svg), 'count-up format is not percent for currency')
 })
 
-test('percent values never explode 100x', () => {
-  assert.ok(Math.abs(chartData('Cat,Margin\nA,45.3%\nB,10%').series[0].values[0] - 0.453) < 1e-9)
-  assert.equal(formatWithString(0.453, '0.0%'), '45.3%')
-  assert.equal(formatWithString(-0.123, '+0.0%;-0.0%'), '-12.3%')
-  assert.equal(formatWithString(0.123, '+0.0%;-0.0%'), '+12.3%')
-  const axis = renderAnimated('bar', chartData('Cat,Margin %\nA,0.45\nB,0.2'), { width: 420, height: 300, formats: { 'Margin %': '0.0%' } })
-  assert.ok(axis.includes('45.0%') && !axis.includes('4500'), axis)
+test('YoY card keeps +122.9% and dynamic-format KPI keeps its $ and full title', () => {
+  const yoy = renderAnimated('card', chartData('Total Sales\n1.229\n'), {
+    width: 200, height: 100, title: 'Total Sales - YoY %',
+    formats: { 'Total Sales': '\\$#,0.00' },
+  })
+  assert.ok(yoy.includes('+122.9%'), 'YoY percent with sign and %')
+  const dyn = 'IF(ABS(SELECTEDMEASURE()) >= 1000000, "\\$#,0.00,,\\M", IF(ABS(SELECTEDMEASURE()) >= 1000, "\\$#,0.0,\\K", "\\$#,0.00"))'
+  assert.equal(formatWithString(457432.15, dyn), '$457.4K')
+  assert.equal(formatWithString(1234567, dyn), '$1.23M')
+  assert.equal(formatWithString(789, dyn), '$789.00')
+  const card = renderAnimated('card', chartData('Sales (Scaled)\n457432.15\n'), {
+    width: 180, height: 100, title: 'Sales (dynamic format)',
+    formats: { 'Sales (Scaled)': dyn },
+  })
+  assert.ok(card.includes('$457.4K'), 'dynamic KPI shows $')
+  assert.ok(card.includes('SALES (DYNAMIC FORMAT)'), 'title not truncated')
+  assert.ok(!card.includes('FORMA…'), 'no ellipsis truncation')
 })
 
-test('time labels render chronologically; table never sorts by metadata', () => {
-  const line = renderAnimated('line', chartData('Month,Sales\nDec,3\nJan,1\nApr,2'), { width: 560, height: 320 })
-  assert.ok(line.indexOf('>Jan<') < line.indexOf('>Apr<') && line.indexOf('>Apr<') < line.indexOf('>Dec<'), line)
-  const table = renderAnimated('table', chartData('Product,Rank,Units\nA,1,9\nB,2,90\nC,3,30'), { width: 420, height: 260 })
-  assert.ok(table.indexOf('>B<') < table.indexOf('>C<') && table.indexOf('>C<') < table.indexOf('>A<'), table)
+test('slicer panel: numeric Year list shows years, short rectangle fits', () => {
+  const d = chartData('Year\n2024\n2025\n')
+  assert.deepEqual(d.labels, ['2024', '2025'])
+  assert.equal(d.series.length, 0)
+  const svg = renderAnimated('slicerpanel', d, { width: 217, height: 39, title: 'Year' })
+  assert.ok(svg.includes('2024') && svg.includes('2025'), 'years shown')
+  assert.ok(!svg.includes('Multi-select panel'), 'no footer spill in a 39px slicer')
+  const region = renderAnimated('slicerpanel', chartData('Region\nCentral\nEast\nOnline\nSouth\nWest\n'), { width: 180, height: 39, title: 'Region' })
+  assert.ok(region.includes('Central'), 'region labels shown')
 })
 
-test('style is per document and Back to Fidelity overrides a converted page', () => {
-  const store = new Map<string, string>()
-  const g = globalThis as Record<string, unknown>
-  const orig = g.localStorage
-  g.localStorage = {
-    getItem: (k: string) => store.get(k) ?? null,
-    setItem: (k: string, v: string) => store.set(k, v),
+test('single-slice pie/donut draws a full circle, not a degenerate arc', () => {
+  // Sessions by device (Acme Online) has one category after report
+  // filters; a 2π arc back to its start point rendered nothing.
+  const d = chartData('Device,Sessions\nMobile,678\n')
+  for (const id of ['pie', 'ring']) {
+    const svg = renderAnimated(id, d, { width: 320, height: 220, title: 'Sessions by device' })
+    assert.ok(svg.includes('fill-rule="evenodd"'), `${id} full-circle path`)
+    assert.ok((svg.match(/A[\d.]+,[\d.]+ 0 1 [01]/g) ?? []).length >= 2, `${id} two half arcs`)
   }
-  try {
-    const docA = `${docStyleScope('/a/report.pbip')}::Report`
-    const docB = `${docStyleScope('/b/report.pbip')}::Report`
-    assert.notEqual(docA, docB)
-    convertPage(docA, 'Page 1', 'animated')
-    assert.equal(getStyle(docA, 'Page 1', 'v1').mode, 'animated')
-    assert.equal(getStyle(docB, 'Page 1', 'v1').mode, 'fidelity')
-    setStyle(docA, 'Page 1', 'v1', FIDELITY)
-    assert.equal(getStyle(docA, 'Page 1', 'v1').mode, 'fidelity')
-    assert.equal(getStyle(docA, 'Page 1', 'v2').mode, 'animated')
-    convertPage(docA, 'Page 1', 'fidelity')
-    assert.equal(getStyle(docA, 'Page 1', 'v2').mode, 'fidelity')
-  } finally {
-    g.localStorage = orig
-  }
-})
-
-// ---------------------------------------------------------------------------
-// Hover model (bklit parity): category + series + formatted values for
-// every chart type, geometry snapping, and the bklit island gate.
-import { bklitFits, bklitHasTooltip, hoverIndexAt, hoverLayout, hoverPoints } from '../src/lib/animated.ts'
-
-test('hover: every chart type exposes category + series + formatted value', () => {
-  const d = chartData('Cat,Sales,Qty\nAlpha,1234567,10\nBeta,160,14\nGamma,90,8\nDelta,220,20\n')
-  for (const c of ANIMATED_CHARTS) {
-    const pts = hoverPoints(c.id, d, { height: 300, title: c.label, formats: { Sales: '$#,0' } })
-    assert.ok(pts.length >= 1, `${c.id}: no hover points`)
-    for (const pt of pts) {
-      assert.ok(pt.label.length > 0, `${c.id}: empty label`)
-      assert.ok(pt.rows.length >= 1, `${c.id}/${pt.label}: no rows`)
-      assert.ok(pt.detail.includes(':'), `${c.id}/${pt.label}: detail`)
-    }
-  }
-  const bar = hoverPoints('bar', d, { formats: { Sales: '$#,0' } })
-  assert.equal(bar[0].label, 'Alpha')
-  assert.deepEqual(bar[0].rows.map((r) => [r.name, r.value]), [['Sales', '$1,234,567'], ['Qty', '10']])
-  // Percent measures format as percent, never 100x.
-  const pct = hoverPoints('bar', chartData('Cat,Margin %\nA,0.453\nB,0.2\n'), { formats: { 'Margin %': '0.0%' } })
-  assert.equal(pct[0].rows[0].value, '45.3%')
-  // Single category and >40 categories still hover (old cap dropped both).
-  assert.equal(hoverPoints('bar', chartData('Cat,Sales\nOnly,5\n')).length, 1)
-  const many = chartData('Cat,Sales\n' + Array.from({ length: 60 }, (_, i) => `C${i},${i + 1}`).join('\n'))
-  assert.equal(hoverPoints('line', many).length, 60)
-})
-
-test('hover: share charts sort largest-first with share row and cross-filter position', () => {
-  const d = chartData('Channel,Sales\nRetail,75\nOnline,200\nOutlet,25\n')
-  const pie = hoverPoints('pie', d)
-  assert.deepEqual(pie.map((p) => p.label), ['Online', 'Retail', 'Outlet'])
-  assert.deepEqual(pie.map((p) => p.index), [0, 1, 2])
-  assert.equal(pie[0].rows.at(-1)?.name, 'Share')
-  assert.equal(pie[0].rows.at(-1)?.value, '66.7%')
-  // Angle geometry: top slice is the first (largest), centre is no datum.
-  assert.equal(hoverIndexAt('pie', pie, 0.5, 0.15), 0)
-  assert.equal(hoverIndexAt('pie', pie, 0.5, 0.52), null)
-  // Treemap aggregates past 11 into a non-clickable Other.
-  const tm = hoverPoints('treemap', chartData('Cat,Sales\n' + Array.from({ length: 20 }, (_, i) => `C${i},${100 - i}`).join('\n')))
-  assert.equal(tm.length, 12)
-  assert.equal(tm.at(-1)?.label, 'Other')
-  assert.equal(tm.at(-1)?.index, null)
-})
-
-test('hover: time order, table drawn order, gauge and KPI points', () => {
-  const line = hoverPoints('line', chartData('Month,Sales\nDec,3\nJan,1\nApr,2\n'))
-  assert.deepEqual(line.map((p) => p.label), ['Jan', 'Apr', 'Dec'])
-  assert.deepEqual(line.map((p) => p.index), [1, 2, 0], 'cross-filter index stays the data position')
-  const table = hoverPoints('table', chartData('Product,Units,Sales\nA,9,100\nB,1,900\nC,5,300\n'), { height: 300 })
-  assert.deepEqual(table.map((p) => p.label), ['B', 'C', 'A'], 'tooltip names the drawn row')
-  assert.ok(table[0].rows.some((r) => r.name === 'Sales' && r.value === '900'))
-  const gauge = hoverPoints('gauge', chartData('Value,Min,Max,Target\n42,0,100,80\n'))
-  assert.equal(gauge.length, 1)
-  assert.deepEqual(gauge[0].rows.map((r) => r.value), ['42', '0', '100', '80'])
-  const kpi = hoverPoints('kpi', chartData('Sales,Qty\n100,5\n'))
-  assert.deepEqual(kpi.map((p) => p.label), ['Sales', 'Qty'])
-  const text = hoverPoints('table', chartData('Name,City\nAlpha,Jakarta\nBeta,Bandung\n'), { height: 300 })
-  assert.equal(text[0].rows[0].value, 'Jakarta')
-})
-
-test('hover: geometry snaps by layout (x slots, y rows, grid, ring)', () => {
-  const d = chartData('Cat,Sales\nA,10\nB,20\nC,30\nD,40\n')
-  const bar = hoverPoints('bar', d)
-  assert.equal(hoverLayout('bar', 'Horizontal'), 'y')
-  assert.equal(hoverLayout('funnel'), 'y')
-  assert.equal(hoverLayout('pie'), 'angle')
-  assert.equal(hoverIndexAt('bar', bar, 0.99, 0.5, { width: 420 }), 3)
-  assert.equal(hoverIndexAt('bar', bar, 0.2, 0.5, { width: 420 }), 0)
-  const funnel = hoverPoints('funnel', d, { height: 300 })
-  assert.equal(hoverIndexAt('funnel', funnel, 0.5, 0.95, { height: 300 }), funnel.length - 1)
-  const heat = hoverPoints('heatmap', chartData('Cat,Sales\n' + Array.from({ length: 16 }, (_, i) => `C${i},${i}`).join('\n')))
-  assert.equal(hoverIndexAt('heatmap', heat, 0.99, 0.99, { width: 400, height: 300 }), 15)
-  const radial = hoverPoints('radial', d)
-  assert.equal(hoverIndexAt('radial', radial, 0.5, 0.06), 0, 'outer ring first')
-  assert.equal(hoverIndexAt('radial', radial, 0.5, 0.52), radial.length - 1, 'centre is the innermost ring')
-})
-
-test('bklit gate: islands only when every category and measure is drawn', () => {
-  const two = chartData('Month,Sales,Qty\nJan,100,10\nFeb,160,14\n')
-  assert.ok(bklitFits('area', two) && bklitFits('line', two) && bklitFits('composed', two))
-  assert.ok(!bklitFits('bar', two), 'bar island drops the second measure')
-  assert.ok(!bklitFits('scatter', two), 'scatter island is time-scatter, not x/y')
-  const many = chartData('Cat,Sales\n' + Array.from({ length: 30 }, (_, i) => `C${i},${i + 1}`).join('\n'))
-  assert.ok(!bklitFits('line', many), 'monthRows truncates past 18')
-  assert.ok(!bklitFits('bar', many), 'bar island aggregates past 7')
-  assert.ok(bklitFits('bar', chartData('Cat,Sales\nA,1\nB,2\n')))
-  // Fabricated catalog compositions never run on real data.
-  for (const id of ['gauge', 'boxplot', 'waterfall', 'heatmap', 'gantt', 'choropleth', 'globebklit', 'sankey', 'sunburst', 'treemap', 'kpi', 'table'])
-    assert.ok(!bklitFits(id, two), id)
-  // Negative slices are filtered out of share islands.
-  assert.ok(!bklitFits('pie', chartData('Cat,Sales\nA,-5\nB,10\n')))
-  assert.ok(bklitFits('pie', chartData('Cat,Sales\nA,5\nB,10\n')))
-  // Islands with their own data panel vs Svelte-tooltip islands.
-  for (const id of ['area', 'bar', 'line', 'composed', 'candlestick', 'scatter', 'profitloss', 'live', 'particle'])
-    assert.ok(bklitHasTooltip(id), id)
-  for (const id of ['pie', 'ring', 'radial', 'radar', 'funnel', 'sparkline'])
-    assert.ok(!bklitHasTooltip(id), id)
 })

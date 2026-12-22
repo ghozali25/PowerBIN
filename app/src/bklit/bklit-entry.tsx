@@ -396,13 +396,8 @@ function renderVisual(el: Element, d: VisualData): boolean {
   return false;
 }
 
-function unmount(el: Element) {
-  const root = roots.get(el);
-  if (root) { root.unmount(); roots.delete(el); sigs.delete(el); }
-}
-
 (window as unknown as { PowerBABklit: unknown }).PowerBABklit = {
-  renderCombo, renderDesignCombo, renderDonut, renderSpark, renderCatalog, renderVisual, unmount,
+  renderCombo, renderDesignCombo, renderDonut, renderSpark, renderCatalog, renderVisual,
   catalogTypes: Object.keys(CATALOG),
   replay() { replayKey++; },
   get replayKey() { return replayKey; },

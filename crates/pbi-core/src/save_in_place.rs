@@ -20,7 +20,8 @@
 //!   DAX (rewritten by the rename) written back. A legacy layout
 //!   (`report.json`, PBIX `Layout`) is patched in place for the changes
 //!   that map onto it (page order and names, visual order, positions,
-//!   types, formatting objects and filter definitions), keeping the rest
+//!   types, projections and sort (the `prototypeQuery` rewritten),
+//!   formatting objects and filter definitions), keeping the rest
 //!   of the layout verbatim. Report changes that cannot be written yet
 //!   are refused, never dropped.
 //! - **External changes are conflicts.** A [`ProjectFingerprint`] of the
@@ -47,12 +48,12 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use pbi_model::{
-    Document, FieldExpr, Filter, Model, ObjectId, Page, Position, Rename, Report, SourceFormat,
-    Visual, names_eq,
+    Document, FieldExpr, Filter, Model, ObjectId, Page, Position, Projection, Rename, Report,
+    SortDirection, SourceFormat, Visual, names_eq,
 };
 use pbi_pbir::{
     JsonStyle, LegacyReport, PbirFile, PbirPage, PbirReport, PbirVisual, ReportExtensionsJson,
-    pbir_page_from_model, pbir_visual_from_model, query_state_from_projections,
+    field_expr_to_pbir, pbir_page_from_model, pbir_visual_from_model, query_state_from_projections,
     sort_definition_from_items, visual_interactions_to_pbir,
 };
 use serde::Serialize;
@@ -338,7 +339,7 @@ pub fn save_in_place(
 /// [`CoreError::Save`] when the reports have changes that cannot be
 /// written yet: report changes other than the supported authoring edits,
 /// or a legacy-layout change with no direct legacy spelling (added or
-/// deleted pages or visuals, projection, sort or interaction changes).
+/// deleted pages or visuals, or interaction changes).
 pub fn edited_document(
     baseline: &OpenedDocument,
     current: &Document,
@@ -1445,15 +1446,17 @@ fn sync_reports(
 
 /// Patches a legacy layout (`report.json` / PBIX `Layout`) with the report
 /// changes that map onto it directly: the active page, page order and
-/// display names, visual order, positions, visual types, formatting
-/// `objects`/`vcObjects` (the saved slicer state) and filter definitions.
-/// The layout document is lossless, so everything else (theme, resource
-/// packages, bookmarks, custom visuals, mobile layouts, the executed
-/// `query`/`dataTransforms`) is kept as it was; converting the report to
-/// PBIR instead would drop whatever the report AST does not hold. Changes
-/// with no direct legacy spelling (added or deleted pages or visuals,
-/// projection, sort, interaction or report-measure changes, and renames
-/// that reach a visual's projections) are refused, never dropped.
+/// display names, visual order, positions, visual types, projections and
+/// sort (the `prototypeQuery` rewritten, reusing surviving select items),
+/// formatting `objects`/`vcObjects` (the saved slicer state) and filter
+/// definitions. The layout document is lossless, so everything else
+/// (theme, resource packages, bookmarks, custom visuals, mobile layouts)
+/// is kept as it was; only a visual whose fields changed loses its stale
+/// executed `query`/`dataTransforms` selects, which Desktop regenerates.
+/// Converting the report to PBIR instead would drop whatever the report
+/// AST does not hold. Changes with no direct legacy spelling (added or
+/// deleted pages or visuals, interaction or report-measure changes) are
+/// refused, never dropped.
 ///
 /// Only `legacy.layout` is patched (that is what the writers serialize);
 /// the parsed `config`/`sections` copies are not consulted again.
@@ -1515,13 +1518,8 @@ fn sync_legacy_report(
             {
                 return unsupported("a visual without a unique name");
             }
-            if old_visual.projections != visual.projections
-                || old_visual.sort != visual.sort
-                || old_visual.kind != visual.kind
-            {
-                return unsupported(
-                    "a visual field, sort or rename change (the legacy prototypeQuery is not rewritten yet)",
-                );
+            if old_visual.kind != visual.kind {
+                return unsupported("a visual kind change");
             }
             if !same_filters(&old_visual.filters, &visual.filters) {
                 return unsupported("an added or deleted visual filter");
@@ -1718,14 +1716,17 @@ fn patch_legacy_filters(
 }
 
 /// Patches one legacy visual container: position (the container fields and
-/// the desktop layout's), visual type, `objects`/`vcObjects` and filters.
+/// the desktop layout's), visual type, projections and sort (the
+/// `prototypeQuery` is rewritten), `objects`/`vcObjects` and filters.
 fn patch_legacy_visual(
     container: &mut pbi_pbir::legacy::LegacyVisualContainerJson,
     before: &Visual,
     after: &Visual,
 ) -> Result<(), String> {
     patch_legacy_filters(&mut container.filters, &before.filters, &after.filters)?;
-    let changed = before.position != after.position
+    let fields_changed = before.projections != after.projections || before.sort != after.sort;
+    let changed = fields_changed
+        || before.position != after.position
         || before.visual_type != after.visual_type
         || before.objects != after.objects
         || before.container_objects != after.container_objects;
@@ -1799,12 +1800,237 @@ fn patch_legacy_visual(
                 Value::String(after.visual_type.clone()),
             );
         }
+        if fields_changed {
+            rewrite_legacy_projections(visual, after)?;
+        }
         set_or_remove(visual, "objects", &after.objects);
         set_or_remove(visual, "vcObjects", &after.container_objects);
     } else {
         return Err("a visual change".into());
     }
     write_embedded(&mut container.config, Value::Object(config));
+    if fields_changed {
+        // The executed query and the transform selects describe the old
+        // fields (the reader even falls back to the executed query's
+        // sort); Desktop regenerates both from the prototype query.
+        container.query = None;
+        if let Some(mut transforms) = embedded_object(&container.data_transforms) {
+            transforms.remove("selects");
+            write_embedded(&mut container.data_transforms, Value::Object(transforms));
+        } else {
+            container.data_transforms = None;
+        }
+    }
+    Ok(())
+}
+
+/// Rewrites a legacy `singleVisual`'s `projections`, `prototypeQuery`
+/// (`Select`, `From`, `OrderBy`) and `columnProperties` from the edited
+/// visual. Select items of surviving fields are reused verbatim (their
+/// aggregation and native reference survive a well remap such as table →
+/// donut); new fields get a constructed item over a `From` alias, as
+/// Desktop writes them. `Where` is kept; `GroupBy` is dropped (it is
+/// derived from the category projections).
+fn rewrite_legacy_projections(
+    visual: &mut serde_json::Map<String, Value>,
+    after: &Visual,
+) -> Result<(), String> {
+    let query_ref = |p: &Projection| {
+        if p.query_ref.is_empty() {
+            p.field.query_ref().unwrap_or_default()
+        } else {
+            p.query_ref.clone()
+        }
+    };
+    let old_query = visual
+        .get("prototypeQuery")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let old_select: Vec<Value> = old_query
+        .get("Select")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut from: Vec<Value> = old_query
+        .get("From")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+
+    // A `From` alias for `entity`, reusing the query's own when present.
+    let mut alias_for = |from: &mut Vec<Value>, entity: &str| -> String {
+        for entry in from.iter() {
+            if entry.get("Entity").and_then(Value::as_str) == Some(entity)
+                && let Some(name) = entry.get("Name").and_then(Value::as_str)
+            {
+                return name.to_owned();
+            }
+        }
+        let base: String = entity
+            .chars()
+            .next()
+            .map(|c| c.to_ascii_lowercase().to_string())
+            .unwrap_or_else(|| "t".into());
+        let mut alias = base.clone();
+        let mut n = 1;
+        while from
+            .iter()
+            .any(|e| e.get("Name").and_then(Value::as_str) == Some(alias.as_str()))
+        {
+            n += 1;
+            alias = format!("{base}{n}");
+        }
+        from.push(serde_json::json!({"Name": alias, "Entity": entity, "Type": 0}));
+        alias
+    };
+    // A constructed select item for `field`, with `SourceRef.Entity`
+    // rewritten to the query's alias form (`SourceRef.Source`).
+    let mut construct = |from: &mut Vec<Value>, field: &FieldExpr| -> Value {
+        fn alias_refs(
+            value: &mut Value,
+            from: &mut Vec<Value>,
+            alias_for: &mut dyn FnMut(&mut Vec<Value>, &str) -> String,
+        ) {
+            match value {
+                Value::Object(map) => {
+                    if let Some(entity) = map
+                        .get_mut("SourceRef")
+                        .and_then(Value::as_object_mut)
+                        .and_then(|sr| sr.remove("Entity"))
+                        .and_then(|e| e.as_str().map(str::to_owned))
+                    {
+                        let alias = alias_for(from, &entity);
+                        if let Some(sr) = map.get_mut("SourceRef").and_then(Value::as_object_mut) {
+                            sr.insert("Source".into(), Value::String(alias));
+                        }
+                    }
+                    for v in map.values_mut() {
+                        alias_refs(v, from, alias_for);
+                    }
+                }
+                Value::Array(items) => {
+                    for v in items {
+                        alias_refs(v, from, alias_for);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut item = serde_json::to_value(field_expr_to_pbir(field)).unwrap_or(Value::Null);
+        alias_refs(&mut item, from, &mut alias_for);
+        item
+    };
+
+    let mut select: Vec<Value> = Vec::new();
+    let mut projections = serde_json::Map::new();
+    for p in &after.projections {
+        let name = query_ref(p);
+        if name.is_empty() {
+            return Err("a visual field change".into());
+        }
+        if !select
+            .iter()
+            .any(|s| s.get("Name").and_then(Value::as_str) == Some(name.as_str()))
+        {
+            let item = match old_select
+                .iter()
+                .find(|s| s.get("Name").and_then(Value::as_str) == Some(name.as_str()))
+            {
+                Some(item) => item.clone(),
+                None => {
+                    let mut item = construct(&mut from, &p.field);
+                    if let Some(map) = item.as_object_mut() {
+                        map.insert("Name".into(), Value::String(name.clone()));
+                        if let Some(native) = &p.native_query_ref {
+                            map.insert("NativeReferenceName".into(), Value::String(native.clone()));
+                        }
+                    }
+                    item
+                }
+            };
+            select.push(item);
+        }
+        let entry = projections
+            .entry(p.role.clone())
+            .or_insert_with(|| Value::Array(Vec::new()));
+        if let Value::Array(list) = entry {
+            let mut proj = serde_json::Map::new();
+            proj.insert("queryRef".into(), Value::String(name));
+            if let Some(active) = p.active {
+                proj.insert("active".into(), Value::Bool(active));
+            }
+            list.push(Value::Object(proj));
+        }
+    }
+
+    let mut order_by: Vec<Value> = Vec::new();
+    for sort in &after.sort {
+        let name = sort.field.query_ref().unwrap_or_default();
+        let expression = match select
+            .iter()
+            .find(|s| s.get("Name").and_then(Value::as_str) == Some(name.as_str()))
+        {
+            Some(item) => {
+                let mut expr = item.clone();
+                if let Some(map) = expr.as_object_mut() {
+                    map.remove("Name");
+                    map.remove("NativeReferenceName");
+                    map.remove("Annotations");
+                }
+                expr
+            }
+            None => construct(&mut from, &sort.field),
+        };
+        order_by.push(serde_json::json!({
+            "Direction": if sort.direction == SortDirection::Descending { 2 } else { 1 },
+            "Expression": expression,
+        }));
+    }
+
+    let mut query = old_query;
+    query
+        .entry("Version".to_owned())
+        .or_insert_with(|| Value::Number(Number::from(2)));
+    query.insert("From".into(), Value::Array(from));
+    query.insert("Select".into(), Value::Array(select));
+    query.remove("GroupBy");
+    if order_by.is_empty() {
+        query.remove("OrderBy");
+    } else {
+        query.insert("OrderBy".into(), Value::Array(order_by));
+    }
+    visual.insert("prototypeQuery".into(), Value::Object(query));
+    if projections.is_empty() {
+        visual.remove("projections");
+    } else {
+        visual.insert("projections".into(), Value::Object(projections));
+    }
+
+    // Display-name overrides follow the surviving fields; a name that
+    // only the (now stale) data transforms carried is made explicit so
+    // it survives the reopen.
+    let mut properties = visual
+        .get("columnProperties")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let live: Vec<String> = after.projections.iter().map(&query_ref).collect();
+    properties.retain(|name, _| live.contains(name));
+    for p in &after.projections {
+        if let Some(display) = &p.display_name
+            && Some(display) != p.native_query_ref.as_ref()
+        {
+            properties
+                .entry(query_ref(p))
+                .or_insert_with(|| serde_json::json!({"displayName": display}));
+        }
+    }
+    if properties.is_empty() {
+        visual.remove("columnProperties");
+    } else {
+        visual.insert("columnProperties".into(), Value::Object(properties));
+    }
     Ok(())
 }
 

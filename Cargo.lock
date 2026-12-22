@@ -5116,6 +5116,7 @@ version = "0.6.0"
 dependencies = [
  "axum",
  "pbi-ai",
+ "pbi-core",
  "pbi-model",
  "pbi-ops",
  "pbi-session",

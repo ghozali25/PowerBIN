@@ -381,6 +381,12 @@ export type FieldDto = {
 	 *  renderer; `None` when the model sets none.
 	 */
 	formatString: string | null,
+	/**
+	 *  The DAX of a dynamic format string (`formatStringDefinition`, e.g.
+	 *  Sales (Scaled) → `$457.4K`); without it the Animated/viewer KPI
+	 *  lost the currency and read a bare `457.4K`.
+	 */
+	formatStringDefinition: string | null,
 };
 
 /**  What a projected field refers to. */

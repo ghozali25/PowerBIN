@@ -132,9 +132,11 @@ async fn report_authoring_commands_execute_undo_redo_and_save() {
             }),
         )
         .await;
-    // Pie chart has no Series well: only Y survives.
-    assert_eq!(changed["fields"].as_array().unwrap().len(), 1);
+    // Pie chart has no Series well: the legend column remaps to Category
+    // (as Desktop's gallery conversion does) and Y survives.
+    assert_eq!(changed["fields"].as_array().unwrap().len(), 2);
     assert_eq!(changed["fields"][0]["role"], "Y");
+    assert_eq!(changed["fields"][1]["role"], "Category");
 
     let removed = runner
         .run(
@@ -148,7 +150,8 @@ async fn report_authoring_commands_execute_undo_redo_and_save() {
             }),
         )
         .await;
-    assert!(removed["fields"].as_array().unwrap().is_empty());
+    assert_eq!(removed["fields"].as_array().unwrap().len(), 1);
+    assert_eq!(removed["fields"][0]["role"], "Category");
 
     // 5. Save in place, reopen cleanly, undo delete visual/page.
     let saved = runner.run("doc.save", json!({ "docId": doc_id })).await;

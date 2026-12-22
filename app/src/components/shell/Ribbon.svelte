@@ -507,7 +507,9 @@
     justify-content: flex-start;
     gap: 2px;
     min-width: 46px;
-    max-width: 84px;
+    /* 96px: two-line labels like "How to create a theme" / "Page background"
+       were ellipsised at 84px even at 1600px wide. */
+    max-width: 96px;
     height: 66px;
     padding: 3px 4px 0;
     font-size: 12px;

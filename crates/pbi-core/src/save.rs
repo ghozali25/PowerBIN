@@ -1,5 +1,6 @@
-//! Writers for opened documents: a PBIP project ([`save_as_pbip`]) and a
-//! PBIT template ([`export_pbit`]).
+//! Writers for opened documents: a PBIP project ([`save_as_pbip`]), a
+//! PBIT template ([`export_pbit`]), and report edits written back into
+//! the PBIX they came from ([`pbix_bytes`], embedded data untouched).
 //!
 //! # PBIP
 //!
@@ -37,7 +38,7 @@
 
 use std::collections::HashSet;
 use std::fs;
-use std::io::{Cursor, Write};
+use std::io::{Cursor, Read, Write};
 use std::path::{Component, Path};
 use std::sync::Arc;
 
@@ -291,15 +292,153 @@ pub fn export_pbit(doc: &OpenedDocument, out_path: &Path) -> Result<(), CoreErro
 /// # Errors
 /// As [`export_pbit`], without the I/O errors.
 pub fn pbit_bytes(doc: &OpenedDocument) -> Result<Vec<u8>, CoreError> {
+    let mut parts = package_parts(doc, true)?;
+    parts.insert(1, ("[Content_Types].xml".into(), content_types(&parts)));
+
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    let zip_err = |e: zip::result::ZipError| CoreError::Save(format!("PBIT archive: {e}"));
+    for (name, bytes) in &parts {
+        zip.start_file(name.as_str(), options).map_err(zip_err)?;
+        zip.write_all(bytes)
+            .map_err(|e| CoreError::Save(format!("PBIT archive: {e}")))?;
+    }
+    Ok(zip.finish().map_err(zip_err)?.into_inner())
+}
+
+/// `doc` (with its edits already synced into its report sources, as
+/// [`crate::edited_document`] returns) written back into the PBIX archive
+/// `original` it was opened from: the report parts (`Report/Layout` or
+/// `Report/definition/**`, static resources, `DiagramLayout`, `Settings`,
+/// `Metadata`) take the edited versions, and every other part — above all
+/// `DataModel`, the embedded VertiPaq data — is carried over byte for
+/// byte. This is the only PBIX writing there is: the semantic model inside
+/// `DataModel` cannot be rewritten, so callers must refuse model edits
+/// rather than let this silently drop them. The result is read back and
+/// checked (PBIX format, same table and page counts) before it is
+/// returned, so a caller replacing the original file with it can never
+/// trade a working dashboard for an unreadable one.
+///
+/// # Errors
+/// [`CoreError::Save`] if `original` is not a PBIX archive with a
+/// `DataModel`, the document has no local model or no report, or the
+/// result does not read back as the same dashboard.
+pub fn pbix_bytes(doc: &OpenedDocument, original: &[u8]) -> Result<Vec<u8>, CoreError> {
+    let edited_parts = package_parts(doc, false)?;
+    let mut archive = zip::ZipArchive::new(Cursor::new(original))
+        .map_err(|e| CoreError::Save(format!("the original PBIX cannot be read: {e}")))?;
+    let mut merged: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut has_data_model = false;
+    // Stale report files are dropped only when the edited report actually
+    // carries that tree; an edited report without static resources of its
+    // own keeps the original's (images the layout still references).
+    let edited_has = |prefix: &str| edited_parts.iter().any(|(n, _)| n.starts_with(prefix));
+    let edited_legacy = edited_parts.iter().any(|(n, _)| n == "Report/Layout");
+    for i in 0..archive.len() {
+        let mut entry = archive
+            .by_index(i)
+            .map_err(|e| CoreError::Save(format!("the original PBIX cannot be read: {e}")))?;
+        let name = entry
+            .name()
+            .map_err(|e| CoreError::Save(format!("the original PBIX cannot be read: {e}")))?
+            .replace('\\', "/");
+        if name.ends_with('/') {
+            continue;
+        }
+        if !seen.insert(name.clone()) {
+            return Err(CoreError::Save(format!(
+                "the original PBIX has two `{name}` parts; refusing to rewrite it"
+            )));
+        }
+        has_data_model |= name == "DataModel";
+        if let Some((_, bytes)) = edited_parts.iter().find(|(n, _)| *n == name) {
+            merged.push((name, bytes.clone()));
+            continue;
+        }
+        let stale = (name.starts_with("Report/definition/") && edited_has("Report/definition/"))
+            || (name.starts_with("Report/StaticResources/")
+                && edited_has("Report/StaticResources/"))
+            || (name == "Report/Layout" && !edited_legacy);
+        if stale {
+            continue;
+        }
+        let mut bytes = Vec::new();
+        entry
+            .read_to_end(&mut bytes)
+            .map_err(|e| CoreError::Save(format!("the original PBIX part `{name}`: {e}")))?;
+        merged.push((name, bytes));
+    }
+    if !has_data_model {
+        return Err(CoreError::Save(
+            "the original file has no DataModel part, so it is not a PBIX with embedded data"
+                .into(),
+        ));
+    }
+    for (name, bytes) in &edited_parts {
+        if !seen.contains(name) {
+            merged.push((name.clone(), bytes.clone()));
+        }
+    }
+
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let zip_err = |e: zip::result::ZipError| CoreError::Save(format!("PBIX archive: {e}"));
+    for (name, bytes) in &merged {
+        // Desktop stores `DataModel` uncompressed; keep it that way.
+        let method = if name == "DataModel" {
+            zip::CompressionMethod::Stored
+        } else {
+            zip::CompressionMethod::Deflated
+        };
+        let options = SimpleFileOptions::default().compression_method(method);
+        zip.start_file(name.as_str(), options).map_err(zip_err)?;
+        zip.write_all(bytes)
+            .map_err(|e| CoreError::Save(format!("PBIX archive: {e}")))?;
+    }
+    let bytes = zip.finish().map_err(zip_err)?.into_inner();
+
+    // Never hand back a dashboard that does not reopen as itself.
+    let reopened = crate::reader::open_bytes(
+        "dashboard.pbix",
+        bytes.clone(),
+        &crate::reader::OpenOptions::default(),
+    )
+    .map_err(|e| CoreError::Save(format!("the rewritten PBIX does not reopen: {e}")))?;
+    let tables = |d: &OpenedDocument| d.document.model.as_ref().map_or(0, |m| m.tables.len());
+    let pages = |d: &OpenedDocument| {
+        d.document
+            .reports
+            .iter()
+            .map(|r| r.pages.len())
+            .sum::<usize>()
+    };
+    if reopened.document.source.format != SourceFormat::Pbix
+        || tables(&reopened) != tables(doc)
+        || pages(&reopened) != pages(doc)
+    {
+        return Err(CoreError::Save(
+            "the rewritten PBIX does not reopen as the same dashboard; the original was kept"
+                .into(),
+        ));
+    }
+    Ok(bytes)
+}
+
+/// The package parts of `doc`: `Version`, the model schema (PBIT only),
+/// `DiagramLayout`, the first report, `Settings` and `Metadata`.
+fn package_parts(
+    doc: &OpenedDocument,
+    include_schema: bool,
+) -> Result<Vec<(String, Vec<u8>)>, CoreError> {
     let model = doc
         .document
         .model
         .as_ref()
-        .ok_or_else(|| CoreError::Save("a PBIT needs a local semantic model".into()))?;
+        .ok_or_else(|| CoreError::Save("a package needs a local semantic model".into()))?;
     let source = doc
         .report_sources
         .first()
-        .ok_or_else(|| CoreError::Save("a PBIT needs a report".into()))?;
+        .ok_or_else(|| CoreError::Save("a package needs a report".into()))?;
     let package = matches!(
         doc.document.source.format,
         SourceFormat::Pbix | SourceFormat::Pbit
@@ -318,23 +457,25 @@ pub fn pbit_bytes(doc: &OpenedDocument) -> Result<Vec<u8>, CoreError> {
         original("Version").unwrap_or_else(|| utf16le(DEFAULT_VERSION)),
     ));
 
-    let mut format = match &doc.model_source {
-        Some(ModelSource::Tmsl { write_options, .. }) => write_options.format.clone(),
-        _ => pbi_tmsl::TmslFormat::data_model_schema(),
-    };
-    format.encoding = pbi_tmsl::TextEncoding::Utf16Le;
-    format.bom = false;
-    let schema = pbi_tmsl::write_bytes(
-        &with_level_ordinals(with_member_shape(
-            crate::reader::model_for_writing(model),
-            pbi_model::MemberShape::Tmsl,
-        )),
-        &pbi_tmsl::WriteOptions {
-            format,
-            ..pbi_tmsl::WriteOptions::default()
-        },
-    );
-    parts.push(("DataModelSchema".into(), schema));
+    if include_schema {
+        let mut format = match &doc.model_source {
+            Some(ModelSource::Tmsl { write_options, .. }) => write_options.format.clone(),
+            _ => pbi_tmsl::TmslFormat::data_model_schema(),
+        };
+        format.encoding = pbi_tmsl::TextEncoding::Utf16Le;
+        format.bom = false;
+        let schema = pbi_tmsl::write_bytes(
+            &with_level_ordinals(with_member_shape(
+                crate::reader::model_for_writing(model),
+                pbi_model::MemberShape::Tmsl,
+            )),
+            &pbi_tmsl::WriteOptions {
+                format,
+                ..pbi_tmsl::WriteOptions::default()
+            },
+        );
+        parts.push(("DataModelSchema".into(), schema));
+    }
     let diagram = original("DiagramLayout");
     match &doc.document.diagram_layout {
         Some(layout)
@@ -397,17 +538,7 @@ pub fn pbit_bytes(doc: &OpenedDocument) -> Result<Vec<u8>, CoreError> {
             utf16le(r#"{"Version":5,"AutoCreatedRelationships":[],"FileDescription":""}"#)
         }),
     ));
-    parts.insert(1, ("[Content_Types].xml".into(), content_types(&parts)));
-
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-    let zip_err = |e: zip::result::ZipError| CoreError::Save(format!("PBIT archive: {e}"));
-    for (name, bytes) in &parts {
-        zip.start_file(name.as_str(), options).map_err(zip_err)?;
-        zip.write_all(bytes)
-            .map_err(|e| CoreError::Save(format!("PBIT archive: {e}")))?;
-    }
-    Ok(zip.finish().map_err(zip_err)?.into_inner())
+    Ok(parts)
 }
 
 // ---------------------------------------------------------------------------

@@ -6,8 +6,7 @@
   import * as backend from '../../lib/backend'
   import type { CanvasAction, FilterSpec, PageDto, RenderedPage, ReportDto, TooltipLine, TooltipPage, VisualDto } from '../../lib/backend'
   import type { CanvasInteractionOut } from '../../lib/ops'
-  import { contains, parseHit, regionAt, sanitizeSvg, scrollableAt, wheelPixels, type Hit } from '../../lib/canvas'
-  import { animatedFor, chartData, hoverIndexAt, hoverPoints, type HoverPoint } from '../../lib/animated'
+  import { contains, parseHit, sanitizeSvg, scrollableAt, wheelPixels, type Hit } from '../../lib/canvas'
   import { DRILL_COMMANDS, canDrill, drillMenu, drillthroughMenu } from '../../lib/drillthrough'
   import type { DrillActionParam } from '../../lib/ops'
   import type { IconName } from '../../lib/icons'
@@ -76,7 +75,6 @@
     gridlines = false,
     snapToGrid = false,
     locked = false,
-    docScope = '',
   }: {
     report: ReportDto
     page: PageDto
@@ -98,7 +96,6 @@
     gridlines?: boolean
     snapToGrid?: boolean
     locked?: boolean
-    docScope?: string
   } = $props()
   const uid = $props.id()
   const editHelpId = `${uid}-edit-help`
@@ -320,34 +317,11 @@
     return { x: ((event.clientX - box.left) * width) / box.width, y: ((event.clientY - box.top) * height) / box.height }
   }
 
-  const inAnimated = (event: Event) => !!(event.target as Element | null)?.closest?.('.animated-layer')
-
   function hitOf(event: Event): Hit | null {
     const target = event.target as Element | null
     const el = target?.closest?.('[data-hit]')
-    if (el && pageEl?.contains(el)) return parseHit(el.getAttribute('data-hit') ?? '')
-    // An Animated chart covers the fidelity SVG, so no data-hit ancestor
-    // exists: resolve the fidelity hit region geometrically instead of
-    // treating the click/hover as empty canvas (which deselected the
-    // visual and cleared the cross-filter).
-    if (rendered && inAnimated(event) && event instanceof MouseEvent) {
-      const point = toPage(event)
-      return regionAt(rendered.hitRegions, point.x, point.y)
-    }
-    return null
-  }
-
-  /** Datum click on an Animated chart: cross-filter the fidelity data
-   * point at the animated geometry's index (select when the visual has
-   * no data-point regions, e.g. a line chart). */
-  function animatedPointClick(visual: string, index: number, mods = { ctrl: false, shift: false }) {
-    selectVisual(visual)
-    if (!rendered) return
-    const ids = rendered.hitRegions.map((h) => h.id)
-    const hitId =
-      [`${visual}|dataPoint|0|${index}`, `${visual}|dataPoint|${index}|0`].find((id) => ids.includes(id)) ??
-      ids.find((id) => id.startsWith(`${visual}|dataPoint|`) && id.endsWith(`|${index}`))
-    if (hitId) void click(hitId, mods)
+    if (!el || !pageEl?.contains(el)) return null
+    return parseHit(el.getAttribute('data-hit') ?? '')
   }
 
   const inOverlay = (event: Event) => !!(event.target as Element | null)?.closest?.('.overlay-layer')
@@ -384,6 +358,13 @@
       return
     }
     selectVisual(hit?.visual ?? null)
+    // Clicking a visual selects it; also give its keyboard target the focus
+    // so the advertised Arrow-key move / Alt+arrow resize / Delete work
+    // right after the click (before, focus stayed on <body> and the keys
+    // did nothing until the user Tabbed to the visual).
+    if (canEdit && hit && (hit.kind === 'visual' || hit.kind === 'dataPoint')) {
+      pageEl?.querySelector<HTMLElement>(`.focus-target[data-visual-name="${CSS.escape(hit.visual)}"]`)?.focus({ preventScroll: true })
+    }
     if (hit?.kind === 'dataPoint' && drillMode.includes(hit.visual) && visualInfo.get(hit.visual)?.drill?.canDrillDown) {
       void drillAct(report.id, page.id, hit.visual, 'down', hit.id)
       return
@@ -680,8 +661,6 @@
     warn: boolean
     /** A report-page tooltip shown instead of the lines. */
     page?: TooltipPage | null
-    /** Vertical crosshair segment (client coords) inside the visual. */
-    cross?: { top: number; height: number } | null
   }
 
   let tip = $state<Tip | null>(null)
@@ -706,52 +685,6 @@
     if (hit.kind === 'button' && info.tooltip) return { lines: [], text: info.tooltip, code: null, warn: false }
     if (info.truncated && hit.kind === 'visual') return { lines: [], text: 'Not all data is shown: the query was cut at the row limit.', code: null, warn: false }
     return null
-  }
-
-  // Local datum tooltip from the visual's summarized data: fidelity
-  // visuals whose backend tooltip is empty (or which have no data-point
-  // hit regions at all, e.g. line/area/scatter) still show category +
-  // series + formatted values on hover, like bklit.
-  const hoverCache = new Map<string, Promise<HoverPoint[] | null>>()
-  function localPoints(visual: string): Promise<HoverPoint[] | null> {
-    if (!rendered) return Promise.resolve(null)
-    const key = `${rendered.generation}|${visual}`
-    let cached = hoverCache.get(key)
-    if (!cached) {
-      const info = visualInfo.get(visual)
-      const dto = byName.get(visual)
-      const formats: Record<string, string | null> = {}
-      for (const f of dto?.fields ?? []) {
-        formats[f.displayName] = f.formatString
-        if (f.field) formats[f.field] = f.formatString
-      }
-      cached = backend.visualDataCsv(report.id, page.id, visual).then((r) => {
-        if (!r.ok || !r.value.trim()) return null
-        const data = chartData(r.value)
-        if (!data.labels.length && !data.series.length) return null
-        return hoverPoints(animatedFor(info?.visualType ?? ''), data, {
-          title: info?.title ?? null,
-          height: info?.rect?.height ?? 300,
-          formats,
-        })
-      }).catch(() => null)
-      hoverCache.set(key, cached)
-      if (hoverCache.size > 64) hoverCache.clear()
-    }
-    return cached
-  }
-  const tipLinesOf = (pt: HoverPoint): TooltipLine[] => [
-    { label: '', value: pt.label },
-    ...pt.rows.map((r) => ({ label: r.name, value: r.value })),
-  ]
-  /** Crosshair segment for cartesian fidelity charts. */
-  function crossOf(visual: string): Tip['cross'] {
-    const info = visualInfo.get(visual)
-    if (!info?.rect || !pageEl) return null
-    if (!/line|area|combo|scatter|column|waterfall|ribbon/i.test(info.visualType)) return null
-    const box = pageEl.getBoundingClientRect()
-    const scaleY = box.height / Math.max(height, 1)
-    return { top: box.top + info.rect.y * scaleY, height: info.rect.height * scaleY }
   }
 
   async function showTip(hit: Hit, x: number, y: number) {
@@ -786,56 +719,13 @@
       lines = result.value.lines
       tipCache.set(hit.id, lines)
     }
-    if (!lines.length) {
-      const pts = await localPoints(hit.visual)
-      if (hoverId !== hit.id || rendered?.generation !== generation) return
-      const pt = pts?.find((pt) => pt.index === hit.index) ?? (hit.index !== undefined ? pts?.[hit.index] : undefined)
-      if (pt) lines = tipLinesOf(pt)
-    }
-    if (lines.length > 0 && hoverId === hit.id)
-      tip = { lines, text: null, code: null, warn: false, x, y, cross: crossOf(hit.visual) }
+    if (lines.length > 0 && hoverId === hit.id) tip = { lines, text: null, code: null, warn: false, x, y }
   }
 
   function onpointermove(event: PointerEvent) {
     if (!rendered || (event.target as Element | null)?.closest?.('.chrome-control')) return
     const hit = hitOf(event)
     hoverVisual = hit?.visual ?? null
-    // Animated charts draw their own bklit tooltip/crosshair; the canvas
-    // only tracks which visual is hovered (header, drill, eraser).
-    if (inAnimated(event)) {
-      if (hoverId !== null) { hoverId = null; clearTimeout(tipTimer); tip = null }
-      return
-    }
-    // Fidelity visual without data-point regions: snap to the nearest
-    // datum from the summarized data and show its values.
-    if (hit?.kind === 'visual' && !visualTip(hit)) {
-      const info = visualInfo.get(hit.visual)
-      if (info?.rect && !/slicer|textbox|shape|image|button|navigator|group/i.test(info.visualType)) {
-        const point = toPage(event)
-        const xFrac = (point.x - info.rect.x) / Math.max(info.rect.width, 1)
-        const yFrac = (point.y - info.rect.y) / Math.max(info.rect.height, 1)
-        const { clientX, clientY } = event
-        void localPoints(hit.visual).then((pts) => {
-          if (!pts?.length || hoverVisual !== hit.visual) return
-          const idx = hoverIndexAt(animatedFor(info.visualType), pts, xFrac, yFrac, {
-            width: info.rect!.width, height: info.rect!.height, title: info.title,
-          })
-          if (idx === null) return
-          const key = `fallback|${hit.visual}|${idx}`
-          if (key !== hoverId) {
-            hoverId = key
-            clearTimeout(tipTimer)
-            tipTimer = setTimeout(() => {
-              if (hoverId === key)
-                tip = { lines: tipLinesOf(pts[idx]), text: null, code: null, warn: false, x: clientX, y: clientY, cross: crossOf(hit.visual) }
-            }, 60)
-          } else if (tip) {
-            tip = { ...tip, x: clientX, y: clientY }
-          }
-        })
-        return
-      }
-    }
     const key = hit?.id ?? null
     if (key !== hoverId) {
       hoverId = key
@@ -843,8 +733,7 @@
       tip = null
       if (hit) {
         const { clientX, clientY } = event
-        // bklit panels appear at once; a long delay reads as "no data".
-        tipTimer = setTimeout(() => void showTip(hit, clientX, clientY), hit.kind === 'dataPoint' ? 60 : 350)
+        tipTimer = setTimeout(() => void showTip(hit, clientX, clientY), hit.kind === 'dataPoint' ? 250 : 500)
       }
     } else if (tip) {
       tip = { ...tip, x: event.clientX, y: event.clientY }
@@ -1039,21 +928,14 @@
     void setRange(visual, which === 'low' ? v : otherBound, which === 'low' ? otherBound : v)
   }
 
-  async function setRelative(visual: string, rel: RelativeOut, change: { anchor?: RelativeAnchorArg; duration?: number; period?: RelativePeriodArg; includeToday?: boolean }) {
+  async function setRelative(visual: string, rel: RelativeOut, change: { anchor?: RelativeAnchorArg; duration?: number; period?: RelativePeriodArg }) {
     if (!rendered) return
     const anchor = change.anchor ?? rel.anchor
     const duration = Math.max(1, Math.min(100_000, Math.round(change.duration ?? rel.duration ?? 1)))
     const period = periodFor(anchor, rel.time, change.period ?? rel.period)
     const { id: reportId } = report
     const { id: pageId } = page
-    accept(await run(() => backend.setRelativeDate(reportId, pageId, visual, { anchor, duration, period, includeToday: change.includeToday ?? rel.includeToday })))
-  }
-
-  async function clearRelative(visual: string) {
-    if (!rendered) return
-    const { id: reportId } = report
-    const { id: pageId } = page
-    accept(await run(() => backend.setRelativeDate(reportId, pageId, visual, null)))
+    accept(await run(() => backend.setRelativeDate(reportId, pageId, visual, { anchor, duration, period, includeToday: rel.includeToday })))
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -1180,7 +1062,6 @@
               reportId={report.id}
               pageId={page.id}
               reportName={report.name}
-              {docScope}
               pageName={page.name}
               visualName={info.name}
               visualType={info.visualType}
@@ -1189,7 +1070,6 @@
               height={Math.max(60, Math.round(info.rect.height))}
               generation={rendered.generation}
               fields={byName.get(info.name)?.fields ?? []}
-              onpointclick={(index, mods) => animatedPointClick(info.name, index, mods)}
             />
           </div>
         {/if}
@@ -1242,6 +1122,7 @@
         {#if info.rect}
           <div
             class="focus-target"
+            data-visual-name={info.name}
             tabindex="0"
             role="button"
             aria-label={`${info.title ?? visualKind(info.visualType).label} (${visualKind(info.visualType).label})${info.error ? ' — error' : ''}`}
@@ -1461,31 +1342,6 @@
             <option value={o.value}>{o.label}</option>
           {/each}
         </select>
-        <label
-          class="chrome-control relative-include"
-          style:left={px(rel.anchorBox.x)}
-          style:top={px(rel.periodBox.y + rel.periodBox.height + 2)}
-          title="Include today in the relative period"
-          onclick={(e) => e.stopPropagation()}
-        >
-          <input
-            type="checkbox"
-            checked={rel.includeToday}
-            aria-label="Include today"
-            onchange={(e) => void setRelative(visual, rel, { includeToday: (e.currentTarget as HTMLInputElement).checked })}
-          />
-          Include today
-        </label>
-        <button
-          class="chrome-control relative-clear"
-          style:left={px(rel.periodBox.x + rel.periodBox.width - 52)}
-          style:top={px(rel.periodBox.y + rel.periodBox.height + 2)}
-          disabled={!rel.active}
-          title={rel.active ? 'Clear the relative date filter' : 'No relative date filter is applied'}
-          onclick={(e) => { e.stopPropagation(); void clearRelative(visual) }}
-        >
-          Clear
-        </button>
       {/each}
     </div>
 
@@ -1512,9 +1368,6 @@
   {/if}
 </div>
 
-{#if tip?.cross}
-  <div class="tip-crosshair" style:left={`${tip.x}px`} style:top={`${tip.cross.top}px`} style:height={`${tip.cross.height}px`} aria-hidden="true"></div>
-{/if}
 {#if tip}
   <div class="tooltip" class:warn={tip.warn} class:page-tip={!!tip.page} role="tooltip" style:left={`${tipLeft}px`} style:top={`${tipTop}px`}>
     {#if tip.page}
@@ -1559,20 +1412,6 @@
   .animated-layer {
     position: absolute;
     pointer-events: none;
-  }
-  /* Animated charts take hover (bklit tooltip/crosshair/dim inside
-     AnimatedVisual); datum clicks cross-filter by animated geometry,
-     other clicks bubble here and resolve through hit regions. */
-  /* Fidelity hover: dim sibling visuals and non-hovered data points.
-     Opacity/filter only, so Power BI geometry stays exact. */
-  .svg-layer :global(svg:has([data-hit]:hover) [data-hit]:not(:hover)) {
-    opacity: 0.35;
-  }
-  .page :global([data-hit]) {
-    transition: opacity 0.15s ease, filter 0.15s ease;
-  }
-  .page :global([data-hit]:hover) {
-    filter: brightness(1.15) saturate(1.15);
   }
 
   /* Popups overflow the page; only the popup itself takes pointer events. */
@@ -1849,26 +1688,6 @@
     font-size: 12px;
   }
 
-  .relative-include {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    font-size: 11px;
-    color: #252423;
-    background: rgb(255 255 255 / 0.9);
-    padding: 1px 4px;
-    border-radius: 3px;
-    cursor: pointer;
-  }
-  .relative-clear {
-    font-size: 11px;
-    padding: 1px 8px;
-    border: 1px solid #c8c6c4;
-    border-radius: 3px;
-    background: #fff;
-    cursor: pointer;
-  }
-  .relative-clear:disabled { opacity: 0.5; cursor: default; }
   .range-box:focus,
   .relative-box:focus {
     border-color: var(--color-brand);
@@ -1983,33 +1802,14 @@
     z-index: 300;
     max-width: 320px;
     padding: 8px 10px;
-    border: 1px solid rgb(255 255 255 / 0.14);
-    border-radius: 10px;
-    background: rgb(15 23 42 / 0.94);
-    box-shadow: 0 10px 28px rgb(15 23 42 / 0.28);
-    backdrop-filter: blur(6px);
-    color: #f8fafc;
+    border: 1px solid #e1dfdd;
+    border-radius: 2px;
+    background: #fff;
+    box-shadow: 0 3.2px 7.2px rgb(0 0 0 / 0.13), 0 0.6px 1.8px rgb(0 0 0 / 0.11);
+    color: #252423;
     font-family: 'Segoe UI', Selawik, sans-serif;
     font-size: 12px;
     pointer-events: none;
-    /* Spring-follow the cursor (bklit panel motion), not slot jumps. */
-    transition: left 0.16s cubic-bezier(.22,1,.36,1), top 0.16s cubic-bezier(.22,1,.36,1);
-    animation: tip-in 0.18s cubic-bezier(.22,1,.36,1) both;
-  }
-  @keyframes tip-in {
-    from { opacity: 0; }
-    to { opacity: 1; }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .tooltip { transition: none; animation: none; }
-  }
-  .tip-crosshair {
-    position: fixed;
-    z-index: 299;
-    width: 0;
-    border-left: 1px dashed rgb(23 63 95 / 0.5);
-    pointer-events: none;
-    transition: left 0.16s cubic-bezier(.22,1,.36,1);
   }
 
   .tooltip.warn {
@@ -2034,19 +1834,13 @@
   }
 
   .tip-label {
-    color: #cbd5e1;
+    color: #605e5c;
   }
 
   .tip-value {
     font-weight: 600;
     text-align: right;
     overflow-wrap: anywhere;
-    font-variant-numeric: tabular-nums;
-  }
-  .tip-line:first-child .tip-label:empty + .tip-value {
-    text-align: left;
-    font-size: 12.5px;
-    margin-bottom: 2px;
   }
 
   .tip-text {
