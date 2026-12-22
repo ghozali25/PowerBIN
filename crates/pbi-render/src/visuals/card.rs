@@ -27,12 +27,11 @@
 //!   families' own line boxes (Calibri 1.22em), centred vertically and
 //!   aligned per `layout.alignment` (default left);
 //! - **font sizes are honoured** (`value.fontSize`, e.g. 24 or 16);
-//! - **label clipping**: when the block is taller than the tile it is
-//!   top-aligned and clipped to the tile, so the label disappears first
-//!   (when not even the value fits, the value line is centred) —
-//!   with a tile padding of 6 that happens below ~97px of card height
-//!   (the "labels clip below ~100px" quirk); values and labels clip at the
-//!   tile edge without an ellipsis;
+//! - **short tiles shrink to fit**: when the value+label block is taller
+//!   than the tile, the block's font sizes and spacing scale down
+//!   (floor 0.35×) so neither value nor label is clipped below the tile
+//!   edge; anything still overflowing (headers, reference labels) is
+//!   top-aligned and clipped at the tile edge without an ellipsis;
 //! - **inner tile border**: the tile has its own border, drawn when
 //!   `border.show` (color `border.color`, default foreground) or
 //!   `outline.show` (default **on**, color `outline.lineColor`, theme

@@ -961,12 +961,14 @@ fn card_value_and_label_match_the_power_bi_layout() {
 }
 
 #[test]
-fn short_cards_clip_the_label_and_default_cards_draw_a_tile_border() {
+fn short_cards_shrink_to_fit_and_default_cards_draw_a_tile_border() {
     let data = Ok(single("Order Count", int(2024)));
     let (g, _) = render_one(&card_visual("tall", 100.0), Some(&data));
     assert_eq!(visible_texts(&g), ["2024", "Order Count"]);
+    // Short tiles shrink the value+label block to fit instead of
+    // clipping the label below the tile edge.
     let (g, _) = render_one(&card_visual("short", 80.0), Some(&data));
-    assert_eq!(visible_texts(&g), ["2024"], "label clipped below ~100px");
+    assert_eq!(visible_texts(&g), ["2024", "Order Count"]);
 
     let mut plain = visual("plain", "cardVisual", (0.0, 0.0, 200.0, 120.0));
     plain.objects =

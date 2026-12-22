@@ -3,7 +3,7 @@ source: crates/pbi-render/tests/render_snapshots.rs
 expression: text
 ---
 Acme Outfitters - Overview / Time Intelligence (FitToPage, 1280×720, 12 visuals)
-page svg: 50013 bytes, fnv1a 7a3a3135900ac67b
+page svg: 50009 bytes, fnv1a af27984c361f9d2b
 
 73a4b46ae84c53908089 shape 1280×64 at (0, 0): svg 0418e473b7439a2b, 0 data points
 
@@ -21,22 +21,22 @@ b41d675081c224f256ea slicer 220×64 at (24, 76): svg 6a878bf9cfde2cde, 0 data po
   | 10
   | Years
 
-e2ec1886bb9df4e1d51a cardVisual 300×100 at (24, 152): svg 5de07937fececcbd, 0 data points
+e2ec1886bb9df4e1d51a cardVisual 300×100 at (24, 152): svg c60984405317d6c4, 0 data points
   | Total Sales - Current
   | $41,267.95
   | Total Sales
 
-e1d275355b1648435593 cardVisual 300×100 at (340, 152): svg d3b3ffdcf07c72fc, 0 data points
+e1d275355b1648435593 cardVisual 300×100 at (340, 152): svg e3422c9a9a5b98f3, 0 data points
   | Total Sales - YTD
   | $204,412.55
   | Total Sales
 
-bb525ba6bb81d291695d cardVisual 300×100 at (656, 152): svg 095f6042bbdbaf79, 0 data points
+bb525ba6bb81d291695d cardVisual 300×100 at (656, 152): svg 889c4ef30fea93f8, 0 data points
   | Total Sales - PY
   | $35,804.75
   | Total Sales
 
-c507b8509ba0b970a4ee cardVisual 284×100 at (972, 152): svg 6c05e94d55183ef9, 0 data points
+c507b8509ba0b970a4ee cardVisual 284×100 at (972, 152): svg 97754ebfd48e37ec, 0 data points
   | Total Sales - YoY %
   | +15.3%
   | Total Sales
