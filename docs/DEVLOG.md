@@ -7,6 +7,75 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 
 ## 2026-12-22
 
+### Viewer visual leftovers (PC)
+- **What**: KPI layer `minTop` reserve below delta/target, donut
+  hole 0.64R + fitted centre font (hover geometry synced),
+  horizontal-bar 3 anchored ticks on narrow cards + no design
+  label over the axis, denser grouped rows (West no longer
+  "+1 more"), list slicers as compact wrap chips with header
+  Clear and visually-hidden checkbox (focus ring kept).
+- **Why**: king's remaining viewer list after the live audit.
+- **Numbers**: `npm run check` + `npm run build` green; PC
+  screenshot 1440x1000 sample viewer verified.
+
+### Live audit fixes (Animated, catalog, viewer, editor)
+
+- **What**: three parallel owners plus integration. Animated island
+  unhide-before-render + real `unmount`, title header, Pie/Donut
+  order, waffle Pictogram, design validation, type-7 BoxPlot,
+  theme signature, Fidelity override, read-only pane/ribbon gate
+  with status. Catalog: spliced `bklit-charts.js` (SyntaxError,
+  317 duplicate declarations) restored coherent from `aad17d3`,
+  search collect synchronous + MutationObserver, Calendar valid
+  dates/hover, Globe labels/limb-clipped arcs, text separators.
+  Viewer/editor: slicer card scroll, scaled Animated dimensions,
+  legend routing, (Blank) + exact cross-filter, deterministic
+  hit-ids, slicer merge/wire types, hidden pages out of reading
+  view, SQL retry token, TMDL generation guard, cursor zoom.
+- **Why**: king's live PC audit list after the Animated rerender fix.
+- **Numbers**: `npm run check` 291/291, `npm run build` succeeds,
+  catalog search early-type Visuals 3 of 42 / Designs 3 of 36,
+  Calendar 365 titled cells 0 invalid, pageerror 0 desktop.
+
+### Animated chart rerender replays entrance
+
+- **What**: re-picking the same Animated chart was classified as a
+  resize (the fetch key had no style version), identical SVG bytes
+  reused the finished DOM nodes, and the bklit island skipped
+  identical renders — so the entrance animation never replayed on
+  style choice/change or filter. `animatedRenderKey` now includes
+  style version + filter generation (not width/height), the SVG is
+  keyed by a replay token, `renderCatalog` takes that token into its
+  signature and React key, and style/filter rerenders play the
+  entrance instead of the morph path.
+- **Why**: king reported the Animated chart animation does not run;
+  it should rerender/animate on style and filter changes (PC view).
+- **Numbers**: `npm run check` 280/280, `npm run build` succeeds.
+  Headless PC sample viewer: REGION=West left 26 running animations,
+  clearing it left 7 running; editor sample is read-only so Animated
+  conversion there stays refused by design.
+
+
+### copy_dir guard portable to macOS/Windows (CI fix)
+
+- **What**: `copy_dir` in `crates/powerbin-web/src/main.rs` resolved a
+  missing destination by canonicalizing only its parent and falling
+  back to the raw path when the parent was missing too
+  (`root/nested/copy`). That raw prefix never `starts_with` the
+  canonical source on macOS (`/var/...` vs `/private/var/...`) or
+  Windows (`C:\...` vs `\\?\C:\...`), so the copy-into-itself guard
+  was bypassed and `nested/` was created — the macOS/Windows CI
+  failure at `copy_dir_onto_itself_keeps_every_file`; Ubuntu passed
+  because its temp dir canonicalizes to itself. The destination now
+  resolves through its nearest existing ancestor (canonicalized) with
+  the missing tail re-appended. The test also covers several missing
+  levels, a symlinked spelling of the source (unix), and a normal
+  copy into missing levels.
+- **Why**: failing CI on `main` (`cc911f4`); Docker/Ubuntu were green.
+- **Numbers**: `cargo test -p powerbin-web` 7/7, `cargo clippy -p
+  powerbin-web --all-targets -- -D warnings` clean, `cargo fmt --check`
+  clean. macOS/Windows green is proven by the next CI run.
+
 ### Published PBIX auto-save keeps its embedded data
 
 - **What**: web auto-save of a published PBIX wrote a PBIP project into
@@ -33,6 +102,48 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
   save_in_place 24/24, pbi-model report_authoring 7/7, pbi-ops
   report_authoring 3/3, app check 268/268; clippy clean on touched
   crates. Full nextest not run (per instruction for this fix).
+### Audit remainder + clippy CI fix (chart-bklit)
+
+- **What**: catalog + app chart semantics (scatter x/y, rose, cross-tab
+  sankey/sunburst/heatmap, waterfall total, horizontal dimension),
+  catalog hover overlay (ring/gauge/gantt/sparkline/effects/KPI,
+  point-in-polygon choropleth/globe), real Slicer Panel/Date Picker
+  filters, in-place catalog search, dashboard multi-select slicers and
+  ctrl/shift cross-filter. `powerbin-web` delimiter search uses a char
+  array pattern (clippy `manual_pattern_char_comparison`, the Rust CI
+  failure on all three OS jobs).
+- **Why**: king audit remainder list; CI red since before PR #10.
+- **Numbers**: app check 277/277, build ok, node --check catalog ok,
+  cargo fmt + clippy `-p powerbin-web -D warnings` ok; headless
+  tooltip/filter/search checks pass, screenshots desktop+mobile.
+
+### Catalog label/hover geometry remainder (chart-bklit)
+
+- **What**: Radial/Pie centre compact format 2 fraction digits (1.05T =
+  legend), Radar margin 62→38 and sqrt scale to 96, Sunburst outer
+  labels destination codes + label-fit threshold, catalog bundle
+  cache-bust by content hash. Island click/hover geometry in host px
+  with fixed bklit margins, pie pixel-angle with hole/legend bounds,
+  chronological island data, stale-hover clear, renderCatalog
+  unchanged guard + stable pattern ids, partial morph on count change.
+- **Why**: king remainder list after the hover fix; audit found click
+  slots offset from island bars and pie corner/legend false hovers.
+- **Numbers**: headless viewer hover pie/bar/line all show data;
+  slicer West 457.4K→102.9K; console errors 0.
+
+### Chart hover data + catalog dedupe (chart-bklit)
+
+- **What**: shared hover model in `app/src/lib/animated.ts` (48 types:
+  category + series + format-string values, share %, snap geometry) drives
+  spring-follow tooltips, crosshair and sibling dim in AnimatedVisual
+  (editor + dashboard) and Fidelity ReportCanvas; bklit island receives
+  series names + `formatValue`, roots persist across generations for
+  morph. Catalog: `process.env.NODE_ENV` shim fixes the bklit bundle
+  crash (Combo was empty), duplicate Composed card removed (Designs
+  39→38, Visuals 42 unique), subtitles/notes corrected to drawn data.
+- **Why**: king audit 2026-12-22: hover showed no data and movement did
+  not match PowerBA/bklit; Designs/Visuals doubled charts.
+- **Numbers**: animated tests 21/21 (5 new); catalog console errors 0.
 
 ### Landing page and catalog fixes
 
