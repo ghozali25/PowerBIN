@@ -2,7 +2,10 @@
    render every catalog chart; canvas code below remains for the PowerBA
    globe, the effects, and as fallback. Animated, dark/light aware.
    Data shape: {months:[[label,revenue,invoice,qty]], cats:[[name,value]],
-   dests:[[code,value]], destNames:{code:name}} */
+   dests:[[code,value]], destNames:{code:name},
+   combo?:[{label,revenue,invoice,qty,cat4,cat7,cat8,other}]}.
+   combo is the real month x category cross-tab; sankey/sunburst/heatmap
+   read it when present instead of splitting by share. */
 (function(){
 'use strict';
 const PAL=['#118dff','#12b5a5','#ff8a3d','#7c5cff','#e5488c','#f5b301','#22a06b','#4cc3ff','#8d6e63','#90a4ae'];
@@ -23,7 +26,7 @@ const DESIGNS={
  composed:['Bar + Line','Area + Line','Stacked','Dual Axis','Glow'],
  sparkline:['Area','Line','Bars','Dots','Glow'],
  gauge:['Notches','Needle','Triangle','Polygon','Solid Arc','Sector','Progress Ring','Zones','Dots','Gradient','Pattern','Semicircle','Linear'],
- pie:['Donut','Pie','Exploded','Pattern','Glow','Labels'],
+ pie:['Donut','Pie','Exploded','Pattern','Glow','Labels','Rose'],
  ring:['Round','Square','Thin','Thick','Glow'],
  radial:['Bars','Dots','Lines','Glow'],
  radar:['Filled','Outline','Dots','Glow'],
@@ -148,6 +151,40 @@ function grad(ctx,y0,y1,c,a){const g=ctx.createLinearGradient(0,y0,0,y1);
 const monthsOf=d=>(d.months||[]).slice(-24);
 const catsOf=d=>(d.cats||[]).slice(0,10);
 const destsOf=d=>(d.dests||[]).slice(0,12);
+/* Real cross-tab when combo rows are supplied: rows = months,
+   cols = Category4/7/8/Other, cells = revenue, and every row sums
+   exactly to that month's revenue. Without combo there is no cross-tab
+   in months/cats/dests, so fall back to a deterministic IPF allocation:
+   seed affinity decays with rank distance, then row/column scaling
+   alternates until both margins match the real category totals and the
+   destination totals rescaled to the same sum. That is not the share
+   (outer-product) split, and derived:true makes every chart label it. */
+const COMBO_CATS=[['cat4','Category4'],['cat7','Category7'],
+ ['cat8','Category8'],['other','Other']];
+function crossTab(d){
+ if(Array.isArray(d.combo)&&d.combo.length&&
+    d.combo.some(r=>COMBO_CATS.some(([k])=>r[k]>0))){
+  return {rows:d.combo.map(r=>String(r.label||'')),
+   cols:COMBO_CATS.map(c=>c[1]),
+   cells:d.combo.map(r=>COMBO_CATS.map(([k])=>Math.max(0,r[k]||0))),
+   derived:false,note:'Month \u00d7 category revenue \u00b7 combo cross-tab'};
+ }
+ const cats=catsOf(d).filter(c=>c[1]>0).slice(0,6);
+ const dests=destsOf(d).filter(c=>c[1]>0).slice(0,6);
+ const rowT=cats.map(c=>c[1]),tot=rowT.reduce((a,b)=>a+b,0)||1;
+ const dTot=dests.reduce((s2,c)=>s2+c[1],0)||1;
+ const colT=dests.map(c=>c[1]/dTot*tot);
+ let cells=cats.map((c,i)=>dests.map((x,j)=>Math.exp(-Math.abs(i-j)*.7)));
+ for(let it=0;it<80;it++){
+  cells=cells.map((row,i)=>{const sm=row.reduce((a,b)=>a+b,0)||1;
+   return row.map(v=>v*rowT[i]/sm)});
+  dests.forEach((x,j)=>{const sm=cells.reduce((a,row)=>a+row[j],0)||1;
+   cells.forEach(row=>{row[j]*=colT[j]/sm})});
+ }
+ return {rows:cats.map(c=>c[0]),cols:dests.map(c=>c[0]),cells,
+  derived:true,
+  note:'Derived allocation \u00b7 margins match category/destination totals'};
+}
 
 /* ---- time series family ---- */
 function tsChart(el,d,mode){
@@ -172,11 +209,7 @@ function tsChart(el,d,mode){
   const pts=rev.map((v,i)=>[X(i),Y(v)]);
   if(mode==='bar'||mode==='composed'||des==='Bars'){
    const bw=Math.max(3,a.pw/ms.length*.55);
-   if(des==='Horizontal'){const bh=Math.max(3,a.ph/ms.length*.55);
-    rev.forEach((v,i)=>{const y=a.T+a.ph*(i+.5)/ms.length-bh/2;
-     ctx.fillStyle=grad(ctx,a.L,a.L+a.pw,(d.pal||PAL)[0],.85);
-     ctx.beginPath();ctx.roundRect(a.L,y,a.pw*(v/max)*p,bh,[0,4,4,0]);ctx.fill()})}
-   else rev.forEach((v,i)=>{
+   rev.forEach((v,i)=>{
     if(des==='Lollipop'){ctx.strokeStyle=(d.pal||PAL)[0];ctx.lineWidth=3;
      ctx.beginPath();ctx.moveTo(X(i),a.T+a.ph);ctx.lineTo(X(i),Y(v));ctx.stroke();
      ctx.fillStyle=(d.pal||PAL)[0];ctx.beginPath();ctx.arc(X(i),Y(v),6,0,7);ctx.fill();return}
@@ -187,13 +220,13 @@ function tsChart(el,d,mode){
      ctx.strokeStyle='rgba(255,255,255,.65)';ctx.lineWidth=2;
      for(let k=-a.ph;k<a.ph;k+=7){ctx.beginPath();ctx.moveTo(X(i)-bw/2+k,a.T+a.ph);ctx.lineTo(X(i)-bw/2+k+a.ph,Y(v));ctx.stroke()}
      ctx.restore()}})}
-  if((mode==='area'||mode==='sparkline'||des==='Area + Line')&&des!=='Bars'){
+  if((mode==='area'||(mode==='sparkline'&&des!=='Line')||des==='Area + Line')&&des!=='Bars'){
    if(des==='Step'){ctx.beginPath();pts.forEach((q,i)=>{if(!i)ctx.moveTo(q[0],q[1]);
      else{ctx.lineTo(q[0],pts[i-1][1]);ctx.lineTo(q[0],q[1])}})}
    else smooth(ctx,pts);
    ctx.lineTo(X(ms.length-1),a.T+a.ph);ctx.lineTo(X(0),a.T+a.ph);
    ctx.closePath();ctx.fillStyle=des==='Solid'?(d.pal||PAL)[1]+'55':grad(ctx,a.T,a.T+a.ph,(d.pal||PAL)[1],.45);ctx.fill()}
-  if(mode!=='bar'&&des!=='Bars'&&des!=='Horizontal'){
+  if(mode!=='bar'&&des!=='Bars'){
    if(des==='Step'){ctx.beginPath();pts.forEach((q,i)=>{if(!i)ctx.moveTo(q[0],q[1]);
      else{ctx.lineTo(q[0],pts[i-1][1]);ctx.lineTo(q[0],q[1])}})}
    else if(des==='Dashed'){linePath(ctx,pts);ctx.setLineDash([7,5])}
@@ -299,6 +332,87 @@ function pieLike(el,d,ringMode){
   let acc=0;for(let i=0;i<cats.length;i++){acc+=cats[i][1]/total*Math.PI*2;
    if(ang<=acc*prog||i===cats.length-1){
     showTip(x,y,`${cats[i][0]} · <b>${compact(cats[i][1])}</b> (${(cats[i][1]/total*100).toFixed(1)}%)`);return}}};
+ cv.onmouseleave=hideTip;
+}
+
+function roseChart(el,d){
+ /* True rose (coxcomb): every category gets the SAME angle; the value
+    is carried by radius, r - rInner proportional to sqrt(value) so
+    petal area is proportional to revenue. Not a pie in disguise. */
+ const {ctx,size,cv,showTip,hideTip}=setup(el);
+ const cats=catsOf(d).filter(c=>c[1]>0).slice(0,8);
+ const total=cats.reduce((s2,c)=>s2+c[1],0)||1;
+ const max=Math.max(...cats.map(c=>c[1]),1);
+ const sweep=Math.PI*2/Math.max(1,cats.length);let geom=null;
+ animate(el,p=>{const[w,h]=size();ctx.clearRect(0,0,w,h);
+  const cx=w/2,cy=h/2+8,R=Math.min(w,h-30)/2-24,r0=R*.34;
+  geom={cx,cy,R,r0,cats:[]};
+  cats.forEach((c,i)=>{const a0=-Math.PI/2+i*sweep;
+   const r=r0+(R-r0)*Math.sqrt(c[1]/max)*p;
+   ctx.beginPath();ctx.arc(cx,cy,r,a0,a0+sweep);
+   ctx.arc(cx,cy,r0,a0+sweep,a0,true);ctx.closePath();
+   ctx.fillStyle=(d.pal||PAL)[i%10];ctx.fill();
+   ctx.strokeStyle=dark()?'#101014':'#fff';ctx.lineWidth=2.5;ctx.stroke();
+   const mid=a0+sweep/2;
+   ctx.fillStyle=ink(d);ctx.font='600 10px "Segoe UI"';
+   ctx.textAlign=Math.cos(mid)>.35?'left':Math.cos(mid)<-.35?'right':'center';
+   ctx.fillText(c[0].replace(/^Category/,'Cat ')+' '+
+    (c[1]/total*100).toFixed(0)+'%',
+    cx+Math.cos(mid)*(R+8),cy+Math.sin(mid)*(R+8)+3);
+   geom.cats.push({name:c[0],value:c[1],a0,a1:a0+sweep,r})});
+  ctx.fillStyle=ink(d);ctx.textAlign='center';ctx.font='800 15px "Segoe UI"';
+  ctx.fillText(compact(total),cx,cy+2);
+  ctx.fillStyle=mut(d);ctx.font='10px "Segoe UI"';
+  ctx.fillText('Total',cx,cy+18);
+  ctx.textAlign='left';
+  ctx.fillText('Equal angles · area = revenue',8,13)});
+ cv.onmousemove=e=>{const r=cv.getBoundingClientRect(),
+  x=e.clientX-r.left,y=e.clientY-r.top;
+  if(!geom){hideTip();return}
+  const dx=x-geom.cx,dy=y-geom.cy,dist=Math.hypot(dx,dy);
+  let ang=Math.atan2(dy,dx);if(ang<-Math.PI/2)ang+=Math.PI*2;
+  const hit=geom.cats.find(c=>ang>=c.a0&&ang<c.a1&&dist>=geom.r0&&dist<=c.r);
+  hit?showTip(x,y,`${hit.name} · <b>${compact(hit.value)}</b> `+
+    `(${(hit.value/total*100).toFixed(1)}%)`):hideTip()};
+ cv.onmouseleave=hideTip;
+}
+function barHorizontal(el,d){
+ /* Horizontal bar with the dimensions the right way round: category
+    on the vertical axis (largest on top), revenue on the horizontal
+    axis with numeric ticks and value labels at the bar ends. */
+ const {ctx,size,cv,showTip,hideTip}=setup(el);
+ const all=catsOf(d).filter(c=>c[1]>0).sort((a,b)=>b[1]-a[1]);
+ const cats=all.length>8?[...all.slice(0,7),
+  ['Other',all.slice(7).reduce((s2,c)=>s2+c[1],0)]]:all;
+ const max=Math.max(...cats.map(c=>c[1]),1);let pos=[];
+ animate(el,p=>{const[w,h]=size();ctx.clearRect(0,0,w,h);
+  const L=86,R=66,T=28,B=32,pw=w-L-R,ph=h-T-B;
+  ctx.font='10px "Segoe UI"';
+  for(let i=0;i<=4;i++){const x=L+pw*i/4;
+   ctx.strokeStyle=gridC();ctx.beginPath();
+   ctx.moveTo(x,T);ctx.lineTo(x,T+ph);ctx.stroke();
+   ctx.fillStyle=mut(d);ctx.textAlign=i===4?'right':'center';
+   ctx.fillText(compact(max*i/4),x,h-B+16)}
+  ctx.fillStyle=ink(d);ctx.font='600 11px "Segoe UI"';ctx.textAlign='left';
+  ctx.fillText('Revenue by category',8,14);
+  ctx.fillStyle=mut(d);ctx.font='10px "Segoe UI"';ctx.textAlign='right';
+  ctx.fillText('Revenue →',w-8,h-6);
+  const slot=ph/Math.max(1,cats.length),bh=Math.min(26,slot*.58);pos=[];
+  cats.forEach((c,i)=>{const y=T+slot*(i+.5)-bh/2;
+   const bw=pw*(c[1]/max)*p;
+   const g=ctx.createLinearGradient(L,0,L+Math.max(1,bw),0);
+   const col=c[0]==='Other'?'#94a3b8':(d.pal||PAL)[i%10];
+   g.addColorStop(0,col+'99');g.addColorStop(1,col);
+   ctx.fillStyle=g;ctx.beginPath();
+   ctx.roundRect(L,y,Math.max(2,bw),bh,[0,4,4,0]);ctx.fill();
+   ctx.fillStyle=ink(d);ctx.font='600 11px "Segoe UI"';ctx.textAlign='right';
+   ctx.fillText(c[0].replace(/^Category/,'Cat '),L-8,y+bh/2+4);
+   ctx.textAlign='left';ctx.fillText(compact(c[1]),L+bw+6,y+bh/2+4);
+   pos.push({x:L,y:y-2,w:Math.max(8,bw),h:bh+4,c})})});
+ cv.onmousemove=e=>{const r=cv.getBoundingClientRect(),
+  x=e.clientX-r.left,y=e.clientY-r.top;
+  const hit=pos.find(q=>x>=q.x&&x<=q.x+q.w&&y>=q.y&&y<=q.y+q.h);
+  hit?showTip(x,y,`${hit.c[0]} · <b>${compact(hit.c[1])}</b>`):hideTip()};
  cv.onmouseleave=hideTip;
 }
 function ringChart(el,d){
@@ -408,32 +522,71 @@ function funnelChart(el,d){
    else{ctx.fillStyle=ink(d);ctx.textAlign='left';
     ctx.fillText(label,Math.min(w-ctx.measureText(label).width-4,(w+fw)/2+10),y+bh/2+4)}})});
 }
+
 function waterfallChart(el,d){
- const {ctx,size}=setup(el),ms=monthsOf(d).slice(-10);
- /* buildup: each bar is an increment stacked on the running total
-    (revenue by destination); default: month-over-month changes. */
- const buildup=!!d.buildup;
- let run=0;const bars=ms.map((m,i)=>{
-  if(buildup){const s0=run;run+=m[1];return[s0,run,m[1],m[0]]}
-  const diff=i?m[1]-ms[i-1][1]:m[1];const s0=run;run+=diff;return[s0,run,diff,m[0]]});
- if(buildup)bars.push([0,run,run,'Total']);
- const max=Math.max(...bars.flatMap(b=>[b[0],b[1]]),1);
+ /* Opening month + each monthly change + Total bar. The total is the
+    final running level, so opening + sum(changes) = total exactly;
+    all 12 months are drawn (the old slice(-10) dropped two). */
+ const {ctx,size,cv,showTip,hideTip}=setup(el),ms=monthsOf(d).slice(-12);
+ if(!ms.length)return;
+ const bars=[{name:String(ms[0][0]),label:'Opening',kind:'open',
+   start:0,end:ms[0][1],delta:ms[0][1]}];
+ for(let i=1;i<ms.length;i++)bars.push({name:String(ms[i][0]),
+   label:String(ms[i][0]).slice(2),kind:'change',
+   start:ms[i-1][1],end:ms[i][1],delta:ms[i][1]-ms[i-1][1]});
+ const total=ms[ms.length-1][1],changeSum=total-ms[0][1];
+ bars.push({name:'Total',label:'Total',kind:'total',
+  start:0,end:total,delta:total});
+ const hi=Math.max(...ms.map(m=>m[1]),total,1),lo=Math.min(0,...ms.map(m=>m[1]));
+ let pos=[];
  animate(el,p=>{const[w,h]=size();ctx.clearRect(0,0,w,h);
-  const a=axes(ctx,w,h,max,bars.map(b=>axisLabel(b[3])),true,d);
-  const bw=a.pw/bars.length*.55,Y=v=>a.T+a.ph-a.ph*v/max;
-  bars.forEach((b,i)=>{const x=a.L+a.pw*(i+.5)/bars.length-bw/2;
-   const top=Y(Math.max(b[0],b[1])),bot=Y(Math.min(b[0],b[1]));
-   const isTotal=buildup&&i===bars.length-1;
-   const col=isTotal?(d.pal||PAL)[0]:buildup?(d.pal||PAL)[i%10]:b[2]>=0?(d.pal||PAL)[6]:'#e5484d';
-   if(d.design==='Glow'){ctx.shadowColor=col;ctx.shadowBlur=10}
-   ctx.beginPath();
-   ctx.roundRect(x,top,bw,Math.max(2,(bot-top)*p),d.design==='Sharp'?0:3);
-   if(d.design==='Outline'){ctx.fillStyle=col+'33';ctx.fill();ctx.strokeStyle=col;ctx.lineWidth=2;ctx.stroke()}
+  const L=52,R=10,T=44,B=38,pw=w-L-R,ph=h-T-B;
+  const Y=v=>T+ph-(v-lo)/(hi-lo)*ph;
+  ctx.font='10px "Segoe UI"';ctx.textAlign='right';
+  for(let i=0;i<=4;i++){const v=lo+(hi-lo)*i/4,y=Y(v);
+   ctx.strokeStyle=gridC();ctx.beginPath();ctx.moveTo(L,y);ctx.lineTo(w-R,y);ctx.stroke();
+   ctx.fillStyle=mut(d);ctx.fillText(compact(v),L-6,y+3)}
+  const bw=Math.max(4,pw/bars.length*.58);pos=[];
+  bars.forEach((b,i)=>{const x=L+pw*(i+.5)/bars.length-bw/2;
+   const yTop=Y(Math.max(b.start,b.end)),yBot=Y(Math.min(b.start,b.end));
+   const bh=Math.max(2,(yBot-yTop)*p);
+   const col=b.kind==='change'?(b.delta>=0?'#22a06b':'#e5484d'):(d.pal||PAL)[0];
+   ctx.beginPath();ctx.roundRect(x,yBot-bh,bw,bh,d.design==='Sharp'?0:3);
+   if(d.design==='Glow'){ctx.shadowColor=col;ctx.shadowBlur=12}
+   if(d.design==='Outline'){ctx.strokeStyle=col;ctx.lineWidth=2;ctx.stroke()}
    else{ctx.fillStyle=col;ctx.fill()}
    ctx.shadowBlur=0;
-   if(i<bars.length-1){ctx.strokeStyle=mut(d);ctx.setLineDash([3,3]);
-    ctx.beginPath();ctx.moveTo(x+bw,Y(b[1]));
-    ctx.lineTo(a.L+a.pw*(i+1.5)/bars.length-bw/2,Y(b[1]));ctx.stroke();ctx.setLineDash([])}})});
+   ctx.fillStyle=b.kind==='total'?ink(d):mut(d);
+   ctx.font=(b.kind==='total'?'700 ':'600 ')+'9px "Segoe UI"';ctx.textAlign='center';
+   const txt=b.kind==='change'?(b.delta>=0?'+':'-')+compact(Math.abs(b.delta)):compact(b.end);
+   const above=b.kind!=='change'||b.delta>=0;
+   if(b.kind==='change'&&Math.abs(b.delta)<hi*.01){/* tooltip only */}
+   else if(!above&&yBot-yTop>30&&d.design!=='Outline'){
+    ctx.save();ctx.translate(x+bw/2,yTop+34);ctx.rotate(-Math.PI/2);
+    ctx.fillStyle='#fff';ctx.fillText(txt,0,3);ctx.restore()}
+   else ctx.fillText(txt,x+bw/2,above?Math.max(30,yTop-4-(i%2)*10)
+    :Math.min(h-B+12,yBot+11+(i%2)*10));
+   ctx.save();ctx.translate(x+bw/2,h-B+8);ctx.rotate(-.6);
+   ctx.fillStyle=mut(d);ctx.font='9px "Segoe UI"';ctx.textAlign='right';
+   ctx.fillText(b.kind==='open'?'Open '+b.name.slice(2):b.label,0,0);ctx.restore();
+   pos.push({x,y:yTop,w:bw,h:Math.max(8,yBot-yTop),b});
+   if(i<bars.length-1&&bars[i+1].kind==='change'){
+    ctx.strokeStyle=mut(d);ctx.setLineDash([3,3]);ctx.beginPath();
+    ctx.moveTo(x+bw,Y(b.end));
+    ctx.lineTo(L+pw*(i+1.5)/bars.length-bw/2,Y(b.end));ctx.stroke();
+    ctx.setLineDash([])}});
+  ctx.fillStyle=ink(d);ctx.font='600 11px "Segoe UI"';ctx.textAlign='left';
+  ctx.fillText('Opening '+compact(ms[0][1])+' '+(changeSum>=0?'+ ':'- ')+
+   compact(Math.abs(changeSum))+' changes = Total '+compact(total),L,14)});
+ cv.onmousemove=e=>{const r=cv.getBoundingClientRect(),
+  x=e.clientX-r.left,y=e.clientY-r.top;
+  const hit=pos.find(q=>x>=q.x-3&&x<=q.x+q.w+3&&y>=q.y-14&&y<=q.y+q.h+6);
+  if(!hit){hideTip();return}
+  const b=hit.b;
+  showTip(x,y,b.kind==='change'
+   ?`${b.name} · <b>${b.delta>=0?'+':'-'}${compact(Math.abs(b.delta))}</b> · running ${compact(b.end)}`
+   :`${b.label} ${b.kind==='open'?b.name:''} · <b>${compact(b.end)}</b>`)};
+ cv.onmouseleave=hideTip;
 }
 function boxPlot(el,d){
  const {ctx,size}=setup(el),cats=catsOf(d).slice(0,6);
@@ -466,35 +619,114 @@ function candlestick(el,d){
    ctx.fillStyle=up?'#22a06b':'#e5484d';ctx.beginPath();
    ctx.roundRect(x-bw/2,Y(Math.max(r[0],r[3])),bw,Math.max(2,Math.abs(Y(r[0])-Y(r[3]))),2);ctx.fill()})});
 }
+
 function scatterChart(el,d){
- const {ctx,size,cv,showTip,hideTip}=setup(el),cats=catsOf(d);
- const pts=cats.map((c,i)=>({n:c[0],x:c[1],y:(d.destQty?d.destQty[i]:0)||c[1]*(0.2+((i*53)%70)/100),r:6+((i*29)%14)}));
- const mx=Math.max(...pts.map(p=>p.x),1),my=Math.max(...pts.map(p=>p.y),1);let pos=[];
+ /* Pure x/y: one point per month, x = invoice count, y = revenue,
+    bubble area = QTY. No category axis, no invented volume. */
+ const {ctx,size,cv,showTip,hideTip}=setup(el),ms=monthsOf(d);
+ const useQty=!ms.some(m=>m[2]>0)&&ms.some(m=>m[3]>0);
+ const xName=useQty?'QTY':'Invoice count';
+ const pts=ms.map(m=>({n:String(m[0]),x:(useQty?m[3]:m[2])||0,
+  y:m[1]||0,q:m[3]||0,inv:m[2]||0}));
+ const mx=Math.max(...pts.map(pt=>pt.x),1)*1.1;
+ const my=Math.max(...pts.map(pt=>pt.y),1)*1.1;
+ const mq=Math.max(...pts.map(pt=>pt.q),1);let pos=[];
  animate(el,p=>{const[w,h]=size();ctx.clearRect(0,0,w,h);
-  const a=axes(ctx,w,h,my,null);
-  pos=pts.map((pt,i)=>{const r=d.design==='Dots'?4:pt.r;return[Math.max(a.L+r,Math.min(w-a.R-r,a.L+a.pw*pt.x/mx)),Math.max(a.T+r,Math.min(a.T+a.ph-r,a.T+a.ph-a.ph*pt.y/my*p)),pt]});
-  pos.forEach(([x,y,pt],i)=>{ctx.fillStyle=(d.pal||PAL)[i%10]+'bb';
-   ctx.beginPath();ctx.arc(x,y,(d.design==='Dots'?4:pt.r)*p,0,7);if(d.design==='Glow'){ctx.shadowColor=(d.pal||PAL)[i%10];ctx.shadowBlur=16}if(d.design!=='Ring')ctx.fill();ctx.shadowBlur=0;
-   ctx.strokeStyle=(d.pal||PAL)[i%10];ctx.stroke()})});
- cv.onmousemove=e=>{const r=cv.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;
-  const hit=pos.find(([px,py])=>Math.hypot(px-x,py-y)<18);
-  hit?showTip(x,y,`${hit[2].n} · <b>${compact(hit[2].x)}</b>`):hideTip()};
+  const L=54,R=16,T=28,B=36,pw=w-L-R,ph=h-T-B;
+  ctx.font='10px "Segoe UI"';
+  for(let i=0;i<=4;i++){const y=T+ph-ph*i/4;
+   ctx.strokeStyle=gridC();ctx.beginPath();ctx.moveTo(L,y);ctx.lineTo(w-R,y);ctx.stroke();
+   ctx.fillStyle=mut(d);ctx.textAlign='right';
+   ctx.fillText(compact(my*i/4),L-6,y+3);
+   const x=L+pw*i/4;
+   ctx.strokeStyle=gridC();ctx.beginPath();ctx.moveTo(x,T);ctx.lineTo(x,T+ph);ctx.stroke();
+   ctx.fillStyle=mut(d);ctx.textAlign=i===4?'right':'center';
+   ctx.fillText(compact(mx*i/4),x,h-B+16)}
+  ctx.strokeStyle=mut(d);ctx.beginPath();
+  ctx.moveTo(L,T);ctx.lineTo(L,T+ph);ctx.lineTo(w-R,T+ph);ctx.stroke();
+  ctx.fillStyle=ink(d);ctx.font='600 11px "Segoe UI"';ctx.textAlign='left';
+  ctx.fillText('x = '+xName+' · y = Revenue · bubble = QTY',L,14);
+  ctx.fillStyle=mut(d);ctx.font='10px "Segoe UI"';ctx.textAlign='right';
+  ctx.fillText(xName+' →',w-R,h-6);
+  pos=pts.map((pt,i)=>{
+   const r=d.design==='Dots'?4:5+11*Math.sqrt(pt.q/mq);
+   return {x:L+pw*(pt.x/mx)*p,y:T+ph-ph*(pt.y/my)*p,r,pt,i}});
+  pos.forEach(({x,y,r,pt,i})=>{
+   const col=(d.pal||PAL)[i%10];
+   ctx.beginPath();ctx.arc(x,y,Math.max(1,r*p),0,7);
+   if(d.design==='Glow'){ctx.shadowColor=col;ctx.shadowBlur=16}
+   if(d.design==='Ring'){ctx.strokeStyle=col;ctx.lineWidth=2.4;ctx.stroke()}
+   else{ctx.fillStyle=col+'bb';ctx.fill();
+    ctx.strokeStyle=col;ctx.lineWidth=1.6;ctx.stroke()}
+   ctx.shadowBlur=0;
+   if(pt.y>my*.09){ctx.fillStyle=mut(d);ctx.font='9px "Segoe UI"';
+    ctx.textAlign='center';ctx.fillText(pt.n.slice(2),x,y-r-4)}})});
+ cv.onmousemove=e=>{const r=cv.getBoundingClientRect(),
+  x=e.clientX-r.left,y=e.clientY-r.top;
+  let best=null,bd=1e9;
+  pos.forEach(q=>{const dd=Math.hypot(q.x-x,q.y-y);
+   if(dd<bd){bd=dd;best=q}});
+  if(!best||bd>Math.max(18,best.r+6)){hideTip();return}
+  const pt=best.pt;
+  showTip(x,y,`${pt.n} · Invoice <b>${compact(pt.inv)}</b> · `+
+   `Revenue <b>${compact(pt.y)}</b> · QTY ${compact(pt.q)}`)};
  cv.onmouseleave=hideTip;
 }
+
 function heatmapChart(el,d){
- const {ctx,size}=setup(el),ms=monthsOf(d).slice(-24);
- const cols=12,rowsN=Math.ceil(ms.length/cols),max=Math.max(...ms.map(m=>m[1]),1);
+ /* Full matrix: every month column x every category row from the combo
+    cross-tab (12 x 4 = 48 cells, zeros included). Without combo, one
+    revenue row over all months. Colour is sqrt-scaled, labelled. */
+ const {ctx,size,cv,showTip,hideTip}=setup(el);
+ const ct=crossTab(d);let rows,cols,cells,note;
+ if(!ct.derived){rows=ct.cols;cols=ct.rows;
+  cells=rows.map((_,j)=>cols.map((_,i)=>ct.cells[i][j]));
+  note='Revenue · month × category · all '+cols.length+' months';
+ }else{const ms=monthsOf(d);rows=['Revenue'];cols=ms.map(m=>String(m[0]));
+  cells=[ms.map(m=>m[1]||0)];note='Monthly revenue · all '+cols.length+' months'}
+ const max=Math.max(...cells.flat(),1);let pos=[];
  animate(el,p=>{const[w,h]=size();ctx.clearRect(0,0,w,h);
-  const cw=(w-30)/cols,ch=(h-58)/rowsN;
-  ms.forEach((m,i)=>{const x=14+(i%cols)*cw,y=28+Math.floor(i/cols)*ch;
-   const f=Math.pow(m[1]/max,.35)*p;
-   ctx.fillStyle=d.design==='Mono'?`rgba(24,24,27,${0.08+0.92*f})`:`rgba(17,141,255,${0.08+0.92*f})`;ctx.beginPath();if(d.design==='Dots')ctx.arc(x+cw/2,y+ch/2,Math.min(cw,ch)*.42*f,0,7);else ctx.roundRect(x+2,y+2,cw-4,ch-4,d.design==='Sharp'?0:5);ctx.fill()});
-  ctx.fillStyle=mut(d);ctx.font='10px "Segoe UI"';ctx.textAlign='center';
-  for(let c=0;c<cols;c+=w<340?2:1)ctx.fillText(MON[c],14+(c+.5)*cw,12);
-  ctx.textAlign='left';
-  for(let r=0;r<rowsN;r++){const m=ms[r*cols];
-   if(m)ctx.fillText(String(m[0]).slice(0,4),14,26+r*ch)}
-  ctx.fillText('Monthly revenue intensity · darker = more',14,h-10)});
+  const L=78,R=8,T=44,B=30,cw=(w-L-R)/cols.length,ch=(h-T-B)/rows.length;
+  ctx.fillStyle=ink(d);ctx.font='600 11px "Segoe UI"';ctx.textAlign='left';
+  ctx.fillText(note,8,14);
+  ctx.fillStyle=mut(d);ctx.font='9px "Segoe UI"';ctx.textAlign='center';
+  cols.forEach((c,i)=>ctx.fillText(c.length>=7?c.slice(2):c,L+cw*(i+.5),T-8));
+  pos=[];
+  rows.forEach((rName,j)=>{
+   ctx.fillStyle=ink(d);ctx.font='600 11px "Segoe UI"';ctx.textAlign='right';
+   ctx.fillText(rName.replace(/^Category/,'Cat '),L-8,T+ch*(j+.5)+4);
+   cols.forEach((cName,i)=>{const v=cells[j][i],x=L+cw*i,y=T+ch*j;
+    const f=Math.sqrt(v/max)*p;
+    ctx.fillStyle=d.design==='Mono'
+     ?(dark()?`rgba(250,250,250,${0.07+0.93*f})`
+             :`rgba(24,24,27,${0.07+0.93*f})`)
+     :`rgba(17,141,255,${0.07+0.93*f})`;
+    ctx.beginPath();
+    if(d.design==='Dots')ctx.arc(x+cw/2,y+ch/2,
+     Math.max(1.5,Math.min(cw,ch)*.44*Math.max(.12,f)),0,7);
+    else ctx.roundRect(x+1.5,y+1.5,cw-3,ch-3,d.design==='Sharp'?0:5);
+    ctx.fill();
+    ctx.strokeStyle=gridC();ctx.lineWidth=1;ctx.stroke();
+    if(cw>36&&ch>20&&d.design!=='Dots'){
+     ctx.fillStyle=f>.55?'#fff':mut(d);ctx.font='600 9px "Segoe UI"';
+     ctx.textAlign='center';ctx.fillText(compact(v),x+cw/2,y+ch/2+3)}
+    pos.push({x,y,w:cw,h:ch,rName,cName,v})})});
+  const lx=L,ly=h-24,lw=Math.min(180,w-L-R);
+  for(let i=0;i<24;i++){const f=i/23;
+   ctx.fillStyle=d.design==='Mono'
+    ?(dark()?`rgba(250,250,250,${0.07+0.93*f})`
+            :`rgba(24,24,27,${0.07+0.93*f})`)
+    :`rgba(17,141,255,${0.07+0.93*f})`;
+   ctx.fillRect(lx+lw*i/24,ly,lw/24,8)}
+  ctx.fillStyle=mut(d);ctx.font='10px "Segoe UI"';ctx.textAlign='left';
+  ctx.fillText('0',lx,ly+20);ctx.textAlign='right';
+  ctx.fillText('max '+compact(max)+' · sqrt scale',w-R,ly+20)});
+ cv.onmousemove=e=>{const r=cv.getBoundingClientRect(),
+  x=e.clientX-r.left,y=e.clientY-r.top;
+  const hit=pos.find(q=>x>=q.x&&x<q.x+q.w&&y>=q.y&&y<q.y+q.h);
+  hit?showTip(x,y,`${hit.rName} · ${hit.cName} · <b>${compact(hit.v)}</b>`)
+   :hideTip()};
+ cv.onmouseleave=hideTip;
 }
 function ganttChart(el,d){
  const {ctx,size}=setup(el),cats=catsOf(d).slice(0,7);
@@ -510,9 +742,9 @@ function ganttChart(el,d){
    ctx.fillStyle=ink(d);ctx.font='600 11px "Segoe UI"';ctx.textAlign='right';
    ctx.fillText(c[0],L-8,y+bh*.32);
    const bx=L+(w-L-R)*start,bw=(w-L-R)*len;
-   ctx.fillStyle=(d.pal||PAL)[i]+(d.design==='Progress'||d.design==='Milestone'?'44':'');ctx.beginPath();
+   ctx.fillStyle=(d.pal||PAL)[i]+(d.design==='Progress'?'44':'');ctx.beginPath();
    ctx.roundRect(bx,y,bw,bh*.5,d.design==='Sharp'?0:6);ctx.fill();
-   if(d.design==='Progress'||d.design==='Milestone'){
+   if(d.design==='Progress'){
     const share=c[1]/(cats.reduce((sum,x)=>sum+x[1],0)||1);
     const prog=Math.min(.95,.35+share);
     ctx.fillStyle=(d.pal||PAL)[i];ctx.beginPath();
@@ -521,9 +753,9 @@ function ganttChart(el,d){
     ctx.fillText(Math.round(prog*100)+'%',bx+bw+18,y+bh*.32)}
    else{ctx.fillStyle=mut(d);ctx.font='600 10px "Segoe UI"';ctx.textAlign='left';
     ctx.fillText(compact(c[1]),bx+bw+18,y+bh*.32)}
-   const mx=Math.min(w-14,L+(w-L-R)*(start+len));
+   if(d.design==='Milestone'){const mx=Math.min(w-14,L+(w-L-R)*(start+len));
    ctx.save();ctx.translate(mx+10,y+bh*.25);ctx.rotate(Math.PI/4);
-   ctx.fillStyle=(d.pal||PAL)[i];ctx.fillRect(-4,-4,8,8);ctx.restore()})});
+   ctx.fillStyle=(d.pal||PAL)[i];ctx.fillRect(-5,-5,10,10);ctx.restore()}})});
 }
 function gaugeChart(el,d){
  const {ctx,size}=setup(el),cats=catsOf(d),des=d.design||'Notches';
@@ -584,6 +816,11 @@ function gaugeChart(el,d){
    ctx.fillStyle=ink(d);ctx.strokeStyle=ink(d);
    if(des==='Needle'){ctx.lineWidth=4;ctx.lineCap='round';ctx.beginPath();
     ctx.moveTo(cx,cy);ctx.lineTo(cx+Math.cos(ang)*R*.78,cy+Math.sin(ang)*R*.78);ctx.stroke()}
+   else if(des==='Polygon'){const tx=cx+Math.cos(ang)*R*.80,ty=cy+Math.sin(ang)*R*.80;
+    ctx.beginPath();for(let k=0;k<5;k++){const a=ang+k*Math.PI*2/5;
+     const x=tx+Math.cos(a)*13,y=ty+Math.sin(a)*13;k?ctx.lineTo(x,y):ctx.moveTo(x,y)}
+    ctx.closePath();ctx.fill();
+    ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(cx,cy);ctx.lineTo(tx,ty);ctx.stroke()}
    else{const tx=cx+Math.cos(ang)*R*.80,ty=cy+Math.sin(ang)*R*.80;
     const px=Math.cos(ang+Math.PI/2)*9,py=Math.sin(ang+Math.PI/2)*9;
     ctx.beginPath();ctx.moveTo(tx,ty);ctx.lineTo(cx+px,cy+py);ctx.lineTo(cx-px,cy-py);
@@ -594,47 +831,152 @@ function gaugeChart(el,d){
   ctx.fillStyle=mut(d);ctx.font='12px "Segoe UI"';
   ctx.fillText((cats[0]?cats[0][0]:'')+' share',cx,hasNeedle?cy+60:cy+16)});
 }
+
 function sankeyChart(el,d){
- const {ctx,size}=setup(el),cats=catsOf(d).slice(0,4),dests=destsOf(d).slice(0,5);
- const total=cats.reduce((s,c)=>s+c[1],0)||1;
+ /* True sankey geometry over crossTab(): node height and ribbon
+    thickness are both proportional to the cell value, segments
+    partition each node, so left total = right total = sum of cells.
+    With combo that is month -> category revenue; without it, the
+    labelled derived category -> destination allocation. */
+ const {ctx,size,cv,showTip,hideTip}=setup(el),ct=crossTab(d);
+ const rowT=ct.cells.map(r=>r.reduce((a,b)=>a+b,0));
+ const colT=ct.cols.map((_,j)=>ct.cells.reduce((a,r)=>a+r[j],0));
+ const total=rowT.reduce((a,b)=>a+b,0)||1;let links=[];
  animate(el,p=>{const[w,h]=size();ctx.clearRect(0,0,w,h);
-  const L=w<360?84:110,R=w-(w<360?58:70),T=18,H=h-36;
-  const cy=cats.map((c,i)=>T+H*(cats.slice(0,i).reduce((s,x)=>s+x[1],0)+c[1]/2)/total);
-  const dy=dests.map((c,i)=>T+H*(i+.5)/dests.length);
-  cats.forEach((c,i)=>dests.forEach((ds,j)=>{
-   const f=(c[1]/total)*(1/dests.length)*p;
-   ctx.strokeStyle=(d.pal||PAL)[i]+'55';ctx.lineWidth=Math.max(1.5,H*f*1.6);
-   ctx.beginPath();ctx.moveTo(L,cy[i]);
-   ctx.bezierCurveTo(w*.45,cy[i],w*.6,dy[j],R,dy[j]);ctx.stroke()}));
-  ctx.font='600 11px "Segoe UI"';
-  let lastLy=-99;
-  cats.forEach((c,i)=>{ctx.fillStyle=(d.pal||PAL)[i];ctx.fillRect(L-8,cy[i]-14,8,28);
-   const ly=Math.max(cy[i]+4,lastLy+17);lastLy=ly;
-   ctx.fillStyle=ink(d);ctx.textAlign='right';ctx.fillText(c[0],L-14,Math.min(h-6,ly))});
-  dests.forEach((ds,j)=>{ctx.fillStyle=(d.pal||PAL)[j];ctx.fillRect(R,dy[j]-12,8,24);
-   ctx.fillStyle=ink(d);ctx.textAlign='left';ctx.fillText(ds[0],R+14,dy[j]+4)})});
+  const T=44,B=8,H=h-T-B,gap=4;
+  const lx=66,rx=w-138,nw=10;
+  const stack=(totals,x)=>{let y=T;
+   const avail=H-gap*(totals.length-1);
+   return totals.map(t=>{const hh=Math.max(2,avail*t/total);
+    const node={x,y,h:hh};y+=hh+gap;return node})};
+  const left=stack(rowT,lx),right=stack(colT,rx);
+  /* segment offsets inside each node, in counterpart order */
+  const lSeg=ct.cells.map((row,i)=>{let acc=0;
+   return row.map(v=>{const seg={y:left[i].y+left[i].h*acc/(rowT[i]||1),
+     h:left[i].h*v/(rowT[i]||1)};acc+=v;return seg})});
+  const rSeg=ct.cols.map((_,j)=>{let acc=0;
+   return ct.rows.map((_,i)=>{const v=ct.cells[i][j];
+    const seg={y:right[j].y+right[j].h*acc/(colT[j]||1),
+     h:right[j].h*v/(colT[j]||1)};acc+=v;return seg})});
+  links=[];
+  ct.rows.forEach((rName,i)=>ct.cols.forEach((cName,j)=>{
+   const v=ct.cells[i][j];if(v<=0)return;
+   const a=lSeg[i][j],b=rSeg[j][i];
+   const t0=a.h*p,t1=b.h*p;
+   const y0=a.y+(a.h-t0)/2,y1=b.y+(b.h-t1)/2;
+   const x0=lx+nw,x1=rx,col=(d.pal||PAL)[(ct.derived?i:j)%10];
+   ctx.beginPath();ctx.moveTo(x0,y0);
+   if(d.design==='Straight'){ctx.lineTo(x1,y1);ctx.lineTo(x1,y1+t1);
+    ctx.lineTo(x0,y0+t0)}
+   else{const mx=(x0+x1)/2;
+    ctx.bezierCurveTo(mx,y0,mx,y1,x1,y1);ctx.lineTo(x1,y1+t1);
+    ctx.bezierCurveTo(mx,y1+t1,mx,y0+t0,x0,y0+t0)}
+   ctx.closePath();
+   if(d.design==='Glow'){ctx.shadowColor=col;ctx.shadowBlur=10}
+   ctx.fillStyle=col+'66';ctx.fill();ctx.shadowBlur=0;
+   links.push({mx:(x0+x1)/2,my:(y0+y1)/2+t0/2,rName,cName,v,
+    share:rowT[i]?v/rowT[i]:0})}));
+  ctx.font='600 10px "Segoe UI"';
+  const labelY=left.map(node=>node.y+node.h/2+3);
+  if(labelY.length)labelY[labelY.length-1]=
+   Math.min(labelY[labelY.length-1],h-4);
+  for(let i=labelY.length-2;i>=0;i--)
+   labelY[i]=Math.min(labelY[i],labelY[i+1]-11.5);
+  left.forEach((node,i)=>{
+   ctx.fillStyle=ct.derived?(d.pal||PAL)[i%10]:'#64748b';
+   ctx.fillRect(node.x,node.y,nw,node.h);
+   ctx.fillStyle=ink(d);ctx.textAlign='right';
+   ctx.fillText(ct.rows[i].replace(/^Category/,'Cat '),lx-6,labelY[i])});
+  right.forEach((node,j)=>{
+   ctx.fillStyle=ct.derived?'#64748b':(d.pal||PAL)[j%10];
+   ctx.fillRect(node.x,node.y,nw,node.h);
+   ctx.fillStyle=ink(d);ctx.textAlign='left';
+   ctx.fillText(ct.cols[j].replace(/^Category/,'Cat ')+' '+compact(colT[j]),
+    rx+nw+6,node.y+node.h/2+3)});
+  ctx.fillStyle=ink(d);ctx.font='600 11px "Segoe UI"';ctx.textAlign='left';
+  ctx.fillText((ct.derived?'Category → destination · ':'Month → category · ')+
+   compact(total),8,14);
+  ctx.fillStyle=mut(d);ctx.font='10px "Segoe UI"';
+  ctx.fillText(ct.note,8,28)});
+ cv.onmousemove=e=>{const r=cv.getBoundingClientRect(),
+  x=e.clientX-r.left,y=e.clientY-r.top;
+  let best=null,bd=1e9;
+  links.forEach(q=>{const dd=Math.hypot(q.mx-x,q.my-y);
+   if(dd<bd){bd=dd;best=q}});
+  if(!best||bd>30){hideTip();return}
+  showTip(x,y,`${best.rName} → ${best.cName} · <b>${compact(best.v)}</b>`+
+   ` (${(best.share*100).toFixed(1)}% of ${best.rName})`)};
+ cv.onmouseleave=hideTip;
 }
+
 function sunburstChart(el,d){
- const {ctx,size}=setup(el),cats=catsOf(d),total=cats.reduce((s,c)=>s+c[1],0)||1;
+ /* Inner ring = category, outer ring = that category's real split
+    (months from the combo cross-tab, or destinations in the labelled
+    derived allocation). Outer sweeps sum to the inner sweep exactly. */
+ const {ctx,size,cv,showTip,hideTip}=setup(el),ct=crossTab(d);
+ const groups=ct.derived
+  ?ct.rows.map((name,i)=>({name,ci:i,
+    parts:ct.cols.map((pn,j)=>({name:pn,value:ct.cells[i][j]}))}))
+  :ct.cols.map((name,j)=>({name,ci:j,
+    parts:ct.rows.map((pn,i)=>({name:pn,value:ct.cells[i][j]}))}));
+ groups.forEach(g=>g.total=g.parts.reduce((a,x)=>a+x.value,0));
+ const total=groups.reduce((a,g)=>a+g.total,0)||1;
+ let geom=null;
+ const seg=(cx,cy,r0,r1,a0,a1,fill,al,ox,oy)=>{
+  ctx.beginPath();ctx.arc(cx+ox,cy+oy,r1,a0,a1);
+  ctx.arc(cx+ox,cy+oy,r0,a1,a0,true);ctx.closePath();
+  ctx.globalAlpha=al;ctx.fillStyle=fill;ctx.fill();ctx.globalAlpha=1;
+  ctx.strokeStyle=dark()?'#101014':'#fff';ctx.lineWidth=2;ctx.stroke()};
  animate(el,p=>{const[w,h]=size();ctx.clearRect(0,0,w,h);
-  const cx=w/2,cy=h/2,R=Math.min(w,h)/2-14;let a0=-Math.PI/2;
-  cats.forEach((c,i)=>{const sweep=c[1]/total*Math.PI*2*p;
-   [[R*.36,R*.62,1],[R*.65,R,.55]].forEach(([r0,r1,al])=>{
-    ctx.beginPath();ctx.arc(cx,cy,r1,a0,a0+sweep);
-    ctx.arc(cx,cy,r0,a0+sweep,a0,true);ctx.closePath();
-    ctx.globalAlpha=al;ctx.fillStyle=(d.pal||PAL)[i%10];ctx.fill();ctx.globalAlpha=1;
-    ctx.strokeStyle=dark()?'#101014':'#fff';ctx.lineWidth=2;ctx.stroke()});
-   a0+=sweep});
-  let a1=-Math.PI/2;cats.forEach((c,i)=>{const sweep=c[1]/total*Math.PI*2*p;
-   if(sweep>.32){const mid=a1+sweep/2;
-    ctx.fillStyle='#fff';ctx.font='700 11px "Segoe UI"';ctx.textAlign='center';
-    ctx.fillText(c[0].replace(/^Category\s*/i,'Cat '),
-     cx+Math.cos(mid)*R*.82,cy+Math.sin(mid)*R*.82+4)}a1+=sweep});
-  ctx.fillStyle=ink(d);ctx.textAlign='center';ctx.font='800 17px "Segoe UI"';
-  ctx.fillText(compact(total),cx,cy+6)});
+  const cx=w/2,cy=h/2+6,R=Math.min(w,h-24)/2-8;
+  const one=d.design==='One Ring';
+  const rIn0=R*.34,rIn1=one?R:R*.60,rOut0=R*.63;
+  let a0=-Math.PI/2;geom={cx,cy,R,rIn0,rIn1,rOut0,groups:[]};
+  groups.forEach(g=>{const sweep=g.total/total*Math.PI*2*p;
+   const mid=a0+sweep/2;
+   const off=d.design==='Exploded'?8:0;
+   const ox=Math.cos(mid)*off,oy=Math.sin(mid)*off;
+   if(d.design==='Glow'){ctx.shadowColor=(d.pal||PAL)[g.ci%10];
+    ctx.shadowBlur=14}
+   seg(cx,cy,rIn0,rIn1,a0,a0+sweep,(d.pal||PAL)[g.ci%10],1,ox,oy);
+   ctx.shadowBlur=0;
+   const gg={name:g.name,total:g.total,a0,a1:a0+sweep,parts:[]};
+   if(!one){let a=a0;
+    g.parts.forEach(pt=>{const ps=g.total?pt.value/g.total*sweep:0;
+     if(ps>0)seg(cx,cy,rOut0,R,a,a+ps,(d.pal||PAL)[g.ci%10],.45,ox,oy);
+     gg.parts.push({name:pt.name,value:pt.value,a0:a,a1:a+ps});a+=ps});
+    g.parts.forEach((pt,k)=>{const q=gg.parts[k];
+     if(pt.value/total>.025&&q.a1-q.a0>.16){
+      const m=(q.a0+q.a1)/2;
+      ctx.fillStyle=mut(d);ctx.font='600 8px "Segoe UI"';
+      ctx.textAlign='center';
+      ctx.fillText(pt.name.slice(2),cx+ox+Math.cos(m)*R*.815,
+       cy+oy+Math.sin(m)*R*.815+3)}})}
+   if(sweep>.3){ctx.fillStyle='#fff';ctx.font='700 11px "Segoe UI"';
+    ctx.textAlign='center';
+    ctx.fillText((g.total/total*100).toFixed(0)+'%',
+     cx+ox+Math.cos(mid)*(rIn0+rIn1)/2,cy+oy+Math.sin(mid)*(rIn0+rIn1)/2+4)}
+   geom.groups.push(gg);a0+=sweep});
+  ctx.fillStyle=ink(d);ctx.textAlign='center';ctx.font='800 16px "Segoe UI"';
+  ctx.fillText(compact(total),cx,cy+2);
+  ctx.fillStyle=mut(d);ctx.font='10px "Segoe UI"';
+  ctx.fillText(ct.derived?'derived':'cat → month',cx,cy+17);
+  ctx.textAlign='left';ctx.fillText(ct.note,8,13)});
+ cv.onmousemove=e=>{const r=cv.getBoundingClientRect(),
+  x=e.clientX-r.left,y=e.clientY-r.top;
+  if(!geom){hideTip();return}
+  const dx=x-geom.cx,dy=y-geom.cy,dist=Math.hypot(dx,dy);
+  let ang=Math.atan2(dy,dx);if(ang<-Math.PI/2)ang+=Math.PI*2;
+  const g=geom.groups.find(q=>ang>=q.a0&&ang<q.a1);
+  if(!g||dist<geom.rIn0||dist>geom.R){hideTip();return}
+  if(dist>=geom.rOut0&&g.parts.length){
+   const pt=g.parts.find(q=>ang>=q.a0&&ang<q.a1);
+   if(pt){showTip(x,y,`${g.name} · ${pt.name} · <b>${compact(pt.value)}</b>`);
+    return}}
+  showTip(x,y,`${g.name} · <b>${compact(g.total)}</b> `+
+   `(${(g.total/total*100).toFixed(1)}%)`)};
+ cv.onmouseleave=hideTip;
 }
-
-
 /* ---- treemap + KPI (no bklit component exists for either; the visuals
    page used to alias treemap->sunburst and kpi->nothing, so the Treemap
    card drew a sunburst and the KPI sparkline stayed empty) ---- */
@@ -873,7 +1215,7 @@ function globeFacingPanel(el,d,vals){
  const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const panel=document.createElement('div');panel.className='pba-facing';
  panel.setAttribute('aria-live','polite');
- panel.style.cssText='position:absolute;right:8px;bottom:8px;z-index:6;width:172px;max-width:56%;'+
+ panel.style.cssText='position:absolute;right:8px;bottom:8px;z-index:6;width:198px;max-width:62%;'+
   'background:'+(dark()?'rgba(24,24,27,.92)':'rgba(255,255,255,.94)')+
   ';border:1px solid '+(dark()?'#3f3f46':'#d7e1ea')+';border-radius:10px;padding:7px 8px;'+
   'box-shadow:0 8px 22px rgba(16,24,40,.16);font-family:"Segoe UI",system-ui;pointer-events:none';
@@ -900,11 +1242,37 @@ function globeFacingPanel(el,d,vals){
     return '<div title="'+esc(name)+'" style="display:flex;align-items:baseline;gap:6px;padding:3px 5px;border-radius:6px;'+
      'transition:background .3s,opacity .3s;opacity:'+(i?0.85:1)+';'+
      (i?'':'background:'+(dark()?'rgba(17,141,255,.22)':'rgba(17,141,255,.12)')+';')+'">'+
-     '<span style="font:'+(i?'600':'700')+' 11px \'Segoe UI\';color:'+(dark()?'#fafafa':'#173f5f')+'">'+esc(x.f.code)+' :</span>'+
+     '<span style="font:'+(i?'600':'700')+' 11px \'Segoe UI\';color:'+(dark()?'#fafafa':'#173f5f')+';white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+esc(x.f.code)+' \u00b7 '+esc(name)+'</span> '+
      '<span style="margin-left:auto;font:700 11px \'Segoe UI\';color:'+(dark()?'#fafafa':'#173f5f')+'">'+compact(v)+'</span></div>'}).join('');
    return topCode;
   }
  };
+}
+/* Split a country ring at the limb (z=-0.02) with interpolated
+   crossing points. Closing the raw ring instead drew straight chords
+   across the disc, so land/hatch fill spilled over the ocean. */
+function globeRingPaths(ring,project,w,h,flat){
+ const pts=ring.map(c=>project(c[0],c[1],w,h));
+ if(flat>.5)return[pts];
+ const paths=[];let cur=[];
+ const cross=(a,b)=>{const t=(-0.02-a[2])/((b[2]-a[2])||1);
+  return[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,-0.02]};
+ pts.forEach((p,i)=>{
+  const prev=pts[i-1];
+  if(p[2]>-0.02){
+   if(prev&&prev[2]<=-0.02&&cur.length===0)cur.push(cross(prev,p));
+   cur.push(p);
+  }else if(prev&&prev[2]>-0.02&&cur.length){
+   cur.push(cross(prev,p));paths.push(cur);cur=[];
+  }});
+ if(cur.length)paths.push(cur);
+ return paths;
+}
+function globeLabel(ctx,code,x,y){
+ ctx.font='700 10px "Segoe UI"';ctx.textAlign='left';
+ ctx.lineWidth=3;ctx.strokeStyle=dark()?'rgba(12,26,46,.85)':'rgba(255,255,255,.88)';
+ ctx.strokeText(code,x,y);
+ ctx.fillStyle=dark()?'#fafafa':'#173f5f';ctx.fillText(code,x,y);
 }
 function globe(el,d){
  const {ctx,size,cv,showTip,hideTip}=setup(el),vals=destMap(d);
@@ -959,16 +1327,18 @@ function globe(el,d){
     for(let lon=-180;lon<=180;lon+=4){const[x,y,z]=project(lon,lat,w,h);
      if(z>0&&flat<.5){started?ctx.lineTo(x,y):ctx.moveTo(x,y);started=true}else started=false}
     ctx.stroke()}}
+  if(flat<1){ctx.save();ctx.beginPath();ctx.arc(cx,cy,R,0,7);ctx.clip()}
   feats.forEach(f=>{const v=vals[f.code];
    ctx.fillStyle=v?`rgba(17,141,255,${0.35+0.65*Math.pow(v/max,.3)})`
     :(dark()?'rgba(63,63,70,.85)':'rgba(226,232,240,.95)');
    ctx.strokeStyle=dark()?'rgba(16,16,20,.7)':'rgba(255,255,255,.85)';ctx.lineWidth=.5;
    f.polys.forEach(poly=>poly.forEach(ring=>{
-    ctx.beginPath();let started=false;
-    ring.forEach(c=>{const[x,y,z]=project(c[0],c[1],w,h);
-     if(flat>.5||z>-0.02){started?ctx.lineTo(x,y):ctx.moveTo(x,y);started=true}
-     else started=false});
-    ctx.closePath();ctx.globalAlpha=prog;ctx.fill();ctx.stroke();ctx.globalAlpha=1}))});
+    globeRingPaths(ring,project,w,h,flat).forEach(path=>{
+     if(path.length<2)return;
+     ctx.beginPath();
+     path.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));
+     ctx.closePath();ctx.globalAlpha=prog;ctx.fill();ctx.stroke();ctx.globalAlpha=1})}))});
+  if(flat<1)ctx.restore();
   /* destination bars + markers */
   feats.filter(f=>vals[f.code]).forEach(f=>{
    const[x,y,z]=project(f.c[0],f.c[1],w,h);
@@ -983,7 +1353,8 @@ function globe(el,d){
    ctx.arc(ex,ey,3+Math.pow(vals[f.code]/max,.5)*4,0,7);ctx.fill();
    if(f.code===faceCode){ctx.strokeStyle=(d.pal||PAL)[2];ctx.lineWidth=2;
     ctx.beginPath();ctx.arc(ex,ey,9+Math.pow(vals[f.code]/max,.5)*4,0,7);ctx.stroke()}
-   ctx.strokeStyle=dark()?'#101014':'#fff';ctx.lineWidth=1.6;ctx.stroke()});
+   ctx.strokeStyle=dark()?'#101014':'#fff';ctx.lineWidth=1.6;ctx.stroke();
+   if(flat>.5||z>0.3)globeLabel(ctx,f.code,ex+8,ey+3)});
  }
  let last=performance.now();
  const loop=t=>{const dt=Math.min(50,t-last);last=t;
@@ -1117,12 +1488,10 @@ function globeBklit(el,d){
  function featurePath(f,w,h){
   const path=new Path2D();let any=false;
   f.polys.forEach(poly=>poly.forEach(ring=>{
-   let started=false;
-   ring.forEach(c=>{const[x,y,z]=project(c[0],c[1],w,h);
-    if(flat>.45||z>-0.02){started?path.lineTo(x,y):path.moveTo(x,y);
-     started=true;any=true}
-    else started=false});
-   if(started)path.closePath()}));
+   globeRingPaths(ring,project,w,h,flat>.45?1:flat).forEach(sub=>{
+    if(sub.length<2)return;
+    sub.forEach(([x,y],i)=>i?path.lineTo(x,y):path.moveTo(x,y));
+    path.closePath();any=true})}));
   return any?path:null;
  }
  function draw(now){
@@ -1142,6 +1511,7 @@ function globeBklit(el,d){
     for(let lon=-180;lon<=180;lon+=4){const[x,y,z]=project(lon,lat,w,h);
      if(z>0&&flat<.5){started?ctx.lineTo(x,y):ctx.moveTo(x,y);started=true}else started=false}
     ctx.stroke()}}
+  if(flat<1){ctx.save();ctx.beginPath();ctx.arc(cx,cy,R,0,7);ctx.clip()}
   feats.forEach(f=>{const v=vals[f.code],path=featurePath(f,w,h);
    if(!path)return;
    ctx.globalAlpha=prog;
@@ -1151,6 +1521,7 @@ function globeBklit(el,d){
    if(v===undefined){ctx.fillStyle=hatch;ctx.fill(path)}
    ctx.strokeStyle=dark()?'rgba(16,16,20,.65)':'rgba(255,255,255,.9)';
    ctx.lineWidth=.5;ctx.stroke(path);ctx.globalAlpha=1});
+  if(flat<1)ctx.restore();
   /* destination markers with ripple pulse */
   feats.filter(f=>vals[f.code]!==undefined).forEach((f,i)=>{
    const[x,y,z]=project(f.c[0],f.c[1],w,h);
@@ -1163,7 +1534,8 @@ function globeBklit(el,d){
    ctx.beginPath();ctx.arc(x,y,3.6,0,7);ctx.fill();
    if(f.code===faceCode){ctx.strokeStyle=(d.pal||PAL)[0];ctx.lineWidth=2;
     ctx.beginPath();ctx.arc(x,y,10,0,7);ctx.stroke()}
-   ctx.strokeStyle=dark()?'#101014':'#fff';ctx.lineWidth=1.6;ctx.stroke()});
+   ctx.strokeStyle=dark()?'#101014':'#fff';ctx.lineWidth=1.6;ctx.stroke();
+   if(flat>.5||z>0.3)globeLabel(ctx,f.code,x+8,y+3)});
  }
  let last=performance.now();
  const loop=t=>{const dt=Math.min(50,t-last);last=t;
@@ -1576,12 +1948,13 @@ function lollipopChart(el,d){
 }
 
 const RENDER={
- area:(el,d)=>tsChart(el,d,'area'),bar:(el,d)=>tsChart(el,d,'bar'),
+ area:(el,d)=>tsChart(el,d,'area'),
+ bar:(el,d)=>d.design==='Horizontal'?barHorizontal(el,d):tsChart(el,d,'bar'),
  line:(el,d)=>tsChart(el,d,'line'),composed:(el,d)=>tsChart(el,d,'composed'),
  sparkline:(el,d)=>tsChart(el,d,'sparkline'),
  boxplot:boxPlot,candlestick,choropleth,funnel:funnelChart,gantt:ganttChart,
  gauge:gaugeChart,globe,globebklit:globeBklit,heatmap:heatmapChart,live:liveLine,particle:particleLine,
- pie:(el,d)=>pieLike(el,d),profitloss:profitLoss,radar:radarChart,
+ pie:(el,d)=>d.design==='Rose'?roseChart(el,d):pieLike(el,d),profitloss:profitLoss,radar:radarChart,
  radial:radialChart,ring:ringChart,sankey:sankeyChart,scatter:scatterChart,
  sunburst:sunburstChart,waterfall:waterfallChart,treemap:treemapChart,kpi:kpiChart,
  'fx-lightband':fxLightband,'fx-aurora':fxAurora,'fx-glitch':fxGlitch,
@@ -1595,13 +1968,21 @@ const RENDER={
    gantt (924 DOM nodes for 7 rows), choropleth/globebklit (287/520
    SVG nodes + a second 1.4MB world.geo.json fetch in the bundle),
    treemap/kpi (no bklit component exists), sparkline (zero-baseline
-   domain flattened the tail; canvas uses a labelled log domain).
+   domain flattened the tail; canvas uses a labelled log domain),
+   scatter (category axis + invented volume; canvas is invoice x
+   revenue per month), sankey/sunburst (share-split flows; canvas uses
+   the combo month x category cross-tab), waterfall (no true total;
+   canvas opening + changes = total over all 12 months), heatmap
+   (dropped cells; canvas draws the full month x category matrix).
+   Two single designs also bypass the bundle in renderNow: pie 'Rose'
+   (equal angles, radius by value) and bar 'Horizontal' (category on
+   the vertical axis, revenue on the horizontal axis).
    Canvas = a handful of
    nodes, correct maths, one shared geo fetch. */
 const CANVAS_FIRST=new Set(['gauge','ring','gantt','choropleth',
  'globebklit','treemap','kpi','sparkline','funnel','waterfall','radial','radar',
  'live','particle','chord','network','parallel','stream','horizon','ridge',
- 'rose','lollipop']);
+ 'rose','lollipop','scatter','sankey','sunburst','heatmap']);
 /* Lazy rendering: a catalog page holds 40+ charts; rendering all of
    them up front (React trees, SVG maps, rAF loops) made first paint
    carry ~5,000 DOM nodes. Defer each chart until it is within 800px
@@ -1631,8 +2012,10 @@ function renderNow(el,type,data,variant,design){
      catalog charts except the PowerBA globe, the effects, and the
      CANVAS_FIRST types above. Theme variant drives the --chart-*
      CSS variables the components read. */
+  const canvasDesign=(type==='pie'&&design==='Rose')||
+   (type==='bar'&&design==='Horizontal');
   if(type!=='globe'&&!type.startsWith('fx-')&&!CANVAS_FIRST.has(type)&&
-     window.PowerBABklit&&PowerBABklit.renderCatalog){
+     !canvasDesign&&window.PowerBABklit&&PowerBABklit.renderCatalog){
    cleanup(el);
    const pal=v?v[1]:PAL;
    pal.slice(0,5).forEach((c,i)=>el.style.setProperty('--chart-'+(i+1),c));
