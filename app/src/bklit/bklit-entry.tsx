@@ -206,13 +206,57 @@ function renderSpark(el: Element, values: number[], color: string) {
 const CATALOG: Record<string, (d: never, design: string) => React.ReactNode> = {
   ...GROUP_A, ...GROUP_B, ...GROUP_C,
 } as never;
-function renderCatalog(el: Element, type: string, data: unknown, design: string) {
+const uids = new WeakMap<Element, number>();
+let uidSeq = 0;
+export interface CatalogOpts {
+  title?: string | null;
+  theme?: string | null;
+  palette?: string[];
+  background?: string;
+}
+function renderCatalog(el: Element, type: string, data: unknown, design: string, replayToken = replayKey, opts: CatalogOpts = {}) {
   const fn = CATALOG[type];
   if (!fn) return false;
-  mount(el, <div key={type + design + replayKey} style={{ height: "100%", width: "100%" }}>
-    {fn(data as never, design)}
+  // Theme palette as CSS vars on the host (Ocean etc.): group charts
+  // read var(--chart-1..5); without this the island kept the default
+  // palette while the SVG charts around it changed theme.
+  const host = el as HTMLElement;
+  (opts.palette ?? []).slice(0, 5).forEach((c, i) => host.style.setProperty('--chart-' + (i + 1), c));
+  if (opts.background) host.style.background = opts.background;
+  // Skip identical re-renders (resize debounce, generation bump with the
+  // same CSV): a fresh root.render churns pattern ids and hover state.
+  // Title/theme/palette are part of the signature: a theme-only change
+  // (Ocean) or a new title must re-render, not hit the unchanged guard.
+  const sig = replayToken + '|' + type + '|' + design + '|' + el.clientWidth + 'x' + el.clientHeight + '|' +
+    (opts.title ?? '') + '|' + (opts.theme ?? '') + '|' + (opts.palette ?? []).join(',') + '|' +
+    JSON.stringify(data, (k, v) => (k === 'formatValue' ? undefined : v));
+  if (unchanged(el, sig)) return true;
+  if (!uids.has(el)) uids.set(el, ++uidSeq);
+  const d = { ...(data as Record<string, unknown>), __uid: uids.get(el) };
+  const dark = opts.background === '#09090b';
+  mount(el, <div key={type + design + replayToken} style={{ height: "100%", width: "100%", display: "flex", flexDirection: "column", background: opts.background ?? "transparent" }}>
+    {opts.title ? (
+      <div style={{ flex: "none", padding: "6px 12px 0", font: "600 13px system-ui", color: dark ? "#e4e4e7" : "#173f5f", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={opts.title}>
+        {opts.title}
+      </div>
+    ) : null}
+    <div style={{ flex: 1, minHeight: 0 }}>{fn(d as never, design)}</div>
   </div>);
   return true;
+}
+
+/** Unmount the island root and forget its signature, so the next chart
+ * (SVG Gauge/KPI/Table, or back to Fidelity) never inherits a live
+ * React tree painting over it. AnimatedVisual always called this; it
+ * simply did not exist, so hiding was the only teardown. */
+function unmount(el: Element) {
+  const root = roots.get(el);
+  if (root) {
+    root.unmount();
+    roots.delete(el);
+  }
+  sigs.delete(el);
+  uids.delete(el);
 }
 
 /* Autoconvert: any uploaded .pbix visual renders as a PowerBA/bklit chart.
@@ -397,7 +441,7 @@ function renderVisual(el: Element, d: VisualData): boolean {
 }
 
 (window as unknown as { PowerBABklit: unknown }).PowerBABklit = {
-  renderCombo, renderDesignCombo, renderDonut, renderSpark, renderCatalog, renderVisual,
+  renderCombo, renderDesignCombo, renderDonut, renderSpark, renderCatalog, renderVisual, unmount,
   catalogTypes: Object.keys(CATALOG),
   replay() { replayKey++; },
   get replayKey() { return replayKey; },

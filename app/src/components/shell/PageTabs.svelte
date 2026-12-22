@@ -11,6 +11,7 @@
     pages,
     activeId,
     canEdit = false,
+    reading = false,
     mobile = false,
     onmobile,
     onselect,
@@ -21,6 +22,9 @@
     pages: PageDto[]
     activeId: number | null
     canEdit?: boolean
+    /** Reading view: hidden pages are not listed (the parent filters) and
+     *  there is no "New page" affordance. */
+    reading?: boolean
     mobile?: boolean
     onmobile?: (on: boolean) => void
     onselect: (id: number) => void
@@ -135,13 +139,13 @@
         </div>
       {/if}
     {/each}
-    <button
+    {#if !reading}<button
       class="new-page"
       disabled={!canEdit}
       title={canEdit ? 'New page' : `New page — ${NOT_AVAILABLE}`}
       aria-label="New page"
       onclick={() => onaddpage?.()}
-    ><Icon name="add" size={16} /></button>
+    ><Icon name="add" size={16} /></button>{/if}
   </div>
 </nav>
 

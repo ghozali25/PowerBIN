@@ -65,7 +65,9 @@ export interface Data {
   destNames?: Record<string, string>;
 }
 
-const PAL = ["#118dff", "#12b5a5", "#ff8a3d", "#7c5cff", "#e5488c", "#f5b301", "#22a06b", "#4cc3ff", "#8d6e63", "#90a4ae"];
+/* Theme palette (Ocean etc.) arrives as --chart-1..5 on the host;
+   the old hardcoded default palette ignored the chosen theme. */
+const PAL = ["var(--chart-1)", "var(--chart-2)", "var(--chart-3)", "var(--chart-4)", "var(--chart-5)", "var(--chart-1)", "var(--chart-2)", "var(--chart-3)", "var(--chart-4)", "var(--chart-5)"];
 const INK = "var(--chart-foreground)";
 const NO_DATA = "var(--chart-grid)";
 

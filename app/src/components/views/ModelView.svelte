@@ -19,6 +19,7 @@
     oneSideColumns,
   } from '../../lib/diagram'
   import { CARDINALITY, CROSS_FILTER, daxColumnRef, nameTooltip, type SelectedId } from '../../lib/model'
+  import { zoomPanAt } from '../../lib/dashboard'
   import type { RelationshipDraft } from '../../lib/modeling'
   import type { DiagramOperation, ModelDiagramOut } from '../../lib/ops'
   import type { MenuItem } from '../../lib/shell'
@@ -237,12 +238,15 @@
     return { x: (event.clientX - (rect?.left ?? 0) - pan.x) / scale, y: (event.clientY - (rect?.top ?? 0) - pan.y) / scale }
   }
 
+  let busyCount = 0
   async function update(operations: DiagramOperation[], label: string): Promise<ModelDiagramOut | null> {
+    busyCount += 1
     busy = true
     try {
       return await onupdate(operations, label)
     } finally {
-      busy = false
+      busyCount -= 1
+      busy = busyCount > 0
     }
   }
 
@@ -458,7 +462,10 @@
       fitMode = false
       if (event.ctrlKey || event.metaKey) {
         const factor = event.deltaY < 0 ? 1.1 : 1 / 1.1
-        onzoom(Math.max(10, Math.min(400, zoom * factor)))
+        const next = Math.max(10, Math.min(400, zoom * factor))
+        const rect = el.getBoundingClientRect()
+        pan = zoomPanAt(pan, { x: event.clientX - rect.left, y: event.clientY - rect.top }, zoom, next)
+        onzoom(next)
       } else {
         pan = { x: pan.x - event.deltaX, y: pan.y - event.deltaY }
       }

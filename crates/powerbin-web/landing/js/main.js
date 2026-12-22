@@ -35,10 +35,10 @@
         <td><a class="dash-url" href="/d/${esc(d.slug)}">${esc(url)}</a> <button type="button" class="dash-act" data-copy="${esc(url)}" title="Copy URL" aria-label="Copy URL for ${esc(d.title)}">Copy</button> <span class="copy-status" role="status" aria-live="polite"></span></td>
         <td>${esc((d.updated || '').slice(0, 10) || '—')}</td>
         <td class="dash-actions">
-          <a class="dash-act" href="/d/${esc(d.slug)}" title="Open">↗</a>
-          ${sample ? '' : `<button type="button" class="dash-act" data-rename="${esc(d.slug)}" data-title="${esc(d.title)}" title="Rename">T</button>
-          <a class="dash-act" href="/d/${esc(d.slug)}" title="Edit">✎</a>
-          <button type="button" class="dash-act dash-del" data-slug="${esc(d.slug)}" title="Delete">🗑</button>`}
+          <a class="dash-act" href="/d/${esc(d.slug)}" title="Open" aria-label="Open ${esc(d.title)}">↗</a>
+          ${sample ? '' : `<button type="button" class="dash-act" data-rename="${esc(d.slug)}" data-title="${esc(d.title)}" title="Rename" aria-label="Rename ${esc(d.title)}">T</button>
+          <a class="dash-act" href="/d/${esc(d.slug)}?edit=1" title="Edit" aria-label="Edit ${esc(d.title)}">✎</a>
+          <button type="button" class="dash-act dash-del" data-slug="${esc(d.slug)}" title="Delete" aria-label="Delete ${esc(d.title)}">🗑</button>`}
         </td></tr>`;
     }).join('') : '<tr><td colspan="5">No dashboards match. Publish one below.</td></tr>';
     pagerEl.innerHTML = pages > 1
@@ -63,10 +63,14 @@
       const r0 = await Swal.fire({ ...swalBase, title: 'Rename dashboard', input: 'text', inputLabel: 'Dashboard title', inputValue: b.dataset.title, showCancelButton: true, inputValidator: (v) => v.trim() ? null : 'Title is required' });
       const title = r0.isConfirmed ? String(r0.value).trim() : null;
       if (!title || title === b.dataset.title) return;
-      const res = await fetch(`/api/dashboards/${encodeURIComponent(b.dataset.rename)}`, {
-        method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title }),
-      });
-      const body = await res.json();
+      let body = null;
+      try {
+        const res = await fetch(`/api/dashboards/${encodeURIComponent(b.dataset.rename)}`, {
+          method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title }),
+        });
+        body = await res.json().catch(() => null);
+        if (!body) body = { error: { message: String(res.status) } };
+      } catch (err) { Swal.fire({ ...swalBase, icon: 'error', title: 'Rename failed', text: err.message }); return; }
       if (body && body.status === 'ok') { loadDashboards(); toast('success', 'Dashboard renamed'); }
       else Swal.fire({ ...swalBase, icon: 'error', title: 'Rename failed', text: (body.error && body.error.message) || String(res.status) });
     }));
@@ -136,7 +140,8 @@
       let body = null;
       for (let attempt = 0; attempt < 20; attempt++) {
         const data = new FormData(form);
-        data.set('slug', attempt === 0 ? slug : `${slug}-${attempt + 1}`);
+        const suffix = attempt === 0 ? '' : `-${attempt + 1}`;
+        data.set('slug', slug.slice(0, 64 - suffix.length) + suffix);
         const res = await fetch('/api/dashboards', { method: 'POST', body: data });
         body = await res.json();
         if (body && body.status === 'ok') break;

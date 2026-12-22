@@ -467,7 +467,7 @@ export async function refresh(
 ): Promise<Outcome<RefreshReport>> {
   const doc = current?.docId
   if (!doc) return NO_DOCUMENT
-  const requestId = `refresh-${++refreshSeq}`
+  const requestId = `refresh-${++refreshSeq}-${Math.random().toString(36).slice(2, 10)}`
   refreshRequest = requestId
   refreshDoc = doc
   const onProgress = (p: OpsProgress) => {

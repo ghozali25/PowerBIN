@@ -162,3 +162,15 @@ test('a column dropped on another column proposes a relationship to the key side
   assert.deepEqual([oneToOne?.cardinality, oneToOne?.crossFilter], ['oneToOne', 'both'])
   assert.equal(columnDraft(orders, { ...orders, column: 'Order ID' }), null)
 })
+
+import { zoomPanAt } from '../src/lib/dashboard.ts'
+
+test('Ctrl+wheel zoom keeps the diagram point under the cursor fixed', () => {
+  const pan = { x: 40, y: -20 }
+  const cursor = { x: 300, y: 200 }
+  const next = zoomPanAt(pan, cursor, 100, 110)
+  const worldBefore = { x: cursor.x - pan.x, y: cursor.y - pan.y }
+  assert.ok(Math.abs((cursor.x - next.x) / 1.1 - worldBefore.x) < 1e-9)
+  assert.ok(Math.abs((cursor.y - next.y) / 1.1 - worldBefore.y) < 1e-9)
+  assert.deepEqual(zoomPanAt(pan, cursor, 100, 100), pan)
+})

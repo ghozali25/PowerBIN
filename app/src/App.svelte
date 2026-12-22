@@ -93,6 +93,7 @@
   import { uniqueMeasureName, type QuickMeasure } from './lib/quickMeasure'
   import { imageSpec, type InsertSpec } from './lib/insertVisual'
   import { tabButtons, type MenuItem, type ViewId, type ZoomMode } from './lib/shell'
+  import { readingNeighbour, readingPage, readingPages } from './lib/dashboard'
 
   // ---------------------------------------------------------------------------------------------
   // State
@@ -141,6 +142,7 @@
     // View mode is the report surface: leaving TMDL/Model/DAX active here
     // showed a blank canvas with no rail to get back.
     activeView = 'report'
+    if (on && report && page?.hidden) pageId = readingPage(report.pages, null, report.startPage)?.id ?? null
     // No reload on Back to view: reopening + refreshing blanked the canvas
     // for seconds. The same document is shown; a pending auto-save still
     // fires, and the read-only sample cannot be dirty.
@@ -231,6 +233,7 @@
   let tmdl = $state.raw<TmdlViewDto | null>(null)
   let tmdlError = $state<string | null>(null)
   let tmdlLoading = $state(false)
+  let tmdlSeq = 0
   let tmdlPath = $state<string | null>(null)
 
   // Dialogs.
@@ -369,6 +372,7 @@
   const report = $derived(reports.find((r) => r.id === reportId) ?? reports[0] ?? null)
   const page = $derived.by((): PageDto | null => {
     if (!report) return null
+    if (viewMode) return readingPage(report.pages, pageId, report.startPage)
     return report.pages.find((p) => p.id === pageId) ?? report.pages.find((p) => p.name === report.startPage) ?? report.pages[0] ?? null
   })
   const pageIndex = $derived(report && page ? report.pages.indexOf(page) : -1)
@@ -657,7 +661,8 @@
           }),
         openKpi: (m) => void openKpi(m),
         convertStyle: (mode) => {
-          if (report && page) convertPage(report.name, page.name, mode)
+          if (!canEdit) { status = { message: 'Read-only: style conversion is disabled', isError: true }; return }
+          if (report && page) { convertPage(report.name, page.name, mode); status = { message: mode === 'fidelity' ? 'Fidelity style restored for the page' : 'Animated style applied to the page', isError: false } }
         },
         publish: () => void publishCurrent(),
         getData: () => void pickAndOpen('file'),
@@ -823,7 +828,7 @@
   })
 
   const statusZoom = $derived.by((): StatusZoom | null => {
-    if (activeView === 'report' && page && canvasMode === 'wireframe') {
+    if (activeView === 'report' && page && (canvasMode === 'wireframe' || viewMode || mobileLayout)) {
       return {
         percent: effectiveZoom,
         onzoom: (p) => {
@@ -977,6 +982,7 @@
     tmdl = null
     tmdlError = null
     tmdlPath = null
+    tmdlSeq += 1
     daxSeq = 1
     daxTabs = [newTab(1, defaultQuery())]
     daxActive = 1
@@ -1178,8 +1184,16 @@
   async function loadTmdl() {
     if (!doc || tmdl || tmdlLoading) return
     const docId = doc.summary.docId
+    const mine = ++tmdlSeq
     tmdlLoading = true
     const result = await backend.tmdlView()
+    if (mine !== tmdlSeq) {
+      // Invalidated mid-load (edit/save): the result is stale; reload fresh
+      // instead of showing pre-edit scripts until the next edit.
+      tmdlLoading = false
+      if (activeView === 'tmdl') void loadTmdl()
+      return
+    }
     tmdlLoading = false
     if (docId !== doc?.summary.docId) return
     if (result.ok) {
@@ -1255,6 +1269,7 @@
     doc = views.value
     tmdl = null
     tmdlError = null
+    tmdlSeq += 1
     if (activeView === 'tmdl') void loadTmdl()
     void loadDiagram(docId)
     void loadSecurity(docId)
@@ -2427,6 +2442,7 @@
     clearExternal()
     tmdl = null
     tmdlError = null
+    tmdlSeq += 1
     if (activeView === 'tmdl') void loadTmdl()
     await refreshHistory()
   }
@@ -3534,9 +3550,11 @@
     } else if (event.ctrlKey && event.key === 'F1') {
       event.preventDefault()
       ribbonCollapsed = !ribbonCollapsed
-    } else if (mod && (event.key === 'PageDown' || event.key === 'PageUp') && activeView === 'report' && report && pageIndex >= 0) {
+    } else if (mod && (event.key === 'PageDown' || event.key === 'PageUp') && activeView === 'report' && report && page && pageIndex >= 0) {
       event.preventDefault()
-      const next = report.pages[pageIndex + (event.key === 'PageDown' ? 1 : -1)]
+      const next = viewMode
+        ? readingNeighbour(report.pages, page.id, event.key === 'PageDown' ? 1 : -1)
+        : report.pages[pageIndex + (event.key === 'PageDown' ? 1 : -1)]
       if (next) selectPage(next.id)
     } else if (event.key === 'F5' && activeView === 'dax') {
       event.preventDefault()
@@ -3945,7 +3963,8 @@
             </label>
           {/if}
           <PageTabs
-            pages={report.pages}
+            pages={viewMode ? readingPages(report.pages) : report.pages}
+            reading={viewMode}
             activeId={page?.id ?? null}
             {canEdit}
             mobile={mobileLayout}

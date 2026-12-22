@@ -52,3 +52,67 @@ test('relative periods follow the anchor and the time mode', () => {
   assert.equal(periodFor('last', false, 'calendarMonths'), 'calendarMonths')
   assert.equal(periodFor('last', true, 'years'), 'minutes')
 })
+
+// Viewer helpers (src/lib/dashboard.ts): legend routing, cross-filter hit
+// ids, slicer state merge, Blank/Year values, reading-view pages.
+import {
+  hitIdCandidates,
+  hitIdForPattern,
+  hitPatternOf,
+  mergeSlicerValues,
+  readingNeighbour,
+  readingPage,
+  readingPages,
+  slicerOptionsFromRows,
+  slicerWireValue,
+  svgOnlyForVisual,
+} from '../src/lib/dashboard.ts'
+
+test('multi-series and target visuals route to the legend renderer', () => {
+  assert.equal(svgOnlyForVisual('hundredPercentStackedColumnChart', 5), true) // Loyalty mix
+  assert.equal(svgOnlyForVisual('gauge', 3), true) // Stores target/stretch
+  assert.equal(svgOnlyForVisual('clusteredBarChart', 3), true) // Sales + Target
+  assert.equal(svgOnlyForVisual('clusteredBarChart', 2), false)
+  assert.equal(svgOnlyForVisual('kpi', 3), true)
+})
+
+test('cross-filter hit ids are deterministic, never fuzzy-matched', () => {
+  assert.deepEqual(hitIdCandidates('v', 1), ['v|dataPoint|0|1', 'v|dataPoint|1|0'])
+  assert.deepEqual(hitIdCandidates('v', 11, hitIdForPattern('v', 11, 'index-first')), [
+    'v|dataPoint|11|0',
+    'v|dataPoint|0|11',
+  ])
+  assert.equal(hitPatternOf('v|dataPoint|0|3', 'v', 3), 'series-first')
+  assert.equal(hitPatternOf('v|dataPoint|3|0', 'v', 3), 'index-first')
+})
+
+test('hydrate never clobbers a slicer changed after it started (Year)', () => {
+  const local = { Year: ['2025'], Region: ['West'] }
+  const hydrated = { Region: ['East'] }
+  assert.deepEqual(mergeSlicerValues(local, hydrated, new Set(['Year'])), {
+    Region: ['East'],
+    Year: ['2025'],
+  })
+  assert.deepEqual(mergeSlicerValues({ Year: [] }, { Year: ['2024'] }, new Set(['Year'])), {})
+})
+
+test('Blank stays an option and Year stays numeric, codes stay text', () => {
+  assert.deepEqual(slicerOptionsFromRows([[''], ['Gold'], ['Gold'], [' ']]), ['(Blank)', 'Gold'])
+  assert.equal(slicerWireValue('2025'), 2025)
+  assert.equal(slicerWireValue('007'), '007')
+  assert.equal(slicerWireValue('2025-06'), '2025-06')
+  assert.equal(slicerWireValue('(Blank)'), '(Blank)')
+})
+
+test('reading view skips hidden pages but drillthrough still opens one', () => {
+  const pages = [
+    { id: 1, name: 'home', hidden: false },
+    { id: 2, name: 'detail', hidden: true },
+    { id: 3, name: 'stores', hidden: false },
+  ]
+  assert.deepEqual(readingPages(pages).map((p) => p.id), [1, 3])
+  assert.equal(readingPage(pages, null, 'detail')?.id, 1)
+  assert.equal(readingPage(pages, 2, 'home')?.id, 2)
+  assert.equal(readingNeighbour(pages, 1, 1)?.id, 3)
+  assert.equal(readingNeighbour(pages, 3, 1), null)
+})

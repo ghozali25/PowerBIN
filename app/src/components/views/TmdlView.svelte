@@ -23,7 +23,10 @@
 
   let filter = $state('')
   const q = $derived(filter.trim().toLowerCase())
-  const files = $derived((tmdl?.files ?? []).filter((f) => !q || f.path.toLowerCase().includes(q) || f.text.toLowerCase().includes(q)))
+  const current0 = $derived(tmdl?.files.find((f) => f.path === path) ?? null)
+  // The open script stays listed even when the filter excludes it, so the
+  // list and the shown script never disagree (stale accessible state).
+  const files = $derived((tmdl?.files ?? []).filter((f) => f.path === current0?.path || !q || f.path.toLowerCase().includes(q) || f.text.toLowerCase().includes(q)))
   const current = $derived(tmdl?.files.find((f) => f.path === path) ?? tmdl?.files.find((f) => f.path === 'model.tmdl') ?? tmdl?.files[0] ?? null)
   const folders = $derived.by(() => {
     const groups = new Map<string, typeof files>()
@@ -36,12 +39,12 @@
   })
 </script>
 
-<div class="tmdl-view">
+<div class="tmdl-view" aria-busy={loading}>
   <div class="command-bar">
     <button class="cmd" disabled title={`Apply — ${NOT_AVAILABLE}`}><Icon name="play" size={14} /> Apply</button>
     <span class="note" title={tmdl?.source === 'files' ? 'Read from the opened .tmdl files' : tmdl?.source === 'edited' ? 'The opened .tmdl files with the unsaved edits, as Save writes them' : 'Written by PowerBIN from the model (pbi-tmdl)'}>
       <Icon name="info" size={14} />
-      {#if loading}Loading…
+      {#if loading}<span role="status">Loading…</span>
       {:else if !tmdl}—
       {:else if tmdl.source === 'files'}Read-only · the project's TMDL files, verbatim ({tmdl.files.length})
       {:else if tmdl.source === 'edited'}Read-only · the project's TMDL files with unsaved edits ({tmdl.files.length})
@@ -60,7 +63,7 @@
         {#each folders as [folder, list] (folder)}
           {#if folder}<h3>{folder}</h3>{/if}
           {#each list as f (f.path)}
-            <button class:active={current?.path === f.path} onclick={() => (path = f.path)} title={f.path}>
+            <button class:active={current?.path === f.path} aria-current={current?.path === f.path ? 'true' : undefined} onclick={() => (path = f.path)} title={f.path}>
               <Icon name={f.table ? 'table' : 'document'} size={14} />
               <span>{f.path.slice(f.path.lastIndexOf('/') + 1)}</span>
             </button>

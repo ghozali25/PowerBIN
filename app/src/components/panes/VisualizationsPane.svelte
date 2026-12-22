@@ -73,7 +73,7 @@
   })
 
   function applyAnimated(patch: Partial<{ chart: string | null; effect: string | null; gaugeVariant: string | null; design: string | null; theme: string | null }>) {
-    if (!visual || !page || !reportName) return
+    if (!canEdit || !visual || !page || !reportName) return
     const current = getStyle(reportName, page.name, visual.name)
     setStyle(reportName, page.name, visual.name, { ...current, ...patch, mode: 'animated' })
     onstatus?.('Animated style applied to the selected visual', false)
@@ -330,7 +330,7 @@
           <button
             class="animated-tile"
             class:current={visualStyle?.mode === 'animated' && visualStyle?.chart === c.id}
-            disabled={!visual || !page || !reportName}
+            disabled={!canEdit || !visual || !page || !reportName}
             title={`${c.label}${c.isNew ? ' (new in PowerBIN)' : ''}${c.note ? ` — ${c.note}` : ''}`}
             onclick={() => applyAnimated({ chart: c.id })}
             aria-label={c.label}
@@ -345,7 +345,7 @@
           <button
             class="animated-tile"
             class:current={visualStyle?.mode === 'animated' && visualStyle?.effect === e.id}
-            disabled={!visual || !page || !reportName}
+            disabled={!canEdit || !visual || !page || !reportName}
             title={`${e.label} effect on the selected visual`}
             onclick={() => applyAnimated({ effect: visualStyle?.effect === e.id ? null : e.id })}
             aria-label={e.label}
@@ -360,7 +360,7 @@
           <label class="gauge-variant">
             Design
             <select
-              disabled={!visual || !page || !reportName}
+              disabled={!canEdit || !visual || !page || !reportName}
               value={visualStyle?.design ?? designsFor(currentChart)[0]}
               onchange={(e) => applyAnimated({ chart: currentChart, design: (e.currentTarget as HTMLSelectElement).value })}
             >
@@ -370,7 +370,7 @@
           <label class="gauge-variant">
             Theme
             <select
-              disabled={!visual || !page || !reportName}
+              disabled={!canEdit || !visual || !page || !reportName}
               value={visualStyle?.theme ?? 'Default'}
               onchange={(e) => applyAnimated({ chart: currentChart, theme: (e.currentTarget as HTMLSelectElement).value })}
             >
@@ -383,7 +383,7 @@
         <label class="gauge-variant">
           Gauge design
           <select
-            disabled={!visual || !page || !reportName}
+            disabled={!canEdit || !visual || !page || !reportName}
             value={visualStyle?.gaugeVariant ?? 'Needle'}
             onchange={(e) => applyAnimated({ chart: 'gauge', gaugeVariant: (e.currentTarget as HTMLSelectElement).value })}
           >
@@ -392,7 +392,7 @@
         </label>
       {/if}
       {#if visual && page && reportName && visualStyle?.mode === 'animated'}
-        <button class="animated-tile" onclick={() => visual && page && reportName && setStyle(reportName, page.name, visual.name, FIDELITY)}>
+        <button class="animated-tile" disabled={!canEdit} onclick={() => { if (canEdit && visual && page && reportName) { setStyle(reportName, page.name, visual.name, FIDELITY); onstatus?.('Fidelity style restored for the selected visual', false) } }}>
           Back to Fidelity
         </button>
       {/if}

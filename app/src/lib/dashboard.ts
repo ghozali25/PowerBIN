@@ -1,0 +1,175 @@
+// Pure helpers of the published viewer (DashboardView) and the reading-view
+// page tabs. No backend calls, so they are unit-tested with `node --test`.
+
+/** Visual types the SVG renderer draws with a full legend / target marks. */
+const SVG_ALWAYS = new Set([
+  'pieChart',
+  'donutChart',
+  'tableEx',
+  'pivotTable',
+  'kpi',
+  'scorecard',
+  'cardVisual',
+  'card',
+  'multiRowCard',
+  'treemap',
+  'scatterChart',
+  // A gauge's target / stretch fields are marks, not series: the bklit
+  // island drew the value arc only and dropped the target (Stores page).
+  'gauge',
+  'funnel',
+])
+
+/** Cartesian types whose extra fields are series (legend) or a target line. */
+const SVG_MULTI_FIELD = new Set([
+  'clusteredBarChart',
+  'barChart',
+  'clusteredColumnChart',
+  'columnChart',
+  'stackedBarChart',
+  'stackedColumnChart',
+  'hundredPercentStackedBarChart',
+  'hundredPercentStackedColumnChart',
+  'lineChart',
+  'areaChart',
+  'stackedAreaChart',
+  'hundredPercentStackedAreaChart',
+  'lineClusteredColumnComboChart',
+  'lineStackedColumnComboChart',
+  'ribbonChart',
+  'waterfallChart',
+])
+
+/**
+ * Whether the viewer must use the SVG renderer for a visual: multi-series
+ * charts (the Loyalty 100%-stacked column included) get every series in the
+ * legend there, while the bklit island draws a single series.
+ */
+export function svgOnlyForVisual(visualType: string, fieldCount: number): boolean {
+  return SVG_ALWAYS.has(visualType) || (fieldCount >= 3 && SVG_MULTI_FIELD.has(visualType))
+}
+
+/**
+ * The canvas hit-region ids a datum click may have, most likely first.
+ * Deterministic per visual/index, so a click never waits for a full page
+ * render just to learn the id (the old cross-filter delay). No fuzzy
+ * suffix match: `|1` also ends `|11`, which selected the wrong bar.
+ */
+export function hitIdCandidates(visual: string, index: number, known?: string | null): string[] {
+  const all = [`${visual}|dataPoint|0|${index}`, `${visual}|dataPoint|${index}|0`]
+  return known && all.includes(known) ? [known, ...all.filter((id) => id !== known)] : all
+}
+
+/** The hit-id pattern (`0|i` or `i|0`) a successful click proved, for reuse. */
+export function hitPatternOf(hitId: string, visual: string, index: number): string | null {
+  if (hitId === `${visual}|dataPoint|0|${index}`) return 'series-first'
+  if (hitId === `${visual}|dataPoint|${index}|0`) return 'index-first'
+  return null
+}
+
+export function hitIdForPattern(visual: string, index: number, pattern: string | null): string | null {
+  if (pattern === 'series-first') return `${visual}|dataPoint|0|${index}`
+  if (pattern === 'index-first') return `${visual}|dataPoint|${index}|0`
+  return null
+}
+
+/**
+ * Merge a hydrated slicer selection into the local one without clobbering
+ * slicers the user changed after the hydrate request started (a Year
+ * checkbox flipped back when the stale response landed). `changed` holds
+ * the visual names touched locally since the request began.
+ */
+export function mergeSlicerValues(
+  local: Record<string, string[]>,
+  hydrated: Record<string, string[]>,
+  changed: ReadonlySet<string>,
+): Record<string, string[]> {
+  const next: Record<string, string[]> = { ...hydrated }
+  for (const name of changed) {
+    if (local[name]?.length) next[name] = [...local[name]]
+    else delete next[name]
+  }
+  return next
+}
+
+/**
+ * Slicer option labels from summarized CSV rows: duplicates collapse, a
+ * blank category stays visible as `(Blank)` instead of vanishing, and the
+ * order is the engine's (Years stay chronological, not re-sorted here).
+ */
+export function slicerOptionsFromRows(rows: string[][]): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const row of rows) {
+    const label = (row[0] ?? '').trim() === '' ? '(Blank)' : row[0]
+    if (!seen.has(label)) {
+      seen.add(label)
+      out.push(label)
+    }
+  }
+  return out
+}
+
+/**
+ * The value sent to the engine for a slicer option. Only a plain integer /
+ * decimal spelling becomes a number (Year 2025); leading-zero codes, dates
+ * and `(Blank)` stay text so they match the column's real values.
+ */
+export function slicerWireValue(label: string): string | number {
+  return /^-?(0|[1-9]\d*)(\.\d+)?$/.test(label.trim()) ? Number(label) : label
+}
+
+/** Pages the reading view may list: hidden pages are drillthrough-only. */
+export function readingPages<T extends { hidden: boolean }>(pages: T[]): T[] {
+  const visible = pages.filter((p) => !p.hidden)
+  return visible.length ? visible : pages
+}
+
+/**
+ * The page the reading view opens: an explicitly navigated page (even a
+ * hidden drillthrough target) wins, then the start page when visible,
+ * then the first visible page. A hidden start page never opens the viewer.
+ */
+export function readingPage<T extends { id: number; name: string; hidden: boolean }>(
+  pages: T[],
+  selectedId: number | null,
+  startPage: string | null | undefined,
+): T | null {
+  return (
+    pages.find((p) => p.id === selectedId) ??
+    pages.find((p) => p.name === startPage && !p.hidden) ??
+    pages.find((p) => !p.hidden) ??
+    pages[0] ??
+    null
+  )
+}
+
+/** Next/previous reading page, skipping hidden ones. */
+export function readingNeighbour<T extends { id: number; hidden: boolean }>(
+  pages: T[],
+  currentId: number,
+  delta: 1 | -1,
+): T | null {
+  const visible = readingPages(pages)
+  const i = visible.findIndex((p) => p.id === currentId)
+  if (i < 0) return delta > 0 ? (visible[0] ?? null) : (visible[visible.length - 1] ?? null)
+  return visible[i + delta] ?? null
+}
+
+/**
+ * Pan that keeps the diagram point under the cursor fixed while zooming
+ * (Model view Ctrl+wheel used to zoom around the origin, so the diagram
+ * jumped away from the pointer).
+ */
+export function zoomPanAt(
+  pan: { x: number; y: number },
+  cursor: { x: number; y: number },
+  fromPercent: number,
+  toPercent: number,
+): { x: number; y: number } {
+  const from = Math.max(fromPercent, 1) / 100
+  const to = Math.max(toPercent, 1) / 100
+  const worldX = (cursor.x - pan.x) / from
+  const worldY = (cursor.y - pan.y) / from
+  return { x: cursor.x - worldX * to, y: cursor.y - worldY * to }
+}

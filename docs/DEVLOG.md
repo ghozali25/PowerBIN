@@ -7,6 +7,55 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 
 ## 2026-12-22
 
+### Viewer visual leftovers (PC)
+- **What**: KPI layer `minTop` reserve below delta/target, donut
+  hole 0.64R + fitted centre font (hover geometry synced),
+  horizontal-bar 3 anchored ticks on narrow cards + no design
+  label over the axis, denser grouped rows (West no longer
+  "+1 more"), list slicers as compact wrap chips with header
+  Clear and visually-hidden checkbox (focus ring kept).
+- **Why**: king's remaining viewer list after the live audit.
+- **Numbers**: `npm run check` + `npm run build` green; PC
+  screenshot 1440x1000 sample viewer verified.
+
+### Live audit fixes (Animated, catalog, viewer, editor)
+
+- **What**: three parallel owners plus integration. Animated island
+  unhide-before-render + real `unmount`, title header, Pie/Donut
+  order, waffle Pictogram, design validation, type-7 BoxPlot,
+  theme signature, Fidelity override, read-only pane/ribbon gate
+  with status. Catalog: spliced `bklit-charts.js` (SyntaxError,
+  317 duplicate declarations) restored coherent from `aad17d3`,
+  search collect synchronous + MutationObserver, Calendar valid
+  dates/hover, Globe labels/limb-clipped arcs, text separators.
+  Viewer/editor: slicer card scroll, scaled Animated dimensions,
+  legend routing, (Blank) + exact cross-filter, deterministic
+  hit-ids, slicer merge/wire types, hidden pages out of reading
+  view, SQL retry token, TMDL generation guard, cursor zoom.
+- **Why**: king's live PC audit list after the Animated rerender fix.
+- **Numbers**: `npm run check` 291/291, `npm run build` succeeds,
+  catalog search early-type Visuals 3 of 42 / Designs 3 of 36,
+  Calendar 365 titled cells 0 invalid, pageerror 0 desktop.
+
+### Animated chart rerender replays entrance
+
+- **What**: re-picking the same Animated chart was classified as a
+  resize (the fetch key had no style version), identical SVG bytes
+  reused the finished DOM nodes, and the bklit island skipped
+  identical renders — so the entrance animation never replayed on
+  style choice/change or filter. `animatedRenderKey` now includes
+  style version + filter generation (not width/height), the SVG is
+  keyed by a replay token, `renderCatalog` takes that token into its
+  signature and React key, and style/filter rerenders play the
+  entrance instead of the morph path.
+- **Why**: king reported the Animated chart animation does not run;
+  it should rerender/animate on style and filter changes (PC view).
+- **Numbers**: `npm run check` 280/280, `npm run build` succeeds.
+  Headless PC sample viewer: REGION=West left 26 running animations,
+  clearing it left 7 running; editor sample is read-only so Animated
+  conversion there stays refused by design.
+
+
 ### copy_dir guard portable to macOS/Windows (CI fix)
 
 - **What**: `copy_dir` in `crates/powerbin-web/src/main.rs` resolved a
