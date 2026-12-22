@@ -712,12 +712,17 @@
       : ribbonTabsBase,
   )
   // Selecting a grid column in Table view opens its Column tools tab
-  // (the tab existed but stayed hidden behind Home).
+  // (the tab existed but stayed hidden behind Home). Keyed by table + id:
+  // a same-named column of another table is a new selection. Re-clicking
+  // the already-selected column fires no selection change, so TableView
+  // also reports every column click (oncolumnclick below) — otherwise the
+  // tab stayed on Home after the user had visited it once.
   let lastGridColumn: string | null = null
   $effect(() => {
-    const name = activeView === 'table' ? (tableInfo?.column?.name ?? null) : null
-    if (name && name !== lastGridColumn) ribbonTab = 'column-tools'
-    lastGridColumn = name
+    const column = activeView === 'table' ? (tableInfo?.column ?? null) : null
+    const key = column ? `${dataTable?.name ?? ''}|${column.id ?? column.name}` : null
+    if (key && key !== lastGridColumn) ribbonTab = 'column-tools'
+    lastGridColumn = key
   })
   /** Sync slicers rows with their same-field partners on other pages. */
   const slicerRows = $derived.by(() => {
@@ -913,13 +918,22 @@
       if (!(await saveDocument())) return
       const published = await publishDashboard(slug, title, doc.summary.path)
       const url = `${location.origin}${published.url}`
+      let copied = false
       try {
         await navigator.clipboard.writeText(url)
-        toast('info', `Published: ${url} (copied)`)
+        copied = true
       } catch {
-        toast('info', `Published: ${url}`)
+        copied = false
       }
-      location.href = `${published.url}?edit=1`
+      // A toast + instant redirect flashed past: the user never saw that
+      // the /d/<slug> link was copied (or what it was). Confirm first.
+      const openNow = await swalConfirm(
+        'Published',
+        copied ? `${url} — copied to the clipboard. Open it now?` : `${url} — copy this link to share it. Open it now?`,
+        'Open dashboard',
+        false,
+      )
+      if (openNow) location.href = `${published.url}?edit=1`
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e)
       fail(
@@ -2616,11 +2630,16 @@
       const seconds = (report.durationMs / 1000).toFixed(1)
       if (pbipCache) cacheNote = { asOf }
       else if (report.ok && tables === null) cacheNote = null
+      // The Data pane hides hidden tables, so a bare count reads as a
+      // mismatch ("Refreshed 11" vs 10 rows): name the hidden ones.
+      const hiddenNames = new Set((doc?.tree.tables ?? []).filter((t) => t.hidden).map((t) => t.name))
+      const hiddenCount = report.tables.filter((t) => hiddenNames.has(t.name)).length
+      const tableCount = `${plural(report.tables.length, 'table')}${hiddenCount ? ` (${hiddenCount} hidden)` : ''}`
       const done = pbipCache
-        ? `Loaded cached data${asOf ? ` (as of ${asOf})` : ''}: ${plural(report.tables.length, 'table')} in ${seconds} s`
+        ? `Loaded cached data${asOf ? ` (as of ${asOf})` : ''}: ${tableCount} in ${seconds} s`
         : fromCache
-          ? `Loaded ${plural(report.tables.length, 'table')} in ${seconds} s`
-          : `Refreshed ${plural(report.tables.length, 'table')} in ${seconds} s`
+          ? `Loaded ${tableCount} in ${seconds} s`
+          : `Refreshed ${tableCount} in ${seconds} s`
       if (report.ok) {
         status = { message: done, isError: false }
         refreshPanelOpen = false
@@ -3461,11 +3480,15 @@
 
   async function pickAndOpen(kind: 'file' | 'folder') {
     if (!(await confirmDiscard())) return
-    busy = true
-    busyLabel = kind === 'file' ? 'Uploading file…' : 'Opening folder…'
-    status = { message: busyLabel, isError: false }
     try {
-      const path = await backend.pickPath(kind)
+      // Busy overlay only once a file is picked and the upload starts;
+      // showing it before the picker flashed "Uploading…" behind the
+      // dialog in /app (and left it up on cancel paths).
+      const path = await backend.pickPath(kind, undefined, () => {
+        busy = true
+        busyLabel = kind === 'file' ? 'Uploading file…' : 'Opening folder…'
+        status = { message: busyLabel, isError: false }
+      })
       if (path) await openPath(path, true)
       else busy = false
     } catch (e) {
@@ -3666,7 +3689,7 @@
   {#if viewMode}
     <div class="view-bar">
       <span class="view-note">View mode</span><nav class="view-nav"><a href="/">Dashboards</a><a href="/visuals">Visuals</a><a href="/designs">Designs</a><a href="/app">Open app</a></nav>
-      {#if publishedSlug}<a class="view-edit view-export" href={`/api/dashboards/${publishedSlug}/export`} download title="Download the source file">Export</a>
+      {#if publishedSlug}{#if isSample}<button class="view-edit view-export" disabled aria-disabled="true" title={readOnlyReason}>Export</button>{:else}<a class="view-edit view-export" href={`/api/dashboards/${publishedSlug}/export`} download title="Download the source file">Export</a>{/if}
       <button class="view-edit view-export" onclick={() => { void navigator.clipboard?.writeText(location.href).then(() => toast('info', 'URL copied')).catch(() => toast('warning', location.href)) }}>Copy URL</button>{/if}
       <button class="view-edit" onclick={() => setViewMode(false)}>Edit</button>
     </div>
@@ -3848,6 +3871,7 @@
               {canEdit}
               {canRefresh}
               onselect={(id) => void select(id)}
+              oncolumnclick={() => (ribbonTab = 'column-tools')}
               onloadcsv={(table, reason) => (csvTarget = { table, reason })}
               ondatachanged={dataChanged}
               onerror={fail}
@@ -4373,6 +4397,8 @@
   }
   .view-export { background: #24365c; }
   .view-export:hover { background: #2c4470; }
+  .view-export:disabled { opacity: .45; cursor: not-allowed; }
+  .view-export:disabled:hover { background: #24365c; }
   .view-bar .view-export:first-of-type { margin-left: auto; }
   .shell {
     display: flex;
@@ -4469,6 +4495,24 @@
     min-width: 520px;
     min-height: 0;
     background: var(--color-canvas);
+  }
+
+  /* Narrow windows: the canvas minimum scales with the window and the
+     panes shrink to their floor (Pane.svelte), so the whole row fits —
+     no pane pushed off-screen, page tabs not truncated to initials. */
+  @media (min-width: 641px) and (max-width: 1400px) {
+    .center {
+      min-width: min(520px, 42vw);
+    }
+    /* The report picker and page tabs share the narrow canvas foot: cap
+       the picker and keep tabs readable (the strip scrolls) instead of
+       squeezing every tab to a blank sliver. */
+    .report-pick select {
+      max-width: 110px;
+    }
+    .page-nav :global(.page-tab) {
+      min-width: 76px;
+    }
   }
 
   .center > :global(:first-child) {
@@ -4689,4 +4733,19 @@
   .sync-state.on { color: var(--color-brand, #f97316); font-weight: 600; }
   .ribbon-table { border-collapse: collapse; font-size: 12px; }
   .ribbon-table th, .ribbon-table td { padding: 2px 6px; text-align: left; }
+  /* Mobile viewer (390px), last so it wins over the desktop rules above:
+     the view bar wraps instead of pushing Export / Copy URL / Edit off
+     the right edge, and the centre column drops its 520px desktop
+     minimum (kept for open panes) so the stacked dashboard cards fit
+     the viewport instead of clipping at the right edge. */
+  @media (max-width: 640px) {
+    .view-bar { flex-wrap: wrap; gap: 6px 10px; padding: 6px 10px; }
+    .view-nav { flex-wrap: wrap; gap: 4px 12px; margin-left: 0; }
+    .view-edit { margin-left: 0; padding: 4px 12px; white-space: nowrap; }
+    .view-bar .view-export:first-of-type { margin-left: 0; }
+    .workspace { overflow-x: hidden; }
+    .center { min-width: 0; }
+    .report-pick { padding: 0 4px; }
+    .report-pick select { max-width: 104px; }
+  }
 </style>

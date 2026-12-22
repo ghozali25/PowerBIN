@@ -117,7 +117,7 @@
       <input
         bind:this={input}
         type="search"
-        placeholder="Search"
+        placeholder="Search commands and fields"
         bind:value={query}
         onfocus={() => (open = true)}
         onblur={() => setTimeout(() => (open = false), 150)}
@@ -264,12 +264,16 @@
     border: 1px solid var(--color-border-strong);
     border-radius: 4px;
     background: var(--color-pane);
+    /* The dropdown is a light pane under the dark title bar: without an
+       explicit colour the labels inherited the ribbon's near-white text
+       and were invisible except on the highlighted row. */
+    color: var(--color-text);
     box-shadow: 0 8px 16px rgb(0 0 0 / 0.14);
   }
 
   .section {
     padding: 6px 12px 2px;
-    color: var(--color-ribbon-muted);
+    color: var(--color-text-muted);
     font-size: 11px;
     font-weight: 600;
   }
@@ -289,6 +293,12 @@
   .results button.active,
   .results button:hover:not(:disabled) {
     background: var(--color-ribbon-hover);
+    color: var(--color-ribbon-text);
+  }
+
+  .results button.active .detail,
+  .results button:hover:not(:disabled) .detail {
+    color: var(--color-ribbon-muted);
   }
 
   .results button:disabled {
@@ -305,7 +315,7 @@
   .detail {
     margin-left: auto;
     overflow: hidden;
-    color: var(--color-ribbon-muted);
+    color: var(--color-text-muted);
     font-size: 11px;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -313,7 +323,22 @@
 
   .none {
     padding: 8px 12px;
-    color: var(--color-ribbon-muted);
+    color: var(--color-text-muted);
     font-style: italic;
+  }
+
+  /* Mobile (390px): the desktop grid minimums (150 + 220 + 40 + gaps)
+     overflow the viewport and clip the search box; shrink to three
+     columns (the empty right spacer goes) and let the title ellipsize. */
+  @media (max-width: 640px) {
+    .title-bar {
+      grid-template-columns: auto minmax(0, 1fr) minmax(100px, 140px);
+      gap: 8px;
+    }
+    .right { display: none; }
+    .left { gap: 6px; }
+    .qat button { width: 24px; }
+    .title { min-width: 0; }
+    .search-wrap { min-width: 0; }
   }
 </style>

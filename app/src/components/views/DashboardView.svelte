@@ -129,13 +129,16 @@
   async function pickSlicer(v: VisualDto, value: string) {
     slicerValue = { ...slicerValue, [v.name]: value }
     busySlicer = v.name
-    if (!value) {
-      await backend.clearSelections(report.id, page.id, v.name)
-    } else {
-      const num = Number(value)
-      await backend.setSlicer(report.id, page.id, v.name, [value.trim() !== '' && Number.isFinite(num) ? num : value])
+    try {
+      if (!value) {
+        await backend.clearSelections(report.id, page.id, v.name)
+      } else {
+        const num = Number(value)
+        await backend.setSlicer(report.id, page.id, v.name, [value.trim() !== '' && Number.isFinite(num) ? num : value])
+      }
+    } finally {
+      busySlicer = null
     }
-    busySlicer = null
     oninteract?.()
   }
 
@@ -147,39 +150,80 @@
     const high = draft.high.trim() === '' ? null : Number(draft.high)
     if ((low !== null && !Number.isFinite(low)) || (high !== null && !Number.isFinite(high))) return
     busySlicer = v.name
-    await backend.setRange(report.id, page.id, v.name, low, high)
-    busySlicer = null
+    try {
+      await backend.setRange(report.id, page.id, v.name, low, high)
+    } finally {
+      busySlicer = null
+    }
     oninteract?.()
   }
   async function clearRange(v: VisualDto) {
     rangeDraft = { ...rangeDraft, [v.name]: { low: '', high: '' } }
     busySlicer = v.name
-    await backend.setRange(report.id, page.id, v.name, null, null)
-    busySlicer = null
+    try {
+      await backend.setRange(report.id, page.id, v.name, null, null)
+    } finally {
+      busySlicer = null
+    }
     oninteract?.()
   }
 
   // Relative-date slicers: anchor + duration + period (canvas.setRelativeDate).
   type RelativeDraft = { anchor: 'last' | 'next' | 'this'; duration: number; period: string; includeToday: boolean }
   let relativeDraft = $state<Record<string, RelativeDraft>>({})
+  /** Slicers whose relative condition actually filters the page (from the render). */
+  let relativeActive = $state<Record<string, boolean>>({})
   const relOf = (v: VisualDto): RelativeDraft =>
     relativeDraft[v.name] ?? { anchor: 'last', duration: 3, period: 'months', includeToday: true }
+  // The controls must show the saved/applied setting (e.g. "Last 10 years"),
+  // not a made-up default, and Clear is only enabled while a relative
+  // filter is active: clearing must always be possible then.
+  $effect(() => {
+    void generation
+    void backend.renderPage(report.id, page.id).then((r) => {
+      if (!r.ok || busySlicer) return
+      const drafts: Record<string, RelativeDraft> = {}
+      const active: Record<string, boolean> = {}
+      for (const i of r.value.interactions) {
+        if (!i.relative) continue
+        active[i.visual] = i.relative.active
+        if (i.relative.active) {
+          drafts[i.visual] = {
+            anchor: i.relative.anchor,
+            duration: i.relative.duration ?? 1,
+            period: i.relative.period,
+            includeToday: i.relative.includeToday,
+          }
+        }
+      }
+      relativeActive = active
+      relativeDraft = { ...relativeDraft, ...drafts }
+    })
+  })
   async function applyRelative(v: VisualDto) {
     const d = relOf(v)
     busySlicer = v.name
-    await backend.setRelativeDate(report.id, page.id, v.name, {
-      anchor: d.anchor,
-      duration: Math.max(1, Math.round(d.duration) || 1),
-      period: d.period as never,
-      includeToday: d.includeToday,
-    })
-    busySlicer = null
+    try {
+      const r = await backend.setRelativeDate(report.id, page.id, v.name, {
+        anchor: d.anchor,
+        duration: Math.max(1, Math.round(d.duration) || 1),
+        period: d.period as never,
+        includeToday: d.includeToday,
+      })
+      if (r.ok) relativeActive = { ...relativeActive, [v.name]: true }
+    } finally {
+      busySlicer = null
+    }
     oninteract?.()
   }
   async function clearRelative(v: VisualDto) {
     busySlicer = v.name
-    await backend.setRelativeDate(report.id, page.id, v.name, null)
-    busySlicer = null
+    try {
+      const r = await backend.setRelativeDate(report.id, page.id, v.name, null)
+      if (r.ok) relativeActive = { ...relativeActive, [v.name]: false }
+    } finally {
+      busySlicer = null
+    }
     oninteract?.()
   }
 
@@ -271,8 +315,11 @@
                     onchange={(e) => (relativeDraft = { ...relativeDraft, [v.name]: { ...d, period: (e.target as HTMLSelectElement).value } })}>
                     <option value="days">days</option>
                     <option value="weeks">weeks</option>
+                    <option value="calendarWeeks">calendar weeks</option>
                     <option value="months">months</option>
+                    <option value="calendarMonths">calendar months</option>
                     <option value="years">years</option>
+                    <option value="calendarYears">calendar years</option>
                   </select>
                 </div>
                 <div class="range-row">
@@ -283,7 +330,7 @@
                   </label>
                   <div class="slicer-actions">
                     <button type="button" disabled={busySlicer === v.name} onclick={() => void applyRelative(v)}>Apply</button>
-                    <button type="button" class="ghost" disabled={busySlicer === v.name} onclick={() => void clearRelative(v)}>Clear</button>
+                    <button type="button" class="ghost" disabled={busySlicer === v.name || relativeActive[v.name] === false} title={relativeActive[v.name] === false ? 'No relative date filter is active' : 'Clear the relative date filter'} onclick={() => void clearRelative(v)}>Clear</button>
                   </div>
                 </div>
               </div>
@@ -326,7 +373,10 @@
 </div>
 
 <style>
-  .dashboard { padding: 18px 22px; background: linear-gradient(180deg, #eef3f9, #f7fafc); height: 100%; min-height: 0; overflow-y: auto; overflow-x: hidden; box-sizing: border-box; }
+  /* overflow-x auto, not hidden: zoomed past fit (it carries across page
+     tabs), the board is wider than the surface and its right side must be
+     scrollable to — hidden clipped it with no way to reach it. */
+  .dashboard { padding: 18px 22px; background: linear-gradient(180deg, #eef3f9, #f7fafc); height: 100%; min-height: 0; overflow-y: auto; overflow-x: auto; box-sizing: border-box; }
   header { display: flex; align-items: baseline; gap: 14px; margin-bottom: 14px; flex-wrap: wrap; }
   h1 { margin: 0; font-size: 28px; color: #0f3556; letter-spacing: -0.02em; }
   .page-name { color: #5b7186; font-size: 13px; }
@@ -372,4 +422,20 @@
      (Camping / Hiking / …) stop touching on narrow cards. */
   .card-body :global(.react-island svg text) { font-size: 10px; }
   .card-body :global(.react-island .text-chart-label) { font-size: 9px; display: inline-block; transform: translate(-2px, -10px) rotate(-38deg); transform-origin: 100% 50%; }
+  /* Mobile viewer (390px): tighter padding, title and page name stack
+     instead of running off the right edge, and every stacked card /
+     slicer control is capped at the board width (no horizontal clip). */
+  @media (max-width: 640px) {
+    .dashboard { padding: 14px 12px; }
+    header { flex-direction: column; align-items: flex-start; gap: 2px; margin-bottom: 10px; }
+    h1 { font-size: 22px; max-width: 100%; overflow-wrap: anywhere; }
+    .page-name { max-width: 100%; overflow-wrap: anywhere; }
+    .board.stacked { max-width: 100%; min-width: 0; }
+    .card.stacked-card { min-width: 0; max-width: 100%; }
+    .card-body { min-width: 0; max-width: 100%; }
+    .slicer { min-width: 0; }
+    .slicer select { width: 100%; max-width: 100%; }
+    .range-row { flex-wrap: wrap; min-width: 0; }
+    .text-visual { overflow-wrap: anywhere; }
+  }
 </style>

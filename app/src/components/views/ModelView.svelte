@@ -91,6 +91,11 @@
   let tabStrip = $state<HTMLElement | null>(null)
   let vw = $state(0)
   let vh = $state(0)
+  /** The diagram is fitted to the viewport: a pane collapse/expand or a
+   *  window resize refits it. Any manual zoom or pan turns this off. */
+  let fitMode = false
+  let fitZoom: number | null = null
+  let fitSize = { w: 0, h: 0 }
   let menu = $state<{ items: MenuItem[]; x: number; y: number; label: string } | null>(null)
   let renaming = $state<string | null>(null)
   let renameDraft = $state('')
@@ -250,6 +255,7 @@
   }
   function pointermove(event: PointerEvent) {
     if (!drag) return
+    fitMode = false
     pan = { x: drag.px + event.clientX - drag.x, y: drag.py + event.clientY - drag.y }
   }
   function pointerup() {
@@ -449,6 +455,7 @@
     if (!el) return
     const wheel = (event: WheelEvent) => {
       event.preventDefault()
+      fitMode = false
       if (event.ctrlKey || event.metaKey) {
         const factor = event.deltaY < 0 ? 1.1 : 1 / 1.1
         onzoom(Math.max(10, Math.min(400, zoom * factor)))
@@ -467,22 +474,45 @@
     const w = extent.w - minX
     const h = extent.h - minY
     const s = Math.max(0.1, Math.min(1.5, vw / w, vh / h))
-    onzoom(Math.round(s * 100))
-    pan = { x: (vw - w * s) / 2 - minX * s, y: (vh - h * s) / 2 - minY * s }
+    // Floor, and pan with the floored scale: rounding up clipped the edge.
+    const pct = Math.max(10, Math.floor(s * 100))
+    const rs = pct / 100
+    fitMode = true
+    fitZoom = pct
+    fitSize = { w: vw, h: vh }
+    onzoom(pct)
+    pan = { x: (vw - w * rs) / 2 - minX * rs, y: (vh - h * rs) / 2 - minY * rs }
   }
 
-  // Fit on first show, on layout change and on request.
+  // A status-bar zoom away from the fitted value is a manual zoom.
+  $effect(() => {
+    if (fitMode && fitZoom !== null && Math.round(zoom) !== fitZoom) fitMode = false
+  })
+
+  // While fitted, the viewport changing size (a pane collapsing or
+  // expanding, the window resizing) refits instead of leaving the diagram
+  // stranded at the old size, clipped or adrift in empty space.
+  $effect(() => {
+    const w = vw
+    const h = vh
+    if (fitMode && w > 0 && h > 0 && (w !== fitSize.w || h !== fitSize.h)) untrack(() => fit())
+  })
+
+  // Fit on first show, on layout change and on request — only those. The
+  // key used to include the extent and table count, so collapsing a card,
+  // moving one or adding a table reset the user's zoom and pan.
   let fittedFor = ''
   $effect(() => {
-    // Diagram arrival changes the layout: refit instead of keeping a stale tiny zoom.
-    const key = `${activeName}|${fitToken}|${tables.length}|${diagram?.layouts.length ?? -1}|${Math.round(extent.w)}x${Math.round(extent.h)}`
-    if (vw > 0 && key !== fittedFor) {
+    const key = `${activeName}|${fitToken}`
+    if (vw > 0 && vh > 0 && cards.length > 0 && key !== fittedFor) {
       untrack(() => {
         fittedFor = key
-        if (fitToken === 0 && cards.length > 0) {
+        if (fitToken === 0) {
           // Fit-all at ~50% is unreadable/overlapping on open: floor the
           // initial zoom at 75% and pan to the first cards (Fit still fits all).
           const initial = Math.max(75, Math.round(layout?.zoom ?? 75))
+          fitMode = false
+          fitZoom = initial
           onzoom(initial)
           const minX = Math.min(...cards.map((c) => c.x)) - 20
           const minY = Math.min(...cards.map((c) => c.y)) - 20

@@ -20,9 +20,11 @@ use arrow::compute::concat_batches;
 use arrow::datatypes::{DataType as ArrowType, Field, Schema, SchemaRef};
 use arrow::record_batch::{RecordBatch, RecordBatchOptions};
 use datafusion::catalog::{SchemaProvider, TableProvider};
+use datafusion::common::tree_node::{TreeNode, TreeNodeRecursion};
 use datafusion::datasource::MemTable;
 use datafusion::error::DataFusionError;
-use datafusion::prelude::{SQLOptions, SessionConfig, SessionContext, ident, lower};
+use datafusion::logical_expr::Expr;
+use datafusion::prelude::{DataFrame, SQLOptions, SessionConfig, SessionContext, ident, lower};
 use indexmap::IndexMap;
 use pbi_model::names::name_key;
 use tokio_util::sync::CancellationToken;
@@ -180,14 +182,49 @@ fn is_text(t: &ArrowType) -> bool {
 }
 
 /// DataFusion names an unnamed table provider `?table?` in its errors;
-/// that placeholder must not leak to the UI — name the real table.
+/// that placeholder must not leak to the UI — name the real table. Its
+/// "Valid fields are …" list likewise names the hidden row-id column of
+/// the paged provider; that entry is dropped too.
 fn clean_table_placeholder(table: &str, e: EngineError) -> EngineError {
     let message = e.to_string();
-    if message.contains("?table?") {
-        EngineError::InvalidArgument(message.replace("?table?", &format!("\"{table}\"")))
-    } else {
-        e
+    if !message.contains("?table?") && !message.contains(ROW_ID_COLUMN) {
+        return e;
     }
+    let mut message = message.replace("?table?", &format!("\"{table}\""));
+    // Drop `, "<table>".__pbi_row_id` (the valid-fields entry) wherever it
+    // appears; a bare mention the user typed themselves stays.
+    while let Some(at) = message.find(ROW_ID_COLUMN) {
+        let before = &message[..at];
+        let Some(sep) = before.rfind(", ") else { break };
+        // Only a qualified field entry (`"Orders".__pbi_row_id`) is ours.
+        if !before[sep..].contains('.') {
+            break;
+        }
+        let end = at + ROW_ID_COLUMN.len();
+        message.replace_range(sep..end, "");
+    }
+    EngineError::InvalidArgument(message)
+}
+
+/// Parses a grid filter expression. The hidden row-id column that makes
+/// paging deterministic is not a model column: a filter may not reference
+/// it (it used to be accepted, and DataFusion's errors listed it).
+fn parse_filter(df: &DataFrame, expr: &str) -> Result<Expr> {
+    let predicate = df.parse_sql_expr(expr)?;
+    let mut hidden = false;
+    let _ = predicate.apply(|node| {
+        if matches!(node, Expr::Column(c) if c.name == ROW_ID_COLUMN) {
+            hidden = true;
+            return Ok(TreeNodeRecursion::Stop);
+        }
+        Ok(TreeNodeRecursion::Continue)
+    });
+    if hidden {
+        return Err(EngineError::InvalidArgument(
+            "the filter references a hidden column; use one of the table's columns".into(),
+        ));
+    }
+    Ok(predicate)
 }
 
 impl EngineSnapshot {
@@ -247,7 +284,7 @@ impl EngineSnapshot {
         cancellable(&cancel, async move {
             let mut df = ctx.read_table(provider)?;
             if let Some(expr) = filter.as_deref().map(str::trim).filter(|f| !f.is_empty()) {
-                let predicate = df.parse_sql_expr(expr)?;
+                let predicate = parse_filter(&df, expr)?;
                 df = df.filter(predicate)?;
             }
             let mut order = Vec::new();
@@ -284,7 +321,7 @@ impl EngineSnapshot {
         cancellable(&cancel, async move {
             let mut df = ctx.read_table(provider)?;
             if let Some(expr) = filter.map(str::trim).filter(|f| !f.is_empty()) {
-                let predicate = df.parse_sql_expr(expr)?;
+                let predicate = parse_filter(&df, expr)?;
                 df = df.filter(predicate)?;
             }
             Ok(df.count().await?)
@@ -309,7 +346,7 @@ impl EngineSnapshot {
         let batches = cancellable(&cancel, async move {
             let mut df = ctx.read_table(provider)?;
             if !filter.trim().is_empty() {
-                let predicate = df.parse_sql_expr(filter.trim())?;
+                let predicate = parse_filter(&df, filter.trim())?;
                 df = df.filter(predicate)?;
             }
             Ok(df.select(vec![ident(ROW_ID_COLUMN)])?.collect().await?)

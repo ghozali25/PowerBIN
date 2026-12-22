@@ -6,6 +6,7 @@
     chartData,
     getStyle,
     onStyleChange,
+    countUpText,
     formatWithString,
     renderAnimated,
     type ChartData,
@@ -53,7 +54,7 @@
     forceAnimated?: boolean
     svgOnly?: boolean
     /** Model fields of the visual (format strings for View/Edit parity). */
-    fields?: { displayName: string; field: string | null; formatString: string | null }[]
+    fields?: { displayName: string; field: string | null; formatString: string | null; formatStringDefinition?: string | null }[]
     /** Cross-highlight: a category point was clicked (viewer). */
     onpointclick?: (index: number) => void
     selectedPoint?: number | null
@@ -74,17 +75,33 @@
   let host = $state<HTMLDivElement | null>(null)
   let fxCanvas = $state<HTMLCanvasElement | null>(null)
   let loading = $state(forceAnimated)
+  let shownChart = $state<string | null>(null)
   let points = $state<{ label: string; detail: string }[]>([])
   let hoverPoint = $state<number | null>(null)
   let seq = 0
   const formats = $derived.by(() => {
     const map: Record<string, string | null> = {}
     for (const f of fields) {
-      map[f.displayName] = f.formatString
-      if (f.field) map[f.field] = f.formatString
+      // Dynamic format string (Sales (Scaled): $457.4K) wins over the
+      // absent static one; formatWithString resolves its IF branches.
+      const fmt = f.formatStringDefinition ?? f.formatString
+      map[f.displayName] = fmt
+      if (f.field) map[f.field] = fmt
     }
     return map
   })
+  // View/Edit parity: the bklit island draws a donut as concentric rings
+  // + a progress list, drops series on multi-measure charts and collides
+  // category labels in small editor rectangles. DashboardView already
+  // forced SVG for those; Edit Animated must match, whoever the caller is.
+  const svgForced = $derived(
+    svgOnly ||
+      ['pie', 'ring', 'kpi', 'card', 'multirow', 'table', 'matrix', 'treemap', 'scatter', 'slicerpanel', 'datepicker'].includes(chartId) ||
+      (fields.length >= 3 && ['bar', 'line', 'area', 'composed'].includes(chartId)) ||
+      // Narrow editor rectangles: bklit category labels collide
+      // (Camping/Hiking/… on one line); SVG truncates/rotates instead.
+      (chartId === 'bar' && width < 360),
+  )
 
   const reduced = () =>
     typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -142,19 +159,26 @@
     })
   }
 
-  function playCountUp(root: HTMLElement) {
+  function playCountUp(root: HTMLElement, mine: number) {
     root.querySelectorAll('.countup').forEach((el) => {
       const target = Number(el.getAttribute('data-value') ?? 0)
       const fmt = el.getAttribute('data-format') || null
-      if (reduced()) {
+      if (reduced() || !Number.isFinite(target)) {
         el.textContent = formatWithString(target, fmt)
         return
       }
+      // Start from the count-up's first frame, not the final text the
+      // SVG carries: no flash of the end value, then a jump to ~0.
+      el.textContent = countUpText(0, target, fmt)
       const t0 = performance.now()
       const tick = (t: number) => {
-        const f = Math.min(1, (t - t0) / 950)
+        // A newer render superseded this one: stop writing its values.
+        if (mine !== seq || !el.isConnected) return
+        // rAF timestamps can precede t0 (frame time vs now): clamp, or
+        // the first frame shows a small negative value (-3.3K).
+        const f = Math.min(1, Math.max(0, (t - t0) / 950))
         const v = target * (1 - Math.pow(1 - f, 3))
-        el.textContent = formatWithString(f < 1 ? (Number.isInteger(target) ? Math.round(v) : v) : target, fmt)
+        el.textContent = countUpText(f < 1 ? (Number.isInteger(target) ? Math.round(v) : v) : target, target, fmt)
         if (f < 1) requestAnimationFrame(tick)
       }
       requestAnimationFrame(tick)
@@ -170,20 +194,24 @@
       loading = false
       return
     }
-    // Skeleton while (re)loading: stale numbers must not stay on show
-    // during a filter/slicer change.
-    loading = true
-    const mine = ++seq
+    // Skeleton only on first load / chart-type change. Reloading the same
+    // chart (generation bump after a slicer or render) kept blanking every
+    // visual to a skeleton flash; keep the previous drawing until the new
+    // data lands, then swap in place.
     const chart = chartId
+    loading = (!svg && !reactMode) || shownChart !== chart
+    const mine = ++seq
     const effect = style.effect
     const variant = style.gaugeVariant
     const design = style.design ?? null
     const theme = style.theme ?? null
     let stopFx: (() => void) | null = null
     const fmtMap = formats
+    const forceSvg = svgForced
     void backend.visualDataCsv(reportId, pageId, visualName).then((r) => {
       if (mine !== seq) return
       loading = false
+      shownChart = chart
       const data: ChartData | null = r.ok && r.value.trim() ? chartData(r.value) : null
       if (!data || (!data.labels.length && !data.series.length)) {
         // No summarized data (textbox/image/button, or query failed):
@@ -203,7 +231,9 @@
       // a leading blank row. Sorting the points the same way makes the
       // callback index match the backend dataPoint index (clicking
       // Camping filters Camping, not the alphabetical neighbour).
-      const timeLike = data.labels.some((l) => /^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/i.test(String(l).trim()) || /^\d{4}(-\d{1,2})?$/.test(String(l).trim()))
+      // Whole month token + majority: "Juniper …" is a product, not June.
+      const timeLike = data.labels.length > 0
+        && data.labels.filter((l) => /^(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|jun(e)?|jul(y)?|aug(ust)?|sep(t|tember)?|oct(ober)?|nov(ember)?|dec(ember)?)\b/i.test(String(l).trim()) || /^\d{4}(-\d{1,2})?$/.test(String(l).trim())).length * 2 >= data.labels.length
       const sortedOrder = ['bar', 'pie', 'ring', 'funnel'].includes(chart) && !timeLike
         ? data.labels.map((_, i) => i).sort((a, b) => Math.abs(data.series[0]?.values[b] ?? 0) - Math.abs(data.series[0]?.values[a] ?? 0))
         : data.labels.map((_, i) => i)
@@ -222,7 +252,7 @@
       const fxChart = (FX_IDS as readonly string[]).includes(chart)
       // bklit catalog takes at most two numeric series; text-only data
       // and 3+ measures render in SVG so no real data is dropped.
-      if (!svgOnly && !fxChart && !effect && data.series.length >= 1 && data.series.length <= 2) {
+      if (!forceSvg && !fxChart && !effect && data.series.length >= 1 && data.series.length <= 2) {
         void (async () => {
           try {
             await import('../bklit/bklit.css')
@@ -250,7 +280,7 @@
       requestAnimationFrame(() => {
         if (mine !== seq || !host) return
         playEntrance(host)
-        playCountUp(host)
+        playCountUp(host, mine)
         // Live effect loop: the chosen effect, or the chart itself when it
         // is an effect chart (particle / fx-*), exactly as PowerBA renders.
         const fxId =

@@ -101,7 +101,11 @@
   }
 
   // Reset the cache when the query or the data changes; a new table/sort/filter also scrolls to
-  // the top, a data change keeps the position.
+  // the top, a data change keeps the position. The previous rows and count stay on screen until
+  // the new query's first page arrives: clearing them up front left a blank grid of pending
+  // cells under a stale count whenever the new filter was invalid (the error then never
+  // replaced them). A different table clears at once — its rows are not this table's.
+  let pagesEpoch = 0
   $effect(() => {
     const q = query
     void version
@@ -111,11 +115,12 @@
         columns = []
         total = 0
         totalFilter = ''
+        pages = new Map()
+        pagesEpoch = epoch + 1
       }
       lastTable = table
       lastQuery = q
       requested = new Set()
-      pages = new Map()
       error = null
       epoch += 1
       if (queryChanged && scroller) {
@@ -142,7 +147,9 @@
   })
 
   async function fetchPage(page: number, e: number) {
-    if (pages.has(page) || requested.has(page)) return
+    // Pages kept from the previous query (pagesEpoch < e) are display-only:
+    // they must not satisfy the new query's fetch.
+    if ((e === pagesEpoch && pages.has(page)) || requested.has(page)) return
     requested.add(page)
     inflight += 1
     try {
@@ -161,7 +168,9 @@
       total = value.totalRows
       totalFilter = filter.trim()
       error = null
-      const next = new Map(pages)
+      // First page of a new query replaces the previous query's pages whole.
+      const next = e === pagesEpoch ? new Map(pages) : new Map<number, Cell[][]>()
+      pagesEpoch = e
       next.set(page, value.rows)
       // Evict the pages farthest from the visible one.
       const current = Math.floor(firstRow / PAGE_SIZE)
@@ -266,7 +275,7 @@
     {/each}
   </div>
   {#if error}
-    <p class="grid-error" role="alert">{error.replaceAll('?table?', `"${table}"`)}</p>
+    <p class="grid-error" role="alert">{#if pages.size > 0}The filter was not applied; showing the previous rows. {/if}{error.replaceAll('?table?', `"${table}"`)}</p>
   {/if}
   <div class="body" style:height={`${contentHeight}px`} style:width={`${totalWidth}px`}>
     <div class="window" style:transform={`translateY(${windowTop}px)`}>

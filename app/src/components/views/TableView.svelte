@@ -41,6 +41,7 @@
     canEdit,
     canRefresh,
     onselect,
+    oncolumnclick = () => {},
     onloadcsv,
     ondatachanged,
     onerror,
@@ -67,6 +68,8 @@
     canEdit: boolean
     canRefresh: boolean
     onselect: (id: number) => void
+    /** A grid column was clicked (every click, even re-clicking the selected one). */
+    oncolumnclick?: () => void
     onloadcsv: (table: string, reason: string | null) => void
     /** A derived column was added or removed (statuses and grid need reloading). */
     ondatachanged: () => void
@@ -155,6 +158,7 @@
 
   function selectColumn(c: GridColumn) {
     selectedColumn = c.name
+    oncolumnclick()
     if (c.id != null) onselect(c.id)
   }
 
@@ -460,7 +464,7 @@
         </button>
         <span class="count muted" aria-live="polite">
           {#if info.loading}<span class="spinner" aria-hidden="true"></span>{/if}
-          {info.totalRows.toLocaleString()} {appliedFilter ? 'matching rows' : 'rows'}
+          {info.totalRows.toLocaleString()} {info.filter ? 'matching rows' : 'rows'}
         </span>
       </div>
       <p id="filter-help" class="help" class:open={helpOpen}>

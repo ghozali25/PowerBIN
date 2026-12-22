@@ -191,6 +191,16 @@ impl AppState {
 /// The bundled sample's slug: read-only (no auto-save, no overwrite).
 const SAMPLE_SLUG: &str = "acme-outfitters";
 
+/// Canonical slug for a case-variant request (`/d/FMCG` → `fmcg`), so the
+/// page handler can redirect instead of 404ing a link someone typed or
+/// pasted with capitals. Slugs are stored lowercase-only (`valid_slug`).
+fn canonical_slug<'a>(dashboards: &'a [Dashboard], slug: &str) -> Option<&'a str> {
+    dashboards
+        .iter()
+        .find(|d| d.slug.eq_ignore_ascii_case(slug.trim_end_matches('/')))
+        .map(|d| d.slug.as_str())
+}
+
 /// Strips server filesystem paths from a message shown in the UI: any
 /// absolute Unix/Windows path collapses to its file name, so an error can
 /// never leak where files live on this server (`/srv/powerbin/…`).
@@ -1305,7 +1315,23 @@ async fn static_file(State(state): State<Arc<AppState>>, uri: Uri) -> Response {
     let file = if inside {
         candidate
     } else if let Some(slug) = path.strip_prefix("d/") {
-        if !state.list_dashboards().iter().any(|d| d.slug == slug) {
+        // Case-variant slug (/d/FMCG): redirect to the canonical lowercase
+        // address (query kept, e.g. ?edit=1) instead of a 404.
+        let dashboards = state.list_dashboards();
+        if let Some(canonical) = canonical_slug(&dashboards, slug)
+            && canonical != slug
+        {
+            let location = match uri.query() {
+                Some(q) => format!("/d/{canonical}?{q}"),
+                None => format!("/d/{canonical}"),
+            };
+            return (
+                StatusCode::PERMANENT_REDIRECT,
+                [(header::LOCATION, location)],
+            )
+                .into_response();
+        }
+        if !dashboards.iter().any(|d| d.slug == slug) {
             return (
                 StatusCode::NOT_FOUND,
                 Html(
@@ -1469,6 +1495,21 @@ mod tests {
         assert!(!valid_slug("acme-"));
         assert!(!valid_slug("../etc"));
         assert!(!valid_slug("a b"));
+    }
+
+    #[test]
+    fn slug_case_variants_resolve_to_the_canonical_slug() {
+        let dashboards = vec![Dashboard {
+            slug: "fmcg".into(),
+            title: "FMCG".into(),
+            path: "x".into(),
+            source: None,
+            updated: None,
+        }];
+        assert_eq!(canonical_slug(&dashboards, "FMCG"), Some("fmcg"));
+        assert_eq!(canonical_slug(&dashboards, "Fmcg/"), Some("fmcg"));
+        assert_eq!(canonical_slug(&dashboards, "fmcg"), Some("fmcg"));
+        assert_eq!(canonical_slug(&dashboards, "nope"), None);
     }
 
     #[test]

@@ -328,8 +328,8 @@ function quickMeasure(ctx: RibbonContext) {
   const items = blocker === null ? quickMeasures(ctx.selection, ctx.tables) : []
   return button('quick-measure', 'Quick measure', 'quickMeasure', {
     enabled: blocker === null,
-    title: blocker ?? 'Quick measure: a templated measure from the selected measure or numeric column',
-    unavailable: blocker ?? undefined,
+    title: ctx.readOnlyReason ?? blocker ?? 'Quick measure: a templated measure from the selected measure or numeric column',
+    unavailable: ctx.readOnlyReason ?? blocker ?? undefined,
     menu: items.map((qm): MenuItem => ({ label: qm.label, title: qm.expression, onclick: () => ctx.act.quickMeasure(qm) })),
   })
 }
@@ -338,7 +338,7 @@ function data(ctx: RibbonContext): RibbonGroup {
   return group(
     'data',
     'Data',
-    button('get-data', 'Get data', 'getData', { enabled: ctx.hasBackend, title: 'Get data: open a Power BI file (PBIX, PBIP, PBIT, TMDL)', unavailable: 'Get data needs the PowerBIN backend (desktop app or web server).', onclick: ctx.act.getData }),
+    button('get-data', 'Get data', 'getData', { enabled: ctx.hasBackend && !ctx.readOnlyReason, title: ctx.readOnlyReason ?? 'Get data: open a Power BI file (PBIX, PBIP, PBIT, TMDL)', unavailable: ctx.readOnlyReason ?? 'Get data needs the PowerBIN backend (desktop app or web server).', onclick: ctx.act.getData }),
     off('excel', 'Excel workbook', 'excel'),
     off('onelake', 'OneLake catalog', 'onelake'),
     off('sql-server', 'SQL Server', 'sqlServer'),
@@ -351,29 +351,31 @@ function data(ctx: RibbonContext): RibbonGroup {
 function queries(ctx: RibbonContext): RibbonGroup {
   const { act } = ctx
   const menu: MenuItem[] = [
-    { label: 'Transform data', icon: 'transformData', enabled: ctx.localModel, title: 'Power Query Editor (read-only): M queries, parameters, DAX', onclick: act.transformData },
-    { label: 'Data source settings', icon: 'blob', enabled: ctx.hasBackend && !ctx.refreshing, title: 'Blob map…: AzureStorage.Blobs URLs → local files (no network)', onclick: act.chooseBlobMap },
+    { label: 'Transform data', icon: 'transformData', enabled: ctx.localModel && !ctx.readOnlyReason, title: ctx.readOnlyReason ?? 'Power Query Editor (read-only): M queries, parameters, DAX', unavailable: ctx.readOnlyReason ?? undefined, onclick: act.transformData },
+    { label: 'Data source settings', icon: 'blob', enabled: ctx.hasBackend && !ctx.refreshing && !ctx.readOnlyReason, title: ctx.readOnlyReason ?? 'Blob map…: AzureStorage.Blobs URLs → local files (no network)', unavailable: ctx.readOnlyReason ?? undefined, onclick: act.chooseBlobMap },
     ...(ctx.blobMap?.path ? [{ label: 'Stop using the blob map', icon: 'close' as const, enabled: !ctx.refreshing, onclick: act.clearBlobMap }] : []),
-    { label: 'Edit parameters', icon: 'parameter', enabled: ctx.hasParameters, title: 'Show the parameters (read-only)', onclick: act.editParameters },
+    { label: 'Edit parameters', icon: 'parameter', enabled: ctx.hasParameters && !ctx.readOnlyReason, title: ctx.readOnlyReason ?? 'Show the parameters (read-only)', unavailable: ctx.readOnlyReason ?? undefined, onclick: act.editParameters },
     { separator: true, label: '' },
     { header: true, label: 'Load CSV manually…' },
     ...(ctx.csvTables.length > 0
-      ? ctx.csvTables.map((t): MenuItem => ({ label: t, icon: 'csv', enabled: ctx.hasBackend && !ctx.refreshing, unavailable: ctx.refreshing ? 'A refresh is running; wait for it to finish.' : 'Load CSV needs the PowerBIN backend.', onclick: () => act.loadCsv(t) }))
+      ? ctx.csvTables.map((t): MenuItem => ({ label: t, icon: 'csv', enabled: ctx.hasBackend && !ctx.refreshing && !ctx.readOnlyReason, unavailable: ctx.readOnlyReason ?? (ctx.refreshing ? 'A refresh is running; wait for it to finish.' : 'Load CSV needs the PowerBIN backend.'), onclick: () => act.loadCsv(t) }))
       : [{ label: 'No table can load a CSV', enabled: false, unavailable: 'No table in this model can load a CSV manually (calculated tables cannot). Open a model with imported tables first.' }]),
   ]
   return group(
     'queries',
     'Queries',
     button('transform-data', 'Transform data', 'transformData', {
-      enabled: ctx.localModel,
+      enabled: ctx.localModel && !ctx.readOnlyReason,
       split: true,
       menu,
-      title: 'Transform data: the Power Query Editor (read-only). The arrow has Data source settings (blob map), Edit parameters and Load CSV manually…',
+      title: ctx.readOnlyReason ?? 'Transform data: the Power Query Editor (read-only). The arrow has Data source settings (blob map), Edit parameters and Load CSV manually…',
+      unavailable: ctx.readOnlyReason ?? undefined,
       onclick: act.transformData,
     }),
     button('refresh', 'Refresh', 'refresh', {
-      enabled: ctx.canRefresh && !ctx.refreshing,
-      title: ctx.refreshing ? 'A refresh is running' : 'Refresh all tables offline: M queries (through the blob map), then calculated columns and tables',
+      enabled: ctx.canRefresh && !ctx.refreshing && !ctx.readOnlyReason,
+      title: ctx.readOnlyReason ?? (ctx.refreshing ? 'A refresh is running' : 'Refresh all tables offline: M queries (through the blob map), then calculated columns and tables'),
+      unavailable: ctx.readOnlyReason ?? undefined,
       onclick: act.refresh,
     }),
   )
@@ -434,10 +436,11 @@ function manageRelationships(ctx: RibbonContext) {
 
 /** New column: a calculated column of `table` (Table view: the table shown; else the Data pane selection's). */
 function newColumn(ctx: RibbonContext, table: TableDto | null = ctx.view === 'table' ? ctx.table : (ctx.selection?.table ?? null)) {
-  const blocker = newColumnBlocker(table, ctx.hasBackend && ctx.localModel)
+  const blocker = newColumnBlocker(table, ctx.canEdit)
   return button('new-column', 'New column', 'newColumn', {
     enabled: blocker === null,
     title: ctx.readOnlyReason ?? blocker ?? `Add a calculated column to '${table?.name}': write its DAX formula in the formula bar`,
+    unavailable: ctx.readOnlyReason ?? blocker ?? undefined,
     onclick: () => {
       if (table) ctx.act.newColumn(table)
     },
@@ -450,10 +453,11 @@ function newColumn(ctx: RibbonContext, table: TableDto | null = ctx.view === 'ta
  */
 function newMeasure(ctx: RibbonContext, preferred: TableDto | null = ctx.view === 'table' ? ctx.table : (ctx.selection?.table ?? null)) {
   const table = newMeasureTable(ctx.tables, preferred)
-  const blocker = newMeasureBlocker(table, ctx.hasBackend && ctx.localModel)
+  const blocker = newMeasureBlocker(table, ctx.canEdit)
   return button('new-measure', 'New measure', 'newMeasure', {
     enabled: blocker === null,
     title: ctx.readOnlyReason ?? blocker ?? `Add a measure to '${table?.name}': write its DAX formula in the formula bar`,
+    unavailable: ctx.readOnlyReason ?? blocker ?? undefined,
     onclick: () => {
       if (table) ctx.act.newMeasure(table)
     },
@@ -655,13 +659,15 @@ function homeTab(ctx: RibbonContext): RibbonTab {
           'style',
           'Style',
           button('convert-animated', 'Animated', 'vLine', {
-            enabled: ctx.hasReport,
-            title: 'Convert Style: draw this page with animated PowerBA charts (data, filters and slicers unchanged)',
+            enabled: ctx.hasReport && !ctx.readOnlyReason,
+            title: ctx.readOnlyReason ?? 'Convert Style: draw this page with animated PowerBA charts (data, filters and slicers unchanged)',
+            unavailable: ctx.readOnlyReason ?? undefined,
             onclick: () => ctx.act.convertStyle('animated'),
           }),
           button('convert-fidelity', 'Fidelity', 'vColumn', {
-            enabled: ctx.hasReport,
-            title: 'Convert Style: back to the exact PBIX look',
+            enabled: ctx.hasReport && !ctx.readOnlyReason,
+            title: ctx.readOnlyReason ?? 'Convert Style: back to the exact PBIX look',
+            unavailable: ctx.readOnlyReason ?? undefined,
             onclick: () => ctx.act.convertStyle('fidelity'),
           }),
         ),
@@ -1244,13 +1250,15 @@ function tableTools(ctx: RibbonContext, t: TableDto): RibbonTab {
         'dashcraft-data',
         'PowerBIN',
         button('refresh-table', 'Refresh table', 'refresh', {
-          enabled: !remote && ctx.canRefresh && !ctx.refreshing,
-          title: 'Refresh this table and what depends on it (offline)',
+          enabled: !remote && ctx.canRefresh && !ctx.refreshing && !ctx.readOnlyReason,
+          title: ctx.readOnlyReason ?? 'Refresh this table and what depends on it (offline)',
+          unavailable: ctx.readOnlyReason ?? undefined,
           onclick: () => ctx.act.refreshTable(t.name),
         }),
         button('load-csv', 'Load CSV…', 'csv', {
-          enabled: ctx.tableCanLoadCsv && ctx.hasBackend && !ctx.refreshing,
-          title: ctx.tableCanLoadCsv ? "Replace this table's data with a local CSV" : 'Calculated tables cannot load a CSV',
+          enabled: ctx.tableCanLoadCsv && ctx.hasBackend && !ctx.refreshing && !ctx.readOnlyReason,
+          title: ctx.readOnlyReason ?? (ctx.tableCanLoadCsv ? "Replace this table's data with a local CSV" : 'Calculated tables cannot load a CSV'),
+          unavailable: ctx.readOnlyReason ?? undefined,
           onclick: () => ctx.act.loadCsv(t.name),
         }),
         stack(

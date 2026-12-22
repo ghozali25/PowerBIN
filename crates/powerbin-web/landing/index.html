@@ -165,18 +165,18 @@
       <h2 class="h2" data-split>Publish <em>yours.</em></h2>
       <p class="lead" data-reveal-one>Upload a PBIX/PBIT file, pick a slug, and your dashboard is live at its own URL.</p>
     </div>
-    <form class="pub-form" id="pubForm" novalidate>
+    <form class="pub-form" id="pubForm">
       <label>Dashboard title
-        <input name="title" aria-required="true" maxlength="120" placeholder="Sales overview 2026">
+        <input name="title" required maxlength="120" placeholder="Sales overview 2026">
       </label>
       <label>URL slug (optional)
-        <input name="slug" pattern="[a-z0-9]+(-[a-z0-9]+)*" maxlength="64" placeholder="auto: sales-overview-2026" aria-describedby="slugHelp slugError">
+        <input name="slug" pattern="[a-z0-9]+(-[a-z0-9]+)*" maxlength="64" placeholder="auto: sales-overview" aria-describedby="slugHelp slugError">
         <small id="slugHelp">Leave empty to use the title. Lowercase letters, numbers and single hyphens.</small>
         <small class="field-error" id="slugError" role="alert"></small>
       </label>
       <label class="drop-zone" id="dropZone">Power BI file (.pbix / .pbit)
         <span id="dropLabel">Drop the file here, or choose a file.</span>
-        <input name="file" type="file" aria-required="true" accept=".pbix,.pbit">
+        <input name="file" type="file" required accept=".pbix,.pbit">
       </label>
       <button type="submit" class="btn btn-primary btn-lg magnetic">Publish dashboard</button>
       <p class="form-status" id="pubStatus" role="status"></p>

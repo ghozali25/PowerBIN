@@ -310,6 +310,12 @@ export function chartData(csv: string): ChartData {
   const rows = parseCsv(csv)
   if (rows.length < 2) return { labels: [], series: [], headers: rows[0] ?? [], rows: [] }
   const [header, ...body] = rows
+  // A one-column export with several rows is a value list (a Year slicer:
+  // 2024, 2025), not a measure series labelled 1, 2, … — the Animated
+  // slicer panel showed those row numbers instead of the years. A single
+  // row stays a card value (one measure, one number).
+  if (header.length === 1 && body.length > 1)
+    return { labels: body.map((r) => r[0] ?? ''), series: [], headers: header, rows: body }
   const numericCols = header.map((_, c) => body.some((r) => !Number.isNaN(num(r[c] ?? ''))))
   // First column is the category in summarized export order. A numeric
   // first column is still the label when it looks like a year/date/id
@@ -334,6 +340,8 @@ export function chartData(csv: string): ChartData {
 // SVG rendering. Every chart id + effect id renders from ChartData.
 
 let PAL = ANIMATED_THEMES.Default.pal
+/** Card background of the render in progress (heat-cell contrast). */
+let BG = '#ffffff'
 let DESIGN: string | null = null
 /** Format strings by series name for the render in progress (View/Edit parity). */
 let FORMATS: Record<string, string | null> = {}
@@ -341,6 +349,29 @@ let FORMATS: Record<string, string | null> = {}
  * (e.g. "Total Sales - YoY %" instead of the measure name "Total Sales"). */
 let TITLE: string | null = null
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+const rgbOf = (hex: string): [number, number, number] => {
+  const m = /^#([0-9a-f]{6})$/i.exec(hex.trim())
+  return m ? [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16)) as [number, number, number] : [255, 255, 255]
+}
+const luminance = ([r, g, b]: [number, number, number]) =>
+  [r, g, b].reduce((sum, c, i) => {
+    const v = c / 255
+    return sum + [0.2126, 0.7152, 0.0722][i] * (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
+  }, 0)
+/** Ink for a matrix heat cell: PAL[0] at `opacity` composited over the card
+ * background, navy or white, whichever contrasts more. (White on the
+ * default blue tops out at ~2.8:1; the `.l` class fill also overrides a
+ * plain `fill` attribute, so callers must apply this via inline style.) */
+const heatInk = (opacity: number): string => {
+  const heat = rgbOf(PAL[0] ?? '#118dff')
+  const base = rgbOf(BG)
+  const cell = heat.map((c, i) => opacity * c + (1 - opacity) * base[i]) as [number, number, number]
+  const contrast = (ink: string) => {
+    const [hi, lo] = [luminance(rgbOf(ink)), luminance(cell)].sort((x, y) => y - x)
+    return (hi + 0.05) / (lo + 0.05)
+  }
+  return contrast('#0b2a4a') >= contrast('#ffffff') ? '#0b2a4a' : '#ffffff'
+}
 /** Truncate with an ellipsis so text fits `maxWidth` px at `fontSize`
  * (approx. 0.58em average glyph width for system-ui). Full text belongs
  * in a <title> next to the truncated label. */
@@ -348,11 +379,27 @@ const fitText = (s: string, maxWidth: number, fontSize = 10, tracking = 0): stri
   const maxChars = Math.max(2, Math.floor(maxWidth / (fontSize * 0.58 + tracking)))
   return s.length > maxChars ? `${s.slice(0, Math.max(1, maxChars - 1))}…` : s
 }
-const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
-/** Chronological month index for "Apr", "April", "2024-04", "Apr 2024"; -1 if none. */
+/** KPI/card label: shrink the font (11 → 8px) before truncating, so a
+ * title like "SALES (DYNAMIC FORMAT)" reads whole in a narrow card
+ * instead of "SALES (DYNAMIC FORMA…". Returns [fontSize, text]. */
+const fitLabel = (s: string, maxWidth: number, base = 11, trackingEm = 0.12): [number, string] => {
+  const need = (fs: number) => s.length * fs * (0.58 + trackingEm)
+  const fs = Math.max(8, Math.min(base, maxWidth / Math.max(s.length * (0.58 + trackingEm), 1)))
+  return [Math.round(fs * 10) / 10, need(fs) <= maxWidth ? s : fitText(s, maxWidth, fs, fs * trackingEm)]
+}
+const MONTHS: string[][] = [
+  ['jan', 'january'], ['feb', 'february'], ['mar', 'march'], ['apr', 'april'],
+  ['may'], ['jun', 'june'], ['jul', 'july'], ['aug', 'august'],
+  ['sep', 'sept', 'september'], ['oct', 'october'], ['nov', 'november'], ['dec', 'december'],
+]
+/** Chronological month index for "Apr", "April", "2024-04", "Apr 2024"; -1 if none.
+ * Whole-token match only: a prefix match read the product "Juniper …" as
+ * June, so the Top-10 table sorted Alder (no month) before Juniper instead
+ * of by sales descending. */
 const monthIndex = (s: string): number => {
   const t = String(s).trim().toLowerCase()
-  const named = MONTHS.findIndex((m) => t.startsWith(m) || t.includes(` ${m}`) || t.includes(`-${m}`))
+  const tokens = t.split(/[^a-z]+/).filter(Boolean)
+  const named = MONTHS.findIndex((names) => tokens.some((tok) => names.includes(tok)))
   if (named >= 0) return named
   const iso = /^\d{4}[-/](\d{1,2})/.exec(t) ?? /^(\d{1,2})[-/]\d{4}$/.exec(t)
   if (iso) { const n = Number(iso[1]); if (n >= 1 && n <= 12) return n - 1 }
@@ -372,6 +419,24 @@ const compact = (v: number) =>
 export function formatWithString(v: number, fmt: string | null | undefined, exact = false): string {
   if (!Number.isFinite(v)) return '—'
   if (!fmt) return compact(v)
+  // Dynamic format string (formatStringDefinition DAX, e.g. Sales (Scaled):
+  // IF(ABS(SELECTEDMEASURE()) >= 1000000, "\$#,0.00,,\M",
+  //    IF(ABS(SELECTEDMEASURE()) >= 1000, "\$#,0.0,\K", "\$#,0.00"))).
+  // Resolve the branch for this value; without this the KPI lost its $
+  // and read a bare 457.4K. Other DAX shapes fall back to the first
+  // format literal's currency/suffix, never to a bare number when the
+  // definition names a currency.
+  if (/SELECTEDMEASURE|SELECTEDVALUE|\bIF\s*\(/i.test(fmt)) {
+    const literals = [...fmt.matchAll(/"((?:[^"]|"")*)"/g)].map((m) => m[1].replace(/""/g, '"'))
+    const thresholds = [...fmt.matchAll(/>=\s*([\d_]+(?:\.\d+)?)/g)].map((m) => Number(m[1].replace(/_/g, '')))
+    if (literals.length && thresholds.length >= literals.length - 1) {
+      const branch = thresholds.findIndex((t) => Math.abs(v) >= t)
+      const chosen = branch >= 0 ? literals[branch] : literals[literals.length - 1]
+      if (chosen) return formatWithString(v, chosen, true)
+    }
+    const currency = /\\?([$€£¥])/.exec(fmt)?.[1] ?? ''
+    return `${currency}${compact(v)}`
+  }
   const section = fmt.split(';')[0].replace(/\\(.)/g, '$1')
   const decimals = (() => {
     const m = /\.([0#]+)/.exec(section)
@@ -393,6 +458,21 @@ export function formatWithString(v: number, fmt: string | null | undefined, exac
   return `${currency}${v.toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })}`
 }
 
+/**
+ * One frame of a KPI count-up toward `target`: the display unit follows
+ * the target, so a $25.0K card never flashes $1,479.59 on the way, and
+ * the value is clamped between 0 and the target (a frame timestamp
+ * before the start must not show a negative number).
+ */
+export function countUpText(v: number, target: number, fmt: string | null | undefined): string {
+  const clamped = target >= 0 ? Math.min(Math.max(v, 0), target) : Math.max(Math.min(v, 0), target)
+  if (fmt && !fmt.includes('%') && Math.abs(target) >= 10000 && !/,(?=[^0-9]*$|[^0-9]*[A-Za-z"'])/.test(fmt.split(';')[0])) {
+    const currency = /[$€£¥]/.exec(fmt)?.[0] ?? ''
+    return `${currency}${compact(clamped)}`
+  }
+  return formatWithString(clamped, fmt)
+}
+
 /** A series value formatted with its model format string (or compact). */
 const fmtSeries = (name: string | undefined, v: number): string => {
   // Calc-group YoY % cards carry the measure's currency format but a
@@ -403,10 +483,14 @@ const fmtSeries = (name: string | undefined, v: number): string => {
   }
   return formatWithString(v, name ? FORMATS[name] : null)
 }
-/** KPI value format string for count-up (percent cards animate as %). */
-const fmtStringFor = (name: string | undefined): string => {
+/** KPI value format string for count-up (percent cards animate as %).
+ * The % hint must not leak across a multi-measure card: its auto title
+ * ("Total Sales and … and Margin % and …") made every measure animate
+ * as a percent — Total Sales read 45,733,333%. Same magnitude guard as
+ * fmtSeries: a percent value is small (YoY +122.9% is 1.229). */
+const fmtStringFor = (name: string | undefined, v: number): string => {
   const hint = `${name ?? ''} ${TITLE ?? ''}`
-  if (/%|yoy/i.test(hint) && !FORMATS[name ?? '']?.includes('%')) return '+0.0%;-0.0%'
+  if (/%|yoy|growth|margin/i.test(hint) && Math.abs(v) <= 5 && !FORMATS[name ?? '']?.includes('%')) return '+0.0%;-0.0%'
   return FORMATS[name ?? ''] ?? ''
 }
 
@@ -426,9 +510,13 @@ export function renderAnimated(
   const ink = kpiTheme ? kpiTheme.ink : dark ? '#e4e4e7' : '#173f5f'
   const bg = kpiTheme && !kpiTheme.bg.startsWith('linear') && kpiTheme.bg !== 'transparent' ? kpiTheme.bg
     : ['Dark', 'Neon'].includes(opts.design ?? '') ? '#09090b' : opts.design === 'Navy' ? '#0f2040' : theme.bg
+  BG = bg
   // Top-N categorical charts read largest-first (labels were export order,
   // so a Top-10 cut dropped the biggest categories). Time labels keep order.
-  const timeLike = data.labels.some((l) => monthIndex(String(l)) >= 0 || /^\d{4}(-\d{1,2})?$/.test(String(l).trim()))
+  // Majority, not any: one month-named category must not block the
+  // largest-first order of an otherwise categorical chart.
+  const timeLike = data.labels.length > 0
+    && data.labels.filter((l) => monthIndex(String(l)) >= 0 || /^\d{4}(-\d{1,2})?$/.test(String(l).trim())).length * 2 >= data.labels.length
   const sortable = ['bar', 'pie', 'ring', 'funnel', 'bullet', 'lollipop', 'chord', 'network', 'decomposition', 'table', 'matrix'].includes(chartId)
   if (sortable && !timeLike && data.series.length >= 1 && data.labels.length > 1) {
     const order = data.labels.map((_, i) => i).sort((a, b) => Math.abs(data.series[0].values[b] ?? 0) - Math.abs(data.series[0].values[a] ?? 0))
@@ -442,7 +530,7 @@ export function renderAnimated(
   const vals = data.series[0]?.values ?? []
   const labels = data.labels
   // KPI/card show the title as their own label, not a separate heading.
-  const titleAsLabel = chartId === 'kpi' || chartId === 'card'
+  const titleAsLabel = chartId === 'kpi' || chartId === 'card' || chartId === 'slicerpanel' || chartId === 'datepicker'
   const title = opts.title && !titleAsLabel ? `<text x="12" y="20" class="t">${esc(fitText(opts.title, w - 24, 13))}</text>` : ''
   const top = opts.title && !titleAsLabel ? 30 : 10
   const body = renderBody(chartId, data, w, h, top, opts.gaugeVariant ?? null)
@@ -836,7 +924,8 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         return d.series.map((sr, i) => {
           const v = sr.values[sr.values.length - 1] ?? 0
           const x = 12 + (i % cols) * cw, y = top + 4 + Math.floor(i / cols) * ((h - top - 14) / rows), ch = Math.max(10, (h - top - 14) / rows - (rows > 1 ? 8 : 0))
-          return `${cardBg(x + 4, y, cw - 8, ch)}<text x="${x + 16}" y="${y + 20}" font-size="10" letter-spacing=".08em" fill="${kt.ink}" opacity=".75"><title>${esc(sr.name)}</title>${esc(fitText(sr.name.toUpperCase(), cw - 36, 10, 0.8))}</text><text x="${x + 16}" y="${y + Math.max(46, Math.min(62, ch - 40))}" class="countup" font-family="${kt.font ?? 'system-ui'}" font-weight="800" fill="${kt.ink}" style="font-size:${Math.max(15, Math.min(26, cw / 7, h * 0.34))}px" data-value="${v}" data-format="${esc(fmtStringFor(sr.name))}">${fmtSeries(sr.name, v)}</text>${layer(x + 4, y, cw - 8, ch, sr.values, null, v)}`
+          const [labelFs, labelText] = fitLabel(sr.name.toUpperCase(), cw - 32, 10, 0.08)
+          return `${cardBg(x + 4, y, cw - 8, ch)}<text x="${x + 16}" y="${y + 20}" font-size="${labelFs}" letter-spacing=".08em" fill="${kt.ink}" opacity=".75"><title>${esc(sr.name)}</title>${esc(labelText)}</text><text x="${x + 16}" y="${y + Math.max(46, Math.min(62, ch - 40))}" class="countup" font-family="${kt.font ?? 'system-ui'}" font-weight="800" fill="${kt.ink}" style="font-size:${Math.max(15, Math.min(26, cw / 7, h * 0.34))}px" data-value="${v}" data-format="${esc(fmtStringFor(sr.name, v))}">${fmtSeries(sr.name, v)}</text>${layer(x + 4, y, cw - 8, ch, sr.values, null, v)}`
         }).join('')
       }
       const v = vals[vals.length - 1] ?? vals[0]
@@ -853,9 +942,10 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       const targetRow = pct !== null
         ? `<rect x="24" y="${targetY - 8}" width="10" height="10" rx="2" fill="${kt.accent}"/><text x="38" y="${targetY}" font-size="11" fill="${kt.ink}" opacity=".85">${esc(fitText(d.series[0]?.name ?? 'Actual', w * 0.26, 11))}</text><line x1="${w * 0.42}" y1="${targetY - 3}" x2="${w * 0.42 + 14}" y2="${targetY - 3}" stroke="#e5484d" stroke-width="2" stroke-dasharray="4 3"/><text x="${w * 0.42 + 18}" y="${targetY}" font-size="11" font-weight="700" fill="${kt.ink}"><title>${esc(targetName)}: ${fmtSeries(targetName, target)} (${pct.toFixed(1)}% of target)</title>${esc(fitText(`${targetName} ${fmtSeries(targetName, target)} · ${pct.toFixed(0)}%`, w * 0.58 - 42, 11))}</text>`
         : ''
+      const [labelFs, labelText] = fitLabel(label.toUpperCase(), w - 40, 11, 0.12)
       return `${cardBg(8, top + 4, w - 16, ch)}
-<text x="24" y="${top + 20}" font-size="11" letter-spacing=".12em" fill="${kt.ink}" opacity=".75"><title>${esc(label)}</title>${esc(fitText(label.toUpperCase(), w - 48, 11, 1.3))}</text>
-<text x="24" y="${valueY}" class="countup" font-family="${kt.font ?? 'system-ui'}" font-weight="800" fill="${kt.ink}" font-size="${DESIGN === 'IBCS' ? 32 : Math.max(20, Math.min(34, h * 0.26))}" data-value="${v}" data-format="${esc(fmtStringFor(d.series[0]?.name))}">${fmtSeries(d.series[0]?.name, v)}</text>
+<text x="24" y="${top + 20}" font-size="${labelFs}" letter-spacing=".12em" fill="${kt.ink}" opacity=".75"><title>${esc(label)}</title>${esc(labelText)}</text>
+<text x="24" y="${valueY}" class="countup" font-family="${kt.font ?? 'system-ui'}" font-weight="800" fill="${kt.ink}" font-size="${DESIGN === 'IBCS' ? 32 : Math.max(20, Math.min(34, h * 0.26))}" data-value="${v}" data-format="${esc(fmtStringFor(d.series[0]?.name, v))}">${fmtSeries(d.series[0]?.name, v)}</text>
 ${delta !== null ? `<text x="24" y="${deltaY}" font-size="13" font-weight="700" fill="${delta >= 0 ? '#16a34a' : '#e5484d'}">${delta >= 0 ? '▲' : '▼'} ${Math.abs(delta).toFixed(1)}%</text><text x="92" y="${deltaY}" font-size="12" fill="${kt.ink}" opacity=".75">vs previous (${fmtSeries(d.series[0]?.name, prev ?? 0)})</text>` : ''}
 ${targetRow}
 ${layer(8, top + 4, w - 16, ch, vals, pct, target)}`
@@ -884,7 +974,7 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target)}`
       let rows = rawRows.map((r) => r.filter((_, c) => keep[c]))
       // Chronological months: summarized rows arrive alphabetically
       // (Apr, Aug, Dec, Feb…); sort by year then month when present.
-      const monthCol = headers.findIndex((hd, c) => /month/i.test(hd) || rows.filter((r) => monthIndex(r[c] ?? '') >= 0).length >= Math.min(3, rows.length))
+      const monthCol = headers.findIndex((hd, c) => /month/i.test(hd) || (rows.length > 0 && rows.filter((r) => monthIndex(r[c] ?? '') >= 0).length * 2 >= rows.length))
       if (monthCol >= 0 && rows.some((r) => monthIndex(r[monthCol] ?? '') >= 0)) {
         const yearCol = headers.findIndex((hd) => /^year$/i.test(hd.trim()))
         rows = rows.slice().sort((a, b) =>
@@ -914,11 +1004,15 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target)}`
         const y = top + 26 + (i + 1) * rh - 4
         return row.slice(0, cols).map((cell, c) => {
           const yearLike = /^(year|id|code|rank)$/i.test(headers[c].trim())
-          const heat = id === 'matrix' && numericCol[c] && !yearLike && !Number.isNaN(num(cell))
-            ? `<rect x="${colX[c]}" y="${y - rh + 5}" width="${Math.max(1, colW[c] - 3)}" height="${Math.max(1, rh - 3)}" rx="3" fill="${PAL[0]}" opacity="${0.08 + 0.75 * (Math.abs(num(cell)) / colMax[c])}"/>` : ''
+          const heatCell = id === 'matrix' && numericCol[c] && !yearLike && !Number.isNaN(num(cell))
+          const heatOpacity = 0.08 + 0.75 * (Math.abs(num(cell)) / colMax[c])
+          const heat = heatCell
+            ? `<rect x="${colX[c]}" y="${y - rh + 5}" width="${Math.max(1, colW[c] - 3)}" height="${Math.max(1, rh - 3)}" rx="3" fill="${PAL[0]}" opacity="${heatOpacity}"/>` : ''
           const shownCell = numericCol[c] && !yearLike && !Number.isNaN(num(cell)) && d.rows?.length ? formatWithString(num(cell), FORMATS[headers[c]]) : cell
-          const strong = id === 'matrix' && numericCol[c] && !yearLike && !Number.isNaN(num(cell)) && Math.abs(num(cell)) / colMax[c] > 0.55
-          return `${heat}<text x="${cellX(c)}" y="${y}"${anchor(c)} class="l" ${strong ? 'fill="#fff" font-weight="700"' : ''}><title>${esc(String(cell))}</title>${esc(fitText(String(shownCell), colW[c] - 10, 10))}</text>`
+          // Inline style, not a fill attribute: the .l class fill wins over
+          // presentation attributes and left grey-blue text on blue cells.
+          const cellStyle = heatCell ? ` style="fill:${heatInk(heatOpacity)};font-weight:700"` : ''
+          return `${heat}<text x="${cellX(c)}" y="${y}"${anchor(c)} class="l"${cellStyle}><title>${esc(String(cell))}</title>${esc(fitText(String(shownCell), colW[c] - 10, 10))}</text>`
         }).join('')
       }).join('')
       return s + (rows.length > shown ? `<rect x="0" y="${h - 18}" width="${w}" height="18" fill="#fff"/><text x="${w - 12}" y="${h - 6}" text-anchor="end" class="l">+${rows.length - shown} more rows</text>` : '')
@@ -1088,19 +1182,37 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target)}`
       }).join('') + (vertical ? '' : moreNote(shown))
     }
     case 'datepicker': case 'slicerpanel': {
-      const presets = id === 'datepicker' ? ['Last 12M', 'Last 6M', 'Last 3M', 'All'] : labels.slice(0, 8).map(String)
-      const cols = id === 'datepicker' ? 4 : 2
-      const bw = (w - 40 - (cols - 1) * 8) / cols
-      let s = presets.map((p, i) => {
-        const x = 20 + (i % cols) * (bw + 8), y = top + 14 + Math.floor(i / cols) * 40
-        return `<rect class="fade" x="${x}" y="${y}" width="${Math.max(10, bw)}" height="32" rx="16" fill="${i === 0 ? PAL[0] : 'rgba(100,116,139,.14)'}"/><text x="${x + bw / 2}" y="${y + 20}" text-anchor="middle" font-size="11" font-weight="700" fill="${i === 0 ? '#fff' : '#64748b'}">${esc(p.slice(0, 18))}</text>`
+      // Slicer rectangles are short (a Year slicer is ~39px tall in Edit):
+      // pills must fit the rectangle, not a fixed 32px row + footer that
+      // spilled over the visuals below. Title is the panel's own label.
+      const presets = id === 'datepicker' ? ['Last 12M', 'Last 6M', 'Last 3M', 'All'] : labels.slice(0, 12).map(String)
+      const availH = Math.max(18, h - top - 6)
+      const showLabel = !!TITLE && availH >= 58
+      const labelH = showLabel ? 16 : 0
+      const footerH = id === 'slicerpanel' && availH >= 120 ? 18 : 0
+      // Short rectangle: two pill rows at most, enough columns that every
+      // value fits (Region's West was cut off in a 39px slicer).
+      const cols = id === 'datepicker' ? 4
+        : availH < 58 ? Math.max(1, Math.min(presets.length, Math.max(Math.ceil(presets.length / 2), Math.floor((w - 16) / 72) || 1), Math.floor((w - 16) / 56) || 1))
+        : Math.max(1, Math.min(presets.length, Math.floor((w - 16) / 72) || 1, 3))
+      const rows = Math.max(1, Math.ceil(presets.length / cols))
+      const pillH = Math.max(12, Math.min(32, (availH - labelH - footerH - (rows - 1) * 6) / rows))
+      // No fake selection: the panel does not know the slicer's current
+      // value, so no pill is highlighted (2024 looked selected while the
+      // page was filtered to 2025). Filtering stays with the fidelity slicer.
+      const shown = presets.slice(0, cols * Math.max(1, Math.floor((availH - labelH - footerH + 6) / (pillH + 6))))
+      const bw = (w - 24 - (cols - 1) * 6) / cols
+      let s = showLabel ? `<text x="12" y="${top + 11}" font-size="10" font-weight="700" letter-spacing=".06em" fill="#64748b"><title>${esc(TITLE ?? '')}</title>${esc(fitText((TITLE ?? '').toUpperCase(), w - 24, 10, 0.6))}</text>` : ''
+      s += shown.map((p, i) => {
+        const x = 12 + (i % cols) * (bw + 6), y = top + labelH + Math.floor(i / cols) * (pillH + 6)
+        return `<rect class="fade" x="${x}" y="${y}" width="${Math.max(10, bw)}" height="${pillH}" rx="${Math.min(16, pillH / 2)}" fill="${id === 'datepicker' && i === 0 ? PAL[0] : 'rgba(100,116,139,.14)'}"><title>${esc(p)}</title></rect><text x="${x + bw / 2}" y="${y + pillH / 2 + 4}" text-anchor="middle" font-size="${pillH < 20 ? 10 : 11}" font-weight="700" fill="${id === 'datepicker' && i === 0 ? '#fff' : '#64748b'}">${esc(fitText(p, bw - 10, pillH < 20 ? 10 : 11))}</text>`
       }).join('')
-      if (id === 'datepicker') {
-        const a = axes(w, h, top + 66, hi || 1, labels, lo)
+      if (id === 'datepicker' && availH >= 120) {
+        const a = axes(w, h, top + labelH + pillH + 26, hi || 1, labels, lo)
         s += a.s + `<path class="line" d="${pathOf(pts(vals, a.L, a.pw, a.T, a.ph, hi || 1, lo))}" fill="none" stroke="${PAL[0]}" stroke-width="2.5"/>`
-        s += `<text x="20" y="${top + 62}" class="l">${esc(String(labels[0] ?? ''))} – ${esc(String(labels[labels.length - 1] ?? ''))}</text>`
-      } else {
-        s += `<text x="20" y="${h - 14}" class="l">Multi-select panel — filtering stays with the fidelity slicer</text>`
+        s += `<text x="12" y="${top + labelH + pillH + 20}" class="l">${esc(String(labels[0] ?? ''))} – ${esc(String(labels[labels.length - 1] ?? ''))}</text>`
+      } else if (footerH) {
+        s += `<text x="12" y="${h - 8}" class="l">Multi-select panel — filtering stays with the fidelity slicer</text>`
       }
       return s
     }

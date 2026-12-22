@@ -115,7 +115,23 @@ html,body{background:#060a14!important;color:#f4f7fc}
 .catalog-container .card{color:#173f5f}
 .brand{color:#f4f7fc!important}.catalog-container .card h2,.catalog-container .card h3{color:#173f5f}
 .catalog-container header h1{color:#173f5f}
-</style></head><body><script>history.scrollRestoration="manual";addEventListener("load",()=>setTimeout(()=>scrollTo(0,0),50))</script>
+/* Docs header has no hamburger, so keep the primary links reachable where
+   the landing CSS hides .nav-links (<=1080px): a second, scrollable row. */
+@media (max-width:1080px){
+  .nav{flex-wrap:wrap;row-gap:4px}
+  .nav-links{display:flex;order:3;flex:1 1 100%;overflow-x:auto;scrollbar-width:none}
+  .nav-links::-webkit-scrollbar{display:none}
+  .nav-links a{white-space:nowrap;padding:7px 11px}
+  .docs-hero{padding-top:152px}
+}
+</style><script>/* Footer status: start the fetch in <head> and apply it the moment
+   the footer is parsed; the end-of-body script ran after the heavy
+   catalog render, so "Checking server…" sat there for seconds. */
+window.__pbStatus=fetch('/api/version').then(r=>r.json())
+ .then(v=>`${v.name} ${v.version} online`).catch(()=>'Server status unknown');
+new MutationObserver((_,o)=>{const e=document.getElementById('footStatus');
+ if(e){o.disconnect();window.__pbStatus.then(t=>{e.textContent=t})}})
+ .observe(document.documentElement,{childList:true,subtree:true});</script></head><body><script>history.scrollRestoration="manual";addEventListener("load",()=>setTimeout(()=>scrollTo(0,0),50))</script>
 <header class="nav" id="nav">
   <a href="/" class="brand" aria-label="PowerBIN home"><img class="brand-mark" src="/favicon.png" alt="" width="32" height="32">PowerBIN</a>
   <nav class="nav-links" aria-label="Primary">
@@ -145,7 +161,7 @@ const cards=[
 ['Live Line Chart','Monthly revenue, streaming','live'],
 ['Particle Line','Monthly revenue, particles','particle'],
 ['Ring Chart','Category progress rings','ring'],
-['Radial Chart','Monthly revenue cycle','radial'],
+['Radial Chart','Revenue by destination','radial'],
 ['Profit/Loss Line','Monthly revenue change','profitloss'],
 ['Light Band','Effect, light follows the curve','fx-lightband'],
 ['Aurora Strands','Effect, strands of light','fx-aurora'],
@@ -157,14 +173,14 @@ const cards=[
 ['Chord','Category and destination','chord'],
 ['Sunburst','Category share of revenue','sunburst'],
 ['Treemap','Revenue by category','treemap'],
-['Gauge','Top category share','gauge'],
+['Gauge','Top destination share of top-12 revenue','gauge'],
 ['Funnel','Top destinations by QTY','funnel'],
-['Waterfall','Monthly revenue build-up','waterfall'],
+['Waterfall','Revenue build-up by destination','waterfall'],
 ['Bullet','Category QTY vs target','bullet'],
-['Radar','Top categories profile','radar'],
+['Radar','Revenue vs invoice by period','radar'],
 ['Heatmap','Month × Category QTY','heatmap'],
 ['Calendar Heatmap','Daily QTY','calendar'],
-['Word Cloud','Top product codes','wordcloud'],
+['Word Cloud','Destinations & categories by revenue','wordcloud'],
 ['Gantt','Category active months','gantt'],
 ['Network Graph','Destinations network','network'],
 ['Boxplot','Price distribution by category','boxplot'],
@@ -183,7 +199,7 @@ const cards=[
 ['Pictogram','Top destination share','pictogram'],
 ];
 const grid=document.getElementById('grid');
-cards.forEach(([t,s,id])=>{const d=document.createElement('div');d.className='card';d.innerHTML=`<h3>${t}</h3><div class="chart" id="${id}"></div>`;grid.appendChild(d);});
+cards.forEach(([t,s,id])=>{const d=document.createElement('div');d.className='card';d.innerHTML=`<h3>${t}</h3><small>${s}</small><div class="chart" id="${id}"></div>`;grid.appendChild(d);});
 const C=id=>{const ch=echarts.init(document.getElementById(id));
  const orig=ch.setOption.bind(ch);
  ch.setOption=o=>{if(o&&(o.xAxis||o.yAxis)&&!o.grid)o.grid={left:6,right:18,top:26,bottom:6,containLabel:true};
@@ -227,8 +243,12 @@ ${cats.map(c=>`<span style="text-align:right;font-weight:600;font-size:11px;colo
 </div><p style="font-size:12px;color:#5b7186;margin:10px 2px 0">Month \u00d7 category QTY \u00b7 darker = more</p>`;})();
 C('calendar').setOption({tooltip:tip,visualMap:{min:0,max:Math.max(...D.cal.map(x=>x[1])),orient:'horizontal',left:'center',bottom:0,inRange:{color:['#e8f6ff','#12b5a5','#0f4c5c']}},calendar:{range:'2022',cellSize:['auto',15],top:30},series:[{type:'heatmap',coordinateSystem:'calendar',data:D.cal.filter(x=>x[0].startsWith('2022'))}]});
 // word cloud original HTML
-(()=>{const el=document.getElementById('wordcloud');el.className='chart wc';const mx=D.prod[0][1];
-el.innerHTML=D.prod.map((x,i)=>`<span style="font-size:${13+30*x[1]/mx}px;color:${PAL[i%10]}" title="${fmt(x[1])}">${x[0]}</span>`).join('');})();
+(()=>{const el=document.getElementById('wordcloud');el.className='chart wc';
+el.style.cssText='display:flex;flex-wrap:wrap;align-content:center;justify-content:center;align-items:center;text-align:center';
+const names={IRQ:'Irak',AFG:'Afganistan',AZE:'Azerbaijan',PAK:'Pakistan',BHR:'Bahrain',ROU:'Rumania',KWT:'Kuwait',UAE:'Uni Emirat Arab',AUS:'Australia',OMN:'Oman',FIN:'Finlandia',DJI:'Djibouti',CHN:'Tiongkok',TKM:'Turkmenistan'};
+const words=[...D.dest.map(x=>[names[x[0]]||x[0],x[1]]),...D.cat].sort((a,b)=>b[1]-a[1]);
+const mx=words[0][1];
+el.innerHTML=words.map((x,i)=>`<span style="font-size:${Math.round(13+27*Math.sqrt(x[1]/mx))}px;color:${PAL[i%10]}" title="${x[0]} · ${fmt(x[1])}">${x[0]}</span>`).join('');})();
 // gantt: category span by year-month index approx from stream years
 (()=>{const cats=D.topcat.slice(0,6);
 C('gantt').setOption({tooltip:tip,xAxis:{type:'value',min:0,max:42,axisLabel:{formatter:v=>'M'+v}},yAxis:{type:'category',data:cats},series:[{type:'custom',renderItem:(p,api)=>{const y=api.value(0),s=api.coord([api.value(1),y]),e=api.coord([api.value(2),y]);return{type:'rect',shape:{x:s[0],y:s[1]-11,width:e[0]-s[0],height:22,r:6},style:{fill:PAL[y%10]}};},data:cats.map((c,i)=>[i,i*2,42-i])}]});})();
@@ -307,7 +327,7 @@ series:[{type:'line',smooth:true,symbol:'none',data:v.slice(-12),lineStyle:{colo
 const catData={months:D.ym.map(x=>[x[0],x[1][0],x[1][2]||0,x[1][1]||0]),cats:D.cat,dests:D.dest,
  destNames:{IRQ:'Irak',AFG:'Afganistan',AZE:'Azerbaijan',PAK:'Pakistan',BHR:'Bahrain',
  ROU:'Rumania',KWT:'Kuwait',ARE:'Uni Emirat Arab',UAE:'Uni Emirat Arab',AUS:'Australia',
- OMN:'Oman',FIN:'Finlandia',DJI:'Djibouti'}};
+ OMN:'Oman',FIN:'Finlandia',DJI:'Djibouti',CHN:'Tiongkok',TKM:'Turkmenistan'}};
 /* treemap/kpi render as themselves now (canvas catalog); aliasing
    treemap->sunburst made the Treemap card draw a sunburst. Rendering
    is lazy (IntersectionObserver in bklit-catalog.js): offscreen cards
@@ -324,9 +344,16 @@ const renderCards=()=>cards.map(c=>c[2]).forEach(t=>{
  /* Funnel stages are the top destinations by QTY, four stages only:
     feeding every category made the catalog append an "Other" stage
     (26%) below a 19% stage, so the percents went back up. */
- const data=t==='funnel'?{...catData,cats:D.destq.slice(0,4)}:catData;
+ const named=rows=>rows.map(([c,v])=>[catData.destNames[c]||c,v]);
+ const data=t==='funnel'?{...catData,cats:named(D.destq.slice(0,4))}
+  :t==='gauge'?{...catData,cats:named(D.dest)}
+  :t==='waterfall'?{...catData,buildup:true,months:named(D.dest.slice(0,8)).map(([n,v])=>[n,v,0,0])}
+  :t==='radial'?{...catData,months:named(D.dest.slice(0,10)).map(([n,v])=>[n,v,0,0])}
+  :catData;
  PowerBACatalog.render(el,alias[t]||t,data,'Default',design)});
-renderCards();
+/* Defer one tick so the footer (and its server status) parses and
+   paints before 40+ chart mounts block the main thread. */
+setTimeout(renderCards,0);
 addEventListener('powerba:replay',renderCards);
 
 addEventListener('resize',()=>document.querySelectorAll('.chart').forEach(el=>{const i=echarts.getInstanceByDom(el);i&&i.resize();}));
@@ -343,8 +370,8 @@ addEventListener('resize',()=>document.querySelectorAll('.chart').forEach(el=>{c
         <p>Open Power BI files anywhere — browser, desktop and CLI, on your own server.</p>
         <span class="status"><i class="live"></i><span id="footStatus">Checking server…</span></span>
       </div>
-      <div><h3>Product</h3><ul><li><a href="/#dashboards">Dashboards</a></li><li><a href="/visuals">Visuals</a></li><li><a href="/designs">Designs</a></li><li><a href="/#publish">Publish</a></li><li><a href="/app">Open a file</a></li></ul></div>
-      <div><h3>Developers</h3><ul><li><a href="https://github.com/ghozali25/PowerBIN">GitHub</a></li><li><a href="/#features">Features</a></li><li><a href="/#platform">Platform</a></li><li><a href="/#faq">FAQ</a></li></ul></div>
+      <div><h5>Product</h5><ul><li><a href="/#dashboards">Dashboards</a></li><li><a href="/visuals">Visuals</a></li><li><a href="/designs">Designs</a></li><li><a href="/#publish">Publish</a></li><li><a href="/app">Open a file</a></li></ul></div>
+      <div><h5>Developers</h5><ul><li><a href="https://github.com/ghozali25/PowerBIN">GitHub</a></li><li><a href="/#features">Features</a></li><li><a href="/#platform">Platform</a></li><li><a href="/#faq">FAQ</a></li></ul></div>
     </div>
   </div>
   <div class="wordmark" aria-hidden="true">powerbin</div>
@@ -357,11 +384,9 @@ addEventListener('resize',()=>document.querySelectorAll('.chart').forEach(el=>{c
 (() => {
   const cards=[...document.querySelectorAll('.card')];
   const name=c=>(c.querySelector('h2,h3')?.textContent||'').trim();
-  const used=new Set([...document.querySelectorAll('[id]')].map(e=>e.id));
-  cards.forEach((c,i)=>{ if(c.id) return; const base=name(c).toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'')||('card-'+i); let id=base,k=2; while(used.has(id)) id=base+'-'+(k++); used.add(id); c.id=id; });
+  cards.forEach((c,i)=>{ if(!c.id) c.id='card-'+i; });
   const anchorNav=document.getElementById('docsAnchorNav');
-  if(anchorNav) anchorNav.innerHTML=cards.map(c=>`<a href="#${c.id}" data-card="${c.id}">${name(c)}</a>`).join('');
-  if(location.hash.length>1){ const t=document.getElementById(decodeURIComponent(location.hash.slice(1))); if(t&&t.classList.contains('card')) t.scrollIntoView({block:'start'}); }
+  if(anchorNav) anchorNav.innerHTML=`<span class="docs-crumb"><a href="/">Home</a> / <b>Visuals</b></span>`+cards.map(c=>`<a href="#${c.id}" data-card="${c.id}">${name(c)}</a>`).join('');
   const input=document.getElementById('docsSearch'), count=document.getElementById('docsCount');
   const apply=q=>{ q=q.trim().toLowerCase(); let n=0;
     cards.forEach(c=>{ const hit=!q||c.textContent.toLowerCase().includes(q); c.style.display=hit?'':'none'; if(hit)n++; });
@@ -384,11 +409,8 @@ addEventListener('resize',()=>document.querySelectorAll('.chart').forEach(el=>{c
   document.getElementById('paletteBtn').onclick=open;
   /* Footer server status (the landing script that fills this is not
      loaded on docs pages, so it sat on "Checking server…" forever). */
-  fetch('/api/version').then(r=>r.json())
-    .then(v=>{ const e=document.getElementById('footStatus');
-      if(e) e.textContent=`${v.name} ${v.version} online`; })
-    .catch(()=>{ const e=document.getElementById('footStatus');
-      if(e) e.textContent='Server status unknown'; });
+  (window.__pbStatus||Promise.resolve('Server status unknown')).then(t=>{
+    const e=document.getElementById('footStatus'); if(e) e.textContent=t; });
 })();
 </script>
 <style>html,body{background:#060a14!important;color:#f4f7fc}body{padding-left:0!important}.docs-hero h1{color:#f4f7fc}.catalog-container .card h2,.catalog-container .card h3{color:#173f5f}
@@ -397,6 +419,8 @@ main>*{min-width:0}.catalog-container{min-width:0}
 .docs-anchor-nav{position:sticky;top:80px;z-index:40;display:flex;gap:8px;overflow-x:auto;margin:16px 32px 0;padding:10px 14px;background:rgba(219,231,243,.94);backdrop-filter:blur(8px);border:1px solid #dbe4ec;border-radius:14px;scrollbar-width:thin}
 .docs-anchor-nav a{flex:0 0 auto;padding:6px 13px;border-radius:999px;background:#fff;color:#173a5e;font:600 12px "Segoe UI",system-ui,sans-serif;text-decoration:none;border:1px solid #dbe4ec}
 .docs-anchor-nav a:hover{border-color:#f97316;color:#f97316}
-footer.footer h3{color:#f4f7fc}
+.docs-crumb{flex:0 0 auto;align-self:center;font:600 12px "Segoe UI",system-ui,sans-serif;color:#5b7186;padding-right:4px}
+.docs-crumb a{border:none;background:none;padding:0;color:#173a5e}
+footer.footer h5{color:#f4f7fc}
 .grid{grid-template-columns:repeat(auto-fit,minmax(min(430px,100%),1fr))}
-@media(max-width:800px){.docs-anchor-nav{margin-left:14px;margin-right:14px}}html{scroll-padding-top:128px}</style></body></html>
+@media(max-width:800px){.docs-anchor-nav{margin-left:14px;margin-right:14px}}</style></body></html>

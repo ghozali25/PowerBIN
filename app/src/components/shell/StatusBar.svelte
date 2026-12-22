@@ -265,4 +265,16 @@
     margin-left: 10px;
     color: var(--color-text-subtle);
   }
+
+  /* Mobile (390px): shrink the zoom slider and cells so the bar fits
+     instead of clipping the fit button off the right edge. */
+  @media (max-width: 640px) {
+    .status-bar { padding: 0 4px 0 8px; overflow: hidden; }
+    .text { margin-right: 6px; }
+    .cell { flex: none; max-width: none; margin-left: 2px; padding: 0 4px; }
+    .cell.data, .cell.diag, .message { display: none; }
+    .zoom { margin-left: auto; gap: 2px; }
+    .zoom input { width: 52px; }
+    .pct { min-width: 34px; }
+  }
 </style>

@@ -118,3 +118,23 @@ test('enabled-by-state: clipboard/quick-measure explain missing state', () => {
   assert.match(buttons.get('paste')!.unavailable!, /Copy or Cut/)
   assert.match(buttons.get('quick-measure')!.unavailable!, /Select a measure/)
 })
+
+test('read-only sample: New measure/Animated/Refresh/Transform/Get data disabled with the reason', () => {
+  const sample = ctx('report')
+  sample.canEdit = false
+  sample.readOnlyReason = 'Sample is read-only: open your own file to edit, save or publish.'
+  const buttons = buildRibbon(sample).flatMap((t) => tabButtons(t))
+  for (const id of ['new-measure', 'new-column', 'quick-measure', 'convert-animated', 'convert-fidelity', 'refresh', 'transform-data', 'get-data']) {
+    const found = buttons.filter((b) => b.id === id)
+    assert.ok(found.length > 0, id)
+    for (const b of found) {
+      assert.equal(b.enabled, false, `${id} enabled in the read-only sample`)
+      assert.match(b.unavailable ?? b.title ?? '', /read-only/, `${id} without the read-only reason`)
+    }
+  }
+  const transform = buttons.find((b) => b.id === 'transform-data')!
+  for (const m of transform.menu ?? []) {
+    if (m.header || m.separator) continue
+    assert.equal(m.enabled, false, `transform menu '${m.label}' enabled in the read-only sample`)
+  }
+})

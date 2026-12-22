@@ -107,16 +107,22 @@ function animate(el,draw,dur){
   draw(1-Math.pow(1-p,3));if(p<1)track(el,requestAnimationFrame(step))};
  track(el,requestAnimationFrame(step));
 }
-function axes(ctx,w,h,max,labels){
- const L=52,R=18,T=14,B=26,pw=w-L-R,ph=h-T-B;
+const MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const axisLabel=s=>{const m=String(s).match(/^(\d{4})-(\d{1,2})/);return m?MON[Number(m[2])-1]:String(s)};
+function axes(ctx,w,h,max,labels,centred){
+ const L=52,R=18,T=14,B=centred&&labels&&labels.some(s=>String(s).length>9)?58:26,pw=w-L-R,ph=h-T-B;
  ctx.strokeStyle=gridC();ctx.fillStyle=mut();ctx.font='10px "Segoe UI"';ctx.textAlign='right';
  for(let i=0;i<=4;i++){const y=T+ph-ph*i/4;
   ctx.beginPath();ctx.moveTo(L,y);ctx.lineTo(w-R,y);ctx.stroke();
   ctx.fillText(compact(max*i/4),L-6,y+3)}
- if(labels){labels.forEach((s,i)=>{if(labels.length>8&&i%Math.ceil(labels.length/8))return;
-   const x=L+pw*(labels.length===1?.5:i/(labels.length-1));
-   ctx.textAlign=i===0?'left':i===labels.length-1?'right':'center';
-   ctx.fillText(s,i===0?Math.max(2,x-14):i===labels.length-1?Math.min(w-2,x+14):x,h-8)})}
+ if(labels){ctx.font=(labels.length>8?'9px':'10px')+' "Segoe UI"';
+  const long=centred&&labels.some(s=>String(s).length>9);
+  labels.forEach((s,i)=>{if(labels.length>12&&i%Math.ceil(labels.length/12))return;
+   const x=L+pw*(centred?(i+.5)/labels.length:labels.length===1?.5:i/(labels.length-1));
+   if(long){ctx.save();ctx.translate(x,h-B+14);ctx.rotate(-0.5);ctx.textAlign='right';
+    ctx.fillText(s,0,0);ctx.restore();return}
+   ctx.textAlign=centred?'center':i===0?'left':i===labels.length-1?'right':'center';
+   ctx.fillText(s,centred?x:i===0?Math.max(2,x-14):i===labels.length-1?Math.min(w-2,x+14):x,h-8)})}
  return {L,R,T,B,pw,ph};
 }
 function linePath(ctx,pts){ctx.beginPath();pts.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]))}
@@ -311,36 +317,63 @@ function ringChart(el,d){
 }
 function radialChart(el,d){
  const {ctx,size}=setup(el),ms=monthsOf(d).slice(-12),max=Math.max(...ms.map(m=>m[1]),1);
+ const total=ms.reduce((a,m)=>a+m[1],0);
  animate(el,p=>{const[w,h]=size();ctx.clearRect(0,0,w,h);
-  const cx=w/2,cy=h/2,R=Math.min(w,h)/2-30;
+  const cx=w/2,cy=h/2-8,R=Math.min(w,h)/2-42;
   [0.4,0.7,1].forEach(f=>{ctx.beginPath();ctx.arc(cx,cy,R*f,0,7);
    ctx.strokeStyle=gridC();ctx.stroke()});
   ms.forEach((m,i)=>{const a=-Math.PI/2+i/ms.length*Math.PI*2;
-   const len=R*(0.18+0.82*m[1]/max)*p;
-   ctx.strokeStyle=(d.pal||PAL)[i%10];ctx.lineWidth=Math.max(5,R*.11);ctx.lineCap='round';
-   ctx.beginPath();ctx.moveTo(cx+Math.cos(a)*R*.16,cy+Math.sin(a)*R*.16);
-   ctx.lineTo(cx+Math.cos(a)*len,cy+Math.sin(a)*len);ctx.stroke();
+   const len=R*(0.18+0.82*Math.sqrt(m[1]/max))*p;
+   const col=(d.pal||PAL)[i%10];
+   if(d.design==='Glow'){ctx.shadowColor=col;ctx.shadowBlur=12}
+   if(d.design==='Dots'){ctx.fillStyle=col;
+    for(let k=1;k<=8;k++){const rr=R*.16+(len-R*.16)*k/8;
+     ctx.beginPath();ctx.arc(cx+Math.cos(a)*rr,cy+Math.sin(a)*rr,3.2,0,7);ctx.fill()}}
+   else{ctx.strokeStyle=col;ctx.lineWidth=d.design==='Lines'?2.5:Math.max(5,R*.11);ctx.lineCap='round';
+    ctx.beginPath();ctx.moveTo(cx+Math.cos(a)*R*.16,cy+Math.sin(a)*R*.16);
+    ctx.lineTo(cx+Math.cos(a)*len,cy+Math.sin(a)*len);ctx.stroke()}
+   ctx.shadowBlur=0;
    ctx.fillStyle=mut(d);ctx.font='10px "Segoe UI"';ctx.textAlign='center';
-   ctx.fillText(String(m[0]).slice(5),cx+Math.cos(a)*(R+14),cy+Math.sin(a)*(R+14)+3)})});
+   ctx.fillText(axisLabel(m[0]),cx+Math.cos(a)*(R+16),cy+Math.sin(a)*(R+16)+3)});
+  ctx.beginPath();ctx.arc(cx,cy,34,0,7);
+  ctx.fillStyle=dark()?'#18181b':'#ffffff';ctx.fill();
+  ctx.strokeStyle=gridC();ctx.stroke();
+  ctx.fillStyle=ink(d);ctx.font='800 15px "Segoe UI"';ctx.textAlign='center';
+  ctx.fillText(compact(total),cx,cy+2);
+  ctx.fillStyle=mut(d);ctx.font='10px "Segoe UI"';
+  ctx.fillText(d.centreLabel||'Revenue',cx,cy+17)});
 }
 function radarChart(el,d){
- const {ctx,size}=setup(el),cats=catsOf(d).slice(0,5);
- const metrics=['Revenue','Share','Rank','Growth','Volume'];
- const vals=cats.map((c,i)=>metrics.map((_,j)=>
-  j===0?c[1]/cats[0][1]:0.35+0.6*Math.abs(Math.sin(i*2.1+j*1.3))));
+ const {ctx,size}=setup(el),ms=monthsOf(d);
+ const per=Math.max(1,Math.ceil(ms.length/8)),buckets=[];
+ for(let i=0;i<ms.length;i+=per){const c=ms.slice(i,i+per);
+  buckets.push([c[0][0],c.reduce((a,m)=>a+m[1],0),c.reduce((a,m)=>a+(m[2]||0),0)])}
+ const maxR=Math.max(...buckets.map(b=>b[1]),1),maxI=Math.max(...buckets.map(b=>b[2]),1);
+ const series=[['Revenue',buckets.map(b=>Math.sqrt(b[1]/maxR)),(d.pal||PAL)[0]],
+               ['Invoice',buckets.map(b=>Math.sqrt(b[2]/maxI)),(d.pal||PAL)[2]]];
  animate(el,p=>{const[w,h]=size();ctx.clearRect(0,0,w,h);
-  const cx=w/2,cy=h/2,R=Math.min(w,h)/2-38;
-  const pt=(j,f)=>{const a=-Math.PI/2+j/metrics.length*Math.PI*2;
+  const cx=w/2,cy=(h-22)/2,R=Math.min(w,h-22)/2-40,n=buckets.length;
+  const pt=(j,f)=>{const a=-Math.PI/2+j/n*Math.PI*2;
    return[cx+Math.cos(a)*R*f,cy+Math.sin(a)*R*f]};
   [0.33,0.66,1].forEach(f=>{ctx.beginPath();
-   metrics.forEach((_,j)=>{const[x,y]=pt(j,f);j?ctx.lineTo(x,y):ctx.moveTo(x,y)});
+   buckets.forEach((_,j)=>{const[x,y]=pt(j,f);j?ctx.lineTo(x,y):ctx.moveTo(x,y)});
    ctx.closePath();ctx.strokeStyle=gridC();ctx.stroke()});
-  metrics.forEach((m,j)=>{const[x,y]=pt(j,1.14);ctx.fillStyle=mut(d);
-   ctx.font='11px "Segoe UI"';ctx.textAlign='center';ctx.fillText(m,x,y)});
-  vals.forEach((v,i)=>{ctx.beginPath();
-   v.forEach((f,j)=>{const[x,y]=pt(j,f*p);j?ctx.lineTo(x,y):ctx.moveTo(x,y)});
-   ctx.closePath();if(d.design!=='Outline'){ctx.fillStyle=(d.pal||PAL)[i]+'33';ctx.fill()}if(d.design==='Dots')v.forEach((f,j)=>{const[x,y]=pt(j,f*p);ctx.fillStyle=(d.pal||PAL)[i];ctx.beginPath();ctx.arc(x,y,4,0,7);ctx.fill()});
-   ctx.strokeStyle=(d.pal||PAL)[i];ctx.lineWidth=2;ctx.stroke()})});
+  buckets.forEach((b,j)=>{const[x,y]=pt(j,1.16);ctx.fillStyle=mut(d);
+   ctx.font='10px "Segoe UI"';ctx.textAlign='center';
+   const m=String(b[0]).match(/^(\d{4})-(\d{1,2})/);
+   ctx.fillText(m?MON[Number(m[2])-1]+' '+m[1].slice(2):String(b[0]),x,y+3)});
+  series.forEach(([name,vals,col])=>{ctx.beginPath();
+   vals.forEach((f,j)=>{const[x,y]=pt(j,f*p);j?ctx.lineTo(x,y):ctx.moveTo(x,y)});
+   ctx.closePath();
+   if(d.design==='Glow'){ctx.shadowColor=col;ctx.shadowBlur=10}
+   if(d.design!=='Outline'){ctx.fillStyle=col+'2e';ctx.fill()}
+   ctx.strokeStyle=col;ctx.lineWidth=2;ctx.stroke();ctx.shadowBlur=0;
+   if(d.design==='Dots'||d.design==='Glow')vals.forEach((f,j)=>{const[x,y]=pt(j,f*p);
+    ctx.fillStyle=col;ctx.beginPath();ctx.arc(x,y,3.5,0,7);ctx.fill()})});
+  ctx.font='600 11px "Segoe UI"';ctx.textAlign='left';
+  series.forEach(([name,,col],i)=>{const x=cx-70+i*82;
+   ctx.fillStyle=col;ctx.beginPath();ctx.arc(x,h-10,5,0,7);ctx.fill();
+   ctx.fillStyle=ink(d);ctx.fillText(name,x+9,h-6)})});
 }
 function funnelChart(el,d){
  const {ctx,size}=setup(el),cats=catsOf(d).slice(0,6),max=cats[0]?cats[0][1]:1;
@@ -358,16 +391,27 @@ function funnelChart(el,d){
 }
 function waterfallChart(el,d){
  const {ctx,size}=setup(el),ms=monthsOf(d).slice(-10);
- const diffs=ms.map((m,i)=>i?m[1]-ms[i-1][1]:m[1]);
- let run=0;const bars=diffs.map(v=>{const s=run;run+=v;return[s,run,v]});
+ /* buildup: each bar is an increment stacked on the running total
+    (revenue by destination); default: month-over-month changes. */
+ const buildup=!!d.buildup;
+ let run=0;const bars=ms.map((m,i)=>{
+  if(buildup){const s0=run;run+=m[1];return[s0,run,m[1],m[0]]}
+  const diff=i?m[1]-ms[i-1][1]:m[1];const s0=run;run+=diff;return[s0,run,diff,m[0]]});
+ if(buildup)bars.push([0,run,run,'Total']);
  const max=Math.max(...bars.flatMap(b=>[b[0],b[1]]),1);
  animate(el,p=>{const[w,h]=size();ctx.clearRect(0,0,w,h);
-  const a=axes(ctx,w,h,max,ms.map(m=>String(m[0]).slice(2)));
+  const a=axes(ctx,w,h,max,bars.map(b=>axisLabel(b[3])),true);
   const bw=a.pw/bars.length*.55,Y=v=>a.T+a.ph-a.ph*v/max;
   bars.forEach((b,i)=>{const x=a.L+a.pw*(i+.5)/bars.length-bw/2;
    const top=Y(Math.max(b[0],b[1])),bot=Y(Math.min(b[0],b[1]));
-   ctx.fillStyle=b[2]>=0?(d.pal||PAL)[6]:'#e5484d';ctx.beginPath();
-   ctx.roundRect(x,top, bw,Math.max(2,(bot-top)*p),3);ctx.fill();
+   const isTotal=buildup&&i===bars.length-1;
+   const col=isTotal?(d.pal||PAL)[0]:buildup?(d.pal||PAL)[i%10]:b[2]>=0?(d.pal||PAL)[6]:'#e5484d';
+   if(d.design==='Glow'){ctx.shadowColor=col;ctx.shadowBlur=10}
+   ctx.beginPath();
+   ctx.roundRect(x,top,bw,Math.max(2,(bot-top)*p),d.design==='Sharp'?0:3);
+   if(d.design==='Outline'){ctx.fillStyle=col+'33';ctx.fill();ctx.strokeStyle=col;ctx.lineWidth=2;ctx.stroke()}
+   else{ctx.fillStyle=col;ctx.fill()}
+   ctx.shadowBlur=0;
    if(i<bars.length-1){ctx.strokeStyle=mut(d);ctx.setLineDash([3,3]);
     ctx.beginPath();ctx.moveTo(x+bw,Y(b[1]));
     ctx.lineTo(a.L+a.pw*(i+1.5)/bars.length-bw/2,Y(b[1]));ctx.stroke();ctx.setLineDash([])}})});
@@ -1287,12 +1331,12 @@ const RENDER={
    Canvas = a handful of
    nodes, correct maths, one shared geo fetch. */
 const CANVAS_FIRST=new Set(['gauge','ring','gantt','choropleth',
- 'globebklit','treemap','kpi','sparkline']);
+ 'globebklit','treemap','kpi','sparkline','funnel','waterfall','radial','radar']);
 /* Lazy rendering: a catalog page holds 40+ charts; rendering all of
    them up front (React trees, SVG maps, rAF loops) made first paint
    carry ~5,000 DOM nodes. Defer each chart until it is within 800px
    of the viewport; the card box already reserves its height. */
-const pending=new WeakMap();
+const pending=new Map();
 const rendered=new Map(); /* el -> last render args, for theme flips */
 let lazyIO=null;
 /* Canvas charts bake theme colours at draw time; a light->dark toggle
@@ -1342,14 +1386,14 @@ window.PowerBACatalog={TYPES,EFFECTS,VARIANTS:VARIANTS.map(v=>v[0]),DESIGNS,desi
   const eager=data&&data.eager;
   if(!eager&&'IntersectionObserver' in window){
    const r=el.getBoundingClientRect();
-   const near=el.isConnected&&r.height>0&&r.bottom>-800&&r.top<innerHeight+800;
+   const near=el.isConnected&&r.height>0&&r.bottom>-2400&&r.top<innerHeight+2400;
    if(!near){
     pending.set(el,[type,data,variant,design]);
     if(!lazyIO)lazyIO=new IntersectionObserver(entries=>{
      entries.forEach(en=>{if(!en.isIntersecting)return;
       const job=pending.get(en.target);if(!job)return;
       pending.delete(en.target);lazyIO.unobserve(en.target);
-      renderNow(en.target,...job)})},{rootMargin:'800px 0px'});
+      renderNow(en.target,...job)})},{rootMargin:'2400px 0px'});
     lazyIO.observe(el);return;
    }
   }
