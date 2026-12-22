@@ -27,6 +27,7 @@
     sort,
     filter,
     version,
+    retry = 0,
     selectedColumn,
     onsort,
     onselectcolumn,
@@ -40,6 +41,8 @@
     filter: string
     /** Bumped when the table's data changes (refresh, CSV load, derived column). */
     version: number
+    /** Bumped to re-run the same query (Apply again after a SQL error). */
+    retry?: number
     selectedColumn: string | null
     onsort: (column: string) => void
     onselectcolumn: (column: GridColumn) => void
@@ -93,7 +96,7 @@
   function widthOf(c: GridColumn): number {
     const min = c.dataType === 'dateTime' ? 150 : c.numeric ? 90 : 110
     const badge = c.kind === 'calculated' || c.kind === 'derived' ? 22 : 0
-    return widths[c.name] ?? Math.min(300, Math.max(min, Math.round(c.name.length * 7.5) + 48 + badge))
+    return widths[`${table}|${c.name}`] ?? Math.min(300, Math.max(min, Math.round(c.name.length * 7.5) + 48 + badge))
   }
 
   function rowAt(row: number): Cell[] | undefined {
@@ -109,6 +112,7 @@
   $effect(() => {
     const q = query
     void version
+    void retry
     untrack(() => {
       const queryChanged = q !== lastQuery
       if (table !== lastTable) {
@@ -197,7 +201,7 @@
     const startX = event.clientX
     const start = widthOf(c)
     const move = (e: PointerEvent) => {
-      widths = { ...widths, [c.name]: Math.max(48, Math.round(start + e.clientX - startX)) }
+      widths = { ...widths, [`${table}|${c.name}`]: Math.max(48, Math.round(start + e.clientX - startX)) }
     }
     const up = () => {
       resizedAt = performance.now()
@@ -209,6 +213,7 @@
   }
 
   function headerKey(event: KeyboardEvent, c: GridColumn) {
+    if ((event.target as Element).closest('button')) return
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault()
       onselectcolumn(c)
@@ -224,7 +229,7 @@
   }
 </script>
 
-<div class="scroller" bind:this={scroller} bind:clientHeight={viewportHeight} {onscroll} role="grid" aria-rowcount={total} aria-colcount={columns.length}>
+<div class="scroller" bind:this={scroller} bind:clientHeight={viewportHeight} {onscroll} role="grid" aria-rowcount={total} aria-colcount={columns.length} aria-busy={inflight > 0} aria-label={inflight > 0 ? `${table} rows, updating` : `${table} rows`}>
   <div class="header" style:width={`${totalWidth}px`} style:height={`${HEADER_HEIGHT}px`} role="row">
     <div class="corner rownum" style:width={`${rowNumberWidth}px`} role="columnheader">#</div>
     {#each columns as c (c.name)}

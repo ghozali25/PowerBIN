@@ -104,6 +104,7 @@
   let sortByOpen = $state(false)
   let renaming = $state<{ id: number; name: string; value: string; x: number; y: number; width: number; error: string | null; busy: boolean } | null>(null)
   let peopleColumn = $state<string | null>(null)
+  let gridRetry = $state(0)
 
   $effect(() => {
     const requested = parsePeople
@@ -163,7 +164,11 @@
   }
 
   function applyFilter() {
-    appliedFilter = filterInput.trim()
+    const next = filterInput.trim()
+    // Re-applying the same expression after an error must retry it, not
+    // no-op against the unchanged applied filter.
+    if (next === appliedFilter) gridRetry += 1
+    else appliedFilter = next
   }
 
   function clearFilter() {
@@ -454,8 +459,9 @@
           onkeydown={filterKey}
           aria-label="SQL filter (WHERE expression)"
           aria-describedby="filter-help"
+          aria-invalid={info.error != null && appliedFilter !== ''}
         />
-        <button class="tool" onclick={applyFilter} disabled={filterInput.trim() === appliedFilter} title="Apply the filter (Enter)">Apply</button>
+        <button class="tool" onclick={applyFilter} disabled={filterInput.trim() === appliedFilter && info.error == null} title={info.error != null && filterInput.trim() === appliedFilter ? 'Retry the filter (Enter)' : 'Apply the filter (Enter)'}>{info.error != null && filterInput.trim() === appliedFilter ? 'Retry' : 'Apply'}</button>
         {#if appliedFilter || filterInput}
           <button class="icon-btn" onclick={clearFilter} title="Clear the filter (Esc)" aria-label="Clear the filter"><Icon name="close" size={12} /></button>
         {/if}
@@ -463,8 +469,8 @@
           <Icon name="info" size={14} />
         </button>
         <span class="count muted" aria-live="polite">
-          {#if info.loading}<span class="spinner" aria-hidden="true"></span>{/if}
-          {info.totalRows.toLocaleString()} {info.filter ? 'matching rows' : 'rows'}
+          {#if info.loading}<span class="spinner" aria-hidden="true"></span><span class="sr-only">Updating, previous count: </span>{/if}
+          {info.totalRows.toLocaleString()} {info.filter ? 'matching rows' : 'rows'}{filterInput.trim() !== appliedFilter ? ' (filter not applied yet)' : ''}
         </span>
       </div>
       <p id="filter-help" class="help" class:open={helpOpen}>
@@ -485,6 +491,7 @@
             {sort}
             filter={appliedFilter}
             {version}
+            retry={gridRetry}
             {selectedColumn}
             onsort={cycleSort}
             onselectcolumn={selectColumn}
