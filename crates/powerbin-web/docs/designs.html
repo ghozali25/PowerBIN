@@ -1,6 +1,6 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 100 100%27%3E%3Ccircle cx=%2750%27 cy=%2750%27 r=%2746%27 fill=%27%230e7490%27/%3E%3Ctext x=%2750%27 y=%2766%27 font-size=%2752%27 text-anchor=%27middle%27 fill=%27white%27 font-family=%27sans-serif%27 font-weight=%27bold%27%3EP%3C/text%3E%3C/svg%3E"><title>Designs · PowerBIN</title>
-<script src="/docs-assets/js/powerba-anim.js"></script><script src="/docs-assets/js/bklit-catalog.js"></script>
+<script src="/docs-assets/js/powerba-anim.js"></script><script src="/docs-assets/js/bklit-catalog.js?v=916825e433"></script>
 <style>
 body{margin:0;font-family:"Segoe UI",system-ui,sans-serif;background:linear-gradient(135deg,#dbe7f3,#eef6f5);color:#173f5f}
 header{padding:28px 32px 6px}h1{margin:0;font-size:30px;letter-spacing:-.02em}header p{color:#4a6b7c;max-width:900px}
@@ -9,7 +9,7 @@ header{padding:28px 32px 6px}h1{margin:0;font-size:30px;letter-spacing:-.02em}he
 .card h3{margin:0 0 2px;font-size:16px}.card small{color:#6b8a99}.chart{height:320px;margin-top:8px}
 .wc span{display:inline-block;margin:4px 8px;font-weight:700}
 .picto{display:flex;gap:6px}.picto i{width:24px;height:24px;border-radius:4px;background:#e2e8f0}.picto i.on{background:#118dff}
-</style><link rel="stylesheet" href="/docs-assets/css/powerba-ui.css"><script>document.documentElement.dataset.theme=new URLSearchParams(location.search).get("theme")||localStorage.getItem("powerba-theme")||"light"</script><script>window.echarts=window.echarts||{init:function(){return{setOption:function(){},resize:function(){}}},getInstanceByDom:function(){return null},graphic:{LinearGradient:function(){return{}}}};</script><link rel="stylesheet" href="/docs-assets/css/bklit.css"><script src="/docs-assets/js/bklit-charts.js"></script><style>
+</style><link rel="stylesheet" href="/docs-assets/css/powerba-ui.css"><script>document.documentElement.dataset.theme=new URLSearchParams(location.search).get("theme")||localStorage.getItem("powerba-theme")||"light"</script><script>window.echarts=window.echarts||{init:function(){return{setOption:function(){},resize:function(){}}},getInstanceByDom:function(){return null},graphic:{LinearGradient:function(){return{}}}};</script><link rel="stylesheet" href="/docs-assets/css/bklit.css"><script>window.process=window.process||{env:{NODE_ENV:"production"}}</script><script src="/docs-assets/js/bklit-charts.js?v=c15a6d2eff"></script><style>
 .catalog-container{max-width:1440px;margin:0 auto;padding:8px 0 24px}
 .catalog-tabs{display:flex;gap:10px;padding:18px 32px 0}
 .catalog-tabs a{padding:8px 18px;border-radius:999px;background:#fff;color:#173a5e;font-weight:700;text-decoration:none;border:1px solid #dbe4ec}
@@ -38,28 +38,7 @@ main{padding:18px 36px 40px;display:grid;gap:22px}.card{background:#fff;border:1
 .bullet{position:relative;height:22px;background:rgba(127,127,127,.2);margin-top:14px}.bullet i{position:absolute;left:0;top:5px;height:12px;background:#0f7ea8}.bullet b{position:absolute;top:0;width:3px;height:22px;background:#e5484d}
 .donut-wrap{display:flex;gap:18px;align-items:center}.donut{width:96px;height:96px;border-radius:50%;background:conic-gradient(#14b8a6 0 87%,rgba(127,127,127,.25) 87%);display:grid;place-items:center}.donut span{background:#fff;color:#173f5f;width:62px;height:62px;border-radius:50%;display:grid;place-items:center;font-weight:800}
 
-/* Combo chart designs: bklit composed chart, entrance + morph on variant switch.
-   Rows: [month, revenue, invoice, qty, Category4, Category7, Category8, Other] last 12 months. */
-const COMBO=[["2021-10", 136579958888, 23836, 69998, 58707500997, 53461320261, 4572923197, 19838214433], ["2021-11", 100171280532, 60951, 115063, 46510641710, 22262832553, 13254523034, 18143283235], ["2021-12", 207881120944, 70726, 205885, 84705882704, 51380338204, 9814527006, 61980373030], ["2022-01", 247646069747, 96687, 185457, 99938084972, 72692318328, 18230603249, 56785063198], ["2022-02", 127099348014, 78181, 167479, 17696268093, 50128791117, 40377628882, 18896659922], ["2022-03", 217174899799, 142278, 240394, 77155675161, 108763061957, 8692670693, 22563491988], ["2022-04", 1271449052, 2473, 78973, 152607000, 1042866036, 7437873, 68538143], ["2022-05", 2107909827, 12592, 119796, 189466448, 1780783980, 16084313, 121575086], ["2022-06", 4363056622, 20907, 177409, 1639852371, 2209987237, 259898451, 253318563], ["2022-07", 4292927419, 46765, 106468, 2085661686, 1069637164, 355537973, 782090596], ["2022-08", 899405328, 46633, 138956, 245560131, 471625654, 120122467, 62097076], ["2022-09", 1838761264, 38535, 112349, 146941255, 1219607580, 198110457, 274101972]];
-/* Day-of-month = 2-digit year, so the bundle's "MMM d" tick labels
-   read as month-year ("Oct 21", "Feb 22") like every other chart,
-   instead of "Oct 1" / "Feb 1" which read as a day number. */
-const comboRows=COMBO.map(r=>({date:new Date(r[0]+'-'+r[0].slice(2,4)+'T00:00:00'),revenue:r[1],invoice:r[2],qty:r[3],cat4:r[4],cat7:r[5],cat8:r[6],other:r[7]}));
-const comboLegend={'Bar + Line':[['Total Price','var(--chart-1)'],['Invoice Number','var(--chart-3)']],
- 'Area + Line':[['Total Price','var(--chart-1)'],['QTY','var(--chart-3)']],
- 'Stacked Bar + Line':[['Category4','var(--chart-1)'],['Category7','var(--chart-2)'],['Category8','var(--chart-4)'],['Other','var(--chart-5)'],['Invoice Number','var(--chart-3)']],
- 'Dual Axis':[['QTY (left)','var(--chart-2)'],['Total Price (right)','var(--chart-3)']],
- 'Powerviz':[['Total Price','var(--chart-1)'],['Invoice Number','var(--chart-3)']]};
-let comboVariant='Bar + Line';
-function drawCombo(){
- const st=document.getElementById('comboStage');
- if(!document.getElementById('comboChart'))st.innerHTML='<div id="comboChart" style="width:100%;height:340px"></div>';
- document.getElementById('comboLegend').innerHTML=comboLegend[comboVariant]
-  .map(([n,c])=>`<span><i class="dot" style="background:${c}"></i>${n}</span>`).join('');
- if(window.PowerBABklit)PowerBABklit.renderDesignCombo(document.getElementById('comboChart'),comboVariant,comboRows);
-}
-selector('comboSel',['Bar + Line','Area + Line','Stacked Bar + Line','Dual Axis','Powerviz'],t=>{comboVariant=t;drawCombo()});
-addEventListener('powerba:replay',drawCombo);
+/* Combo chart JS lives in the body script, not in this style block. */
 /* Date picker */
 .dp{width:min(380px,100%);max-width:100%;border-radius:16px;padding:18px;box-shadow:0 14px 34px rgba(0,0,0,.12)}
 .dp h3{margin:0 0 12px;display:flex;justify-content:space-between}.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:5px;text-align:center;font-size:13px}
@@ -99,7 +78,7 @@ html,body{background:#060a14!important;color:#f4f7fc}
 .docs-hero .crumbs{color:#93a7c4;font-size:13px;margin-bottom:14px}
 .docs-hero .crumbs a{color:#c7d3e6;text-decoration:none}.docs-hero .crumbs a:hover{color:#f97316}
 .docs-search{display:flex;gap:10px;align-items:center;margin:22px 0 6px;max-width:560px}
-.docs-search input{flex:1;padding:12px 16px;border-radius:12px;border:1px solid #24365c;background:#0d1526;color:#f4f7fc;font:inherit}
+.docs-search input{flex:1;min-width:0;padding:12px 16px;border-radius:12px;border:1px solid #24365c;background:#0d1526;color:#f4f7fc;font:inherit}
 .docs-search input:focus{outline:2px solid #f97316;outline-offset:1px}
 .docs-search kbd{color:#93a7c4;border:1px solid #24365c;border-radius:6px;padding:3px 8px;font-family:"Geist Mono",monospace;font-size:12px}
 .docs-count{color:#93a7c4;font-size:13px}
@@ -164,7 +143,7 @@ h1{color:#0f3556}
 
 <nav class="docs-anchor-nav" id="docsAnchorNav" aria-label="Designs on this page"></nav>
 <div class="docs-noresults" id="docsNoResults" role="status">No matches — try another search, or clear it to see everything.</div>
-<main>
+<div>
 <section class="card"><h2>KPI Card</h2><div class="sel" id="kpiSel"></div><div class="design-stage" id="kpiStage"></div></section>
 <section class="card"><h2>Combo Chart</h2><div class="sel" id="comboSel"></div><div class="design-stage" id="comboStage" style="display:block;padding:10px"></div><div class="docs-legend" id="comboLegend"></div></section>
 <section class="card"><h2>Globe Chart</h2><div class="design-stage" style="display:block;padding:10px"><div class="cat-chart tall" id="globeStage"></div></div></section>
@@ -175,13 +154,14 @@ h1{color:#0f3556}
 <section class="card"><h2>Activity Gauge</h2><div class="sel" id="agSel"></div><div class="design-stage" id="agStage"></div></section>
 <section class="card"><h2>Slicer Panel</h2><div class="sel" id="spSel"></div><div class="design-stage" id="spStage"></div></section>
 <section class="card"><h2>Linear Gauge</h2><div class="sel" id="lgSel"></div><div class="design-stage" id="lgStage"></div></section>
-</main>
+</div></section></div></main>
+<script src="/docs-assets/js/powerba-ui.js"></script>
 <script>(function(){
 
 const D={"rev": 1564812898287.0, "qty": 2842573.0, "months": [["2019-04", 686730251.0], ["2019-05", 829573480.0], ["2019-06", 440303622.0], ["2019-07", 2705606163.0], ["2019-08", 2305747732.0], ["2019-09", 28449778.0], ["2019-10", 1876494852.0], ["2019-11", 3101688949.0], ["2019-12", 5868161154.0], ["2020-01", 7006714548.0], ["2020-02", 5853809444.0], ["2020-03", 41115832.0], ["2020-04", 43528278.0], ["2020-05", 167063180.0], ["2020-06", 1204275899.0], ["2020-07", 605196605.0], ["2020-08", 1875417632.0], ["2020-09", 8368002544.0], ["2020-10", 3927354550.0], ["2020-11", 2784572058.0], ["2020-12", 2599374152.0], ["2021-01", 5749696132.0], ["2021-02", 42531866659.0], ["2021-03", 88048054397.0], ["2021-04", 28259621414.0], ["2021-05", 51098364108.0], ["2021-06", 69489026667.0], ["2021-07", 16596962319.0], ["2021-08", 92407343634.0], ["2021-09", 66986594818.0], ["2021-10", 136579958888.0], ["2021-11", 100171280532.0], ["2021-12", 207881120944.0], ["2022-01", 247646069747.0], ["2022-02", 127099348014.0], ["2022-03", 217174899799.0], ["2022-04", 1271449052.0], ["2022-05", 2107909827.0], ["2022-06", 4363056622.0], ["2022-07", 4292927419.0], ["2022-08", 899405328.0], ["2022-09", 1838761264.0]], "cats": [["Category4", 627548043032.0], ["Category7", 518018821489.0], ["Category8", 139657454091.0], ["Category2", 116276913418.0], ["Category6", 86345597677.0], ["Category5", 65011989645.0], ["Category3", 9979107418.0], ["Category9", 1678457592.0], ["Category1", 284553276.0], ["Category10", 11960649.0]], "dests": [["IRQ", 836898370465.0], ["AFG", 201005874548.0], ["AZE", 199478418230.0], ["PAK", 104658754776.0], ["BHR", 83444357979.0], ["ROU", 34077814586.0], ["KWT", 31381835052.0], ["UAE", 26177845155.0]], "rows": 7701},fmt=v=>v>=1e12?(v/1e12).toFixed(2)+'T':v>=1e9?(v/1e9).toFixed(1)+'B':v>=1e6?(v/1e6).toFixed(1)+'M':Math.round(v).toLocaleString();
 const last12=D.months.slice(-12),prev12=D.months.slice(-24,-12);
 const sum=a=>a.reduce((s,x)=>s+x[1],0),rev12=sum(last12),revPrev=sum(prev12),delta=(rev12/revPrev-1)*100,target=rev12/0.87,pct=Math.round(rev12/target*100);
-function selector(id,items,fn){const el=document.getElementById(id);items.forEach((n,i)=>{const b=document.createElement('button');b.textContent=n;if(!i)b.className='on';b.onclick=()=>{el.querySelectorAll('button').forEach(x=>x.classList.remove('on'));b.classList.add('on');fn(n)};el.appendChild(b)});fn(items[0])}
+function selector(id,items,fn){const el=document.getElementById(id);items.forEach((n,i)=>{const b=document.createElement('button');b.textContent=n;if(!i)b.className='on';b.onclick=()=>{el.querySelectorAll('button').forEach(x=>x.classList.remove('on'));b.classList.add('on');fn(n)};if(i)el.appendChild(document.createTextNode(' '));el.appendChild(b)});fn(items[0])}
 function spark(cv,color){const c=cv.getContext('2d'),w=cv.width=380,h=cv.height=64,v=last12.map(x=>x[1]),mx=Math.max(...v),mn=Math.min(...v);
  /* Min-baseline domain: a zero baseline flattened the ~1B tail against
     the 247B peak ("sparkline flat to zero"). Labels keep it honest. */
@@ -221,25 +201,70 @@ function drawCombo(){
  const st=document.getElementById('comboStage');
  if(!document.getElementById('comboChart'))st.innerHTML='<div id="comboChart" style="width:100%;height:340px"></div>';
  document.getElementById('comboLegend').innerHTML=comboLegend[comboVariant]
-  .map(([n,c])=>`<span><i class="dot" style="background:${c}"></i>${n}</span>`).join('');
+  .map(([n,c])=>`<span><i class="dot" style="background:${c}"></i>${n}</span>`).join(' ');
  if(window.PowerBABklit)PowerBABklit.renderDesignCombo(document.getElementById('comboChart'),comboVariant,comboRows);
 }
 selector('comboSel',['Bar + Line','Area + Line','Stacked Bar + Line','Dual Axis','Powerviz'],t=>{comboVariant=t;drawCombo()});
 addEventListener('powerba:replay',drawCombo);
-/* Date picker */
+/* Date picker: presets + calendar range filter the monthly chart */
+const dpState={preset:'Last 12 months',range:[12,19],picking:false};
 function calendar(){let h='<div class="cal"><b>Su</b><b>Mo</b><b>Tu</b><b>We</b><b>Th</b><b>Fr</b><b>Sa</b>';
  for(let i=0;i<4;i++)h+='<span></span>';
- for(let d=1;d<=30;d++)h+=`<span class="${d===19?'sel-d':d>=12&&d<19?'range':''}">${d}</span>`;
+ const[a,b]=dpState.range;
+ for(let d=1;d<=30;d++)h+=`<span data-day="${d}" class="${d===a||d===b?'sel-d':d>a&&d<b?'range':''}">${d}</span>`;
  return h+'</div>'}
+function dpMonths(){
+ const p=dpState.preset;
+ if(p==='All time')return D.months;
+ if(p==='Last 6 months')return D.months.slice(-6);
+ if(p==='Last 3 months')return D.months.slice(-3);
+ if(p==='Year to date')return D.months.filter(m=>m[0].startsWith(D.months[D.months.length-1][0].slice(0,4)));
+ if(p==='Custom')return D.months.slice(-1);
+ return D.months.slice(-12);
+}
+function dpChartHtml(){
+ const ms=dpMonths(),mx=Math.max(...ms.map(m=>m[1]),1);
+ const total=ms.reduce((s,m)=>s+m[1],0);
+ return `<div style="display:flex;align-items:flex-end;gap:2px;height:120px;border-bottom:1px solid #dbe4ec;margin-top:16px">${ms.map(m=>`<i title="${m[0]} · ${fmt(m[1])}" style="flex:1;background:#118dff;border-radius:3px 3px 0 0;height:${Math.max(2,Math.pow(m[1]/mx,0.35)*100)}%"></i>`).join('')}</div>
+ <div style="display:flex;justify-content:space-between;gap:12px;font-size:12px;margin-top:6px"><span>${ms[0][0]}</span><span><b>${dpState.preset}</b> · ${ms.length} month${ms.length===1?'':'s'} · total <b>${fmt(total)}</b> · compressed scale</span><span>${ms[ms.length-1][0]}</span></div>`;
+}
+function wireDp(st,withPresets){
+ const wrap=document.createElement('div');wrap.className='dp-chart';
+ wrap.style.cssText='width:640px;max-width:100%;margin-top:8px';
+ if(withPresets)wrap.innerHTML=`<div class="dp-presets" style="display:flex;gap:6px;flex-wrap:wrap">${['All time','Last 12 months','Last 6 months','Last 3 months','Year to date','Custom'].map(x=>`<button type="button" data-preset="${x}" aria-pressed="${dpState.preset===x}" style="padding:6px 12px;border-radius:999px;border:1px solid #c8d6e2;cursor:pointer;font-weight:600;background:${dpState.preset===x?'#118dff':'#fff'};color:${dpState.preset===x?'#fff':'#173f5f'}">${x}</button>`).join('')}</div>`;
+ const chart=document.createElement('div');wrap.appendChild(chart);
+ st.appendChild(wrap);
+ const draw=()=>{chart.innerHTML=dpChartHtml();
+  wrap.querySelectorAll('[data-preset]').forEach(b=>{
+   const on=b.dataset.preset===dpState.preset;
+   b.style.background=on?'#118dff':'#fff';b.style.color=on?'#fff':'#173f5f';
+   b.setAttribute('aria-pressed',String(on))});
+  st.querySelectorAll('aside button').forEach(b=>b.classList.toggle('on',b.textContent===dpState.preset));
+  const[a,b]=dpState.range,label=`${a} – ${b} Sep 2022`;
+  const pop=document.getElementById('popBtn');if(pop)pop.textContent=label;
+  const sel=st.querySelector('.dp-selected');if(sel)sel.innerHTML=`Selected: <b>${label}</b>`;
+  st.querySelectorAll('.cal [data-day]').forEach(sp=>{
+   const d=+sp.dataset.day;
+   sp.className=d===a||d===b?'sel-d':d>a&&d<b?'range':''});};
+ wrap.querySelectorAll('[data-preset]').forEach(b=>b.onclick=()=>{dpState.preset=b.dataset.preset;draw()});
+ st.querySelectorAll('aside button').forEach(b=>b.onclick=()=>{dpState.preset=b.textContent;draw()});
+ st.querySelectorAll('.cal [data-day]').forEach(sp=>sp.onclick=()=>{
+  const d=+sp.dataset.day;
+  if(!dpState.picking){dpState.range=[d,d];dpState.picking=true}
+  else{dpState.range=[Math.min(dpState.range[0],d),Math.max(dpState.range[0],d)];dpState.picking=false}
+  dpState.preset='Custom';draw()});
+ draw();
+}
 const dpThemes=['Cream','Dark Yellow','White','Teal','Pop-up','Preset Sidebar'];
 selector('dpSel',dpThemes,t=>{
  const st=document.getElementById('dpStage');
  if(t==='Pop-up'){st.innerHTML=`<div class="dp-popup-wrap"><button class="bigbtn" id="popBtn">12 Sep 2022 – 19 Sep 2022</button><div id="popBox" style="display:none;margin-top:14px"><div class="dp dp-white"><h3><span>‹</span> September 2022 <span>›</span></h3>${calendar()}</div></div></div>`;
-  document.getElementById('popBtn').onclick=()=>{const b=document.getElementById('popBox');b.style.display=b.style.display==='none'?'block':'none'};return}
- if(t==='Preset Sidebar'){st.innerHTML=`<div class="dp dp-white dp-preset"><aside>${['All time','Last 12 months','Last 6 months','Last 3 months','Year to date','Custom'].map((x,i)=>`<button class="${i===1?'on':''}">${x}</button>`).join('')}</aside><div class="inner"><h3><span>‹</span> September 2022 <span>›</span></h3>${calendar()}</div></div>`;
-  st.querySelectorAll('aside button').forEach(b=>b.onclick=()=>{st.querySelectorAll('aside button').forEach(x=>x.classList.remove('on'));b.classList.add('on')});return}
+  document.getElementById('popBtn').onclick=()=>{const b=document.getElementById('popBox');b.style.display=b.style.display==='none'?'block':'none'};wireDp(st,true);return}
+ if(t==='Preset Sidebar'){st.innerHTML=`<div class="dp dp-white dp-preset"><aside>${['All time','Last 12 months','Last 6 months','Last 3 months','Year to date','Custom'].map(x=>`<button class="${x===dpState.preset?'on':''}">${x}</button>`).join('')}</aside><div class="inner"><h3><span>‹</span> September 2022 <span>›</span></h3>${calendar()}</div></div>`;
+  wireDp(st,false);return}
  const cls={'Cream':'dp-cream','Dark Yellow':'dp-darkyellow','White':'dp-white','Teal':'dp-teal'}[t];
- st.innerHTML=`<div class="dp ${cls}"><h3><span>‹</span> September 2022 <span>›</span></h3>${calendar()}<div style="margin-top:12px;font-size:13px">Selected: <b>12 – 19 Sep 2022</b></div></div>`;
+ st.innerHTML=`<div class="dp ${cls}"><h3><span>‹</span> September 2022 <span>›</span></h3>${calendar()}<div class="dp-selected" style="margin-top:12px;font-size:13px">Selected: <b>${dpState.range[0]} – ${dpState.range[1]} Sep 2022</b></div></div>`;
+ wireDp(st,true);
 });
 /* Activity gauge: original SVG arcs */
 const agColors=['#0f7ea8','#14b8a6','#f59e0b','#8b5cf6','#e5484d'];
@@ -257,24 +282,75 @@ function drawAG(){
  document.getElementById('agStage').innerHTML=`<div style="max-width:100%"><svg width="380" height="380" viewBox="0 0 380 380" style="max-width:100%;height:auto;display:block;margin:auto"><defs>${defs}</defs>${paths}
  <text x="190" y="185" text-anchor="middle" font-size="15" fill="#5b7186">Revenue share</text>
  <text x="190" y="215" text-anchor="middle" font-size="26" font-weight="800" fill="#173f5f">${(top[0][1]/D.rev*100).toFixed(1)}%</text></svg>
- <div class="docs-legend">${top.map((c,i)=>`<span><i class="dot" style="background:${agColors[i]}"></i>${c[0]} ${(c[1]/D.rev*100).toFixed(1)}%</span>`).join('')}</div></div>`;
+ <div class="docs-legend">${top.map((c,i)=>`<span><i class="dot" style="background:${agColors[i]}"></i>${c[0]} ${(c[1]/D.rev*100).toFixed(1)}%</span>`).join(' ')}</div></div>`;
 }
 selector('agSel',['Full','270°','Semi','Pattern fill'],t=>{if(t==='Pattern fill'){agPattern=!agPattern}else agMode=t;drawAG()});
-/* Slicer panel */
+/* Slicer panel: every control filters the chart/summary below it.
+   Category chart has no year cross-tab in the sample data, so the
+   year radio and date range filter the monthly total in the summary. */
+const spState={cats:new Set(D.cats.slice(0,2).map(c=>c[0])),
+ dests:new Set([D.dests[0][0]]),year:'All years',pctile:65,
+ range:'2021-10-01 → 2022-09-19',topOnly:true};
+function spChartHtml(){
+ const sorted=[...D.cats].sort((a,b)=>a[1]-b[1]);
+ const thr=sorted[Math.min(sorted.length-1,Math.floor(spState.pctile/100*sorted.length))][1];
+ const rows=D.cats.filter(c=>spState.cats.has(c[0])&&c[1]>=thr);
+ const mx=Math.max(...rows.map(c=>c[1]),1);
+ const catTotal=rows.reduce((s,c)=>s+c[1],0);
+ const destPool=spState.topOnly?D.dests.slice(0,3):D.dests;
+ const destRows=destPool.filter(d=>spState.dests.has(d[0]));
+ const destTotal=destRows.reduce((s,d)=>s+d[1],0);
+ const m=spState.range.match(/(\d{4}-\d{2})[^0-9]+(\d{4}-\d{2})/);
+ let months=D.months.filter(x=>spState.year==='All years'||x[0].startsWith(spState.year));
+ if(m)months=months.filter(x=>x[0]>=m[1]&&x[0]<=m[2]);
+ const monthTotal=months.reduce((s,x)=>s+x[1],0);
+ const bars=rows.length?rows.map((c,i)=>`<div style="display:grid;grid-template-columns:96px 1fr 64px;gap:10px;align-items:center;margin:7px 0;font-size:12px"><span style="text-align:right;font-weight:600">${c[0]}</span><span style="height:18px;background:rgba(127,127,127,.18);border-radius:5px;overflow:hidden"><i style="display:block;height:100%;width:${Math.max(2,Math.pow(c[1]/mx,0.35)*100)}%;background:${['#118dff','#12b5a5','#ff8a3d','#7c5cff'][i%4]};border-radius:5px"></i></span><span>${fmt(c[1])}</span></div>`).join('')
+  :'<p style="font-size:13px;margin:10px 0">No category passes the current selection and percentile.</p>';
+ return `${bars}<div style="font-size:12px;margin-top:10px">Categories <b>${fmt(catTotal)}</b> (${rows.length} shown, ≥ ${spState.pctile}th percentile) · Destinations <b>${fmt(destTotal)}</b> (${destRows.map(d=>d[0]).join(', ')||'none'}${spState.topOnly?', top 3 only':''}) · Monthly revenue <b>${fmt(monthTotal)}</b> (${months.length} months, ${spState.year}) · compressed scale</div>`;
+}
 const spThemes=['Light','Dark','Navy','Mint'];
 selector('spSel',spThemes,t=>{
  const cats=D.cats.map(c=>c[0]),dests=D.dests.map(d=>d[0]);
  document.getElementById('spStage').innerHTML=`<div class="slicer-panel p-${t.toLowerCase()}">
- <div><h4>1 · Dropdown</h4><select>${cats.map(c=>`<option>${c}</option>`).join('')}</select>
- <h4 style="margin-top:16px">2 · Checkbox list</h4>${cats.slice(0,4).map((c,i)=>`<label><input type="checkbox" ${i<2?'checked':''}> ${c}</label>`).join('')}
- <h4 style="margin-top:16px">3 · Radio</h4>${['All years','2021','2022'].map((y,i)=>`<label><input type="radio" name="yr" ${!i?'checked':''}> ${y}</label>`).join('')}</div>
- <div><h4>4 · Buttons</h4>${dests.slice(0,5).map((d,i)=>`<button class="chipbtn ${!i?'on':''}">${d}</button>`).join('')}
- <h4 style="margin-top:16px">5 · Range slider</h4><input type="range" min="0" max="100" value="65" style="width:100%"><div style="font-size:12px">Revenue ≥ 65th percentile</div>
- <h4 style="margin-top:16px">6 · Date range</h4><input type="text" value="2021-10-01 → 2022-09-19"></div>
- <div><h4>7 · Search</h4><input type="text" placeholder="Search destination…">
- <h4 style="margin-top:16px">8 · Toggle switch</h4><label><span class="switch on" onclick="this.classList.toggle('on')"></span> Only top destinations</label>
- <h4 style="margin-top:16px">9 · Hierarchy tree</h4><div class="tree">▾ 2022<div>▾ Q1<div>Jan · Feb · Mar</div></div><div>▸ Q2</div><div>▸ Q3</div></div>▸ 2021</div></div></div>`;
- document.querySelectorAll('.chipbtn').forEach(b=>b.onclick=()=>b.classList.toggle('on'));
+ <div><h4>1 · Dropdown</h4><select id="spCatSelect">${cats.map(c=>`<option${spState.cats.size===1&&spState.cats.has(c)?' selected':''}>${c}</option>`).join('')}</select>
+ <h4 style="margin-top:16px">2 · Checkbox list</h4>${cats.slice(0,4).map(c=>`<label><input type="checkbox" data-cat="${c}" ${spState.cats.has(c)?'checked':''}> ${c}</label>`).join('')}
+ <h4 style="margin-top:16px">3 · Radio</h4>${['All years','2021','2022'].map(y=>`<label><input type="radio" name="yr" value="${y}" ${spState.year===y?'checked':''}> ${y}</label>`).join('')}</div>
+ <div><h3>4 · Buttons</h3>${dests.slice(0,5).map(d=>`<button class="chipbtn ${spState.dests.has(d)?'on':''}" data-dest="${d}">${d}</button>`).join('')}
+ <h3 style="margin-top:16px">5 · Range slider</h3><input id="spPctile" type="range" min="0" max="100" value="${spState.pctile}" style="width:100%"><div id="spPctileLabel" style="font-size:12px">Revenue ≥ ${spState.pctile}th percentile</div>
+ <h3 style="margin-top:16px">6 · Date range</h3><input id="spRange" type="text" value="${spState.range}"></div>
+ <div><h3>7 · Search</h3><input id="spSearch" type="text" placeholder="Search destination…">
+ <h3 style="margin-top:16px">8 · Toggle switch</h3><label><span id="spTop" class="switch ${spState.topOnly?'on':''}" role="switch" aria-checked="${spState.topOnly}" tabindex="0"></span> Only top destinations</label>
+ <h3 style="margin-top:16px">9 · Hierarchy tree</h3><div class="tree">▾ 2022<div>▾ Q1<div>Jan · Feb · Mar</div></div><div>▸ Q2</div><div>▸ Q3</div></div>▸ 2021</div></div></div>`;
+ const st=document.getElementById('spStage');
+ const chart=document.createElement('div');chart.className='sp-chart';
+ chart.style.cssText='width:760px;max-width:100%;margin-top:16px';
+ st.appendChild(chart);
+ const draw=()=>{chart.innerHTML=spChartHtml()};
+ st.querySelector('#spCatSelect').onchange=e=>{
+  spState.cats=new Set([e.target.value]);
+  st.querySelectorAll('[data-cat]').forEach(cb=>cb.checked=spState.cats.has(cb.dataset.cat));
+  draw()};
+ st.querySelectorAll('[data-cat]').forEach(cb=>cb.onchange=()=>{
+  cb.checked?spState.cats.add(cb.dataset.cat):spState.cats.delete(cb.dataset.cat);draw()});
+ st.querySelectorAll('input[name=yr]').forEach(r=>r.onchange=()=>{spState.year=r.value;draw()});
+ st.querySelectorAll('.chipbtn').forEach(b=>b.onclick=()=>{
+  const on=b.classList.toggle('on');
+  on?spState.dests.add(b.dataset.dest):spState.dests.delete(b.dataset.dest);draw()});
+ const pctile=st.querySelector('#spPctile');
+ pctile.oninput=()=>{spState.pctile=+pctile.value;
+  st.querySelector('#spPctileLabel').textContent=`Revenue ≥ ${spState.pctile}th percentile`;draw()};
+ st.querySelector('#spRange').onchange=e=>{spState.range=e.target.value;draw()};
+ st.querySelector('#spSearch').oninput=e=>{
+  const q=e.target.value.trim().toLowerCase();
+  st.querySelectorAll('.chipbtn').forEach(b=>{
+   b.style.display=!q||b.dataset.dest.toLowerCase().includes(q)?'':'none'})};
+ const top=st.querySelector('#spTop');
+ const flipTop=()=>{spState.topOnly=!spState.topOnly;
+  top.classList.toggle('on',spState.topOnly);
+  top.setAttribute('aria-checked',String(spState.topOnly));draw()};
+ top.onclick=flipTop;
+ top.onkeydown=e=>{if(e.key===' '||e.key==='Enter'){e.preventDefault();flipTop()}};
+ draw();
 });
 /* Linear gauge */
 const lgTypes=['Linear','Bar in Bar','Cylinder','Thermometer','Linear Vertical','Bar in Bar Vertical'];
@@ -295,10 +371,25 @@ const catData={months:D.months.map(m=>[m[0],m[1],0,0]),cats:D.cats,dests:D.dests
 const VAR_BG={Default:'',Ocean:'#f0f9ff',Sunset:'#fff7ed',Forest:'#f0fdf4',Neon:'#09090b',Pastel:'#fdf4ff',Mono:'#fafafa',IBCS:'#ffffff'};
 function variantCard(type,label){
  const card=document.createElement('div');card.className='cat-card';
- const sub={funnel:'Top destinations by revenue',gauge:'Top destination share of top-12 revenue',
-  waterfall:'Revenue build-up by destination',radial:'Revenue by destination',
-  radar:'Revenue vs invoice by period'}[type];
- card.innerHTML=`<h3>${label}</h3>${sub?`<small style="color:#6b8a99">${sub}</small>`:''}
+ const notes={area:'Revenue + Invoice by month, dual axis',
+  line:'Revenue + Invoice by month, dual axis',
+  bar:'Revenue by category · Horizontal = category axis vertical',
+  pie:'Revenue by category · Rose = equal angles, area = revenue',
+  boxplot:'Distribution derived from category revenue',
+  candlestick:'OHLC derived from monthly revenue',
+  choropleth:'Destination revenue by country, compressed scale',
+  funnel:'Top destinations by revenue',
+  gantt:'Illustrative schedule from category share',
+  heatmap:'Revenue by month × category · all 48 cells',
+  profitloss:'Monthly revenue change',
+  radial:'Monthly revenue cycle',
+  scatter:'Invoice vs revenue by month · bubble = QTY',
+  sparkline:'Monthly revenue, log scale',
+  waterfall:'Opening + monthly changes = total',
+  kpi:'Target is illustrative',gauge:'Top destination share of destination revenue',
+  ring:'Share of total revenue',sunburst:'Category → month revenue · combo cross-tab',
+  sankey:'Month → category revenue · combo cross-tab'};
+ card.innerHTML=`<h3>${label}</h3> ${notes[type]?`<small class="card-sub">${notes[type]}</small> `:''}
   <div class="sel var-sel" role="group" aria-label="${label} design"></div>
   <div class="sel theme-sel" role="group" aria-label="${label} theme"></div>
   <div class="cat-chart"></div>`;
@@ -323,12 +414,14 @@ function variantCard(type,label){
   if(name===design)b.className='on';
   b.onclick=()=>{dsel.querySelectorAll('button').forEach(x=>x.classList.remove('on'));
    b.classList.add('on');design=name;draw()};
+  if(dsel.children.length)dsel.appendChild(document.createTextNode(' '));
   dsel.appendChild(b)});
  PowerBACatalog.VARIANTS.forEach((name,i)=>{
   const b=document.createElement('button');b.type='button';b.textContent=name;
   if(!i)b.className='on';
   b.onclick=()=>{tsel.querySelectorAll('button').forEach(x=>x.classList.remove('on'));
    b.classList.add('on');theme=name;draw()};
+  if(tsel.children.length)tsel.appendChild(document.createTextNode(' '));
   tsel.appendChild(b)});
  draw();
  return card;
@@ -337,7 +430,12 @@ function drawCatalog(){
  PowerBACatalog.render(document.getElementById('globeStage'),'globe',catData);
  PowerBACatalog.render(document.getElementById('globeBklitStage'),'globebklit',catData);
  const grid=document.getElementById('catGrid');grid.innerHTML='';
- PowerBACatalog.TYPES.forEach(([type,label])=>grid.appendChild(variantCard(type,type==='heatmap'?'Calendar Heatmap':label)));
+ /* Globe/Globe Bklit have their own tall cards above, Particle Line
+    lives in Effects, and Composed is the Combo Chart card above
+    (same bar/line/stacked/dual-axis variants): listing any of them
+    again here duplicated the card. */
+ PowerBACatalog.TYPES.filter(([type])=>!['globe','globebklit','particle','composed'].includes(type))
+  .forEach(([type,label])=>grid.appendChild(variantCard(type,label)));
 }
 /* Defer one tick so the footer (and its server status) parses and
    paints before 32 catalog cards block the main thread. */
@@ -348,7 +446,6 @@ addEventListener('powerba:replay',drawCatalog);
 
 })();</script></section>
 </div>
-<script src="/docs-assets/js/powerba-ui.js"></script>
 <style>html,body{background:#060a14!important;color:#f4f7fc}body{padding-left:0!important}.docs-hero h1{color:#f4f7fc}.catalog-container .card h2,.catalog-container .card h3,.catalog-container .cat-card h3{color:#173f5f}
 main>*{min-width:0}.catalog-container{min-width:0}
 .card{scroll-margin-top:152px}section.catalog-page{scroll-margin-top:84px}
@@ -382,65 +479,176 @@ footer.footer h5{color:#f4f7fc}
 <div class="palette-list" id="paletteList"></div></div></div>
 <script>
 (() => {
-  /* The 32 Bklit Catalog/Effects sub-cards are items too: search,
-     anchor nav, palette and the count used to see only the 10 top
-     sections, so searching "Area" hid the catalog entirely.
-     Catalog cards render in a setTimeout(0), so init after it. */
-  let cards=[];
-  const name=c=>(c.querySelector('h2,h3')?.textContent||'').trim();
-  const anchorNav=document.getElementById('docsAnchorNav');
-  const input=document.getElementById('docsSearch'), count=document.getElementById('docsCount');
-  const apply=q=>{ q=q.trim().toLowerCase(); let n=0;
-    const topCards=[...document.querySelectorAll('.card')];
-    const catCards=[...document.querySelectorAll('.cat-card')];
-    catCards.forEach(c=>{ const hit=!q||c.textContent.toLowerCase().includes(q);
-      c.style.display=hit?'':'none'; if(hit)n++; });
-    topCards.forEach(c=>{ const cats=[...c.querySelectorAll('.cat-card')];
-      let hit;
-      if(cats.length){ const headHit=!q||name(c).toLowerCase().includes(q);
-        if(headHit&&q) cats.forEach(x=>{ if(x.style.display==='none'){x.style.display='';n++;} });
-        hit=headHit||cats.some(x=>x.style.display!=='none'); }
-      else { hit=!q||c.textContent.toLowerCase().includes(q); if(hit)n++; }
-      c.style.display=hit?'':'none'; });
-    anchorNav?.querySelectorAll('[data-card]').forEach(a=>{ const c=document.getElementById(a.dataset.card);
-      a.style.display=c&&c.style.display!=='none'?'':'none'; });
-    count.textContent=q?`${n} of ${cards.length} shown`:`${cards.length} items`;
-    document.getElementById('docsNoResults')?.classList.toggle('show',n===0); return n; };
-  setTimeout(()=>{
-    const topCards=[...document.querySelectorAll('.card')];
-    const catCards=[...document.querySelectorAll('.cat-card')];
-    topCards.forEach((c,i)=>{ if(!c.id) c.id='card-'+i; });
-    catCards.forEach((c,i)=>{ if(!c.id) c.id='cat-'+i; });
-    cards=[...topCards.filter(c=>!c.querySelector('.cat-card')),...catCards];
-    if(anchorNav) anchorNav.innerHTML=`<span class="docs-crumb"><a href="/">Home</a> / <b>Designs</b></span>`+
-      topCards.flatMap(c=>[c,...c.querySelectorAll('.cat-card')])
-        .map(c=>`<a href="#${c.id}" data-card="${c.id}">${name(c)}</a>`).join('');
+  /* Mobile menu (landing header pattern) */
+  const navEl = document.getElementById('nav'), menuBtn = document.getElementById('menuBtn');
+  if (menuBtn && navEl) {
+    const setMenu = (open) => {
+      navEl.classList.toggle('open', open);
+      menuBtn.setAttribute('aria-expanded', String(open));
+      menuBtn.setAttribute('aria-label', open ? 'Close menu' : 'Open menu');
+    };
+    menuBtn.addEventListener('click', () => setMenu(!navEl.classList.contains('open')));
+    navEl.querySelectorAll('#mobileNav a').forEach((a) =>
+      a.addEventListener('click', () => setMenu(false)));
+    document.addEventListener('click', (e) => {
+      if (navEl.classList.contains('open') && !navEl.contains(e.target)) setMenu(false);
+    });
+  }
+
+  /* Search/palette/anchors over top cards AND catalog sub-cards:
+     searching "Area" used to hide the catalog entirely because only
+     the top sections were items. Catalog cards render in a
+     setTimeout(0), so init after it. */
+  let cards = [];
+  const name = (c) => (c.querySelector(':scope > h2, :scope > h3')?.textContent || '').trim();
+  const anchorNav = document.getElementById('docsAnchorNav');
+  const input = document.getElementById('docsSearch');
+  const count = document.getElementById('docsCount');
+  const jump = (el) => {
+    if (!el) return;
+    el.scrollIntoView({ block: 'start' });
+    history.replaceState(null, '', '#' + el.id);
+  };
+  const apply = (q) => {
+    q = q.trim().toLowerCase();
+    let n = 0;
+    /* A parent card stays visible when any child matches, and its
+       children stay visible when the parent heading matches. Counting
+       only leaf/top cards that match by their own heading + subtitle,
+       not inherited text. */
+    const ownText = (c) => {
+      let out = '';
+      const walk = (node) => {
+        node.childNodes.forEach((n) => {
+          if (n.nodeType === 3) out += n.nodeValue + ' ';
+          else if (n.nodeType === 1 && !n.classList.contains('cat-card')) walk(n);
+        });
+      };
+      walk(c);
+      return out.toLowerCase();
+    };
+    const hits = new Set(cards.filter((c) => !q || ownText(c).includes(q)));
+    cards.forEach((c) => {
+      const childHit = [...c.querySelectorAll('.cat-card')].some((x) => hits.has(x));
+      const show = hits.has(c) || childHit;
+      c.style.display = show ? '' : 'none';
+      if (show && hits.has(c) && !c.querySelector('.cat-card')) n++;
+      else if (show && hits.has(c) && c.classList.contains('cat-card')) n++;
+    });
+    if (q) cards.forEach((c) => {
+      if (hits.has(c) && name(c).toLowerCase().includes(q))
+        c.querySelectorAll('.cat-card').forEach((x) => { x.style.display = ''; });
+    });
+    if (!q) n = cards.filter((c) => !c.querySelector('.cat-card')).length;
+    anchorNav?.querySelectorAll('[data-card]').forEach((a) => {
+      const c = document.getElementById(a.dataset.card);
+      a.style.display = c && c.style.display !== 'none' ? '' : 'none';
+    });
+    const total = cards.filter((c) => !c.querySelector('.cat-card')).length;
+    count.textContent = q ? `${n} of ${total} shown` : `${total} items`;
+    document.getElementById('docsNoResults')?.classList.toggle('show', n === 0);
+    return n;
+  };
+  const collect = () => {
+    cards = [...document.querySelectorAll('.card, .cat-card')];
+    const used = new Set([...document.querySelectorAll('[id]')].map((e) => e.id));
+    cards.forEach((c, i) => {
+      if (c.id) return;
+      const base = name(c).toLowerCase().normalize('NFKD')
+        .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || ('card-' + i);
+      let id = base, k = 2;
+      while (used.has(id)) id = base + '-' + (k++);
+      used.add(id); c.id = id;
+    });
+    if (anchorNav) anchorNav.innerHTML =
+      `<span class="docs-crumb"><a href="/">Home</a> / <b>Designs</b></span>` +
+      cards.map((c) => `<a href="#${c.id}" data-card="${c.id}">${name(c)}</a>`).join(' ');
     apply(input.value);
-  },0);
-  input.addEventListener('input',()=>apply(input.value));
-  const pal=document.getElementById('palette'), pin=document.getElementById('paletteInput'), list=document.getElementById('paletteList');
-  const render=q=>{ q=q.trim().toLowerCase();
-    const hits=cards.filter(c=>!q||name(c).toLowerCase().includes(q));
-    list.innerHTML=hits.map(c=>`<button type="button" data-id="${c.id}">${name(c)}</button>`).join('')||'<button type="button" disabled>No matches</button>';
-    list.querySelectorAll('[data-id]').forEach(b=>b.onclick=()=>{ close(); input.value=''; apply('');
-      document.getElementById(b.dataset.id)?.scrollIntoView({behavior:'smooth',block:'start'}); }); };
-  const open=()=>{ pal.classList.add('open'); pin.value=''; render(''); pin.focus(); };
-  const close=()=>pal.classList.remove('open');
-  pin.addEventListener('input',()=>render(pin.value));
-  pin.addEventListener('keydown',e=>{ if(e.key==='Enter') list.querySelector('[data-id]')?.click(); if(e.key==='Escape') close(); });
-  pal.addEventListener('click',e=>{ if(e.target===pal) close(); });
-  addEventListener('keydown',e=>{ if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){ e.preventDefault(); open(); } });
-  document.getElementById('paletteBtn').onclick=open;
-  const themeBtn=document.getElementById('docsThemeBtn');
-  const syncTheme=()=>{if(themeBtn)themeBtn.textContent=document.documentElement.dataset.theme==='dark'?'Light':'Dark'};
+    if (location.hash.length > 1) {
+      const t = document.getElementById((() => { try { return decodeURIComponent(location.hash.slice(1)); } catch { return ''; } })());
+      if (t && (t.classList.contains('card') || t.classList.contains('cat-card')))
+        requestAnimationFrame(() => jump(t));
+    }
+  };
+  /* Card shells exist before this script runs; catalog sub-cards are
+     added (and re-created on replay) afterwards. Collect now so search
+     works during chart hydration, then refresh when sub-cards change. */
+  collect();
+  let collectQueued = false;
+  const queueCollect = () => {
+    if (collectQueued) return;
+    collectQueued = true;
+    requestAnimationFrame(() => { collectQueued = false; collect(); });
+  };
+  ['grid', 'catGrid', 'fxGrid'].forEach((id) => {
+    const host = document.getElementById(id);
+    if (host) new MutationObserver(queueCollect).observe(host, { childList: true });
+  });
+  input.addEventListener('input', () => { if (!cards.length) collect(); apply(input.value); });
+  anchorNav?.addEventListener('click', (e) => {
+    const a = e.target.closest('a[data-card]');
+    if (!a) return;
+    e.preventDefault();
+    jump(document.getElementById(a.dataset.card));
+  });
+
+  const pal = document.getElementById('palette');
+  const pin = document.getElementById('paletteInput');
+  const list = document.getElementById('paletteList');
+  let sel = 0;
+  const render = (q) => {
+    q = q.trim().toLowerCase();
+    const hits = cards.filter((c) => !q || name(c).toLowerCase().includes(q)).slice(0, 30);
+    sel = Math.min(sel, Math.max(0, hits.length - 1));
+    list.innerHTML = hits.map((c, i) =>
+      `<button type="button" role="option" aria-selected="${i === sel}" class="${i === sel ? 'sel' : ''}" data-id="${c.id}">${name(c)}</button>`
+    ).join('') || '<button type="button" disabled>No matches</button>';
+    list.querySelectorAll('[data-id]').forEach((b) => b.onclick = () => {
+      close(); input.value = ''; apply('');
+      jump(document.getElementById(b.dataset.id));
+    });
+  };
+  const open = () => { collect(); pal.classList.add('open'); pin.value = ''; sel = 0; render(''); pin.focus(); };
+  const close = () => pal.classList.remove('open');
+  window.openPalette = open;
+  pin.addEventListener('input', () => { sel = 0; render(pin.value); });
+  pin.addEventListener('keydown', (e) => {
+    const btns = [...list.querySelectorAll('[data-id]')];
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      sel = Math.max(0, Math.min(btns.length - 1, sel + (e.key === 'ArrowDown' ? 1 : -1)));
+      render(pin.value);
+      list.querySelectorAll('[data-id]')[sel]?.scrollIntoView({ block: 'nearest' });
+    } else if (e.key === 'Enter') btns[sel]?.click();
+    else if (e.key === 'Escape') close();
+  });
+  pal.addEventListener('click', (e) => { if (e.target === pal) close(); });
+  addEventListener('keydown', (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); open(); }
+    if (e.key === 'Escape') { close(); navEl?.classList.remove('open'); }
+  });
+  document.getElementById('paletteBtn').onclick = open;
+
+  const themeBtn = document.getElementById('docsThemeBtn');
+  const syncTheme = () => { if (themeBtn) themeBtn.textContent = document.documentElement.dataset.theme === 'dark' ? 'Light' : 'Dark'; };
   syncTheme();
-  if(themeBtn)themeBtn.onclick=()=>{const next=document.documentElement.dataset.theme==='dark'?'light':'dark';
-    document.documentElement.dataset.theme=next;localStorage.setItem('powerba-theme',next);syncTheme();
-    dispatchEvent(new Event('resize'))};
-  /* Footer server status (the landing script that fills this is not
-     loaded on docs pages, so it sat on "Checking server…" forever). */
-  (window.__pbStatus||Promise.resolve('Server status unknown')).then(t=>{
-    const e=document.getElementById('footStatus'); if(e) e.textContent=t; });
+  if (themeBtn) themeBtn.onclick = () => {
+    const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    document.documentElement.dataset.theme = next;
+    localStorage.setItem('powerba-theme', next);
+    syncTheme();
+    dispatchEvent(new Event('resize'));
+  };
+
+  fetch('/api/version').then((r) => r.json())
+    .then((v) => {
+      const e = document.getElementById('footStatus');
+      if (e) e.textContent = `${v.name} ${v.version} online`;
+    })
+    .catch(() => {
+      const e = document.getElementById('footStatus');
+      if (e) e.textContent = 'Server status unknown';
+    });
 })();
 </script>
 
