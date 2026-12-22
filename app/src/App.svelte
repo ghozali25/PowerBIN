@@ -89,7 +89,7 @@
   import { daxColumnRef, daxTableRef, findHierarchy, ownerTables, type LoadedDocument, type SelectedId } from './lib/model'
   import { ops, type AiPreviewParams, type AiStatusOut, type CalcGroupOut, type CreateWhatIfParams, type CultureEditOut, type DateTableValidationOut, type DependentOut, type DiagramOperation, type FieldParameterFieldParam, type FieldParameterOut, type GroupGetOut, type KpiGetOut, type KpiSetParams, type ModelCulturesOut, type ModelDiagramOut, type ModelSynonymsOut, type PerspectiveEditOut, type PerspectiveOut, type RelationshipEditParam, type RoleEditOut } from './lib/ops'
   import { buildRibbon, type FormatTarget, type RibbonSelection } from './lib/ribbon'
-  import { convertPage } from './lib/animated'
+  import { convertPage, docStyleScope } from './lib/animated'
   import { uniqueMeasureName, type QuickMeasure } from './lib/quickMeasure'
   import { imageSpec, type InsertSpec } from './lib/insertVisual'
   import { tabButtons, type MenuItem, type ViewId, type ZoomMode } from './lib/shell'
@@ -360,7 +360,7 @@
   const modelStatus = $derived(doc?.summary.modelStatus ?? null)
   const localModel = $derived(modelStatus?.availability === 'local')
   const refreshing = $derived(run?.outcome === 'running')
-  const canRefresh = $derived(backend.hasBackend && !busy && localModel && (doc?.summary.counts.tables ?? 0) > 0)
+  const canRefresh = $derived(backend.hasBackend && !busy && !isSample && localModel && (doc?.summary.counts.tables ?? 0) > 0)
   const dataLoaded = $derived(statuses.some((s) => s.loaded))
   const hasMeasures = $derived((doc?.summary.counts.measures ?? 0) > 0 && localModel)
   const runCounts = $derived(run ? runProgress(run) : null)
@@ -416,6 +416,8 @@
   /** Edits go through the registry's `model.*` / `doc.*` commands: they need a local model. */
   const canEdit = $derived(backend.hasBackend && localModel && doc !== null && !viewMode && !isSample)
   const readOnlyReason = $derived(isSample ? 'Sample is read-only: open your own file to edit, save or publish.' : null)
+  /** Animated styles are per document, never shared by report name alone. */
+  const docScope = $derived(docStyleScope(publishedSlug ?? doc?.summary.path ?? doc?.summary.fileName ?? null))
 
   const selectedField = $derived.by((): SelectedModelField | null => {
     const s = selection
@@ -657,7 +659,7 @@
           }),
         openKpi: (m) => void openKpi(m),
         convertStyle: (mode) => {
-          if (report && page) convertPage(report.name, page.name, mode)
+          if (report && page) convertPage(`${docScope}::${report.name}`, page.name, mode)
         },
         publish: () => void publishCurrent(),
         getData: () => void pickAndOpen('file'),
@@ -712,17 +714,12 @@
       : ribbonTabsBase,
   )
   // Selecting a grid column in Table view opens its Column tools tab
-  // (the tab existed but stayed hidden behind Home). Keyed by table + id:
-  // a same-named column of another table is a new selection. Re-clicking
-  // the already-selected column fires no selection change, so TableView
-  // also reports every column click (oncolumnclick below) — otherwise the
-  // tab stayed on Home after the user had visited it once.
+  // (the tab existed but stayed hidden behind Home).
   let lastGridColumn: string | null = null
   $effect(() => {
-    const column = activeView === 'table' ? (tableInfo?.column ?? null) : null
-    const key = column ? `${dataTable?.name ?? ''}|${column.id ?? column.name}` : null
-    if (key && key !== lastGridColumn) ribbonTab = 'column-tools'
-    lastGridColumn = key
+    const name = activeView === 'table' ? (tableInfo?.column?.name ?? null) : null
+    if (name && name !== lastGridColumn) ribbonTab = 'column-tools'
+    lastGridColumn = name
   })
   /** Sync slicers rows with their same-field partners on other pages. */
   const slicerRows = $derived.by(() => {
@@ -918,22 +915,13 @@
       if (!(await saveDocument())) return
       const published = await publishDashboard(slug, title, doc.summary.path)
       const url = `${location.origin}${published.url}`
-      let copied = false
       try {
         await navigator.clipboard.writeText(url)
-        copied = true
+        toast('info', `Published: ${url} (copied)`)
       } catch {
-        copied = false
+        toast('info', `Published: ${url}`)
       }
-      // A toast + instant redirect flashed past: the user never saw that
-      // the /d/<slug> link was copied (or what it was). Confirm first.
-      const openNow = await swalConfirm(
-        'Published',
-        copied ? `${url} — copied to the clipboard. Open it now?` : `${url} — copy this link to share it. Open it now?`,
-        'Open dashboard',
-        false,
-      )
-      if (openNow) location.href = `${published.url}?edit=1`
+      location.href = `${published.url}?edit=1`
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e)
       fail(
@@ -2630,16 +2618,11 @@
       const seconds = (report.durationMs / 1000).toFixed(1)
       if (pbipCache) cacheNote = { asOf }
       else if (report.ok && tables === null) cacheNote = null
-      // The Data pane hides hidden tables, so a bare count reads as a
-      // mismatch ("Refreshed 11" vs 10 rows): name the hidden ones.
-      const hiddenNames = new Set((doc?.tree.tables ?? []).filter((t) => t.hidden).map((t) => t.name))
-      const hiddenCount = report.tables.filter((t) => hiddenNames.has(t.name)).length
-      const tableCount = `${plural(report.tables.length, 'table')}${hiddenCount ? ` (${hiddenCount} hidden)` : ''}`
       const done = pbipCache
-        ? `Loaded cached data${asOf ? ` (as of ${asOf})` : ''}: ${tableCount} in ${seconds} s`
+        ? `Loaded cached data${asOf ? ` (as of ${asOf})` : ''}: ${plural(report.tables.length, 'table')} in ${seconds} s`
         : fromCache
-          ? `Loaded ${tableCount} in ${seconds} s`
-          : `Refreshed ${tableCount} in ${seconds} s`
+          ? `Loaded ${plural(report.tables.length, 'table')} in ${seconds} s`
+          : `Refreshed ${plural(report.tables.length, 'table')} in ${seconds} s`
       if (report.ok) {
         status = { message: done, isError: false }
         refreshPanelOpen = false
@@ -2669,6 +2652,7 @@
   }
 
   async function chooseBlobMap() {
+    if (isSample) { toast('warning', 'Sample is read-only: data source settings are disabled.'); return }
     try {
       const path = await backend.pickFile('Choose a blob map (blob-map.json)', [{ name: 'Blob map', extensions: ['json'] }])
       if (!path) return
@@ -2685,6 +2669,7 @@
   }
 
   async function clearBlobMap() {
+    if (isSample) { toast('warning', 'Sample is read-only: data source settings are disabled.'); return }
     const result = await backend.setBlobMap(null)
     if (result.ok) {
       blobMap = result.value
@@ -3456,7 +3441,7 @@
 
   /** File → Export: the document as a PBIP project or a PBIT template (`convert.*`). */
   async function exportDocument(kind: 'pbip' | 'pbit') {
-    if (!doc) return
+    if (!doc || isSample) { if (isSample) toast('warning', 'Sample is read-only: Export is disabled. Open your own file to export it.'); return }
     const stem = doc.summary.fileName.replace(/\.[^.]+$/, '')
     try {
       if (kind === 'pbip') {
@@ -3480,15 +3465,11 @@
 
   async function pickAndOpen(kind: 'file' | 'folder') {
     if (!(await confirmDiscard())) return
+    busy = true
+    busyLabel = kind === 'file' ? 'Uploading file…' : 'Opening folder…'
+    status = { message: busyLabel, isError: false }
     try {
-      // Busy overlay only once a file is picked and the upload starts;
-      // showing it before the picker flashed "Uploading…" behind the
-      // dialog in /app (and left it up on cancel paths).
-      const path = await backend.pickPath(kind, undefined, () => {
-        busy = true
-        busyLabel = kind === 'file' ? 'Uploading file…' : 'Opening folder…'
-        status = { message: busyLabel, isError: false }
-      })
+      const path = await backend.pickPath(kind)
       if (path) await openPath(path, true)
       else busy = false
     } catch (e) {
@@ -3689,7 +3670,7 @@
   {#if viewMode}
     <div class="view-bar">
       <span class="view-note">View mode</span><nav class="view-nav"><a href="/">Dashboards</a><a href="/visuals">Visuals</a><a href="/designs">Designs</a><a href="/app">Open app</a></nav>
-      {#if publishedSlug}{#if isSample}<button class="view-edit view-export" disabled aria-disabled="true" title={readOnlyReason}>Export</button>{:else}<a class="view-edit view-export" href={`/api/dashboards/${publishedSlug}/export`} download title="Download the source file">Export</a>{/if}
+      {#if publishedSlug}<a class="view-edit view-export" href={`/api/dashboards/${publishedSlug}/export`} download title="Download the source file">Export</a>
       <button class="view-edit view-export" onclick={() => { void navigator.clipboard?.writeText(location.href).then(() => toast('info', 'URL copied')).catch(() => toast('warning', location.href)) }}>Copy URL</button>{/if}
       <button class="view-edit" onclick={() => setViewMode(false)}>Edit</button>
     </div>
@@ -3823,7 +3804,7 @@
       {:else}
         {#key doc.summary.docId}
           {#if activeView === 'report' && (viewMode || mobileLayout) && report && page}
-            <DashboardView {report} {page} title={publishedTitle ?? displayDocName(doc.summary.fileName)} generation={dataVersion} oninteract={() => (dataVersion += 1)} {zoomMode} {zoomPercent} onzoom={(p) => (effectiveZoom = p)} mobile={mobileLayout} />
+            <DashboardView {report} {page} title={publishedTitle ?? displayDocName(doc.summary.fileName)} generation={dataVersion} oninteract={() => (dataVersion += 1)} {zoomMode} {zoomPercent} onzoom={(p) => (effectiveZoom = p)} mobile={mobileLayout} {docScope} />
           {:else if activeView === 'report'}
             <ReportView
               {report}
@@ -3839,6 +3820,7 @@
                 zoomMode = 'custom'
               }}
               {canvasMode}
+              {docScope}
               filters={pageFilters}
               dataVersion={visualsPaused ? pausedDataVersion : dataVersion}
               {gridlines}
@@ -3871,7 +3853,6 @@
               {canEdit}
               {canRefresh}
               onselect={(id) => void select(id)}
-              oncolumnclick={() => (ribbonTab = 'column-tools')}
               onloadcsv={(table, reason) => (csvTarget = { table, reason })}
               ondatachanged={dataChanged}
               onerror={fail}
@@ -4027,6 +4008,7 @@
             {canEdit}
             docId={doc?.summary.docId ?? null}
             reportName={report?.name ?? null}
+            {docScope}
             {selectedField}
             onselectfield={selectField}
             onedited={reportEdited}
@@ -4344,7 +4326,7 @@
     onclosedoc={() => void closeDocument()}
     onsave={canEdit && !saving ? () => void saveDocument() : null}
     onsaveas={canEdit && !saving ? () => void saveAsProject() : null}
-    canExport={localModel}
+    canExport={localModel && !isSample}
     onexport={(kind) => void exportDocument(kind)}
     oncompare={doc ? (kind) => void (kind === 'disk' ? compareWithDisk() : compareWithPath(kind)) : null}
     onoptions={openAiOptions}
@@ -4397,8 +4379,6 @@
   }
   .view-export { background: #24365c; }
   .view-export:hover { background: #2c4470; }
-  .view-export:disabled { opacity: .45; cursor: not-allowed; }
-  .view-export:disabled:hover { background: #24365c; }
   .view-bar .view-export:first-of-type { margin-left: auto; }
   .shell {
     display: flex;
@@ -4492,27 +4472,9 @@
     flex-direction: column;
     /* With every pane open the canvas used to shrink to the 10% zoom floor;
        keep a usable minimum and let the pane row scroll horizontally. */
-    min-width: 520px;
+    min-width: min(520px, 100vw);
     min-height: 0;
     background: var(--color-canvas);
-  }
-
-  /* Narrow windows: the canvas minimum scales with the window and the
-     panes shrink to their floor (Pane.svelte), so the whole row fits —
-     no pane pushed off-screen, page tabs not truncated to initials. */
-  @media (min-width: 641px) and (max-width: 1400px) {
-    .center {
-      min-width: min(520px, 42vw);
-    }
-    /* The report picker and page tabs share the narrow canvas foot: cap
-       the picker and keep tabs readable (the strip scrolls) instead of
-       squeezing every tab to a blank sliver. */
-    .report-pick select {
-      max-width: 110px;
-    }
-    .page-nav :global(.page-tab) {
-      min-width: 76px;
-    }
   }
 
   .center > :global(:first-child) {
@@ -4733,19 +4695,4 @@
   .sync-state.on { color: var(--color-brand, #f97316); font-weight: 600; }
   .ribbon-table { border-collapse: collapse; font-size: 12px; }
   .ribbon-table th, .ribbon-table td { padding: 2px 6px; text-align: left; }
-  /* Mobile viewer (390px), last so it wins over the desktop rules above:
-     the view bar wraps instead of pushing Export / Copy URL / Edit off
-     the right edge, and the centre column drops its 520px desktop
-     minimum (kept for open panes) so the stacked dashboard cards fit
-     the viewport instead of clipping at the right edge. */
-  @media (max-width: 640px) {
-    .view-bar { flex-wrap: wrap; gap: 6px 10px; padding: 6px 10px; }
-    .view-nav { flex-wrap: wrap; gap: 4px 12px; margin-left: 0; }
-    .view-edit { margin-left: 0; padding: 4px 12px; white-space: nowrap; }
-    .view-bar .view-export:first-of-type { margin-left: 0; }
-    .workspace { overflow-x: hidden; }
-    .center { min-width: 0; }
-    .report-pick { padding: 0 4px; }
-    .report-pick select { max-width: 104px; }
-  }
 </style>
