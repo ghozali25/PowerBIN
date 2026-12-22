@@ -875,10 +875,14 @@ ${delta !== null ? `<text x="24" y="${top + 80}" font-size="13" font-weight="700
 
 function legend(labels: string[], vals: number[], w: number, h: number): string {
   const items = labels.slice(0, 6)
-  const perRow = 3, cw = (w - 24) / perRow
+  const perRow = w < 340 ? 2 : 3, cw = (w - 24) / perRow
+  const rows = Math.ceil(items.length / perRow)
+  const maxChars = Math.max(6, Math.floor((cw - 18) / 6))
   return items.map((lab, i) => {
-    const x = 12 + (i % perRow) * cw, y = h - 30 + Math.floor(i / perRow) * 15
-    return `<rect x="${x}" y="${y}" width="9" height="9" rx="2" fill="${PAL[i % 10]}"/><text x="${x + 13}" y="${y + 8}" class="l">${esc(String(lab).slice(0, 12))} ${compact(vals[i])}</text>`
+    const x = 12 + (i % perRow) * cw, y = h - 8 - rows * 15 + Math.floor(i / perRow) * 15
+    const text = `${String(lab)} ${compact(vals[i])}`
+    const shown = text.length > maxChars ? text.slice(0, maxChars - 1) + '…' : text
+    return `<rect x="${x}" y="${y}" width="9" height="9" rx="2" fill="${PAL[i % 10]}"/><text x="${x + 13}" y="${y + 8}" class="l">${esc(shown)}</text>`
   }).join('')
 }
 

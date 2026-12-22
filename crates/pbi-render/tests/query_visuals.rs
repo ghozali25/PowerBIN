@@ -1343,12 +1343,13 @@ fn matrix_sparkline_points_follow_the_grouping_sort_by() {
     let none = InteractionState::new();
     let dv = query(&env, &report, "spark", &none);
     let m = dv.matrix.as_ref().unwrap();
-    // Grand total sparkline: Small 20, Medium 30, Large 10 (Size Order,
-    // not alphabetical); the cell text is empty (mini chart instead).
+    // Grand total sparkline: Small 20, Medium 30, Large 50 (10 + 40;
+    // Size Order, not alphabetical); the cell text is empty (mini
+    // chart instead).
     assert_eq!(m.rows.cells[1].formatted, "");
     assert_eq!(
         m.rows.cells[1].sparkline,
-        Some(vec![Some(20.0), Some(30.0), Some(10.0)])
+        Some(vec![Some(20.0), Some(30.0), Some(50.0)])
     );
     let east = m
         .rows

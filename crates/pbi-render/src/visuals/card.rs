@@ -452,6 +452,7 @@ fn new_card(ctx: &VisualCtx<'_>) -> Option<Group> {
 }
 
 /// Resolved formatting shared by every tile of a new card.
+#[derive(Clone)]
 struct TileStyle {
     value: TextStyle,
     label: TextStyle,
@@ -718,7 +719,27 @@ fn draw_tile(ctx: &VisualCtx<'_>, g: &mut Group, tile: &CardTile, rect: Rect, s:
     }
 }
 
-fn tile_text(ctx: &VisualCtx<'_>, g: &mut Group, tile: &CardTile, inner: Rect, s: &TileStyle) {
+fn tile_text(ctx: &VisualCtx<'_>, g: &mut Group, tile: &CardTile, inner: Rect, s_in: &TileStyle) {
+    // Short tiles (e.g. an 88px FMCG KPI strip): shrink the text block
+    // to fit instead of clipping the value below the tile edge.
+    let mut owned = s_in.clone();
+    {
+        let block0 = family_metrics(&owned.value).line_height_px(&owned.value)
+            + if owned.show_label && !tile.label.is_empty() {
+                owned.spacing + family_metrics(&owned.label).line_height_px(&owned.label)
+            } else {
+                0.0
+            };
+        if block0 > inner.height && inner.height > 0.0 {
+            let f = (inner.height / block0).clamp(0.35, 1.0);
+            owned.value.size_pt *= f;
+            owned.label.size_pt *= f;
+            owned.ref_title.size_pt *= f;
+            owned.ref_value.size_pt *= f;
+            owned.spacing *= f;
+        }
+    }
+    let s = &owned;
     let vm = family_metrics(&s.value);
     let lm = family_metrics(&s.label);
     let value_h = vm.line_height_px(&s.value);

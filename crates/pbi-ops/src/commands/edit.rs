@@ -5,7 +5,6 @@
 //! `column` or `measure` (case-insensitive). Visuals are named like
 //! `render.visual`: `report`, `page` and the visual's name.
 
-use pbi_core::ReportSource;
 use pbi_model::{
     Annotation, Cardinality, ChangeEvent, Column, ColumnKind, ColumnRef, CommandGroup,
     CreateColumn, CreateHierarchy, CreateMeasure, CreateRelationship, CreateTable, CrossFilter,
@@ -817,15 +816,8 @@ impl Command for ReportStatePersist {
                 report.name
             )));
         }
-        if matches!(
-            session.opened().report_sources.get(index),
-            Some(ReportSource::Legacy { .. })
-        ) {
-            return Err(OpError::unsupported(format!(
-                "report `{}` uses the legacy layout (report.json or a PBIX Layout), which DashCraft cannot update yet",
-                report.name
-            )));
-        }
+        // Legacy layouts persist too: the save patches the slicer `objects`
+        // and filter definitions into the layout document in place.
         let plan = entry.canvas.persist_plan(&revision, index)?;
         let (visuals, filters, skipped) = (plan.visuals, plan.filters, plan.skipped);
         let edit = if plan.group.commands.is_empty() {

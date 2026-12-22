@@ -1051,7 +1051,134 @@ fn samples_save_as_pbip_with_an_equal_structure() {
 }
 
 #[test]
-fn legacy_layout_report_changes_are_refused() {
+fn legacy_layout_visual_edits_save_and_reopen() {
+    let Some(pbix) = microsoft_samples()
+        .into_iter()
+        .find(|p| p.to_string_lossy().contains("Regional Sales"))
+    else {
+        return;
+    };
+    let opened = open(&pbix);
+    let before = &opened.document.reports[0];
+    let (theme, bookmarks, packages) = (
+        before.theme.clone(),
+        before.bookmarks.len(),
+        before.resource_packages.len(),
+    );
+    let mut edited = opened.document.clone();
+    let report = &mut edited.reports[0];
+    report.pages[0].display_name = "Overview (edited)".into();
+    report.active_page = Some(report.pages[1].name.clone());
+    let moved = report.pages[0].visuals[0].name.clone();
+    report.pages[0].visuals[0].position.x += 10.0;
+    report.pages[0].visuals[0].position.y += 5.0;
+    let slicer = report
+        .pages
+        .iter_mut()
+        .flat_map(|p| &mut p.visuals)
+        .find(|v| v.visual_type == "slicer")
+        .unwrap();
+    let slicer_name = slicer.name.clone();
+    slicer.objects = json!({"general": [{"properties": {"orientation": {"expr": {"Literal": {"Value": "'Horizontal'"}}}}}]});
+    let chart = report
+        .pages
+        .iter_mut()
+        .flat_map(|p| &mut p.visuals)
+        .find(|v| v.visual_type == "barChart")
+        .unwrap();
+    let chart_name = chart.name.clone();
+    chart.visual_type = "columnChart".into();
+    // Clearing a filter card's condition (the saved filter state).
+    let filter = report
+        .pages
+        .iter_mut()
+        .flat_map(|p| &mut p.visuals)
+        .flat_map(|v| &mut v.filters)
+        .find(|f| f.condition.is_some())
+        .unwrap();
+    let filter_name = filter.name.clone();
+    filter.condition = None;
+    filter.raw.as_object_mut().unwrap().remove("filter");
+
+    let dir = tempfile::Builder::new()
+        .prefix("pbi-core-save-as-")
+        .tempdir_in(env!("CARGO_TARGET_TMPDIR"))
+        .unwrap();
+    let out = dir.path().join("legacy");
+    let outcome = save_as_project(&opened, &edited, &out, false, &OpenOptions::default()).unwrap();
+    // The report stays a legacy `report.json` (no PBIR conversion), so the
+    // theme, bookmarks and resource packages survive untouched.
+    let written = files(&out);
+    assert!(
+        written.keys().any(|p| p.ends_with(".Report/report.json")),
+        "{:?}",
+        written.keys().collect::<Vec<_>>()
+    );
+    assert!(!written.keys().any(|p| p.contains("/definition/pages/")));
+    let pbip_file = outcome.pbip_file.clone();
+    let reopened = open(&out.join(&pbip_file));
+    let report = &reopened.document.reports[0];
+    assert_eq!(report.pages[0].display_name, "Overview (edited)");
+    assert_eq!(
+        report.active_page.as_deref(),
+        Some(report.pages[1].name.as_str())
+    );
+    assert_eq!(report.theme, theme);
+    assert_eq!(report.bookmarks.len(), bookmarks);
+    assert_eq!(report.resource_packages.len(), packages);
+    let visual = |name: &str| {
+        report
+            .pages
+            .iter()
+            .flat_map(|p| &p.visuals)
+            .find(|v| v.name == name)
+            .unwrap()
+    };
+    let original = opened.document.reports[0].pages[0].visuals[0]
+        .position
+        .clone();
+    assert_eq!(visual(&moved).position.x, original.x + 10.0);
+    assert_eq!(visual(&moved).position.y, original.y + 5.0);
+    assert_eq!(
+        visual(&slicer_name).objects,
+        edited.reports[0]
+            .pages
+            .iter()
+            .flat_map(|p| &p.visuals)
+            .find(|v| v.name == slicer_name)
+            .unwrap()
+            .objects
+    );
+    assert_eq!(visual(&chart_name).visual_type, "columnChart");
+    let filter = report
+        .pages
+        .iter()
+        .flat_map(|p| &p.visuals)
+        .flat_map(|v| &v.filters)
+        .find(|f| f.name == filter_name)
+        .unwrap();
+    assert!(filter.condition.is_none(), "{filter:?}");
+
+    // A second edit saves in place into the same legacy project.
+    let saved = &outcome.saved;
+    let mut fingerprint = outcome.fingerprint;
+    let mut again = saved.document.clone();
+    again.reports[0].pages[0].visuals[0].position.x += 1.0;
+    let outcome = save_in_place(saved, &mut fingerprint, &again, false).unwrap();
+    assert!(
+        outcome.written.iter().any(|p| p.ends_with("report.json")),
+        "{:?}",
+        outcome.written
+    );
+    let reopened = open(&out.join(&pbip_file));
+    assert_eq!(
+        reopened.document.reports[0].pages[0].visuals[0].position.x,
+        original.x + 11.0
+    );
+}
+
+#[test]
+fn legacy_layout_projection_changes_are_refused() {
     let Some(pbix) = microsoft_samples()
         .into_iter()
         .find(|p| p.to_string_lossy().contains("Regional Sales"))
@@ -1065,9 +1192,9 @@ fn legacy_layout_report_changes_are_refused() {
         .iter_mut()
         .flat_map(|r| &mut r.pages)
         .flat_map(|p| &mut p.visuals)
-        .next()
+        .find(|v| !v.projections.is_empty())
         .unwrap();
-    visual.position.x += 10.0;
+    visual.projections.pop();
     let dir = tempfile::Builder::new()
         .prefix("pbi-core-save-as-")
         .tempdir_in(env!("CARGO_TARGET_TMPDIR"))
