@@ -28,6 +28,12 @@ use super::{QueryEnv, QueryLimits, VisualQueryError};
 
 type Row = Vec<Value>;
 
+/// Sparkline points by group key, per sparkline value field.
+type SparklineByGroup = Option<HashMap<Vec<ValueKey>, Vec<Option<f64>>>>;
+/// Sparkline points keyed by (row depth, column path length, cell path),
+/// per value field.
+type SparklineByCell = HashMap<(usize, usize, Vec<ValueKey>), Vec<Option<f64>>>;
+
 /// DAX query for a grouped evaluation: `SUMMARIZECOLUMNS(groups…, "v0",
 /// expr0, …)`, or `ROW("v0", expr0, …)` without groups.
 pub(crate) fn summarize_dax(group: &[&ColumnRef], values: &[&str]) -> String {
@@ -1009,7 +1015,7 @@ impl Exec<'_> {
         self.truncate(&mut rows, self.limits.max_rows);
         let order: Vec<usize> = (0..self.visible).collect();
         // Sparkline points per sparkline value field, by group key.
-        let sparklines: Vec<Option<HashMap<Vec<ValueKey>, Vec<Option<f64>>>>> = order
+        let sparklines: Vec<SparklineByGroup> = order
             .iter()
             .map(|&f| self.sparkline_series(f, &groups))
             .collect();
@@ -1404,8 +1410,7 @@ impl Exec<'_> {
 
         // Sparkline points per value field, keyed by (row depth, column
         // path length, cell path).
-        let mut sparklines: Vec<HashMap<(usize, usize, Vec<ValueKey>), Vec<Option<f64>>>> =
-            Vec::with_capacity(vals_all.len());
+        let mut sparklines: Vec<SparklineByCell> = Vec::with_capacity(vals_all.len());
         for &f in &vals_all {
             let mut map = HashMap::new();
             if self.fields.get(f).is_some_and(|pf| pf.sparkline.is_some()) {
@@ -1624,7 +1629,7 @@ struct Level {
 struct MatrixCtx<'a> {
     /// Sparkline points per value field (`vals_all` order), keyed by
     /// (row depth, column path length, cell path).
-    sparklines: &'a [HashMap<(usize, usize, Vec<ValueKey>), Vec<Option<f64>>>],
+    sparklines: &'a [SparklineByCell],
     grid: &'a [Vec<Level>],
     columns: &'a [(Vec<Value>, bool)],
     rows_f: &'a [usize],

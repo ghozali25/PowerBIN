@@ -880,6 +880,11 @@ export function applySlicers(reportId: number, pageId: number, visual: string | 
   return onPage(reportId, pageId, (t) => ops.canvasApplySlicers({ ...t, visual }))
 }
 
+/** Replaces a slicer's selection by value (`canvas.setSlicer`); empty clears it. */
+export function setSlicer(reportId: number, pageId: number, visual: string, values: (string | number)[]): Promise<Outcome<RenderedPage>> {
+  return onPage(reportId, pageId, (t) => ops.canvasSetSlicer({ ...t, visual, values }))
+}
+
 export function setSlicerSearch(reportId: number, pageId: number, visual: string, text: string): Promise<Outcome<RenderedPage>> {
   return onPage(reportId, pageId, (t) => ops.canvasSetSlicerSearch({ ...t, visual, text }))
 }

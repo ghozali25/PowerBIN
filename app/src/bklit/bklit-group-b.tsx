@@ -333,9 +333,10 @@ function Radar({ d, design }: { d: Data; design: string }) {
 
 /* --------------------------------------------------------------- Funnel */
 function Funnel({ d, design }: { d: Data; design: string }) {
-  /* Max 5 stages total (top 4 + Other) so each segment is tall enough
-     for its label. */
-  const rows = topN(d.cats, 4);
+  /* Max 5 stages so each segment is tall enough for its label. No
+     aggregated "Other" stage: its sum can exceed the first stage and
+     rendered as e.g. 485%. */
+  const rows = sorted(d.cats).slice(0, 5);
   const data = rows.map(([label, value], i) => ({
     label: trunc(label.replace(/^category\s*/i, "Cat "), 12),
     value,

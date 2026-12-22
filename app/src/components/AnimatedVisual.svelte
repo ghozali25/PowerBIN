@@ -57,7 +57,7 @@
     void styleVersion
     return getStyle(reportName, pageName, visualName)
   })
-  const chartId = $derived(forceAnimated ? animatedFor(visualType) : (style.chart ?? animatedFor(visualType)))
+  const chartId = $derived(style.chart ?? animatedFor(visualType))
 
   let svg = $state<string | null>(null)
   let reactHost = $state<HTMLDivElement | null>(null)

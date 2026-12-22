@@ -108,7 +108,7 @@
         onkeydown={(e) => { if (e.key === 'Enter') commitName(); if (e.key === 'Escape') editingName = null }} />
     {:else if docName && onrename}
       <button class="name" title="Click to rename" onclick={() => (editingName = docName)}>{docName}</button>
-    {:else}{title}{/if}
+    {:else}{docName ?? title}{/if}
     {#if saveState}<span class="save-state">{saveState}</span>{/if}
   </div>
   <div class="search-wrap">

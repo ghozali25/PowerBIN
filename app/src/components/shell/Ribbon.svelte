@@ -49,6 +49,9 @@
     if (groups.some((g) => natural[key(g)] === undefined)) return set
     let total = groups.reduce((sum, g) => sum + natural[key(g)], 0)
     for (let i = groups.length - 1; i >= 0 && total > bodyWidth - RESERVED; i--) {
+      // Convert Style and Back to view stay directly clickable: compacting
+      // them hid both behind an ambiguous group menu at normal widths.
+      if (groups[i].id === 'style' || groups[i].id === 'backToView') continue
       total += COMPACT_WIDTH - natural[key(groups[i])]
       set.add(groups[i].id)
     }

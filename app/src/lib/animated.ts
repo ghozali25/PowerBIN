@@ -226,8 +226,14 @@ export function setStyle(report: string, page: string, visual: string, style: Vi
   listeners.forEach((fn) => fn())
 }
 
-/** Convert a whole page/report: page-level default style (`*` visual). */
+/** Convert a whole page/report: page-level default style (`*` visual).
+ * Per-visual overrides on the page are cleared first, so converting the
+ * page back to Fidelity really reverts every visual (a visual converted
+ * on its own used to stay animated). */
 export function convertPage(report: string, page: string, mode: 'fidelity' | 'animated'): void {
+  const map = load()
+  const prefix = `${report}::${page}::`
+  for (const key of Object.keys(map)) if (key.startsWith(prefix)) delete map[key]
   setStyle(report, page, '*', mode === 'animated' ? { mode, chart: null, effect: null, gaugeVariant: null } : FIDELITY)
 }
 
@@ -754,12 +760,20 @@ ${delta !== null ? `<text x="24" y="${top + 80}" font-size="13" font-weight="700
         + legend(labels, vals, w, h)
     }
     case 'wordcloud': {
-      return vals.map((v, i) => {
-        const fs = 11 + 30 * (Math.abs(v) / max)
-        const x = 30 + ((i * 173) % Math.max(w - 140, 60))
-        const y = top + 34 + ((i * 67) % Math.max(h - top - 50, 40))
-        return `<text class="pop" style="animation-delay:${i * 70}ms" x="${x}" y="${y}" font-size="${fs}" font-weight="800" fill="${PAL[i % 10]}" opacity=".9">${esc(String(labels[i] ?? '').slice(0, 16))}</text>`
-      }).join('')
+      // Flow layout (largest first): pseudo-random placement overlapped
+      // badly in short-wide visuals. Estimate word widths, wrap rows.
+      const cap = Math.max(14, Math.min(41, (h - top - 16) / 2.2))
+      const items = vals.map((v, i) => ({ v, i, fs: 11 + (cap - 11) * (Math.abs(v) / max), text: String(labels[i] ?? '').slice(0, 16) }))
+        .sort((a, b) => b.fs - a.fs)
+      let x = 14, y = top + 8, rowH = 0, out = ''
+      for (const it of items) {
+        const ww = it.text.length * it.fs * 0.58 + 14
+        if (x + ww > w - 8 && x > 14) { x = 14; y += rowH + 6; rowH = 0 }
+        if (y + it.fs > h - 4) break
+        out += `<text class="pop" style="animation-delay:${it.i * 70}ms" x="${x}" y="${y + it.fs}" font-size="${it.fs}" font-weight="800" fill="${PAL[it.i % 10]}" opacity=".9">${esc(it.text)}</text>`
+        x += ww; rowH = Math.max(rowH, it.fs)
+      }
+      return out
     }
     case 'parallel': {
       const axesN = Math.max(d.series.length, 2)

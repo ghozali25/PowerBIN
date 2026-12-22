@@ -66,7 +66,7 @@ const marginR = (rightAxis: boolean) => ({
   ...MARGIN,
   right: rightAxis ? 56 : 24,
 });
-const TICKS = { base: 4, sm: 6, md: 9 } as const;
+const TICKS = { base: 4, sm: 6, md: 12 } as const;
 const LAST_MONTHS = 18;
 
 const compact = (v: number) =>

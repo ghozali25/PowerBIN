@@ -42,19 +42,19 @@
     }
   })
 
+  // Chosen value per slicer, bound to the <select> so the board re-render
+  // (generation key) does not snap it back to "All".
+  let slicerValue = $state<Record<string, string>>({})
   async function pickSlicer(v: VisualDto, value: string) {
+    slicerValue = { ...slicerValue, [v.name]: value }
     if (!value) {
       await backend.clearSelections(report.id, page.id, v.name)
     } else {
-      // Click the engine hit region for this slicer item, exactly as the
-      // fidelity canvas does, so filtering/cross-filter stay engine-true.
-      const rendered = await backend.renderPage(report.id, page.id)
-      const hits = rendered.ok ? ((rendered.value as { hits?: unknown[] }).hits ?? []) : []
-      const hit = (hits as Record<string, unknown>[]).find(
-        (h) => h.visual === v.name && String(h.label ?? h.text ?? '') === value,
-      )
-      if (hit) await backend.canvasClick(report.id, page.id, String(hit.id), { ctrl: false, shift: false })
-      else await backend.setSlicerSearch(report.id, page.id, v.name, value)
+      // Set the selection by value in the engine (`canvas.setSlicer`), so
+      // filtering/cross-filter stay engine-true. Numeric options (a Year
+      // slicer) go as numbers; text options as text.
+      const num = Number(value)
+      await backend.setSlicer(report.id, page.id, v.name, [value.trim() !== '' && Number.isFinite(num) ? num : value])
     }
     oninteract?.()
   }
@@ -77,7 +77,7 @@
             {#if isSlicer(v)}
               <label class="slicer">
                 <span>{v.title ?? v.fields[0]?.displayName ?? 'Filter'}</span>
-                <select onchange={(e) => void pickSlicer(v, (e.target as HTMLSelectElement).value)}>
+                <select value={slicerValue[v.name] ?? ''} onchange={(e) => void pickSlicer(v, (e.target as HTMLSelectElement).value)}>
                   <option value="">All</option>
                   {#each slicerOptions[v.name] ?? [] as opt (opt)}
                     <option value={opt}>{opt}</option>

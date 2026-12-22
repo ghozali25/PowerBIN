@@ -277,9 +277,17 @@ function HeatmapView({ d, design }: { d: Data; design: string }) {
   const model = useMemo(() => {
     const daily = new Map<string, number>();
     const days: { date: Date; value: number }[] = [];
-    for (const [label, revenue] of ms) {
-      const [y, m] = label.split("-").map(Number);
-      if (!y || !m) continue;
+    const MONTHS = ["january","february","march","april","may","june","july","august","september","october","november","december"];
+    ms.forEach(([label, revenue], i) => {
+      // Labels arrive as "2023-01" or as month names ("January", the FMCG
+      // combo) or plain categories: map names to their month, anything
+      // else to consecutive months, never drop the row as "No data".
+      let [y, m] = label.split("-").map(Number);
+      if (!y || !m) {
+        const named = MONTHS.findIndex((n) => n.startsWith(label.trim().toLowerCase().slice(0, 3)) && label.trim().length >= 3);
+        y = 2025 + Math.floor(i / 12);
+        m = named >= 0 ? named + 1 : (i % 12) + 1;
+      }
       const dim = new Date(y, m, 0).getDate();
       for (let day = 1; day <= dim; day++) {
         const date = new Date(y, m - 1, day);
@@ -290,7 +298,7 @@ function HeatmapView({ d, design }: { d: Data; design: string }) {
         days.push({ date, value });
         daily.set(date.toDateString(), value);
       }
-    }
+    });
     if (!days.length) return null;
     // Sunday-first week columns (bin = getDay()); weekStartDay=1 rotates rows.
     const first = new Date(days[0].date);
@@ -316,8 +324,8 @@ function HeatmapView({ d, design }: { d: Data; design: string }) {
 
   if (!model) return <Empty />;
   const width = w || 430;
-  const chartH = Math.max(90, (h || 250) - 28); // legend strip below
-  const cellByH = Math.min(34, Math.max(10, (chartH - 30) / 7));
+  const chartH = Math.max(56, (h || 250) - 24); // legend strip below
+  const cellByH = Math.min(34, Math.max(6, (chartH - 24) / 7));
   const weeks = Math.max(13, Math.min(model.columns.length,
     Math.round((width - 52) / cellByH)));
   const shown = model.columns.slice(-weeks);
@@ -334,8 +342,8 @@ function HeatmapView({ d, design }: { d: Data; design: string }) {
         ? 0 : 1 + thresholds.filter((t) => b.value > t).length,
     })),
   }));
-  const cell = Math.min((width - 52) / weeks, (chartH - 30) / 7);
-  const marginTop = Math.max(24, Math.round((chartH - 7 * cell) / 2) + 10);
+  const cell = Math.min((width - 52) / weeks, (chartH - 24) / 7);
+  const marginTop = Math.max(16, Math.round((chartH - 7 * cell) / 2) + 8);
 
   const mono = design === "Mono";
   const levelColors = mono

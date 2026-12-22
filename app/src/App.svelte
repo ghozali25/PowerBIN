@@ -125,9 +125,14 @@
   let ribbonCollapsed = $state(false)
   let backstage = $state<BackstageSection | null>(null)
   // Published /d/<slug>: view mode by default (portfolio visitors cannot
-  // edit); explicit Edit enables the editor, changes are never saved back.
+  // edit); explicit Edit enables the editor and auto-saves to the server.
   const publishedSlug = dashboardSlug()
+  /** Registry title of the published dashboard (rename target; slug stays). */
+  let publishedTitle = $state<string | null>(null)
   let viewMode = $state(publishedSlug !== null && !new URLSearchParams(location.search).has('edit'))
+  // ?edit=1 lands straight in the editor: tell the server too, or every
+  // mutating op is refused as "view mode" until Edit is clicked again.
+  setEditMode(!viewMode && publishedSlug !== null)
   function setViewMode(on: boolean) {
     viewMode = on
     setEditMode(!on && publishedSlug !== null)
@@ -137,9 +142,20 @@
     if (!publishedSlug) return
     const res = await fetch(`/api/dashboards/${publishedSlug}`)
     if (!res.ok) return
-    const info = (await res.json()) as { path?: string }
-    if (info.path) await openPath(info.path, true)
+    const info = (await res.json()) as { data?: { path?: string; title?: string } }
+    if (info.data?.title) publishedTitle = info.data.title
+    if (info.data?.path) await openPath(info.data.path, true)
   }
+  // The registry title (not the file name) heads the published dashboard.
+  $effect(() => {
+    if (!publishedSlug) return
+    void fetch(`/api/dashboards/${publishedSlug}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((info: { data?: { title?: string } } | null) => {
+        if (info?.data?.title) publishedTitle = info.data.title
+      })
+      .catch(() => {})
+  })
   let recent = $state.raw<RecentFileDto[]>([])
   let gridlines = $state(false)
   // Ribbon wave state: clipboard visual, format painter, view toggles, pause,
@@ -686,7 +702,7 @@
 
   const ribbonTabs = $derived(
     publishedSlug && !viewMode
-      ? ribbonTabsBase.map((t) => t.id === 'home' ? { ...t, groups: [...t.groups, { id: 'backToView', label: 'View', controls: [{ kind: 'button' as const, id: 'backToView', label: 'Back to view', icon: 'eye' as const, size: 'large' as const, enabled: true, title: 'Back to view mode', onclick: () => setViewMode(true) }] }] } : t)
+      ? ribbonTabsBase.map((t) => t.id === 'home' ? { ...t, groups: [...t.groups, { id: 'backToView', label: 'View mode', controls: [{ kind: 'button' as const, id: 'backToView', label: 'Back to view', icon: 'eye' as const, size: 'large' as const, enabled: true, title: 'Back to view mode', onclick: () => setViewMode(true) }] }] } : t)
       : ribbonTabsBase,
   )
   const windowTitle = $derived(editing.windowTitle(doc?.summary.fileName ?? null, history?.dirty ?? false))
@@ -1202,6 +1218,7 @@
   // back to the server (/data volume) after a short debounce.
   let autosaveTimer: ReturnType<typeof setTimeout> | null = null
   let savedAt = $state('')
+  let saveError = $state('')
   function scheduleAutosave() {
     if (!isWeb || !publishedSlug || viewMode) return
     if (autosaveTimer) clearTimeout(autosaveTimer)
@@ -1211,11 +1228,13 @@
     if (!doc || saving || !publishedSlug) return
     saving = true
     let okSaved = false
+    let failure = ''
     try {
       await backend.persistState()
       if (editing.canSaveInPlace(doc.summary.format)) {
         const r = await backend.save(true)
         okSaved = r.ok
+        if (!r.ok) failure = r.error
       } else {
         // PBIX etc.: write the project into the published folder and
         // point the registry at it, so reloads open the saved version.
@@ -1225,30 +1244,42 @@
         const path = info.data?.path ?? ''
         const dir = path.replace(/\/[^/]+$/, '')
         const r = await backend.saveAs(dir, true)
+        if (!r.ok) failure = r.error
         if (r.ok) {
           const pbip = `${r.value.projectDir.replace(/[\\/]+$/, '')}/${r.value.pbipFile}`
           await publishDashboard(publishedSlug, info.data?.title ?? publishedSlug, pbip, true)
           okSaved = true
         }
       }
+    } catch (e) {
+      failure = e instanceof Error ? e.message : String(e)
     } finally {
       saving = false
     }
     if (okSaved) {
+      saveError = ''
       savedAt = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       status = { message: `Saved ${savedAt}`, isError: false }
+    } else {
+      // Never fail silently: the indicator must not keep claiming
+      // "Auto-save on" when the edit was not written (e.g. a legacy
+      // PBIX layout whose visuals cannot be saved yet).
+      saveError = failure || 'unknown error'
+      status = { message: `Auto-save failed: ${saveError}`, isError: true }
+      toast('error', `Auto-save failed: ${saveError}`)
     }
   }
 
   /** Rename the dashboard/document title (slug unchanged). */
   async function renameTitle(name?: string) {
     if (!doc) return
-    const current = doc.summary.fileName.replace(/\.[^.]+$/, '')
+    const current = publishedTitle ?? doc.summary.fileName.replace(/\.[^.]+$/, '')
     const title = (name ?? (await swalPrompt('Rename dashboard', current, 'Dashboard title')))?.trim()
     if (!title || title === current) return
     if (publishedSlug) {
       try {
         await renameDashboard(publishedSlug, title)
+        publishedTitle = title
         toast('info', `Renamed to "${title}"`)
         status = { message: `Renamed to ${title}`, isError: false }
       } catch (e) {
@@ -3532,10 +3563,10 @@
 {/snippet}
 
 <div class="shell">
-  <TitleBar title={windowTitle} items={searchItems} {qat} docName={doc ? doc.summary.fileName.replace(/\.[^.]+$/, '') : null} saveState={publishedSlug && !viewMode ? (saving ? 'Saving…' : savedAt ? `Saved ${savedAt}` : 'Auto-save on') : ''} onrename={(n) => void renameTitle(n)} />
+  <TitleBar title={windowTitle} items={searchItems} {qat} docName={doc ? (publishedTitle ?? doc.summary.fileName.replace(/\.[^.]+$/, '')) : null} saveState={publishedSlug && !viewMode ? (saving ? 'Saving…' : saveError ? 'Auto-save failed' : savedAt ? `Saved ${savedAt}` : 'Auto-save on') : ''} onrename={viewMode ? undefined : (n) => void renameTitle(n)} />
   {#if viewMode}
     <div class="view-bar">
-      <span class="view-title">{doc?.summary.fileName ?? 'Dashboard'}</span>
+      <span class="view-title">{publishedTitle ?? doc?.summary.fileName ?? 'Dashboard'}</span>
       <span class="view-note">View mode</span><nav class="view-nav"><a href="/">Dashboards</a><a href="/visuals">Visuals</a><a href="/designs">Designs</a><a href="/app">Open app</a></nav>
       <button class="view-edit" onclick={() => setViewMode(false)}>Edit</button>
     </div>
@@ -3669,7 +3700,7 @@
       {:else}
         {#key doc.summary.docId}
           {#if activeView === 'report' && viewMode && report && page}
-            <DashboardView {report} {page} title={doc.summary.fileName.replace(/\.[^.]+$/, '')} generation={dataVersion} oninteract={() => (dataVersion += 1)} />
+            <DashboardView {report} {page} title={publishedTitle ?? doc.summary.fileName.replace(/\.[^.]+$/, '')} generation={dataVersion} oninteract={() => (dataVersion += 1)} />
           {:else if activeView === 'report'}
             <ReportView
               {report}

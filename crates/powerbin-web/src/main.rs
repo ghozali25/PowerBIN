@@ -290,7 +290,7 @@ async fn ops_execute(
         if always_refused || (mutates && !req.edit && !view_safe) {
             lock(&state.requests).remove(&req.request_id);
             return Json(op_error_json(&OpError::invalid_params(
-                "this published dashboard is in view mode; click Edit to make changes (they are not saved)",
+                "this published dashboard is in view mode; click Edit to make changes",
             )));
         }
     }

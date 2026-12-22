@@ -1147,35 +1147,21 @@ fn trend_area(values: &[f64], r: Rect) -> Option<PathData> {
     Some(b.build())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn trend_area_needs_two_points() {
-        let r = Rect::new(0.0, 0.0, 100.0, 10.0);
-        assert!(trend_area(&[1.0], r).is_none());
-        assert!(trend_area(&[f64::NAN, 1.0], r).is_none());
-        let d = trend_area(&[1.0, f64::NAN, 3.0], r).unwrap();
-        let b = d.bounds().unwrap();
-        assert!(r.contains_rect(&b, 1e-6));
-    }
-}
-
-/// A tile's image: `(resource, scaling, position, size, padding)` from
-/// the `image` object entry of the tile's field (selector `metadata`),
-/// falling back to the default entry's `show`/`position`/`size`/
-/// `padding`. `None` when hidden or unresolvable (web URLs never load).
-fn tile_image(
-    ctx: &VisualCtx<'_>,
-    tile: &CardTile,
-) -> Option<(
+/// A tile image resolved for drawing:
+/// `(resource, scaling, position, size, padding)`.
+type TileImage = (
     std::sync::Arc<crate::images::ImageResource>,
     Option<crate::images::ImageScaling>,
     String,
     f64,
     f64,
-)> {
+);
+
+/// A tile's image: `(resource, scaling, position, size, padding)` from
+/// the `image` object entry of the tile's field (selector `metadata`),
+/// falling back to the default entry's `show`/`position`/`size`/
+/// `padding`. `None` when hidden or unresolvable (web URLs never load).
+fn tile_image(ctx: &VisualCtx<'_>, tile: &CardTile) -> Option<TileImage> {
     let objects = &ctx.visual.objects;
     let field =
         |name: &str| super::table::grid::column_property(objects, "image", name, &tile.query_ref);
@@ -1199,4 +1185,19 @@ fn tile_image(
         .filter(|n| *n >= 0.0)
         .unwrap_or(10.0);
     Some((resource, image.scaling, position, size, pad))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trend_area_needs_two_points() {
+        let r = Rect::new(0.0, 0.0, 100.0, 10.0);
+        assert!(trend_area(&[1.0], r).is_none());
+        assert!(trend_area(&[f64::NAN, 1.0], r).is_none());
+        let d = trend_area(&[1.0, f64::NAN, 3.0], r).unwrap();
+        let b = d.bounds().unwrap();
+        assert!(r.contains_rect(&b, 1e-6));
+    }
 }
