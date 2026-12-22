@@ -7,6 +7,49 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 
 ## 2026-12-22
 
+### Backend read-only sample gate + slug case handling (chart-bklit)
+
+- **What**: `crates/powerbin-web/src/main.rs` only. New pure `ops_gate`:
+  on the bundled sample slug every `mutates_document` command except
+  `canvas.*`/`data.refresh` (plus `doc.save`/`doc.saveAs` regardless of
+  metadata) is refused even with `edit: true`; other published dashboards
+  keep the view-mode gate and Edit-mode auto-save. Slugs canonicalise
+  case-insensitively in ops/app workspaces and the dashboard API,
+  `/d/<Slug>` 308-redirects to the canonical slug, and publishing a
+  mixed-case slug suggests the lowercase form. Error sanitising now also
+  covers quoted/`=`-assigned/colon-suffixed and relative document paths
+  and the structured error `data`. Delete resolves the canonical slug
+  before touching the filesystem.
+- **Why**: live audit 2026-12-22: sample auto-save failed on the
+  read-only volume and leaked the server path; the UI-only read-only
+  state could be bypassed by sending `edit: true` to `/api/ops`.
+- **Numbers**: 3 new unit tests (gate matrix sample/published, slug
+  suggestion, path sanitising); YoY fixture and `EXPECTED.md` untouched.
+
+### Animated bklit effects + audit bug batch (chart-bklit)
+
+- **What**: shared Animated SVG renderer gains palette gradients, rounded
+  bars, smooth (Catmull-Rom) line/area with markers, donut center total +
+  series label, datum hover highlight/dim; pie/donut/scatter use the bklit
+  island in the dashboard view and its hover is no longer blocked by the
+  cross-filter point overlay. Animated style no longer covers slicers or
+  decorative visuals. KPI count-up runs on first entrance only and percent
+  titles cannot explode currency values. Relative-date/range slicers reset
+  busy state in `finally` and Clear tracks the applied filter. Top-N tables
+  sort by the sales-like measure. Sample read-only disables Refresh, Load
+  CSV and blob-map edits. Fit-to-page pad uses border-box; dashboard fit
+  reserves the header. Visuals catalog keeps its own Chord/Funnel/Radar/
+  Parallel/Streamgraph/Pictogram renderers (bklit aliases no longer
+  overwrite them), anchors de-duplicate nested cards, country names are
+  English. Fidelity geometry is untouched (opacity/filter hover only).
+- **Why**: live audit 2026-12-22: Animated broke slicers and KPI cards,
+  relative-date Clear stuck disabled, charts lacked PowerBA/bklit effects.
+- **Numbers**: `npm run check` 260 tests pass (2 new animated tests),
+  `npm run build` succeeds; before/after chart screenshots plus landing,
+  documentation, Visuals, Designs and editor shells at desktop and mobile
+  widths. YoY matrix total left as recorded in EXPECTED.md (+122.9% total
+  vs +22.9% for the 2025 row) pending ground-truth evidence.
+
 ### Landing page and catalog fixes
 
 - **What**: `crates/powerbin-web/landing/` search counter/trim/source match,
