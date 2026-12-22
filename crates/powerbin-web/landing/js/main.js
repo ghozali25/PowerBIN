@@ -108,7 +108,7 @@
     return !bad;
   };
   titleEl.addEventListener('input', () => {
-    slugEl.placeholder = titleEl.value.trim() ? `auto: ${slugify(titleEl.value.trim())}` : 'auto: sales-overview';
+    slugEl.placeholder = titleEl.value.trim() ? `auto: ${slugify(titleEl.value.trim())}` : 'auto: sales-overview-2026';
   });
   slugEl.addEventListener('input', checkSlug);
   const dropZone = $('#dropZone'), dropLabel = $('#dropLabel'), fileEl = form.elements.file;
@@ -147,7 +147,7 @@
       if (body && body.status === 'ok' && body.data && body.data.slug) {
         status.innerHTML = `Published: <a href="/d/${esc(body.data.slug)}">/d/${esc(body.data.slug)}</a> — it is added to the list above, nothing was overwritten.`;
         form.reset();
-        slugEl.placeholder = 'auto: sales-overview';
+        slugEl.placeholder = 'auto: sales-overview-2026';
         showFile();
         loadDashboards();
         toast('success', `Published /d/${body.data.slug}`);
