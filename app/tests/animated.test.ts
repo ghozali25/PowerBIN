@@ -49,7 +49,7 @@ test('registry holds full PowerBA visuals+designs catalog and Power BI standards
 
 test('fidelity counterparts map, table/slicer stay fidelity', () => {
   assert.equal(animatedFor('columnChart'), 'bar')
-  assert.equal(animatedFor('donutChart'), 'ring')
+  assert.equal(animatedFor('donutChart'), 'pie')
   assert.equal(animatedFor('gauge'), 'gauge')
   assert.equal(animatedFor('cardVisual'), 'card')
   assert.equal(animatedFor('kpi'), 'kpi')
@@ -444,7 +444,8 @@ test('hover: geometry snaps by layout (x slots, y rows, grid, ring)', () => {
   assert.equal(hoverIndexAt('heatmap', heat, 0.99, 0.99, { width: 400, height: 300 }), 14, 'empty grid slot names nearest drawn cell')
   const radial = hoverPoints('radial', d)
   assert.equal(hoverIndexAt('radial', radial, 0.5, 0.06), 0, 'outer ring first')
-  assert.equal(hoverIndexAt('radial', radial, 0.5, 0.52), radial.length - 1, 'centre is the innermost ring')
+  assert.equal(hoverIndexAt('radial', radial, 0.5, 0.233), radial.length - 1, 'innermost ring at its radius')
+  assert.equal(hoverIndexAt('radial', radial, 0.5, 0.52), null, 'centre hole is no datum')
   // Island geometry: fixed 58/28px margins, margin clicks are no datum.
   assert.equal(hoverIndexAt('bar', bar, 140 / 420, 0.5, { width: 420, island: true }), 0)
   assert.equal(hoverIndexAt('bar', bar, 400 / 420, 0.5, { width: 420, island: true }), null)
@@ -460,23 +461,50 @@ test('hover: geometry snaps by layout (x slots, y rows, grid, ring)', () => {
 test('bklit gate: islands only when every category and measure is drawn', () => {
   const two = chartData('Month,Sales,Qty\nJan,100,10\nFeb,160,14\n')
   assert.ok(bklitFits('area', two) && bklitFits('line', two) && bklitFits('composed', two))
-  assert.ok(!bklitFits('bar', two), 'bar island drops the second measure')
-  assert.ok(!bklitFits('scatter', two), 'scatter island is time-scatter, not x/y')
-  assert.ok(!bklitFits('scatter', chartData('Cat,Sales\nA,1\nB,2\n')), 'scatter never islands: pure x/y stays SVG')
+  assert.ok(bklitFits('bar', two), 'bar island draws every measure grouped')
+  assert.ok(bklitFits('scatter', two), 'scatter realData island is pure x/y')
+  assert.ok(!bklitFits('scatter', chartData('Cat,Sales\nA,1\nB,2\n')), 'scatter needs x and y measures')
+  assert.ok(bklitFits('scatter', chartData('Cat,X,Y,Size\nA,1,2,3\nB,4,5,6\n')), 'scatter bubble size is the third measure')
+  assert.ok(!bklitFits('scatter', chartData('Cat,X,Y,Size,Extra\nA,1,2,3,4\n')), 'a fourth scatter measure would be dropped')
   const many = chartData('Cat,Sales\n' + Array.from({ length: 30 }, (_, i) => `C${i},${i + 1}`).join('\n'))
   assert.ok(!bklitFits('line', many), 'monthRows truncates past 18')
-  assert.ok(!bklitFits('bar', many), 'bar island aggregates past 7')
+  assert.ok(bklitFits('bar', many), 'bar island draws every category')
+  assert.ok(bklitFits('pie', many), 'pie island draws every slice')
   assert.ok(bklitFits('bar', chartData('Cat,Sales\nA,1\nB,2\n')))
   // Fabricated catalog compositions never run on real data.
-  for (const id of ['gauge', 'boxplot', 'waterfall', 'heatmap', 'gantt', 'choropleth', 'globebklit', 'sankey', 'sunburst', 'treemap', 'kpi', 'table'])
+  for (const id of ['treemap', 'kpi', 'table'])
     assert.ok(!bklitFits(id, two), id)
+  // realData islands fit only the exact data shape they draw.
+  assert.ok(bklitFits('gauge', chartData('Value,Min,Max,Target\n42,0,100,80\n')), 'gauge value/min/max/target')
+  assert.ok(bklitFits('gauge', chartData('Cat,Sales\nA,42\n')), 'gauge single measure')
+  assert.ok(!bklitFits('gauge', chartData('Cat,A,B,C,D,E\nX,1,2,3,4,5\n')), 'gauge drops a fifth field')
+  assert.ok(bklitFits('sunburst', chartData('Cat,Sales\nA,5\nB,10\n')), 'sunburst positive share')
+  assert.ok(!bklitFits('sunburst', chartData('Cat,Sales\nA,-5\nB,10\n')), 'sunburst negative slice has no angle')
+  assert.ok(bklitFits('sankey', chartData('Region,Channel,Sales\nWest,Online,60\nEast,Retail,40\n')), 'sankey positive cross-tab flow')
+  assert.ok(!bklitFits('sankey', chartData('Region,Channel,Sales\nWest,Online,-60\nEast,Retail,40\n')), 'sankey negative flow has no width')
+  assert.ok(!bklitFits('sankey', chartData('Cat,Sales,Qty\nA,5,1\nB,10,2\n')), 'sankey second measure would be dropped')
+  assert.ok(bklitFits('boxplot', chartData('Cat,Sales\nA,5\nB,10\n')), 'boxplot one distribution')
+  assert.ok(!bklitFits('boxplot', two), 'boxplot second measure would be dropped')
+  assert.ok(bklitFits('waterfall', chartData('Step,Change\nA,100\nB,-30\n')), 'waterfall signed deltas')
+  assert.ok(!bklitFits('waterfall', two), 'waterfall second measure would be dropped')
+  assert.ok(bklitFits('heatmap', two), 'heatmap categories x measures')
+  assert.ok(bklitFits('heatmap', chartData('Region,Channel,Sales\nWest,Online,-60\n')), 'heatmap signed cells')
+  assert.ok(bklitFits('gantt', chartData('Task,Start,End\nA,1,5\n')), 'gantt start/end')
+  assert.ok(!bklitFits('gantt', chartData('Task,Start,End,Extra\nA,1,5,9\n')), 'gantt third measure would be dropped')
+  const countries = chartData('Country,Sales\nIndonesia,100\nMalaysia,60\nSG,40\n')
+  assert.ok(bklitFits('choropleth', countries), 'choropleth country labels')
+  assert.ok(bklitFits('globebklit', countries), 'globe country labels')
+  assert.ok(!bklitFits('choropleth', two), 'months are not countries')
+  assert.ok(!bklitFits('globebklit', chartData('Country,Sales,Qty\nIndonesia,100,5\n')), 'globe second measure would be dropped')
   // Negative slices are filtered out of share islands.
   assert.ok(!bklitFits('pie', chartData('Cat,Sales\nA,-5\nB,10\n')))
   assert.ok(bklitFits('pie', chartData('Cat,Sales\nA,5\nB,10\n')))
   // Islands with their own data panel vs Svelte-tooltip islands.
-  for (const id of ['area', 'bar', 'line', 'composed', 'candlestick', 'profitloss', 'live', 'particle'])
+  for (const id of ['area', 'bar', 'line', 'composed', 'candlestick', 'profitloss', 'live', 'particle',
+    'waterfall', 'boxplot', 'heatmap', 'gantt', 'scatter', 'choropleth', 'globebklit'])
     assert.ok(bklitHasTooltip(id), id)
-  for (const id of ['pie', 'ring', 'radial', 'radar', 'funnel', 'sparkline', 'scatter'])
+  for (const id of ['pie', 'ring', 'radial', 'radar', 'funnel', 'sparkline',
+    'gauge', 'sunburst', 'sankey'])
     assert.ok(!bklitHasTooltip(id), id)
 })
 
@@ -591,9 +619,9 @@ test('hover Ring/Gauge/Gantt/Sparkline/KPI geometry and rows', () => {
   assert.equal(hoverIndexAt('ring', ring, 0.5, 0.14, { width: 420, height: 320, title: 'Ring' }), 0)
   assert.equal(hoverIndexAt('ring', ring, 0.5, 0.97, { width: 420, height: 320, title: 'Ring' }), null, 'legend band')
   // Ring island: concentric rings, radius picks the ring (first = innermost).
-  assert.equal(hoverIndexAt('ring', ring, 0.498, 0.5, { width: 600, height: 300, island: true }), 0, 'inner ring first category')
-  assert.equal(hoverIndexAt('ring', ring, 0.53, 0.5, { width: 600, height: 300, island: true }), 1, 'outer ring second category')
-  assert.equal(hoverIndexAt('ring', ring, 0.31, 0.5, { width: 600, height: 300, island: true }), null, 'ring centre hole')
+  assert.equal(hoverIndexAt('ring', ring, 0.555, 0.5, { width: 600, height: 300, island: true }), 0, 'inner ring first category')
+  assert.equal(hoverIndexAt('ring', ring, 0.587, 0.5, { width: 600, height: 300, island: true }), 1, 'outer ring second category')
+  assert.equal(hoverIndexAt('ring', ring, 0.365, 0.5, { width: 600, height: 300, island: true }), null, 'ring centre hole')
   assert.equal(hoverIndexAt('ring', ring, 0.95, 0.5, { width: 600, height: 300, island: true }), null, 'side legend is no datum')
 
   // Gauge hover only over the gauge, rows carry the scale.
@@ -601,7 +629,8 @@ test('hover Ring/Gauge/Gantt/Sparkline/KPI geometry and rows', () => {
   assert.equal(hoverIndexAt('gauge', gauge, 0.5, 0.5, { width: 420, height: 300, title: 'Gauge' }), 0)
   assert.equal(hoverIndexAt('gauge', gauge, 0.02, 0.02, { width: 420, height: 300, title: 'Gauge' }), null)
   const gaugeSvg = renderAnimated('gauge', chartData('Value,Min,Max,Target\n42,0,100,80\n'), { width: 420, height: 300, title: 'Gauge' })
-  assert.ok(gaugeSvg.includes('class="datum"'), 'gauge arc is a hover datum')
+  assert.ok(/class="[^"]*\bdatum\b[^"]*" data-index="0" data-value="42"/.test(gaugeSvg), 'gauge arc is a hover datum')
+  assert.ok(gaugeSvg.includes('countup'), 'gauge value counts up')
 
   // Gantt start/end domain + duration row.
   const ganttData = chartData('Task,Start,End\nDesign,45000,45010\nBuild,45005,45030\n')
@@ -676,7 +705,7 @@ test('stale KPI Dark design does not darken Decomposition; Ocean theme recolours
   const d = chartData('Cat,Sales\nAlpha,50\nBeta,30\nGamma,20\n')
   const decomp = renderAnimated('decomposition', d, { width: 520, height: 300, title: 'Tree', design: 'Dark' })
   assert.ok(!decomp.includes('fill="#09090b"'), 'no dark card from a leaked KPI design')
-  assert.ok(decomp.includes('Alpha') && decomp.includes('Total 100'))
+  assert.ok(decomp.includes('Alpha') && decomp.includes('>Total<') && decomp.includes('pie-center'), 'decomposition total counts in its box')
   const kpiDark = renderAnimated('kpi', d, { width: 360, height: 200, design: 'Dark' })
   assert.ok(kpiDark.includes('#151a22'), 'KPI Dark still dark on the KPI itself')
   const ocean = renderAnimated('bar', d, { width: 420, height: 300, title: 'Ocean bar', theme: 'Ocean' })
@@ -712,4 +741,111 @@ test('Back to Fidelity beats the page Animated default; re-pick notifies; styles
   got.chart = 'radar'
   assert.equal(getStyle('R-back', 'P', 'V1').chart, 'line')
   assert.equal(FIDELITY.mode, 'fidelity')
+})
+
+// ---------------------------------------------------------------------------
+// Datum contract (22 Dec 2026): AnimatedVisual hover/selection/counting
+// reads .datum + data-index + data-value on the main mark, entrance
+// classes bar/line/pop/fade, and .countup/.pie-center/.bar-label for the
+// counting value. Every registry chart + fx must carry all of it.
+test('registry: all 48 charts + fx render datum/index/value/entrance/hover', () => {
+  const d = chartData('Cat,Sales,Qty\nAlpha,100,10\nBeta,160,14\nGamma,90,8\nDelta,220,20\n')
+  const counting = new Set(['kpi', 'card', 'gauge', 'pie', 'ring', 'sunburst', 'chord', 'network',
+    'activity', 'rose', 'decomposition', 'bar', 'waterfall', 'treemap', 'bullet', 'lollipop',
+    'linear', 'multirow', 'table', 'matrix', 'fx-glitch', 'fx-glyph', 'fx-sparks'])
+  for (const id of [...ANIMATED_CHARTS.map((c) => c.id), ...ANIMATED_EFFECTS.map((e) => e.id)]) {
+    const svg = renderAnimated(id, d, { width: 420, height: 300, title: 'T' })
+      .replace(/<style>[\s\S]*?<\/style>/, '')
+    assert.ok(svg.startsWith('<svg') && svg.length > 400, `${id}: non-empty render`)
+    const datums = [...svg.matchAll(/class="([^"]*\bdatum\b[^"]*)"([^>]*)/g)]
+    assert.ok(datums.length >= 1, `${id}: main mark is a datum`)
+    for (const m of datums) {
+      assert.ok(/\b(bar|line|pop|fade)\b/.test(m[1]), `${id}: entrance class on datum (${m[1]})`)
+      assert.ok(/data-index="-?\d+"/.test(m[2]), `${id}: datum data-index`)
+      assert.ok(/data-value="-?[\d.]+"/.test(m[2]), `${id}: datum data-value`)
+    }
+    if (counting.has(id))
+      assert.ok(/class="[^"]*(countup|pie-center|bar-label)/.test(svg), `${id}: counting value hook`)
+    const pts = hoverPoints(id, d, { width: 420, height: 300, title: 'T' })
+    assert.ok(pts.length >= 1, `${id}: hover points`)
+    // Hovering a datum centre (or the first slot) names a real point.
+    const first = pts[0]
+    const hit = first.at
+      ? hoverIndexAt(id, pts, first.at.x, first.at.y, { width: 420, height: 300, title: 'T' })
+      : hoverIndexAt(id, pts, 0.5, 0.5, { width: 420, height: 300, title: 'T' })
+    assert.ok(hit === null || (hit >= 0 && hit < pts.length), `${id}: hover index in range`)
+  }
+})
+
+test('owned SVG charts: hover geometry follows the drawn mark, caps are labelled', () => {
+  const d = chartData('Cat,Sales,Qty\nAlpha,100,10\nBeta,160,14\nGamma,90,8\nDelta,220,20\n')
+  const many = chartData('Cat,Sales\n' + Array.from({ length: 30 }, (_, i) => `Category${i},${100 - i}`).join('\n'))
+  // Datum-centre charts: cursor on point k's centre picks k.
+  for (const id of ['globe', 'globebklit', 'chord', 'network', 'treemap', 'bullet', 'calendar',
+    'wordcloud', 'lollipop', 'linear', 'datepicker', 'slicerpanel', 'decomposition',
+    'table', 'matrix', 'multirow', 'choropleth', 'gantt', 'funnel']) {
+    const pts = hoverPoints(id, d, { width: 420, height: 300, title: 'T' })
+    assert.ok(pts.every((pt) => pt.at), `${id}: datum centres`)
+    pts.forEach((pt, k) =>
+      assert.equal(hoverIndexAt(id, pts, pt.at!.x, pt.at!.y, { width: 420, height: 300, title: 'T' }), k, `${id}: centre ${k}`))
+  }
+  // Pictogram: exact waffle cell ownership (Alpha 50% = first 50 cells).
+  const pic = hoverPoints('pictogram', chartData('Cat,Sales\nAlpha,50\nBeta,30\nGamma,20\n'), { width: 420, height: 320, title: 'T' })
+  assert.equal(pic[0].cells?.length, 50)
+  assert.equal(hoverIndexAt('pictogram', pic, 0.1, 0.15, { width: 420, height: 320, title: 'T' }), 0)
+  assert.equal(hoverIndexAt('pictogram', pic, 0.1, 0.62, { width: 420, height: 320, title: 'T' }), 1)
+  assert.equal(hoverIndexAt('pictogram', pic, 0.99, 0.99, { width: 420, height: 320, title: 'T' }), null, 'legend band')
+  // Parallel: nearest polyline at cursor x (Alpha is lowest on both axes).
+  const par = hoverPoints('parallel', d, { width: 420, height: 300, title: 'T' })
+  assert.ok(par.every((pt) => pt.line?.length === 2), 'parallel polylines')
+  assert.equal(hoverIndexAt('parallel', par, par[3].line![0].x, par[3].line![0].y, { width: 420, height: 300, title: 'T' }), 3)
+  // Activity rings: radius picks the ring, Semi gap is no datum.
+  const act = hoverPoints('activity', d, { width: 420, height: 300, title: 'T' })
+  assert.equal(hoverIndexAt('activity', act, 0.5, 0.13, { width: 420, height: 300, title: 'T' }), 0, 'outer ring')
+  assert.equal(hoverIndexAt('activity', act, 0.5, 0.85, { width: 420, height: 300, title: 'T', design: 'Semi' }), null, 'semi gap')
+  // Stream/horizon/ridge: nearest category point on the real plot span.
+  for (const id of ['stream', 'horizon', 'ridge']) {
+    const pts = hoverPoints(id, d, { width: 420, height: 300, title: 'T' })
+    assert.equal(hoverIndexAt(id, pts, 0.99, 0.5, { width: 420, height: 300, title: 'T' }), 3, `${id}: last category`)
+    assert.equal(hoverIndexAt(id, pts, 0.13, 0.5, { width: 420, height: 300, title: 'T' }), 0, `${id}: first category`)
+  }
+  // Caps never drop data silently: +N more / Other, hover = drawn marks.
+  for (const id of ['globe', 'chord', 'network', 'decomposition', 'slicerpanel',
+    'bullet', 'lollipop', 'linear', 'multirow', 'table', 'matrix', 'activity', 'treemap']) {
+    const svg = renderAnimated(id, many, { width: 420, height: 300, title: 'T' })
+    assert.ok(/\+\d+ more|Other/.test(svg), `${id}: cap labelled`)
+    const pts = hoverPoints(id, many, { width: 420, height: 300, title: 'T' })
+    const datums = new Set([...svg.matchAll(/class="[^"]*\bdatum\b[^"]*" data-index="(\d+)"/g)].map((m) => Number(m[1])))
+    assert.equal(Math.max(...datums) + 1, pts.length, `${id}: hover points = drawn datums`)
+  }
+  // Word cloud scales its font so 30 words all place (or labels the cap).
+  const wcSvg = renderAnimated('wordcloud', many, { width: 420, height: 300, title: 'T' })
+  const wcPts = hoverPoints('wordcloud', many, { width: 420, height: 300, title: 'T' })
+  assert.ok(wcPts.length === 30 || /\+\d+ more/.test(wcSvg), 'wordcloud all placed or cap labelled')
+  // Datepicker presets are not data: no cross-filter index.
+  const dp = hoverPoints('datepicker', d, { width: 420, height: 300, title: 'T' })
+  assert.deepEqual(dp.map((pt) => pt.label), ['Last 12M', 'Last 6M', 'Last 3M', 'All'])
+  assert.ok(dp.every((pt) => pt.index === null))
+  // Counting centres: activity/rose/chord/decomposition/sunburst/gauge.
+  for (const id of ['activity', 'rose', 'chord', 'network', 'decomposition', 'sunburst'])
+    assert.ok(renderAnimated(id, d, { width: 420, height: 300, title: 'T' }).includes('pie-center'), `${id} centre`)
+})
+
+test('owned SVG charts fit small and large PC cards (no geometry outside)', () => {
+  const owned = ['globe', 'chord', 'treemap', 'bullet', 'calendar', 'wordcloud', 'network',
+    'parallel', 'stream', 'activity', 'horizon', 'ridge', 'lollipop', 'rose', 'linear',
+    'datepicker', 'slicerpanel', 'kpi', 'pictogram', 'card', 'multirow', 'table', 'matrix',
+    'decomposition', 'fx-lightband', 'fx-aurora', 'fx-glitch', 'fx-glyph', 'fx-sparks', 'fx-glow']
+  const d = chartData('Cat,Sales,Qty\nAlpha,100,10\nBeta,160,14\nGamma,90,8\nDelta,220,20\n')
+  const many = chartData('Cat,Sales\n' + Array.from({ length: 30 }, (_, i) => `Category${i},${100 - i}`).join('\n'))
+  for (const [w, h] of [[160, 100], [80, 60], [420, 300], [900, 600], [300, 700]] as const)
+    for (const id of owned)
+      for (const dd of [d, many]) {
+        const svg = renderAnimated(id, dd, { width: w, height: h, title: 'Title' })
+          .replace(/<style>[\s\S]*?<\/style>/, '')
+        for (const m of svg.matchAll(/\b(?:x|cx|x1|x2)="(-?[\d.]+)"/g))
+          assert.ok(Number(m[1]) >= -1 && Number(m[1]) <= w + 1, `${id}@${w}x${h} x=${m[1]}`)
+        for (const m of svg.matchAll(/\b(?:y|cy|y1|y2)="(-?[\d.]+)"/g))
+          assert.ok(Number(m[1]) >= -1 && Number(m[1]) <= h + 1, `${id}@${w}x${h} y=${m[1]}`)
+      }
 })
