@@ -107,8 +107,8 @@
       <button class="zbtn" onclick={() => step(-1)} title="Zoom out" aria-label="Zoom out"><Icon name="subtract" size={12} /></button>
       <input
         type="range"
-        min={zoom.min ?? 10}
-        max={zoom.max ?? 400}
+        min={Math.min(zoom.min ?? 10, Math.round(zoom.percent))}
+        max={Math.max(zoom.max ?? 400, Math.round(zoom.percent))}
         step="1"
         value={Math.round(zoom.percent)}
         oninput={(e) => zoom?.onzoom(Number((e.currentTarget as HTMLInputElement).value))}
@@ -230,7 +230,7 @@
   }
 
   .zoom input {
-    width: 110px;
+    width: min(110px, 22vw);
     accent-color: var(--color-text-muted);
   }
 
@@ -264,17 +264,5 @@
   .version {
     margin-left: 10px;
     color: var(--color-text-subtle);
-  }
-
-  /* Mobile (390px): shrink the zoom slider and cells so the bar fits
-     instead of clipping the fit button off the right edge. */
-  @media (max-width: 640px) {
-    .status-bar { padding: 0 4px 0 8px; overflow: hidden; }
-    .text { margin-right: 6px; }
-    .cell { flex: none; max-width: none; margin-left: 2px; padding: 0 4px; }
-    .cell.data, .cell.diag, .message { display: none; }
-    .zoom { margin-left: auto; gap: 2px; }
-    .zoom input { width: 52px; }
-    .pct { min-width: 34px; }
   }
 </style>
