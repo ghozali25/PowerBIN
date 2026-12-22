@@ -8,9 +8,13 @@
   const GL = () => window.LUMEN && window.LUMEN.S;
   const setS = (k, v) => { const S = GL(); if (S) S[k] = v; };
   const hasGsap = typeof gsap !== 'undefined';
+  const hasScrollTrigger = hasGsap && typeof ScrollTrigger !== 'undefined';
+  const hasSplitText = hasGsap && typeof SplitText !== 'undefined';
+  if (!hasGsap || !hasScrollTrigger) document.documentElement.classList.add('no-gsap');
   const swalBase = { confirmButtonColor: '#f97316', cancelButtonColor: '#64748b', background: '#16213a', color: '#f4f7fc' };
   const toast = (icon, title) => window.Swal && Swal.fire({ ...swalBase, toast: true, position: 'bottom-end', icon, title, showConfirmButton: false, timer: 3000, timerProgressBar: true });
-  if (hasGsap) gsap.registerPlugin(ScrollTrigger, SplitText);
+  if (hasScrollTrigger) gsap.registerPlugin(ScrollTrigger);
+  if (hasSplitText) gsap.registerPlugin(SplitText);
 
   /* ---------- Dashboard management table (live from this server) ---------- */
   const rowsEl = $('#dashRows'), countEl = $('#dashCount'), searchEl = $('#dashSearch'), pagerEl = $('#dashPager');
@@ -103,16 +107,18 @@
   const checkSlug = () => {
     const v = slugEl.value.trim();
     const bad = v !== '' && !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(v);
-    slugEl.setCustomValidity(bad ? 'Use lowercase letters, numbers and single hyphens.' : '');
-    if (slugError) slugError.textContent = bad ? 'Use lowercase letters, numbers and single hyphens. No spaces or slashes.' : '';
+    slugEl.setCustomValidity(bad ? 'That slug is not valid.' : '');
+    if (bad) slugEl.setAttribute('aria-invalid', 'true'); else slugEl.removeAttribute('aria-invalid');
+    if (slugError) slugError.textContent = bad ? 'That slug is not valid. Remove spaces, slashes and symbols.' : '';
     return !bad;
   };
   titleEl.addEventListener('input', () => {
-    slugEl.placeholder = titleEl.value.trim() ? `auto: ${slugify(titleEl.value.trim())}` : 'auto: sales-overview';
+    titleEl.removeAttribute('aria-invalid');
+    slugEl.placeholder = titleEl.value.trim() ? `auto: ${slugify(titleEl.value.trim())}` : 'auto: sales-overview-2026';
   });
   slugEl.addEventListener('input', checkSlug);
   const dropZone = $('#dropZone'), dropLabel = $('#dropLabel'), fileEl = form.elements.file;
-  const showFile = () => { if (dropLabel) dropLabel.textContent = fileEl.files[0] ? fileEl.files[0].name : 'Drop the file here, or choose a file.'; };
+  const showFile = () => { fileEl.removeAttribute('aria-invalid'); if (dropLabel) dropLabel.textContent = fileEl.files[0] ? fileEl.files[0].name : 'Drop the file here, or choose a file.'; };
   fileEl.addEventListener('change', showFile);
   if (dropZone) {
     ['dragenter', 'dragover'].forEach((ev) => dropZone.addEventListener(ev, (e) => { e.preventDefault(); dropZone.classList.add('dragging'); }));
@@ -125,8 +131,10 @@
     });
   }
   form.addEventListener('submit', async (e) => {
-    if (!checkSlug()) { e.preventDefault(); slugEl.reportValidity(); slugEl.focus(); return; }
     e.preventDefault();
+    if (!titleEl.value.trim()) { titleEl.setAttribute('aria-invalid', 'true'); status.textContent = 'Add a dashboard title.'; titleEl.focus(); return; }
+    if (!checkSlug()) { slugEl.focus(); return; }
+    if (!fileEl.files[0]) { fileEl.setAttribute('aria-invalid', 'true'); status.textContent = 'Choose a .pbix or .pbit file.'; fileEl.focus(); return; }
     const btn = form.querySelector('button[type=submit]');
     btn.disabled = true;
     status.textContent = 'Publishing…';
@@ -147,7 +155,7 @@
       if (body && body.status === 'ok' && body.data && body.data.slug) {
         status.innerHTML = `Published: <a href="/d/${esc(body.data.slug)}">/d/${esc(body.data.slug)}</a> — it is added to the list above, nothing was overwritten.`;
         form.reset();
-        slugEl.placeholder = 'auto: sales-overview';
+        slugEl.placeholder = 'auto: sales-overview-2026';
         showFile();
         loadDashboards();
         toast('success', `Published /d/${body.data.slug}`);
@@ -162,11 +170,55 @@
     }
   });
 
-  if (!hasGsap) return;
+  /* ---------- Mobile nav, FAQ, header state, anchors ----------
+     These run with or without the GSAP CDN: a failed script must not
+     kill navigation or leave the hero faded out. */
+  const navEl = $('#nav'), menuBtn = $('#menuBtn');
+  if (menuBtn && navEl) {
+    const setMenu = (open) => {
+      navEl.classList.toggle('open', open);
+      menuBtn.setAttribute('aria-expanded', String(open));
+      menuBtn.setAttribute('aria-label', open ? 'Close menu' : 'Open menu');
+    };
+    menuBtn.addEventListener('click', () => setMenu(!navEl.classList.contains('open')));
+    $$('#mobileNav a').forEach((a) => a.addEventListener('click', () => setMenu(false)));
+    addEventListener('keydown', (e) => { if (e.key === 'Escape') setMenu(false); });
+    document.addEventListener('click', (e) => {
+      if (navEl.classList.contains('open') && !navEl.contains(e.target)) setMenu(false);
+    });
+  }
+  $$('.qa button').forEach((b) => b.addEventListener('click', () => {
+    const qa = b.parentElement, open = !qa.classList.contains('open');
+    $$('.qa').forEach((q) => { q.classList.remove('open'); $('button', q).setAttribute('aria-expanded', 'false'); });
+    if (open) { qa.classList.add('open'); b.setAttribute('aria-expanded', 'true'); }
+    if (hasScrollTrigger) setTimeout(() => ScrollTrigger.refresh(), 600);
+  }));
+  if (navEl) {
+    let lastY0 = 0;
+    addEventListener('scroll', () => {
+      const y = scrollY;
+      navEl.classList.toggle('scrolled', y > 40);
+      navEl.classList.toggle('hide', y > 600 && y > lastY0 + 4 && !navEl.classList.contains('open'));
+      if (y < lastY0 - 4) navEl.classList.remove('hide');
+      lastY0 = y;
+    }, { passive: true });
+  }
+  if (!hasGsap) {
+    $$('a[href^="#"]').forEach((a) => a.addEventListener('click', (e) => {
+      const id = a.getAttribute('href');
+      if (id.length < 2) return;
+      const el = $(id); if (!el) return;
+      e.preventDefault();
+      el.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth' });
+      history.replaceState(null, '', id);
+    }));
+    return;
+  }
+
 
   /* ---------- Smooth scroll ---------- */
   let lenis = null;
-  if (!reduce && typeof Lenis !== 'undefined') {
+  if (!reduce && hasScrollTrigger && typeof Lenis !== 'undefined') {
     lenis = new Lenis({ lerp: 0.085, smoothWheel: true, wheelMultiplier: 0.95 });
     lenis.on('scroll', ScrollTrigger.update);
     gsap.ticker.add((t) => lenis.raf(t * 1000));
@@ -177,20 +229,8 @@
     if (id.length < 2) return;
     const el = $(id); if (!el) return;
     e.preventDefault();
-    lenis ? lenis.scrollTo(el, { offset: id === '#top' ? 0 : -20, duration: 1.6 }) : el.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth' });
+    lenis ? lenis.scrollTo(el, { offset: id === '#top' ? 0 : -96, duration: 1.6 }) : el.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth' });
   }));
-
-  /* ---------- Nav ---------- */
-  const nav = $('#nav');
-  let lastY = 0;
-  const onScroll = () => {
-    const y = scrollY;
-    nav.classList.toggle('scrolled', y > 40);
-    nav.classList.toggle('hide', y > 600 && y > lastY + 4);
-    if (y < lastY - 4) nav.classList.remove('hide');
-    lastY = y;
-  };
-  addEventListener('scroll', onScroll, { passive: true });
 
   /* ---------- WebGL visibility governor ---------- */
   const glSections = new Set();
@@ -199,14 +239,6 @@
     window.LUMEN && window.LUMEN.setActive(glSections.size > 0);
   }, { rootMargin: '10% 0px' });
   $$('[data-gl]').forEach((s) => io.observe(s));
-
-  /* ---------- FAQ ---------- */
-  $$('.qa button').forEach((b) => b.addEventListener('click', () => {
-    const qa = b.parentElement, open = !qa.classList.contains('open');
-    $$('.qa').forEach((q) => { q.classList.remove('open'); $('button', q).setAttribute('aria-expanded', 'false'); });
-    if (open) { qa.classList.add('open'); b.setAttribute('aria-expanded', 'true'); }
-    setTimeout(() => ScrollTrigger.refresh(), 600);
-  }));
 
   /* ---------- Spotlight + magnetic ---------- */
   $$('.spot').forEach((c) => c.addEventListener('pointermove', (e) => {
@@ -248,8 +280,9 @@
       showStage(0);
       return;
     }
+    document.documentElement.classList.add('gsap-ready');
     const h1 = $('.hero h1');
-    SplitText.create(h1, {
+    if (hasSplitText) SplitText.create(h1, {
       type: 'words,lines', mask: 'lines', autoSplit: true,
       onSplit(self) {
         return gsap.from(self.words, { yPercent: 115, rotate: 4, opacity: 0, duration: 1.25, ease: 'expo.out', stagger: 0.075, delay: 0.25 });
@@ -261,6 +294,7 @@
     const startIntro = () => window.LUMEN && window.LUMEN.intro && window.LUMEN.intro();
     window.LUMEN ? startIntro() : addEventListener('lumen:ready', startIntro, { once: true });
 
+    if (!hasScrollTrigger) return; /* stages stay stacked via .no-gsap CSS */
     gsap.to('.hero-copy', { yPercent: -18, opacity: 0.0, ease: 'none', scrollTrigger: { trigger: '.hero', start: 'top top', end: 'bottom 15%', scrub: true } });
     gsap.to('.telemetry', { y: -40, opacity: 0, ease: 'none', scrollTrigger: { trigger: '.hero', start: '55% top', end: 'bottom top', scrub: true } });
 
@@ -286,7 +320,7 @@
     });
     showStage(0);
 
-    SplitText.create('.fill-text', {
+    if (hasSplitText) SplitText.create('.fill-text', {
       type: 'lines', linesClass: 'line', autoSplit: true,
       onSplit(self) {
         return self.lines.map((l) => gsap.to(l, { backgroundPosition: '0% 0', ease: 'none',
@@ -294,7 +328,7 @@
       },
     });
 
-    $$('[data-split]').forEach((el) => SplitText.create(el, {
+    if (hasSplitText) $$('[data-split]').forEach((el) => SplitText.create(el, {
       type: 'lines', mask: 'lines', autoSplit: true,
       onSplit(self) {
         return gsap.from(self.lines, { yPercent: 105, duration: 1.15, ease: 'expo.out', stagger: 0.1, scrollTrigger: { trigger: el, start: 'top 86%' } });
@@ -309,5 +343,8 @@
     addEventListener('load', () => ScrollTrigger.refresh());
   };
 
-  document.fonts.ready.then(init);
+  let inited = false;
+  const initOnce = () => { if (!inited) { inited = true; init(); } };
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(initOnce);
+  setTimeout(initOnce, 1200);
 })();
