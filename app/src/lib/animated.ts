@@ -359,7 +359,7 @@ const monthIndex = (s: string): number => {
   return -1
 }
 const compact = (v: number) =>
-  Math.abs(v) >= 1e9 ? `${(v / 1e9).toFixed(1)}B` : Math.abs(v) >= 1e6 ? `${(v / 1e6).toFixed(1)}M`
+  Math.abs(v) >= 1e12 ? `${(v / 1e12).toFixed(2)}T` : Math.abs(v) >= 1e9 ? `${(v / 1e9).toFixed(1)}B` : Math.abs(v) >= 1e6 ? `${(v / 1e6).toFixed(1)}M`
   : Math.abs(v) >= 1e3 ? `${(v / 1e3).toFixed(1)}K` : Number.isInteger(v) ? String(v) : String(Math.round(v * 100) / 100)
 
 /**
@@ -377,12 +377,14 @@ export function formatWithString(v: number, fmt: string | null | undefined, exac
     const m = /\.([0#]+)/.exec(section)
     return m ? m[1].length : 0
   })()
-  if (section.includes('%')) return `${(v * 100).toFixed(decimals)}%`
+  if (section.includes('%')) return `${section.trimStart().startsWith('+') && v > 0 ? '+' : ''}${(v * 100).toFixed(decimals)}%`
   const scale = (section.match(/,(?=[^0-9]*$|[^0-9]*[A-Za-z"'])/g) ?? []).length
   const suffix = /([A-Za-z]+)["']?$/.exec(section.replace(/["']/g, ''))?.[1] ?? ''
   const currency = /[$€£¥]/.exec(section)?.[0] ?? ''
   if (scale > 0) {
     const scaled = v / 1000 ** scale
+    // A scaled format must not read 1,564,812,898K: promote the unit.
+    if (!exact && Math.abs(scaled) >= 10000) return `${currency}${compact(v)}`
     return `${currency}${scaled.toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })}${suffix}`
   }
   // Fidelity cards show display units for big values; a plain #,0 measure
@@ -392,8 +394,21 @@ export function formatWithString(v: number, fmt: string | null | undefined, exac
 }
 
 /** A series value formatted with its model format string (or compact). */
-const fmtSeries = (name: string | undefined, v: number): string =>
-  formatWithString(v, name ? FORMATS[name] : null)
+const fmtSeries = (name: string | undefined, v: number): string => {
+  // Calc-group YoY % cards carry the measure's currency format but a
+  // percent value (0.15): the title/name says %, so show +15.3% style.
+  const hint = `${name ?? ''} ${TITLE ?? ''}`
+  if (/%|yoy|growth|margin/i.test(hint) && Math.abs(v) <= 5 && !FORMATS[name ?? '']?.includes('%')) {
+    return `${v > 0 ? '+' : ''}${(v * 100).toFixed(1)}%`
+  }
+  return formatWithString(v, name ? FORMATS[name] : null)
+}
+/** KPI value format string for count-up (percent cards animate as %). */
+const fmtStringFor = (name: string | undefined): string => {
+  const hint = `${name ?? ''} ${TITLE ?? ''}`
+  if (/%|yoy/i.test(hint) && !FORMATS[name ?? '']?.includes('%')) return '+0.0%;-0.0%'
+  return FORMATS[name ?? ''] ?? ''
+}
 
 export function renderAnimated(
   chartId: string,
@@ -411,6 +426,19 @@ export function renderAnimated(
   const ink = kpiTheme ? kpiTheme.ink : dark ? '#e4e4e7' : '#173f5f'
   const bg = kpiTheme && !kpiTheme.bg.startsWith('linear') && kpiTheme.bg !== 'transparent' ? kpiTheme.bg
     : ['Dark', 'Neon'].includes(opts.design ?? '') ? '#09090b' : opts.design === 'Navy' ? '#0f2040' : theme.bg
+  // Top-N categorical charts read largest-first (labels were export order,
+  // so a Top-10 cut dropped the biggest categories). Time labels keep order.
+  const timeLike = data.labels.some((l) => monthIndex(String(l)) >= 0 || /^\d{4}(-\d{1,2})?$/.test(String(l).trim()))
+  const sortable = ['bar', 'pie', 'ring', 'funnel', 'bullet', 'lollipop', 'chord', 'network', 'decomposition', 'table', 'matrix'].includes(chartId)
+  if (sortable && !timeLike && data.series.length >= 1 && data.labels.length > 1) {
+    const order = data.labels.map((_, i) => i).sort((a, b) => Math.abs(data.series[0].values[b] ?? 0) - Math.abs(data.series[0].values[a] ?? 0))
+    data = {
+      ...data,
+      labels: order.map((i) => data.labels[i]),
+      series: data.series.map((sr) => ({ ...sr, values: order.map((i) => sr.values[i] ?? 0) })),
+      rows: data.rows?.length === data.labels.length ? order.map((i) => data.rows![i]) : data.rows,
+    }
+  }
   const vals = data.series[0]?.values ?? []
   const labels = data.labels
   // KPI/card show the title as their own label, not a separate heading.
@@ -790,6 +818,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
           const circ = 2 * Math.PI * r
           return `<circle cx="${cxd}" cy="${cyd}" r="${r}" fill="none" stroke="rgba(127,127,127,.25)" stroke-width="12"/><circle class="fade" cx="${cxd}" cy="${cyd}" r="${r}" fill="none" stroke="${kt.accent}" stroke-width="12" stroke-dasharray="${circ * Math.min(1, Math.max(0, pct / 100))} ${circ}" transform="rotate(-90 ${cxd} ${cyd})"/><text x="${cxd}" y="${cyd + 4}" text-anchor="middle" font-size="12" font-weight="800" fill="${kt.ink}">${Math.round(pct)}%</text><text x="${cxd + r + 14}" y="${cyd - 2}" font-size="11" fill="${kt.ink}">Target</text><text x="${cxd + r + 14}" y="${cyd + 14}" font-size="12" font-weight="700" fill="${kt.ink}">${compact(target)}</text>`
         }
+        if (seriesVals.length < 2 && pct === null) return ''
         const sMax = Math.max(...seriesVals, pct !== null ? target : 1, 1)
         const sMin = Math.min(0, ...seriesVals)
         const sp = pts(seriesVals.length > 1 ? seriesVals : [seriesVals[0] ?? 0, seriesVals[0] ?? 0], x + 16, Math.max(20, cw - 32), ly, lh, sMax, sMin)
@@ -801,11 +830,13 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       // New card visual with several measures (FMCG KPI strip): a row of
       // themed KPI cards, one per measure.
       if (d.series.length > 1 && labels.length <= 2) {
-        const cw = (w - 24) / d.series.length
+        const cols = (w - 24) / d.series.length < 118 && d.series.length > 2 ? 2 : d.series.length
+        const rows = Math.ceil(d.series.length / cols)
+        const cw = (w - 24) / cols
         return d.series.map((sr, i) => {
           const v = sr.values[sr.values.length - 1] ?? 0
-          const x = 12 + i * cw, y = top + 4, ch = Math.max(10, h - top - 14)
-          return `${cardBg(x + 4, y, cw - 8, ch)}<text x="${x + 16}" y="${y + 20}" font-size="10" letter-spacing=".08em" fill="${kt.ink}" opacity=".75"><title>${esc(sr.name)}</title>${esc(fitText(sr.name.toUpperCase(), cw - 36, 10, 0.8))}</text><text x="${x + 16}" y="${y + Math.max(46, Math.min(62, ch - 40))}" class="countup" font-family="${kt.font ?? 'system-ui'}" font-weight="800" fill="${kt.ink}" style="font-size:${Math.max(15, Math.min(26, cw / 7, h * 0.34))}px" data-value="${v}" data-format="${esc(FORMATS[sr.name] ?? '')}">${fmtSeries(sr.name, v)}</text>${layer(x + 4, y, cw - 8, ch, sr.values, null, v)}`
+          const x = 12 + (i % cols) * cw, y = top + 4 + Math.floor(i / cols) * ((h - top - 14) / rows), ch = Math.max(10, (h - top - 14) / rows - (rows > 1 ? 8 : 0))
+          return `${cardBg(x + 4, y, cw - 8, ch)}<text x="${x + 16}" y="${y + 20}" font-size="10" letter-spacing=".08em" fill="${kt.ink}" opacity=".75"><title>${esc(sr.name)}</title>${esc(fitText(sr.name.toUpperCase(), cw - 36, 10, 0.8))}</text><text x="${x + 16}" y="${y + Math.max(46, Math.min(62, ch - 40))}" class="countup" font-family="${kt.font ?? 'system-ui'}" font-weight="800" fill="${kt.ink}" style="font-size:${Math.max(15, Math.min(26, cw / 7, h * 0.34))}px" data-value="${v}" data-format="${esc(fmtStringFor(sr.name))}">${fmtSeries(sr.name, v)}</text>${layer(x + 4, y, cw - 8, ch, sr.values, null, v)}`
         }).join('')
       }
       const v = vals[vals.length - 1] ?? vals[0]
@@ -824,7 +855,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         : ''
       return `${cardBg(8, top + 4, w - 16, ch)}
 <text x="24" y="${top + 20}" font-size="11" letter-spacing=".12em" fill="${kt.ink}" opacity=".75"><title>${esc(label)}</title>${esc(fitText(label.toUpperCase(), w - 48, 11, 1.3))}</text>
-<text x="24" y="${valueY}" class="countup" font-family="${kt.font ?? 'system-ui'}" font-weight="800" fill="${kt.ink}" font-size="${DESIGN === 'IBCS' ? 32 : Math.max(20, Math.min(34, h * 0.26))}" data-value="${v}" data-format="${esc(FORMATS[d.series[0]?.name ?? ''] ?? '')}">${fmtSeries(d.series[0]?.name, v)}</text>
+<text x="24" y="${valueY}" class="countup" font-family="${kt.font ?? 'system-ui'}" font-weight="800" fill="${kt.ink}" font-size="${DESIGN === 'IBCS' ? 32 : Math.max(20, Math.min(34, h * 0.26))}" data-value="${v}" data-format="${esc(fmtStringFor(d.series[0]?.name))}">${fmtSeries(d.series[0]?.name, v)}</text>
 ${delta !== null ? `<text x="24" y="${deltaY}" font-size="13" font-weight="700" fill="${delta >= 0 ? '#16a34a' : '#e5484d'}">${delta >= 0 ? '▲' : '▼'} ${Math.abs(delta).toFixed(1)}%</text><text x="92" y="${deltaY}" font-size="12" fill="${kt.ink}" opacity=".75">vs previous (${fmtSeries(d.series[0]?.name, prev ?? 0)})</text>` : ''}
 ${targetRow}
 ${layer(8, top + 4, w - 16, ch, vals, pct, target)}`

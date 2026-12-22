@@ -181,6 +181,8 @@ export interface RibbonContext {
   localModel: boolean
   /** The document's model can be edited (local, not read-only). */
   canEdit: boolean
+  /** Why editing is off (read-only sample), shown instead of generic reasons. */
+  readOnlyReason?: string | null
   canRefresh: boolean
   refreshing: boolean
   blobMap: BlobMapDto | null
@@ -274,7 +276,7 @@ function clipboard(ctx: RibbonContext): RibbonGroup {
     : !ctx.hasReport
     ? 'Open a report page first, then select a visual.'
     : !ctx.canEdit
-      ? 'Clipboard needs an editable document with a local model.'
+      ? (ctx.readOnlyReason ?? 'Clipboard needs an editable document with a local model.')
       : 'Select a visual on the canvas first.'
   const groupBlocker = v?.isGroup ? 'Visual groups cannot be copied; ungroup first (right-click the group).' : null
   const painterArmed = ctx.formatPainter !== null
@@ -425,7 +427,7 @@ function selectedMeasure(ctx: RibbonContext): { measure: MeasureDto; table: Tabl
 function manageRelationships(ctx: RibbonContext) {
   return button('manage-relationships', 'Manage relationships', 'manageRelationships', {
     enabled: ctx.localModel,
-    title: 'Manage relationships: create, edit and delete relationships',
+    title: ctx.readOnlyReason ? `${ctx.readOnlyReason} Relationships can be viewed, not changed.` : 'Manage relationships: create, edit and delete relationships',
     onclick: ctx.act.manageRelationships,
   })
 }
@@ -435,7 +437,7 @@ function newColumn(ctx: RibbonContext, table: TableDto | null = ctx.view === 'ta
   const blocker = newColumnBlocker(table, ctx.hasBackend && ctx.localModel)
   return button('new-column', 'New column', 'newColumn', {
     enabled: blocker === null,
-    title: blocker ?? `Add a calculated column to '${table?.name}': write its DAX formula in the formula bar`,
+    title: ctx.readOnlyReason ?? blocker ?? `Add a calculated column to '${table?.name}': write its DAX formula in the formula bar`,
     onclick: () => {
       if (table) ctx.act.newColumn(table)
     },
@@ -451,7 +453,7 @@ function newMeasure(ctx: RibbonContext, preferred: TableDto | null = ctx.view ==
   const blocker = newMeasureBlocker(table, ctx.hasBackend && ctx.localModel)
   return button('new-measure', 'New measure', 'newMeasure', {
     enabled: blocker === null,
-    title: blocker ?? `Add a measure to '${table?.name}': write its DAX formula in the formula bar`,
+    title: ctx.readOnlyReason ?? blocker ?? `Add a measure to '${table?.name}': write its DAX formula in the formula bar`,
     onclick: () => {
       if (table) ctx.act.newMeasure(table)
     },
@@ -460,31 +462,31 @@ function newMeasure(ctx: RibbonContext, preferred: TableDto | null = ctx.view ==
 
 /** New table: a calculated table written in the formula bar. */
 function newTable(ctx: RibbonContext) {
-  const blocker = newTableBlocker(ctx.hasBackend && ctx.localModel)
+  const blocker = newTableBlocker(ctx.canEdit)
   return button('new-table', 'New table', 'newTable', {
     enabled: blocker === null,
-    title: blocker ?? 'Add a calculated table: write its DAX table expression in the formula bar',
+    title: ctx.readOnlyReason ?? blocker ?? 'Add a calculated table: write its DAX table expression in the formula bar',
     onclick: ctx.act.newTable,
   })
 }
 
 /** Calculation group (Modeling, Model view Home): a new calculation group with one item (M11.1). */
 function calcGroup(ctx: RibbonContext) {
-  const blocker = calcGroupBlocker(ctx.hasBackend && ctx.localModel)
+  const blocker = calcGroupBlocker(ctx.canEdit)
   return button('calculation-group', 'Calculation group', 'calcGroup', {
     enabled: blocker === null,
-    title: blocker ?? 'Add a calculation group: items that change how measures calculate (time intelligence, currency); turns on Discourage implicit measures',
+    title: ctx.readOnlyReason ?? blocker ?? 'Add a calculation group: items that change how measures calculate (time intelligence, currency); turns on Discourage implicit measures',
     onclick: ctx.act.newCalcGroup,
   })
 }
 
 /** New parameter (Modeling): Numeric range, a what-if parameter (M11.3), and Fields, a field parameter (M11.2); edits the selected field parameter. */
 function newParameter(ctx: RibbonContext) {
-  const blocker = fieldParameterBlocker(ctx.hasBackend && ctx.localModel)
+  const blocker = fieldParameterBlocker(ctx.canEdit)
   const fp = ctx.fieldParameter
   return button('new-parameter', 'New parameter', 'newParameter', {
     enabled: blocker === null,
-    title: blocker ?? 'New parameter: a numeric range or fields report readers can switch',
+    title: ctx.readOnlyReason ?? blocker ?? 'New parameter: a numeric range or fields report readers can switch',
     menu: [
       {
         label: 'Numeric range',
@@ -515,7 +517,7 @@ function newParameter(ctx: RibbonContext) {
 
 /** Table tools → Calendars → Mark as date table: a dropdown with Mark as date table and Date table settings. */
 function markDateTable(ctx: RibbonContext, t: TableDto) {
-  const editable = ctx.hasBackend && ctx.localModel
+  const editable = ctx.canEdit
   const blocker = dateTableBlocker(t, editable)
   return button('mark-date-table', 'Mark as date table', 'markDateTable', {
     enabled: blocker === null,
@@ -526,7 +528,7 @@ function markDateTable(ctx: RibbonContext, t: TableDto) {
 
 /** Column tools → Groups → Data groups: New data group, or Edit data groups of a group column. */
 function dataGroups(ctx: RibbonContext, target: { table: TableDto; column: ColumnDto } | null) {
-  const blocker = target ? groupBlocker(target.table, target.column, ctx.hasBackend && ctx.localModel) : 'Select a column of the model first'
+  const blocker = target ? groupBlocker(target.table, target.column, ctx.canEdit) : 'Select a column of the model first'
   const isGroup = target?.column.isGroup ?? false
   const name = target?.column.name ?? ''
   const open = () => {
@@ -556,10 +558,10 @@ function dataGroups(ctx: RibbonContext, target: { table: TableDto; column: Colum
 
 /** Enter data: a static table typed or pasted into the Create Table dialog. */
 function enterData(ctx: RibbonContext) {
-  const blocker = enterDataBlocker(ctx.hasBackend && ctx.localModel)
+  const blocker = enterDataBlocker(ctx.canEdit)
   return button('enter-data', 'Enter data', 'enterData', {
     enabled: blocker === null,
-    title: blocker ?? 'Enter data: type or paste a small table and load it into the model',
+    title: ctx.readOnlyReason ?? blocker ?? 'Enter data: type or paste a small table and load it into the model',
     onclick: ctx.act.enterData,
   })
 }
@@ -573,7 +575,7 @@ function enterData(ctx: RibbonContext) {
 function security(ctx: RibbonContext): RibbonGroup {
   const { roles, perspectives, active, label } = ctx.security
   const cultures = ctx.security.cultures ?? null
-  const manage = ctx.hasBackend ? rolesBlocker(ctx.localModel) : 'Manage roles needs the desktop app'
+  const manage = ctx.readOnlyReason ?? (ctx.hasBackend ? rolesBlocker(ctx.localModel) : 'Manage roles needs the desktop app')
   const enabled = ctx.hasBackend && ctx.localModel && ((roles ?? 0) > 0 || (perspectives ?? 0) > 0 || (cultures ?? 0) > 0)
   const title = !ctx.hasBackend
     ? undefined
@@ -618,7 +620,13 @@ function security(ctx: RibbonContext): RibbonGroup {
 
 function share(ctx: RibbonContext): RibbonGroup[] {
   const publish =
-    isWeb && ctx.hasDoc
+    isWeb && ctx.hasDoc && ctx.readOnlyReason
+      ? button('publish', 'Publish', 'publish', {
+          enabled: false,
+          title: ctx.readOnlyReason,
+          unavailable: ctx.readOnlyReason,
+        })
+      : isWeb && ctx.hasDoc
       ? button('publish', 'Publish', 'publish', {
           enabled: true,
           title: 'Publish this dashboard to its own shareable URL on this server',
@@ -701,7 +709,7 @@ function newVisual(ctx: RibbonContext) {
   return button('new-visual', 'New visual', 'newVisual', {
     enabled: ctx.hasReport && ctx.canEdit,
     title: 'New visual: add a visual to this page, then add fields in the Visualizations pane',
-    unavailable: ctx.hasReport ? 'New visual needs an editable document with a local model.' : 'Open a report first, then add visuals to its page.',
+    unavailable: ctx.hasReport ? (ctx.readOnlyReason ?? 'New visual needs an editable document with a local model.') : 'Open a report first, then add visuals to its page.',
     menu: types.map(([visualType, label]): MenuItem => ({ label, enabled: ctx.hasReport && ctx.canEdit, unavailable: 'New visual needs an editable report page.', onclick: () => ctx.act.addVisual(visualType) })),
   })
 }
@@ -780,7 +788,7 @@ function insertTab(ctx: RibbonContext): RibbonTab {
     id: 'insert',
     label: 'Insert',
     groups: [
-      group('pages', 'Pages', button('new-page', 'New page', 'newPage', { enabled: ctx.hasReport && ctx.canEdit, title: 'New page: add a page to this report', unavailable: ctx.hasReport ? 'New page needs an editable document with a local model.' : 'Open a report first, then add pages to it.', onclick: ctx.act.newPage })),
+      group('pages', 'Pages', button('new-page', 'New page', 'newPage', { enabled: ctx.hasReport && ctx.canEdit, title: 'New page: add a page to this report', unavailable: ctx.hasReport ? (ctx.readOnlyReason ?? 'New page needs an editable document with a local model.') : 'Open a report first, then add pages to it.', onclick: ctx.act.newPage })),
       group('visuals', 'Visuals', newVisual(ctx), off('more-visuals', 'More visuals', 'moreVisuals')),
       group(
         'ai-visuals',
@@ -1086,7 +1094,7 @@ function formatControls(ctx: RibbonContext, target: FormatTarget, state: FormatS
 
 function measureTools(ctx: RibbonContext, m: MeasureDto, t: TableDto): RibbonTab {
   const state: FormatState = { owner: { kind: 'measure', dynamic: m.formatStringDefinition != null }, controls: m.format, formatString: m.formatString }
-  const reason = !ctx.hasBackend || !ctx.localModel ? READ_ONLY : undefined
+  const reason = ctx.readOnlyReason ?? (!ctx.hasBackend || !ctx.localModel ? READ_ONLY : undefined)
   return {
     id: 'measure-tools',
     label: 'Measure tools',
@@ -1135,7 +1143,7 @@ interface ColumnInfo {
  */
 function columnTools(ctx: RibbonContext, c: ColumnInfo, model: ColumnDto | null, table: TableDto | null): RibbonTab {
   const editable = ctx.canEdit && model !== null && model.kind !== 'rowNumber'
-  const reason = model === null ? (dataTypeBlocker({ kind: 'derived' }) ?? undefined) : !ctx.canEdit ? READ_ONLY : undefined
+  const reason = model === null ? (dataTypeBlocker({ kind: 'derived' }) ?? undefined) : !ctx.canEdit ? (ctx.readOnlyReason ?? READ_ONLY) : undefined
   const edit = (f: ColumnToolsField) => (value: string) => {
     if (model) ctx.act.editColumn(model, f, value)
   }
@@ -1161,7 +1169,7 @@ function columnTools(ctx: RibbonContext, c: ColumnInfo, model: ColumnDto | null,
   const summarization =
     editable && model
       ? field('summarization', 'Summarization', summarizeBy, { width: 120, options: withCurrent(SUMMARIZE_BY, summarizeBy), onchange: edit('summarizeBy') })
-      : field('summarization', 'Summarization', model?.summarizeBy ?? 'Default', { width: 120, title: reason })
+      : field('summarization', 'Summarization', SUMMARIZE_BY.find((o) => o.value === summarizeBy)?.label ?? 'Default', { width: 120, title: reason })
   const category = dataCategoryValue(model?.dataCategory)
   const dataCategory =
     editable && model

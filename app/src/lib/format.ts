@@ -29,3 +29,21 @@ export function formatTimestamp(iso: string | null | undefined): string | null {
   if (Number.isNaN(date.getTime())) return null
   return date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 }
+
+/**
+ * A DAX/table cell for display: never a raw float (`894300.5`,
+ * `0.15300000000000002`). Uses the column format string's common shapes
+ * (currency, percent, decimals, thousands); unknown formats get grouped
+ * numbers with at most 2 decimals. Copy keeps the raw text.
+ */
+export function formatCellValue(text: string, formatString?: string | null, numeric = true): string {
+  if (!numeric) return text
+  const v = Number(text)
+  if (!Number.isFinite(v) || text.trim() === '') return text
+  const fmt = (formatString ?? '').split(';')[0]
+  const decimals = /\.([0#]+)/.exec(fmt)?.[1].length
+  if (fmt.includes('%')) return `${(v * 100).toFixed(decimals ?? 1)}%`
+  const currency = /[$€£¥]/.exec(fmt)?.[0] ?? ''
+  const d = decimals ?? (Number.isInteger(v) ? 0 : 2)
+  return `${currency}${v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d })}`
+}

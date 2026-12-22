@@ -474,14 +474,15 @@
   // Fit on first show, on layout change and on request.
   let fittedFor = ''
   $effect(() => {
-    const key = `${activeName}|${fitToken}|${tables.length}`
+    // Diagram arrival changes the layout: refit instead of keeping a stale tiny zoom.
+    const key = `${activeName}|${fitToken}|${tables.length}|${diagram?.layouts.length ?? -1}|${Math.round(extent.w)}x${Math.round(extent.h)}`
     if (vw > 0 && key !== fittedFor) {
       untrack(() => {
         fittedFor = key
-        if (layout && fitToken === 0 && cards.length > 0) {
-          // A saved 52% diagram is unreadable on open: floor the initial
-          // zoom at 75% and pan to the first cards (Fit still fits all).
-          const initial = Math.max(75, Math.round(layout.zoom))
+        if (fitToken === 0 && cards.length > 0) {
+          // Fit-all at ~50% is unreadable/overlapping on open: floor the
+          // initial zoom at 75% and pan to the first cards (Fit still fits all).
+          const initial = Math.max(75, Math.round(layout?.zoom ?? 75))
           onzoom(initial)
           const minX = Math.min(...cards.map((c) => c.x)) - 20
           const minY = Math.min(...cards.map((c) => c.y)) - 20

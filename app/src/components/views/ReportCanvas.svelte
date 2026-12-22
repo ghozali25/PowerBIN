@@ -395,9 +395,12 @@
       run(() => backend.contextMenu(reportId, pageId, hit.id)),
     ])
     if (!targets || report.id !== reportId || page.id !== pageId) return
+    // One Copy entry when value and selection are the same text (no duplicates).
     const copyItems: MenuItem[] = [
       { label: 'Copy value', icon: 'copy', enabled: copy?.copyValue != null, onclick: () => void copyText(copy?.copyValue) },
-      { label: 'Copy selection', enabled: copy?.copySelection != null, onclick: () => void copyText(copy?.copySelection) },
+      ...(copy?.copySelection != null && copy.copySelection !== copy.copyValue
+        ? [{ label: 'Copy selection', enabled: true, onclick: () => void copyText(copy.copySelection) }]
+        : []),
     ]
     menu = {
       ...at,
@@ -1059,6 +1062,7 @@
               width={Math.max(80, Math.round(info.rect.width))}
               height={Math.max(60, Math.round(info.rect.height))}
               generation={rendered.generation}
+              fields={byName.get(info.name)?.fields ?? []}
             />
           </div>
         {/if}
@@ -1334,7 +1338,7 @@
     </div>
 
     {#if !rendered && pending > 0}
-      <div class="shimmer" aria-hidden="true"></div>
+      <div class="shimmer" role="status" aria-label="Rendering page"><span>Rendering…</span></div>
     {/if}
     {#if slow && rendered}
       <div class="progress" aria-hidden="true"></div>

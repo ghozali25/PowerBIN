@@ -41,6 +41,7 @@
     ongetdata,
     onimport,
     onpublish,
+    readOnlySample = false,
   }: {
     section: BackstageSection
     recent: RecentFileDto[]
@@ -73,22 +74,24 @@
     ongetdata?: () => void
     onimport?: () => void
     onpublish?: () => void
+    /** Bundled sample: New/Save/Publish are disabled, no auto-save claim. */
+    readOnlySample?: boolean
   } = $props()
 
   type Nav = { id: string; label: string; icon: IconName; section?: BackstageSection; enabled: boolean; onclick?: () => void; title?: string }
 
   const nav = $derived<Array<Nav | null>>([
     { id: 'home', label: 'Home', icon: 'home', section: 'home', enabled: true },
-    { id: 'new', label: 'New', icon: 'document', enabled: hasBackend, onclick: () => onnew?.(), title: 'Blank report: empty model, one page' },
+    { id: 'new', label: 'New', icon: 'document', enabled: hasBackend && !readOnlySample, onclick: () => onnew?.(), title: readOnlySample ? 'Sample is read-only: open your own file first' : 'Blank report: empty model, one page' },
     { id: 'open', label: 'Open', icon: 'open', section: 'open', enabled: true },
-    { id: 'save', label: 'Save', icon: 'save', enabled: !!onsave, onclick: () => onsave?.(), title: 'Save the edits into the project (Ctrl+S)' },
-    { id: 'saveas', label: 'Save as', icon: 'save', enabled: !!onsaveas, onclick: () => onsaveas?.(), title: 'Save as a new Power BI project (PBIP) folder (Ctrl+Shift+S)' },
+    { id: 'save', label: 'Save', icon: 'save', enabled: !!onsave && !readOnlySample, onclick: () => onsave?.(), title: readOnlySample ? 'Sample is read-only: Save is disabled' : 'Save the edits into the project (Ctrl+S)' },
+    { id: 'saveas', label: 'Save as', icon: 'save', enabled: !!onsaveas && !readOnlySample, onclick: () => onsaveas?.(), title: readOnlySample ? 'Sample is read-only: Save as is disabled' : 'Save as a new Power BI project (PBIP) folder (Ctrl+Shift+S)' },
     null,
     { id: 'getdata', label: 'Get data', icon: 'getData', enabled: hasBackend, onclick: () => ongetdata?.(), title: 'Open a data file (PBIX, PBIT, PBIP…)' },
     { id: 'import', label: 'Import', icon: 'importTheme', enabled: true, onclick: () => onimport?.(), title: 'About importing' },
     { id: 'export', label: 'Export', icon: 'export', section: 'export', enabled: true },
     { id: 'compare', label: 'Compare', icon: 'arrowBoth', section: 'compare', enabled: true },
-    { id: 'publish', label: 'Publish', icon: 'publish', section: 'publish', enabled: true, title: isWeb ? 'Publish this dashboard to a shareable URL on this server' : 'Publish needs the PowerBIN web server: the desktop app has no server to publish to' },
+    { id: 'publish', label: 'Publish', icon: 'publish', section: 'publish', enabled: true, title: readOnlySample ? 'Sample is read-only: Publish is disabled; copy the sample link here' : isWeb ? 'Publish this dashboard to a shareable URL on this server' : 'Publish needs the PowerBIN web server: the desktop app has no server to publish to' },
     null,
     { id: 'options', label: 'Options and settings', icon: 'settings', section: 'options', enabled: true },
     { id: 'about', label: 'Get help', icon: 'help', section: 'about', enabled: true },
@@ -149,7 +152,7 @@
           class="nav-item"
           class:active={n.section === section}
           disabled={!n.enabled}
-          title={n.enabled ? (n.title ?? n.label) : NOT_AVAILABLE}
+          title={n.title ?? (n.enabled ? n.label : NOT_AVAILABLE)}
           onclick={() => (n.section ? onsection(n.section) : n.onclick?.())}
         >
           <Icon name={n.icon} size={20} />
@@ -172,7 +175,7 @@
           <Icon name="folder" size={28} />
           <span>Open folder</span>
         </button>
-        <button class="tile" onclick={() => onnew?.()} disabled={!hasBackend} title="Blank report: empty model, one page">
+        <button class="tile" onclick={() => onnew?.()} disabled={!hasBackend || readOnlySample} title={readOnlySample ? 'Sample is read-only: open your own file first' : 'Blank report: empty model, one page'}>
           <Icon name="document" size={28} />
           <span>Blank report</span>
         </button>
@@ -237,7 +240,7 @@
       {:else if !hasDoc}
         <p class="muted">Open a document first, then publish it here.</p>
       {:else if dashboardSlug()}
-        <p class="muted">This dashboard is already published at <code>/d/{dashboardSlug()}</code>. Anyone with that link can view it; edits you make in Edit mode auto-save to it.</p>
+        <p class="muted">This dashboard is already published at <code>/d/{dashboardSlug()}</code>. Anyone with that link can view it{readOnlySample ? '; this sample is read-only, so Edit mode cannot change or auto-save it' : '; edits you make in Edit mode auto-save to it'}.</p>
         <div class="open-actions">
           <button class="action" onclick={() => onpublish?.()}>
             <Icon name="publish" size={24} />

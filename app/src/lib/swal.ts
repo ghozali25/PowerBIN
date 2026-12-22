@@ -24,16 +24,24 @@ export function swalToast(kind: 'info' | 'warning' | 'error', message: string): 
   })
 }
 
-export async function swalPrompt(title: string, value: string, label?: string): Promise<string | null> {
+export async function swalPrompt(
+  title: string,
+  value: string,
+  label?: string,
+  opts?: { placeholder?: string; validator?: (v: string) => string | null },
+): Promise<string | null> {
   const result = await Swal.fire({
     ...base,
     title,
     input: 'text',
     inputLabel: label,
     inputValue: value,
+    inputPlaceholder: opts?.placeholder,
     showCancelButton: true,
     confirmButtonText: 'OK',
-    inputValidator: (v) => (v.trim() ? null : 'Required'),
+    // Validate inside the dialog so an invalid slug keeps the typed text
+    // instead of closing and losing it to a toast.
+    inputValidator: (v) => (v.trim() ? (opts?.validator?.(v) ?? null) : 'Required'),
   })
   return result.isConfirmed ? String(result.value).trim() : null
 }

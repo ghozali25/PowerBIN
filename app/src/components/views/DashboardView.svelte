@@ -112,6 +112,19 @@
   })
 
   let slicerValue = $state<Record<string, string>>({})
+  // The dropdown must show the saved/current selection, not "All" over a
+  // filtered page (clearing then looked like it doubled the numbers).
+  $effect(() => {
+    void generation
+    void backend.renderPage(report.id, page.id).then((r) => {
+      if (!r.ok || busySlicer) return
+      const next: Record<string, string> = {}
+      for (const sel of r.value.selections) {
+        if (sel.kind === 'slicer' && sel.values?.length === 1) next[sel.visual] = sel.values[0]
+      }
+      slicerValue = next
+    })
+  })
   let busySlicer = $state<string | null>(null)
   async function pickSlicer(v: VisualDto, value: string) {
     slicerValue = { ...slicerValue, [v.name]: value }
@@ -220,7 +233,7 @@
           : `left:${pct(v.position.x, page.width)};top:${pct(v.position.y, page.height)};width:${pct(v.position.width, page.width)};height:${pct(v.position.height, page.height)};animation-delay:${Math.min(i * 70, 560)}ms`}
       >
         {#if v.title && !isText(v) && !isSlicer(v) && !isCardLike(v)}<h2 style="font-size:{textFont}px">{v.title}</h2>{/if}
-        <div class="card-body" style={stacked && !isSlicer(v) && !isText(v) ? `height:${Math.min(360, Math.max(150, v.position.height))}px` : ''}>
+        <div class="card-body" style={stacked && !isSlicer(v) && !isText(v) ? `height:${v.fields.length > 2 ? 280 : Math.min(360, Math.max(150, v.position.height))}px` : ''}>
           {#if isSlicer(v)}
             {#if v.slicerMode === 'Between'}
               <div class="slicer range-slicer">
@@ -296,10 +309,10 @@
               visualName={v.name}
               visualType={v.visualType}
               title={isCardLike(v) ? v.title : null}
-              width={stacked ? 536 : Math.max(v.position.width, 120)}
-              height={stacked ? Math.min(360, Math.max(150, v.position.height)) : Math.max(v.position.height - 28, 80)}
+              width={stacked ? Math.max(280, Math.min(536, surfaceW - 68)) : Math.max(v.position.width, 120)}
+              height={stacked ? (v.fields.length > 2 ? 280 : Math.min(360, Math.max(150, v.position.height))) : Math.max(v.position.height - 28, 80)}
               {generation}
-              fields={v.title?.includes('%') ? v.fields.map((f) => ({ ...f, formatString: '0.0%' })) : v.fields}
+              fields={v.fields.map((f) => (f.formatString?.includes('%') || /%|percent|margin|rate|ratio/i.test(f.displayName ?? '') ? { ...f, formatString: f.formatString?.includes('%') ? f.formatString : '0.0%' } : f))}
               forceAnimated
               svgOnly={svgOnlyFor(v)}
               onpointclick={clickable(v) ? (index) => void pointClick(v, index) : undefined}

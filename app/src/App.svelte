@@ -133,7 +133,7 @@
   // ?edit=1 lands straight in the editor: tell the server too, or every
   // mutating op is refused as "view mode" until Edit is clicked again.
   setEditMode(!viewMode && publishedSlug !== null)
-  /** The bundled sample is read-only: explore in Edit, nothing auto-saves. */
+  /** The bundled sample is truly read-only in Edit: no edits, save, publish or rename. */
   const isSample = publishedSlug === 'acme-outfitters'
   function setViewMode(on: boolean) {
     viewMode = on
@@ -141,15 +141,9 @@
     // View mode is the report surface: leaving TMDL/Model/DAX active here
     // showed a blank canvas with no rail to get back.
     activeView = 'report'
-    if (on) void reloadPublished()
-  }
-  async function reloadPublished() {
-    if (!publishedSlug) return
-    const res = await fetch(`/api/dashboards/${publishedSlug}`)
-    if (!res.ok) return
-    const info = (await res.json()) as { data?: { path?: string; title?: string } }
-    if (info.data?.title) publishedTitle = info.data.title
-    if (info.data?.path) await openPath(info.data.path, true)
+    // No reload on Back to view: reopening + refreshing blanked the canvas
+    // for seconds. The same document is shown; a pending auto-save still
+    // fires, and the read-only sample cannot be dirty.
   }
   // The registry title (not the file name) heads the published dashboard.
   $effect(() => {
@@ -420,7 +414,8 @@
   const formulaFormat = $derived(formula?.target === 'measure' && formula.formatStringDefinition != null && formulaFormatOf === formula.id)
 
   /** Edits go through the registry's `model.*` / `doc.*` commands: they need a local model. */
-  const canEdit = $derived(backend.hasBackend && localModel && doc !== null && !viewMode)
+  const canEdit = $derived(backend.hasBackend && localModel && doc !== null && !viewMode && !isSample)
+  const readOnlyReason = $derived(isSample ? 'Sample is read-only: open your own file to edit, save or publish.' : null)
 
   const selectedField = $derived.by((): SelectedModelField | null => {
     const s = selection
@@ -533,9 +528,9 @@
   const qat = $derived.by((): { save: QatAction; undo: QatAction; redo: QatAction } => {
     const titles = editing.historyTitles(history, isMac)
     return {
-      save: { enabled: canEdit && !saving && !isSample, title: isSample ? 'Sample is read-only: changes are not saved' : `Save (${isMac ? '⌘S' : 'Ctrl+S'})`, run: () => void saveDocument() },
-      undo: { enabled: canEdit && !saving && (history?.canUndo ?? false), title: titles.undo, run: () => void stepHistory('undo') },
-      redo: { enabled: canEdit && !saving && (history?.canRedo ?? false), title: titles.redo, run: () => void stepHistory('redo') },
+      save: { enabled: canEdit && !saving, title: isSample ? 'Sample is read-only: Save is disabled' : `Save (${isMac ? '⌘S' : 'Ctrl+S'})`, run: () => void saveDocument() },
+      undo: { enabled: canEdit && !saving && (history?.canUndo ?? false), title: isSample ? 'Sample is read-only: nothing to undo' : titles.undo, run: () => void stepHistory('undo') },
+      redo: { enabled: canEdit && !saving && (history?.canRedo ?? false), title: isSample ? 'Sample is read-only: nothing to redo' : titles.redo, run: () => void stepHistory('redo') },
     }
   })
 
@@ -563,6 +558,7 @@
       hasBackend: backend.hasBackend,
       localModel,
       canEdit,
+      readOnlyReason,
       canRefresh,
       refreshing,
       blobMap,
@@ -606,7 +602,12 @@
         setZoomMode: (m) => (zoomMode = m),
         togglePane: (p) => {
           panes = { ...panes, [p]: !panes[p] }
-          if (panes[p]) collapsed = { ...collapsed, [p]: false }
+          if (panes[p]) {
+            collapsed = { ...collapsed, [p]: false }
+            // An extra pane must not crush the canvas to ~35% and cut the
+            // page tabs: Filters collapses to its strip to make room.
+            if (p !== 'filters') collapsed = { ...collapsed, filters: true }
+          }
         },
         setCanvasMode: (m) => (canvasMode = m),
         resetToDefault: () => void resetCanvas(),
@@ -710,7 +711,28 @@
       ? ribbonTabsBase.map((t) => t.id === 'home' ? { ...t, groups: [...t.groups, { id: 'backToView', label: 'View mode', controls: [{ kind: 'button' as const, id: 'backToView', label: 'Back to view', icon: 'eye' as const, size: 'large' as const, enabled: true, title: 'Back to view mode', onclick: () => setViewMode(true) }] }] } : t)
       : ribbonTabsBase,
   )
-  const windowTitle = $derived(editing.windowTitle(doc?.summary.fileName ?? null, history?.dirty ?? false))
+  // Selecting a grid column in Table view opens its Column tools tab
+  // (the tab existed but stayed hidden behind Home).
+  let lastGridColumn: string | null = null
+  $effect(() => {
+    const name = activeView === 'table' ? (tableInfo?.column?.name ?? null) : null
+    if (name && name !== lastGridColumn) ribbonTab = 'column-tools'
+    lastGridColumn = name
+  })
+  /** Sync slicers rows with their same-field partners on other pages. */
+  const slicerRows = $derived.by(() => {
+    const rows = (report?.pages ?? []).flatMap((pg) =>
+      pg.visuals
+        .filter((v) => v.visualType === 'slicer' || v.visualType === 'advancedSlicerVisual')
+        .map((v) => ({ page: pg, visual: v, field: v.fields[0]?.field ?? v.title ?? 'Slicer' })),
+    )
+    return rows.map((r) => ({ ...r, partners: rows.filter((o) => o !== r && o.field === r.field && o.page.name !== r.page.name) }))
+  })
+  /** Uploaded files land on the server as `<timestamp>-<name>`; never show that prefix. */
+  function displayDocName(fileName: string): string {
+    return fileName.replace(/^\d{10,}-/, '').replace(/\.[^.]+$/, '')
+  }
+  const windowTitle = $derived(editing.windowTitle(publishedTitle ?? (doc ? displayDocName(doc.summary.fileName) : null), !isSample && (history?.dirty ?? false)))
   $effect(() => {
     void backend.setWindowTitle(windowTitle)
   })
@@ -855,6 +877,7 @@
   /** Share > Publish (web): this document gets its own shareable /d/<slug> URL. */
   async function publishCurrent() {
     if (!doc) return
+    if (isSample) { toast('warning', 'Sample is read-only: Publish is disabled. Open your own file to publish it.'); return }
     const existing = dashboardSlug()
     if (existing) {
       const url = `${location.origin}/d/${existing}`
@@ -866,13 +889,13 @@
       }
       return
     }
-    const base = doc.summary.fileName.replace(/\.[^.]+$/, '')
+    const base = displayDocName(doc.summary.fileName)
     const title = (await swalPrompt('Publish dashboard', base, 'Dashboard title'))?.trim()
     if (!title) return
     const slugify = (t: string) =>
       t.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'dashboard'
     // The user chooses the slug; a taken slug is refused, never renamed silently.
-    const slug = (await swalPrompt('Publish dashboard', slugify(title), 'URL slug (a-z, 0-9, -)'))?.trim().toLowerCase()
+    const slug = (await swalPrompt('Publish dashboard', slugify(title), 'URL slug (a-z, 0-9, -)', { placeholder: 'my-dashboard', validator: (v) => /^[a-z0-9][a-z0-9-]*[a-z0-9]$|^[a-z0-9]$/.test(v.trim().toLowerCase()) ? null : 'Use lowercase letters, digits and dashes; start and end with a letter or digit.' }))?.trim().toLowerCase()
     if (!slug) return
     if (!/^[a-z0-9][a-z0-9-]*[a-z0-9]$|^[a-z0-9]$/.test(slug)) {
       fail(`Slug "${slug}" is not valid: use lowercase letters, digits and dashes.`)
@@ -1290,7 +1313,7 @@
   /** Rename the dashboard/document title (slug unchanged). */
   async function renameTitle(name?: string) {
     if (!doc) return
-    const current = publishedTitle ?? doc.summary.fileName.replace(/\.[^.]+$/, '')
+    const current = publishedTitle ?? displayDocName(doc.summary.fileName)
     const title = (name ?? (await swalPrompt('Rename dashboard', current, 'Dashboard title')))?.trim()
     if (!title || title === current) return
     if (publishedSlug) {
@@ -2366,7 +2389,7 @@
    * Cancel, as Desktop does. Resolves `true` to go on: saved, or the edits are to be discarded.
    */
   async function confirmDiscard(): Promise<boolean> {
-    if (!doc || !backend.hasBackend) return true
+    if (!doc || !backend.hasBackend || isSample) return true
     const docId = doc.summary.docId
     const result = await backend.history()
     if (!result.ok || !result.value.dirty || docId !== doc?.summary.docId) return true
@@ -3639,10 +3662,9 @@
 {/snippet}
 
 <div class="shell">
-  <TitleBar title={windowTitle} items={searchItems} {qat} docName={doc ? (publishedTitle ?? doc.summary.fileName.replace(/\.[^.]+$/, '')) : null} saveState={publishedSlug && !viewMode ? (isSample ? 'Sample · read-only (changes are not saved)' : saving ? 'Saving…' : saveError ? 'Auto-save failed' : savedAt ? `Saved ${savedAt}` : 'Auto-save on') : ''} onrename={viewMode ? undefined : (n) => void renameTitle(n)} />
+  <TitleBar title={windowTitle} items={searchItems} {qat} docName={doc ? (publishedTitle ?? displayDocName(doc.summary.fileName)) : null} saveState={publishedSlug && !viewMode ? (isSample ? 'Sample · read-only' : saving ? 'Saving…' : saveError ? 'Auto-save failed' : savedAt ? `Saved ${savedAt}` : 'Auto-save on') : ''} onrename={viewMode || isSample ? undefined : (n) => void renameTitle(n)} />
   {#if viewMode}
     <div class="view-bar">
-      <span class="view-title">{publishedTitle ?? doc?.summary.fileName ?? 'Dashboard'}</span>
       <span class="view-note">View mode</span><nav class="view-nav"><a href="/">Dashboards</a><a href="/visuals">Visuals</a><a href="/designs">Designs</a><a href="/app">Open app</a></nav>
       {#if publishedSlug}<a class="view-edit view-export" href={`/api/dashboards/${publishedSlug}/export`} download title="Download the source file">Export</a>
       <button class="view-edit view-export" onclick={() => { void navigator.clipboard?.writeText(location.href).then(() => toast('info', 'URL copied')).catch(() => toast('warning', location.href)) }}>Copy URL</button>{/if}
@@ -3778,7 +3800,7 @@
       {:else}
         {#key doc.summary.docId}
           {#if activeView === 'report' && (viewMode || mobileLayout) && report && page}
-            <DashboardView {report} {page} title={publishedTitle ?? doc.summary.fileName.replace(/\.[^.]+$/, '')} generation={dataVersion} oninteract={() => (dataVersion += 1)} {zoomMode} {zoomPercent} onzoom={(p) => (effectiveZoom = p)} mobile={mobileLayout} />
+            <DashboardView {report} {page} title={publishedTitle ?? displayDocName(doc.summary.fileName)} generation={dataVersion} oninteract={() => (dataVersion += 1)} {zoomMode} {zoomPercent} onzoom={(p) => (effectiveZoom = p)} mobile={mobileLayout} />
           {:else if activeView === 'report'}
             <ReportView
               {report}
@@ -3936,25 +3958,23 @@
         {#if panes.syncSlicers}
           <Pane title="Sync slicers" icon="syncSlicers" collapsed={collapsed.syncSlicers} ontogglecollapse={() => (collapsed = { ...collapsed, syncSlicers: !collapsed.syncSlicers })} onclose={() => (panes = { ...panes, syncSlicers: false })} width={260}>
             <div class="ribbon-pane">
-              <p class="muted small">Sync keeps the selection of slicers over the same field in step across pages.</p>
-              {#each report?.pages ?? [] as pg}
-                {#each pg.visuals.filter((v) => v.visualType === 'slicer' || v.visualType === 'advancedSlicerVisual') as v}
-                  <div class="ribbon-row">
-                    <span>
-                      {pg.displayName}: {v.title ?? v.fields[0]?.field ?? 'Slicer'}
-                      <span class="sync-state" class:on={v.syncGroup != null} title={v.syncGroup ? `Synced in group ${v.syncGroup}` : 'Not synced'}>
-                        {v.syncGroup != null ? `● Synced${v.syncGroup ? ` (${v.syncGroup})` : ''}` : '○ Not synced'}
-                      </span>
+              <p class="muted small">Sync keeps the selection of slicers over the same field in step across pages. A slicer without a same-field partner on another page cannot sync.</p>
+              {#each slicerRows as r (`${r.page.name}:${r.visual.name}`)}
+                <div class="ribbon-row">
+                  <span>
+                    {r.page.displayName}: {r.visual.title ?? r.field}
+                    <span class="sync-state" class:on={r.visual.syncGroup != null} title={r.visual.syncGroup ? `Synced in group ${r.visual.syncGroup}` : r.partners.length ? `Pairs with ${r.partners.map((o) => o.page.displayName).join(', ')}` : 'No same-field slicer on another page'}>
+                      {r.visual.syncGroup != null ? `● Synced${r.visual.syncGroup ? ` (${r.visual.syncGroup})` : ''}` : r.partners.length ? `○ Pairs with ${r.partners.map((o) => o.page.displayName).join(', ')}` : '○ No pair on another page'}
                     </span>
-                    {#if v.syncGroup != null}
-                      <button disabled={!canEdit} onclick={() => void setSlicerSync(v.name, pg.name, false)}>Unsync</button>
-                    {:else}
-                      <button disabled={!canEdit} onclick={() => void setSlicerSync(v.name, pg.name, true)}>Sync</button>
-                    {/if}
-                  </div>
-                {/each}
+                  </span>
+                  {#if r.visual.syncGroup != null}
+                    <button disabled={!canEdit} title={readOnlyReason ?? 'Unsync these slicers'} onclick={() => void setSlicerSync(r.visual.name, r.page.name, false)}>Unsync</button>
+                  {:else}
+                    <button disabled={!canEdit || r.partners.length === 0} title={readOnlyReason ?? (r.partners.length ? `Sync with ${r.partners.map((o) => o.page.displayName).join(', ')}` : 'No same-field slicer on another page to pair with')} onclick={() => void setSlicerSync(r.visual.name, r.page.name, true)}>Sync</button>
+                  {/if}
+                </div>
               {/each}
-              {#if !(report?.pages ?? []).some((pg) => pg.visuals.some((v) => v.visualType === 'slicer'))}
+              {#if slicerRows.length === 0}
                 <p class="muted small">No slicers in this report yet. Insert → New visual → Slicer first.</p>
               {/if}
             </div>
@@ -4308,6 +4328,7 @@
     ongetdata={() => void pickAndOpen('file')}
     onimport={() => void swalInfo('Import', 'Import a Power BI file with Open / Get data. Importing themes and custom visuals (.pbiviz) is not available in PowerBIN.')}
     onpublish={() => void publishCurrent()}
+    readOnlySample={isSample}
     aiEnabled={aiStatus?.enabled ?? false}
   />
 {/if}
@@ -4334,7 +4355,6 @@
     color: #f4f7fc;
     border-bottom: 2px solid #f97316;
   }
-  .view-title { font-weight: 600; }
   .view-nav { display: flex; gap: 14px; margin-left: 12px; }
   .view-nav a { color: #c7d3e6; text-decoration: none; font-size: 13px; }
   .view-nav a:hover { color: #f97316; }

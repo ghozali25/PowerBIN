@@ -196,11 +196,24 @@
           : null
         return
       }
-      points = data.labels.length > 1 && data.labels.length <= 40 && data.series.length
-        ? data.labels.map((label, i) => ({
-            label: String(label),
-            detail: data.series.map((sr) => `${sr.name}: ${formatWithString(sr.values[i] ?? 0, fmtMap[sr.name])}`).join(' · '),
-          }))
+      const categorical = ['bar', 'pie', 'ring', 'treemap', 'funnel', 'area', 'line', 'composed', 'radar', 'waterfall'].includes(chart)
+      // Hit columns must follow the rendered/backend order: both
+      // renderAnimated and the fidelity hit regions sort categorical
+      // charts largest-first, while the CSV export is alphabetical with
+      // a leading blank row. Sorting the points the same way makes the
+      // callback index match the backend dataPoint index (clicking
+      // Camping filters Camping, not the alphabetical neighbour).
+      const timeLike = data.labels.some((l) => /^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/i.test(String(l).trim()) || /^\d{4}(-\d{1,2})?$/.test(String(l).trim()))
+      const sortedOrder = ['bar', 'pie', 'ring', 'funnel'].includes(chart) && !timeLike
+        ? data.labels.map((_, i) => i).sort((a, b) => Math.abs(data.series[0]?.values[b] ?? 0) - Math.abs(data.series[0]?.values[a] ?? 0))
+        : data.labels.map((_, i) => i)
+      points = categorical && data.labels.length > 1 && data.labels.length <= 40 && data.series.length
+        ? sortedOrder
+            .map((i) => ({
+              label: String(data.labels[i]).trim(),
+              detail: data.series.map((sr) => `${sr.name}: ${formatWithString(sr.values[i] ?? 0, fmtMap[sr.name])}`).join(' · '),
+            }))
+            .filter((pt) => pt.label !== '' && pt.label !== '(Blank)')
         : []
       svg = renderAnimated(chart, data, { width, height, title, effect, gaugeVariant: variant, design, theme, formats: fmtMap })
       // Real bklit React island first (PowerBA stack: React + motion + d3 +

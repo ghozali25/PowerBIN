@@ -41,7 +41,7 @@
 //!
 //! let pct = Value::Double(5.0 / 11.0);
 //! assert_eq!(format_value(&pct, Some("0.0%;-0.0%;0.0%"), "en-US"), "45.5%");
-//! assert_eq!(format_value(&Value::Integer(1234567), Some("#,0"), "en-US"), "1234567");
+//! assert_eq!(format_value(&Value::Integer(1234567), Some("#,0"), "en-US"), "1,234,567");
 //! assert_eq!(format_value(&Value::Blank, Some("0"), "en-US"), "");
 //! ```
 

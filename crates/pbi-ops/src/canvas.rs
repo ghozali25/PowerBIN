@@ -506,6 +506,9 @@ pub struct SelectionOut {
     pub fields: Vec<String>,
     /// `is West or East`, `is not Online`, …
     pub summary: String,
+    /// Selected values as display text (the viewer dropdown shows these
+    /// instead of claiming "All" over a saved selection).
+    pub values: Vec<String>,
 }
 
 /// A rendered page of the interactive canvas.
@@ -4179,6 +4182,7 @@ fn selections(
             label,
             fields: names,
             summary,
+            values: texts,
         });
     }
     if let Some(drill) = state
@@ -4287,6 +4291,7 @@ fn points_selection(
         label,
         fields: fields.iter().map(field_name).collect(),
         summary: format!("is {}", list_summary(&texts)),
+        values: texts,
     }
 }
 

@@ -6929,6 +6929,11 @@ export interface SelectionOut {
   fields: string[]
   /** `is West or East`, `is not Online`, … */
   summary: string
+  /**
+   * Selected values as display text (the viewer dropdown shows these
+   * instead of claiming "All" over a saved selection).
+   */
+  values: string[]
 }
 
 export interface SetMeasureExpressionParams {

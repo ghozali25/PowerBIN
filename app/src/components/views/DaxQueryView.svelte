@@ -22,6 +22,7 @@
   import Icon from '../Icon.svelte'
   import * as backend from '../../lib/backend'
   import { findAll, findNext, formatDax, replaceAll } from '../../lib/daxText'
+  import { formatCellValue } from '../../lib/format'
 
   // DAX query view: a query editor (line numbers, Ctrl/⌘ + / to comment), the command bar
   // (Run = F5 or Ctrl/⌘ + Enter, Cancel), the results grid ("Result n of m", copy as TSV) and
@@ -278,7 +279,7 @@
           </thead>
           <tbody>
             {#each result.rows as row, r (r)}
-              <tr>{#each row as cell, i (i)}<td class:num={result.columns[i]?.numeric} class:blank={cell.isBlank}>{cell.isBlank ? '' : cell.text}</td>{/each}</tr>
+              <tr>{#each row as cell, i (i)}<td class:num={result.columns[i]?.numeric} class:blank={cell.isBlank} title={cell.isBlank ? undefined : cell.text}>{cell.isBlank ? '' : formatCellValue(cell.text, result.columns[i]?.formatString, result.columns[i]?.numeric)}</td>{/each}</tr>
             {/each}
           </tbody>
         </table>

@@ -390,6 +390,15 @@
     if (event instanceof KeyboardEvent ? event.key === 'Escape' : !(event.target as Element | null)?.closest('.column-menu')) menu = null
   }
 
+  /** Example using a real column of this table (never a column it lacks). */
+  const sqlPlaceholder = $derived.by(() => {
+    const cols = info.columns
+    const text = cols.find((c) => c.dataType === 'string' && !/id|code/i.test(c.name)) ?? cols.find((c) => !c.numeric)
+    if (text) return `SQL filter, e.g. "${text.name}" = '…'`
+    const numCol = cols.find((c) => c.numeric)
+    return numCol ? `SQL filter, e.g. "${numCol.name}" > 100` : 'SQL filter (WHERE expression)'
+  })
+
   const KIND: Record<string, string> = {
     data: 'Data',
     calculated: 'Calculated (DAX)',
@@ -436,7 +445,7 @@
           type="text"
           spellcheck="false"
           autocomplete="off"
-          placeholder={'SQL filter, e.g. "Region" = \'West\''}
+          placeholder={sqlPlaceholder}
           bind:value={filterInput}
           onkeydown={filterKey}
           aria-label="SQL filter (WHERE expression)"

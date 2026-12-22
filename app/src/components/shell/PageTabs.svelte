@@ -201,7 +201,8 @@
   .tab-item {
     position: relative;
     display: inline-flex;
-    flex: none;
+    flex: 0 1 auto;
+    min-width: 0;
     align-items: center;
     border-right: 1px solid var(--color-border);
   }
@@ -222,10 +223,11 @@
 
   .page-tab {
     display: inline-flex;
-    flex: none;
+    flex: 0 1 auto;
+    min-width: 0;
     align-items: center;
     gap: 6px;
-    max-width: 240px;
+    max-width: min(240px, 100%);
     height: 100%;
     padding: 0 14px;
     border: none;
