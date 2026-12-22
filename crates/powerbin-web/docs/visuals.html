@@ -343,8 +343,8 @@ addEventListener('resize',()=>document.querySelectorAll('.chart').forEach(el=>{c
         <p>Open Power BI files anywhere — browser, desktop and CLI, on your own server.</p>
         <span class="status"><i class="live"></i><span id="footStatus">Checking server…</span></span>
       </div>
-      <div><h5>Product</h5><ul><li><a href="/#dashboards">Dashboards</a></li><li><a href="/visuals">Visuals</a></li><li><a href="/designs">Designs</a></li><li><a href="/#publish">Publish</a></li><li><a href="/app">Open a file</a></li></ul></div>
-      <div><h5>Developers</h5><ul><li><a href="https://github.com/ghozali25/PowerBIN">GitHub</a></li><li><a href="/#features">Features</a></li><li><a href="/#platform">Platform</a></li><li><a href="/#faq">FAQ</a></li></ul></div>
+      <div><h3>Product</h3><ul><li><a href="/#dashboards">Dashboards</a></li><li><a href="/visuals">Visuals</a></li><li><a href="/designs">Designs</a></li><li><a href="/#publish">Publish</a></li><li><a href="/app">Open a file</a></li></ul></div>
+      <div><h3>Developers</h3><ul><li><a href="https://github.com/ghozali25/PowerBIN">GitHub</a></li><li><a href="/#features">Features</a></li><li><a href="/#platform">Platform</a></li><li><a href="/#faq">FAQ</a></li></ul></div>
     </div>
   </div>
   <div class="wordmark" aria-hidden="true">powerbin</div>
@@ -357,9 +357,11 @@ addEventListener('resize',()=>document.querySelectorAll('.chart').forEach(el=>{c
 (() => {
   const cards=[...document.querySelectorAll('.card')];
   const name=c=>(c.querySelector('h2,h3')?.textContent||'').trim();
-  cards.forEach((c,i)=>{ if(!c.id) c.id='card-'+i; });
+  const used=new Set([...document.querySelectorAll('[id]')].map(e=>e.id));
+  cards.forEach((c,i)=>{ if(c.id) return; const base=name(c).toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'')||('card-'+i); let id=base,k=2; while(used.has(id)) id=base+'-'+(k++); used.add(id); c.id=id; });
   const anchorNav=document.getElementById('docsAnchorNav');
   if(anchorNav) anchorNav.innerHTML=cards.map(c=>`<a href="#${c.id}" data-card="${c.id}">${name(c)}</a>`).join('');
+  if(location.hash.length>1){ const t=document.getElementById(decodeURIComponent(location.hash.slice(1))); if(t&&t.classList.contains('card')) t.scrollIntoView({block:'start'}); }
   const input=document.getElementById('docsSearch'), count=document.getElementById('docsCount');
   const apply=q=>{ q=q.trim().toLowerCase(); let n=0;
     cards.forEach(c=>{ const hit=!q||c.textContent.toLowerCase().includes(q); c.style.display=hit?'':'none'; if(hit)n++; });
@@ -395,6 +397,6 @@ main>*{min-width:0}.catalog-container{min-width:0}
 .docs-anchor-nav{position:sticky;top:80px;z-index:40;display:flex;gap:8px;overflow-x:auto;margin:16px 32px 0;padding:10px 14px;background:rgba(219,231,243,.94);backdrop-filter:blur(8px);border:1px solid #dbe4ec;border-radius:14px;scrollbar-width:thin}
 .docs-anchor-nav a{flex:0 0 auto;padding:6px 13px;border-radius:999px;background:#fff;color:#173a5e;font:600 12px "Segoe UI",system-ui,sans-serif;text-decoration:none;border:1px solid #dbe4ec}
 .docs-anchor-nav a:hover{border-color:#f97316;color:#f97316}
-footer.footer h5{color:#f4f7fc}
+footer.footer h3{color:#f4f7fc}
 .grid{grid-template-columns:repeat(auto-fit,minmax(min(430px,100%),1fr))}
-@media(max-width:800px){.docs-anchor-nav{margin-left:14px;margin-right:14px}}</style></body></html>
+@media(max-width:800px){.docs-anchor-nav{margin-left:14px;margin-right:14px}}html{scroll-padding-top:128px}</style></body></html>

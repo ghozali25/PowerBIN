@@ -69,7 +69,7 @@ addEventListener('powerba:replay',drawCombo);
 .dp-preset .inner{padding:18px;flex:1}.bigbtn{background:#0f7ea8;color:#fff;border:0;border-radius:12px;padding:13px 20px;font:700 14px "Segoe UI";cursor:pointer}
 /* Slicer */
 .slicer-panel{width:760px;max-width:100%;border-radius:16px;padding:18px;display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
-.slicer-panel h4{margin:0 0 8px;font-size:12px;text-transform:uppercase;letter-spacing:.08em;opacity:.7}
+.slicer-panel h3{margin:0 0 8px;font-size:12px;text-transform:uppercase;letter-spacing:.08em;opacity:.7}
 .slicer-panel label{display:block;font-size:13px;margin:5px 0;cursor:pointer}.slicer-panel select,.slicer-panel input[type=text]{width:100%;padding:9px;border-radius:9px;border:1px solid #c8d6e2}
 .p-light{background:#fff;border:1px solid #dbe4ec;color:#173f5f}.p-dark{background:#151a22;color:#e5eef6}.p-dark select,.p-dark input{background:#222b36;color:#fff;border-color:#374151}
 .p-navy{background:linear-gradient(160deg,#0b2a4a,#0f4c5c);color:#fff}.p-mint{background:#ecfdf5;color:#065f46;border:1px solid #a7f3d0}
@@ -144,7 +144,7 @@ h1{color:#0f3556}
 </style>
 
 <nav class="docs-anchor-nav" id="docsAnchorNav" aria-label="Designs on this page"></nav>
-<main>
+<div class="catalog-grid">
 <section class="card"><h2>KPI Card</h2><div class="sel" id="kpiSel"></div><div class="design-stage" id="kpiStage"></div></section>
 <section class="card"><h2>Combo Chart</h2><div class="sel" id="comboSel"></div><div class="design-stage" id="comboStage" style="display:block;padding:10px"></div><div class="docs-legend" id="comboLegend"></div></section>
 <section class="card"><h2>Globe Chart</h2><div class="design-stage" style="display:block;padding:10px"><div class="cat-chart tall" id="globeStage"></div></div></section>
@@ -155,7 +155,7 @@ h1{color:#0f3556}
 <section class="card"><h2>Activity Gauge</h2><div class="sel" id="agSel"></div><div class="design-stage" id="agStage"></div></section>
 <section class="card"><h2>Slicer Panel</h2><div class="sel" id="spSel"></div><div class="design-stage" id="spStage"></div></section>
 <section class="card"><h2>Linear Gauge</h2><div class="sel" id="lgSel"></div><div class="design-stage" id="lgStage"></div></section>
-</main>
+</div>
 <script>(function(){
 
 const D={"rev": 1564812898287.0, "qty": 2842573.0, "months": [["2019-04", 686730251.0], ["2019-05", 829573480.0], ["2019-06", 440303622.0], ["2019-07", 2705606163.0], ["2019-08", 2305747732.0], ["2019-09", 28449778.0], ["2019-10", 1876494852.0], ["2019-11", 3101688949.0], ["2019-12", 5868161154.0], ["2020-01", 7006714548.0], ["2020-02", 5853809444.0], ["2020-03", 41115832.0], ["2020-04", 43528278.0], ["2020-05", 167063180.0], ["2020-06", 1204275899.0], ["2020-07", 605196605.0], ["2020-08", 1875417632.0], ["2020-09", 8368002544.0], ["2020-10", 3927354550.0], ["2020-11", 2784572058.0], ["2020-12", 2599374152.0], ["2021-01", 5749696132.0], ["2021-02", 42531866659.0], ["2021-03", 88048054397.0], ["2021-04", 28259621414.0], ["2021-05", 51098364108.0], ["2021-06", 69489026667.0], ["2021-07", 16596962319.0], ["2021-08", 92407343634.0], ["2021-09", 66986594818.0], ["2021-10", 136579958888.0], ["2021-11", 100171280532.0], ["2021-12", 207881120944.0], ["2022-01", 247646069747.0], ["2022-02", 127099348014.0], ["2022-03", 217174899799.0], ["2022-04", 1271449052.0], ["2022-05", 2107909827.0], ["2022-06", 4363056622.0], ["2022-07", 4292927419.0], ["2022-08", 899405328.0], ["2022-09", 1838761264.0]], "cats": [["Category4", 627548043032.0], ["Category7", 518018821489.0], ["Category8", 139657454091.0], ["Category2", 116276913418.0], ["Category6", 86345597677.0], ["Category5", 65011989645.0], ["Category3", 9979107418.0], ["Category9", 1678457592.0], ["Category1", 284553276.0], ["Category10", 11960649.0]], "dests": [["IRQ", 836898370465.0], ["AFG", 201005874548.0], ["AZE", 199478418230.0], ["PAK", 104658754776.0], ["BHR", 83444357979.0], ["ROU", 34077814586.0], ["KWT", 31381835052.0], ["UAE", 26177845155.0]], "rows": 7701},fmt=v=>v>=1e12?(v/1e12).toFixed(2)+'T':v>=1e9?(v/1e9).toFixed(1)+'B':v>=1e6?(v/1e6).toFixed(1)+'M':Math.round(v).toLocaleString();
@@ -245,15 +245,15 @@ const spThemes=['Light','Dark','Navy','Mint'];
 selector('spSel',spThemes,t=>{
  const cats=D.cats.map(c=>c[0]),dests=D.dests.map(d=>d[0]);
  document.getElementById('spStage').innerHTML=`<div class="slicer-panel p-${t.toLowerCase()}">
- <div><h4>1 · Dropdown</h4><select>${cats.map(c=>`<option>${c}</option>`).join('')}</select>
- <h4 style="margin-top:16px">2 · Checkbox list</h4>${cats.slice(0,4).map((c,i)=>`<label><input type="checkbox" ${i<2?'checked':''}> ${c}</label>`).join('')}
- <h4 style="margin-top:16px">3 · Radio</h4>${['All years','2021','2022'].map((y,i)=>`<label><input type="radio" name="yr" ${!i?'checked':''}> ${y}</label>`).join('')}</div>
- <div><h4>4 · Buttons</h4>${dests.slice(0,5).map((d,i)=>`<button class="chipbtn ${!i?'on':''}">${d}</button>`).join('')}
- <h4 style="margin-top:16px">5 · Range slider</h4><input type="range" min="0" max="100" value="65" style="width:100%"><div style="font-size:12px">Revenue ≥ 65th percentile</div>
- <h4 style="margin-top:16px">6 · Date range</h4><input type="text" value="2021-10-01 → 2022-09-19"></div>
- <div><h4>7 · Search</h4><input type="text" placeholder="Search destination…">
- <h4 style="margin-top:16px">8 · Toggle switch</h4><label><span class="switch on" onclick="this.classList.toggle('on')"></span> Only top destinations</label>
- <h4 style="margin-top:16px">9 · Hierarchy tree</h4><div class="tree">▾ 2022<div>▾ Q1<div>Jan · Feb · Mar</div></div><div>▸ Q2</div><div>▸ Q3</div></div>▸ 2021</div></div></div>`;
+ <div><h3>1 · Dropdown</h3><select>${cats.map(c=>`<option>${c}</option>`).join('')}</select>
+ <h3 style="margin-top:16px">2 · Checkbox list</h3>${cats.slice(0,4).map((c,i)=>`<label><input type="checkbox" ${i<2?'checked':''}> ${c}</label>`).join('')}
+ <h3 style="margin-top:16px">3 · Radio</h3>${['All years','2021','2022'].map((y,i)=>`<label><input type="radio" name="yr" ${!i?'checked':''}> ${y}</label>`).join('')}</div>
+ <div><h3>4 · Buttons</h3>${dests.slice(0,5).map((d,i)=>`<button class="chipbtn ${!i?'on':''}">${d}</button>`).join('')}
+ <h3 style="margin-top:16px">5 · Range slider</h3><input type="range" min="0" max="100" value="65" style="width:100%"><div style="font-size:12px">Revenue ≥ 65th percentile</div>
+ <h3 style="margin-top:16px">6 · Date range</h3><input type="text" value="2021-10-01 → 2022-09-19"></div>
+ <div><h3>7 · Search</h3><input type="text" placeholder="Search destination…">
+ <h3 style="margin-top:16px">8 · Toggle switch</h3><label><span class="switch on" onclick="this.classList.toggle('on')"></span> Only top destinations</label>
+ <h3 style="margin-top:16px">9 · Hierarchy tree</h3><div class="tree">▾ 2022<div>▾ Q1<div>Jan · Feb · Mar</div></div><div>▸ Q2</div><div>▸ Q3</div></div>▸ 2021</div></div></div>`;
  document.querySelectorAll('.chipbtn').forEach(b=>b.onclick=()=>b.classList.toggle('on'));
 });
 /* Linear gauge */
@@ -309,7 +309,7 @@ function drawCatalog(){
  PowerBACatalog.render(document.getElementById('globeStage'),'globe',catData);
  PowerBACatalog.render(document.getElementById('globeBklitStage'),'globebklit',catData);
  const grid=document.getElementById('catGrid');grid.innerHTML='';
- PowerBACatalog.TYPES.forEach(([type,label])=>grid.appendChild(variantCard(type,type==='heatmap'?'Calendar Heatmap':label)));
+ PowerBACatalog.TYPES.filter(([type])=>type!=='globebklit').forEach(([type,label])=>grid.appendChild(variantCard(type,type==='heatmap'?'Calendar Heatmap':label)));
 }
 drawCatalog();
 (function(){const grid=document.getElementById('fxGrid');
@@ -325,9 +325,9 @@ main>*{min-width:0}.catalog-container{min-width:0}
 .docs-anchor-nav{position:sticky;top:80px;z-index:40;display:flex;gap:8px;overflow-x:auto;margin:16px 36px 0;padding:10px 14px;background:rgba(219,231,243,.94);backdrop-filter:blur(8px);border:1px solid #dbe4ec;border-radius:14px;scrollbar-width:thin}
 .docs-anchor-nav a{flex:0 0 auto;padding:6px 13px;border-radius:999px;background:#fff;color:#173a5e;font:600 12px "Segoe UI",system-ui,sans-serif;text-decoration:none;border:1px solid #dbe4ec}
 .docs-anchor-nav a:hover{border-color:#f97316;color:#f97316}
-footer.footer h5{color:#f4f7fc}
-.design-stage>*{min-width:0}
-@media(max-width:800px){.docs-anchor-nav{margin-left:14px;margin-right:14px}}</style></main>
+footer.footer h3{color:#f4f7fc}
+.design-stage>*{min-width:0}.catalog-grid{padding:18px 36px 40px;display:grid;gap:22px}@media(max-width:800px){.catalog-grid{padding:14px}}
+@media(max-width:800px){.docs-anchor-nav{margin-left:14px;margin-right:14px}}html{scroll-padding-top:128px}</style></main>
 <footer class="footer">
   <div class="wrap">
     <div class="foot-grid">
@@ -338,8 +338,8 @@ footer.footer h5{color:#f4f7fc}
         <p>Open Power BI files anywhere — browser, desktop and CLI, on your own server.</p>
         <span class="status"><i class="live"></i><span id="footStatus">Checking server…</span></span>
       </div>
-      <div><h5>Product</h5><ul><li><a href="/#dashboards">Dashboards</a></li><li><a href="/visuals">Visuals</a></li><li><a href="/designs">Designs</a></li><li><a href="/#publish">Publish</a></li><li><a href="/app">Open a file</a></li></ul></div>
-      <div><h5>Developers</h5><ul><li><a href="https://github.com/ghozali25/PowerBIN">GitHub</a></li><li><a href="/#features">Features</a></li><li><a href="/#platform">Platform</a></li><li><a href="/#faq">FAQ</a></li></ul></div>
+      <div><h3>Product</h3><ul><li><a href="/#dashboards">Dashboards</a></li><li><a href="/visuals">Visuals</a></li><li><a href="/designs">Designs</a></li><li><a href="/#publish">Publish</a></li><li><a href="/app">Open a file</a></li></ul></div>
+      <div><h3>Developers</h3><ul><li><a href="https://github.com/ghozali25/PowerBIN">GitHub</a></li><li><a href="/#features">Features</a></li><li><a href="/#platform">Platform</a></li><li><a href="/#faq">FAQ</a></li></ul></div>
     </div>
   </div>
   <div class="wordmark" aria-hidden="true">powerbin</div>
@@ -352,9 +352,11 @@ footer.footer h5{color:#f4f7fc}
 (() => {
   const cards=[...document.querySelectorAll('.card')];
   const name=c=>(c.querySelector('h2,h3')?.textContent||'').trim();
-  cards.forEach((c,i)=>{ if(!c.id) c.id='card-'+i; });
+  const used=new Set([...document.querySelectorAll('[id]')].map(e=>e.id));
+  cards.forEach((c,i)=>{ if(c.id) return; const base=name(c).toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'')||('card-'+i); let id=base,k=2; while(used.has(id)) id=base+'-'+(k++); used.add(id); c.id=id; });
   const anchorNav=document.getElementById('docsAnchorNav');
   if(anchorNav) anchorNav.innerHTML=cards.map(c=>`<a href="#${c.id}" data-card="${c.id}">${name(c)}</a>`).join('');
+  if(location.hash.length>1){ const t=document.getElementById(decodeURIComponent(location.hash.slice(1))); if(t&&t.classList.contains('card')) t.scrollIntoView({block:'start'}); }
   const input=document.getElementById('docsSearch'), count=document.getElementById('docsCount');
   const apply=q=>{ q=q.trim().toLowerCase(); let n=0;
     cards.forEach(c=>{ const hit=!q||c.textContent.toLowerCase().includes(q); c.style.display=hit?'':'none'; if(hit)n++; });
