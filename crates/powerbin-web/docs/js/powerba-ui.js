@@ -3,7 +3,7 @@
  document.documentElement.dataset.theme=theme;
  if(q.get('collapsed')==='1'||localStorage.getItem('powerba-collapsed')==='1')document.body.classList.add('pba-collapsed');
  var page=location.pathname.split('/').pop()||'index.html';
- var links=[['/','D','Dashboards'],['/visuals','V','Visuals'],['/designs','S','Designs'],['/app','A','Open app']];
+ var links=[['/','D','Dashboards'],['/visuals#visuals','V','Visuals'],['/visuals#designs','S','Designs'],['/app','A','Open app']];
  var drawer=document.createElement('nav');drawer.className='pba-drawer';drawer.setAttribute('aria-label','PowerBIN documentation');
  drawer.innerHTML=links.map(function(l){return '<a href="'+l[0]+'"'+(page===l[0]?' class="active"':'')+' title="'+l[2]+'"><span class="pba-ico">'+l[1]+'</span><span class="pba-label">'+l[2]+'</span></a>'}).join('');
  var overlay=document.createElement('div');overlay.className='pba-overlay';

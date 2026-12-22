@@ -106,6 +106,23 @@ export const ANIMATED_DESIGNS: Record<string, string[]> = {
 }
 export const designsFor = (id: string): string[] => ANIMATED_DESIGNS[id] ?? ['Default', 'Glow', 'Mono']
 
+
+/** KPI Card designs — exact PowerBA designs.html kpiThemes/kpiClass/kpiLayer + CSS. */
+export const KPI_THEMES: Record<string, { bg: string; ink: string; layer: string; radius: number; border?: string; accent: string; font?: string }> = {
+  Light:   { bg: '#ffffff', ink: '#173f5f', layer: 'spark',    radius: 16, border: '#dbe4ec', accent: '#14b8a6' },
+  Dark:    { bg: '#151a22', ink: '#f2f6fa', layer: 'spark',    radius: 16, accent: '#14b8a6' },
+  Navy:    { bg: 'linear-gradient(135deg,#0b2a4a,#0f5f8a)', ink: '#ffffff', layer: 'bar', radius: 16, accent: '#ffffff' },
+  Mint:    { bg: 'linear-gradient(135deg,#d9f7ec,#eefcf6)', ink: '#065f46', layer: 'progress', radius: 16, accent: '#14b8a6' },
+  Sunset:  { bg: 'linear-gradient(135deg,#ff8a5c,#e5484d)', ink: '#ffffff', layer: 'spark', radius: 16, accent: '#14b8a6' },
+  Glass:   { bg: 'rgba(255,255,255,.65)', ink: '#173f5f', layer: 'spark', radius: 16, border: '#ffffff', accent: '#14b8a6' },
+  IBCS:    { bg: '#ffffff', ink: '#111111', layer: 'bullet',   radius: 2, border: '#333333', accent: '#0f7ea8', font: 'Arial' },
+  Minimal: { bg: 'transparent', ink: '#173f5f', layer: 'none', radius: 16, accent: '#14b8a6' },
+  Neon:    { bg: '#0a0f1e', ink: '#7df9ff', layer: 'spark',    radius: 16, border: '#164e63', accent: '#22d3ee' },
+  Pastel:  { bg: 'linear-gradient(135deg,#fde68a,#fbcfe8,#bfdbfe)', ink: '#4a2c6d', layer: 'donut', radius: 16, accent: '#14b8a6' },
+  Forest:  { bg: 'linear-gradient(135deg,#14532d,#166534)', ink: '#ecfdf5', layer: 'progress', radius: 16, accent: '#14b8a6' },
+  Mono:    { bg: '#f8fafc', ink: '#173f5f', layer: 'bar',      radius: 6, accent: '#0f7ea8' },
+}
+
 /** Colour themes — PowerBA bklit-catalog VARIANTS. */
 export const ANIMATED_THEMES: Record<string, { pal: string[]; bg: string }> = {
   Default: { pal: ['#118dff', '#12b5a5', '#ff8a3d', '#7c5cff', '#e5488c', '#f5b301', '#22a06b', '#4cc3ff', '#8d6e63', '#90a4ae'], bg: '#ffffff' },
@@ -332,9 +349,11 @@ export function renderAnimated(
   const theme = ANIMATED_THEMES[opts.theme ?? 'Default'] ?? ANIMATED_THEMES.Default
   PAL = theme.pal
   DESIGN = opts.design ?? null
-  const dark = theme.bg === '#09090b' || ['Dark', 'Navy', 'Neon'].includes(opts.design ?? '')
-  const ink = dark ? '#e4e4e7' : '#173f5f'
-  const bg = ['Dark', 'Neon'].includes(opts.design ?? '') ? '#09090b' : opts.design === 'Navy' ? '#0f2040' : theme.bg
+  const kpiTheme = (chartId === 'kpi' || chartId === 'card') ? KPI_THEMES[opts.design ?? 'Light'] : undefined
+  const dark = theme.bg === '#09090b' || ['Dark', 'Navy', 'Neon', 'Sunset', 'Forest'].includes(opts.design ?? '')
+  const ink = kpiTheme ? kpiTheme.ink : dark ? '#e4e4e7' : '#173f5f'
+  const bg = kpiTheme && !kpiTheme.bg.startsWith('linear') && kpiTheme.bg !== 'transparent' ? kpiTheme.bg
+    : ['Dark', 'Neon'].includes(opts.design ?? '') ? '#09090b' : opts.design === 'Navy' ? '#0f2040' : theme.bg
   const vals = data.series[0]?.values ?? []
   const labels = data.labels
   const title = opts.title ? `<text x="12" y="20" class="t">${esc(opts.title)}</text>` : ''
@@ -644,26 +663,59 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       return s + legend(labels, vals, w, h)
     }
     case 'kpi': case 'card': {
-      // New card visual with several measures (FMCG KPI strip): auto-convert
-      // to a row of KPI cards, PowerBA style, one per measure.
+      // PowerBA KPI Card: 12 themes (designs.html kpiThemes), each with its
+      // own background/ink and layer (spark/bar/progress/bullet/donut/none).
+      const kt = KPI_THEMES[DESIGN ?? 'Light'] ?? KPI_THEMES.Light
+      const gradId = `kpi-${(DESIGN ?? 'Light').replace(/\W/g, '')}`
+      const stops = kt.bg.startsWith('linear')
+        ? kt.bg.match(/#[0-9a-f]{6}/gi) ?? ['#fff', '#fff'] : null
+      const defs = stops
+        ? `<defs><linearGradient id="${gradId}" x1="0" y1="0" x2="1" y2="1">${stops.map((c, i) => `<stop offset="${stops.length === 1 ? 0 : i / (stops.length - 1)}" stop-color="${c}"/>`).join('')}</linearGradient></defs>`
+        : ''
+      const fill = stops ? `url(#${gradId})` : kt.bg
+      const cardBg = (x: number, y: number, cw: number, ch: number) =>
+        `${defs}<rect x="${x}" y="${y}" width="${Math.max(10, cw)}" height="${Math.max(10, ch)}" rx="${kt.radius}" fill="${fill}" ${kt.border ? `stroke="${kt.border}"` : ''} ${DESIGN === 'Neon' ? 'style="filter:drop-shadow(0 0 14px rgba(34,211,238,.35))"' : ''}/>${DESIGN === 'Mono' ? `<rect x="${x}" y="${y}" width="8" height="${Math.max(10, ch)}" rx="3" fill="#0f7ea8"/>` : ''}`
+      const layer = (x: number, y: number, cw: number, ch: number, seriesVals: number[], pct: number, target: number) => {
+        const ly = y + ch - 46, lh = 34
+        if (kt.layer === 'none' || ch < 90) return ''
+        if (kt.layer === 'bar') {
+          const mx = Math.max(...seriesVals.map(Math.abs), 1e-9)
+          const bw = (cw - 32) / Math.max(seriesVals.length, 1)
+          return seriesVals.slice(-12).map((v, i) => `<rect class="bar" style="animation-delay:${i * 40}ms" x="${x + 16 + i * bw + 2}" y="${ly + lh - Math.max(4, (lh * Math.abs(v)) / mx)}" width="${Math.max(2, bw - 4)}" height="${Math.max(4, (lh * Math.abs(v)) / mx)}" rx="3" fill="${kt.ink}" opacity=".55"/>`).join('')
+        }
+        if (kt.layer === 'progress')
+          return `<rect x="${x + 16}" y="${ly + 6}" width="${cw - 32}" height="12" rx="6" fill="rgba(127,127,127,.25)"/><rect class="fade" x="${x + 16}" y="${ly + 6}" width="${(cw - 32) * Math.min(1, Math.max(0, pct / 100))}" height="12" rx="6" fill="${kt.accent}"/><text x="${x + 16}" y="${ly + 34}" font-size="11" fill="${kt.ink}" opacity=".8">${Math.round(pct)}% of target ${compact(target)}</text>`
+        if (kt.layer === 'bullet')
+          return `<rect x="${x + 16}" y="${ly + 4}" width="${cw - 32}" height="22" fill="rgba(127,127,127,.2)"/><rect x="${x + 16}" y="${ly + 9}" width="${(cw - 32) * Math.min(1, Math.max(0, pct / 100))}" height="12" fill="${kt.accent}"/><rect x="${x + cw - 19}" y="${ly + 4}" width="3" height="22" fill="#e5484d"/><text x="${x + 16}" y="${ly + 40}" font-size="11" fill="${kt.ink}">Actual vs target (red tick)</text>`
+        if (kt.layer === 'donut') {
+          const r = Math.min(26, ch / 5), cxd = x + 16 + r, cyd = ly + 16
+          const circ = 2 * Math.PI * r
+          return `<circle cx="${cxd}" cy="${cyd}" r="${r}" fill="none" stroke="rgba(127,127,127,.25)" stroke-width="12"/><circle class="fade" cx="${cxd}" cy="${cyd}" r="${r}" fill="none" stroke="${kt.accent}" stroke-width="12" stroke-dasharray="${circ * Math.min(1, Math.max(0, pct / 100))} ${circ}" transform="rotate(-90 ${cxd} ${cyd})"/><text x="${cxd}" y="${cyd + 4}" text-anchor="middle" font-size="12" font-weight="800" fill="${kt.ink}">${Math.round(pct)}%</text><text x="${cxd + r + 14}" y="${cyd - 2}" font-size="11" fill="${kt.ink}">Target</text><text x="${cxd + r + 14}" y="${cyd + 14}" font-size="12" font-weight="700" fill="${kt.ink}">${compact(target)}</text>`
+        }
+        const sp = pts(seriesVals.length > 1 ? seriesVals : [seriesVals[0] ?? 0, seriesVals[0] ?? 0], x + 16, Math.max(20, cw - 32), ly, lh, Math.max(...seriesVals, 1), Math.min(0, ...seriesVals))
+        return `<path class="fade" d="${pathOf(sp)} L${x + cw - 16},${ly + lh} L${x + 16},${ly + lh} Z" fill="${kt.accent}" opacity=".2"/><path class="line" d="${pathOf(sp)}" fill="none" stroke="${kt.accent}" stroke-width="3" stroke-linejoin="round"/>`
+      }
+      // New card visual with several measures (FMCG KPI strip): a row of
+      // themed KPI cards, one per measure.
       if (d.series.length > 1 && labels.length <= 2) {
         const cw = (w - 24) / d.series.length
         return d.series.map((sr, i) => {
           const v = sr.values[sr.values.length - 1] ?? 0
-          const x = 12 + i * cw
-          return `<rect x="${x + 4}" y="${top + 4}" width="${Math.max(10, cw - 8)}" height="${Math.max(10, h - top - 14)}" rx="12" fill="#fff" stroke="rgba(15,53,86,.12)"/><text x="${x + 16}" y="${top + 16}" class="l">${esc(sr.name.slice(0, 22))}</text><text x="${x + 16}" y="${top + Math.max(42, Math.min(56, h - top - 24))}" class="big countup" style="font-size:${Math.max(15, Math.min(26, cw / 7, h * 0.34))}px" data-value="${v}">${compact(v)}</text><path class="line" d="M${x + 16},${h - 12} q${cw / 4},-6 ${cw / 2},0 t${cw / 2 - 20},0" fill="none" stroke="${PAL[i % 10]}" stroke-width="2"/>`
+          const x = 12 + i * cw, y = top + 4, ch = Math.max(10, h - top - 14)
+          return `${cardBg(x + 4, y, cw - 8, ch)}<text x="${x + 16}" y="${y + 20}" font-size="10" letter-spacing=".08em" fill="${kt.ink}" opacity=".75">${esc(sr.name.slice(0, 22).toUpperCase())}</text><text x="${x + 16}" y="${y + Math.max(46, Math.min(62, ch - 40))}" class="countup" font-family="${kt.font ?? 'system-ui'}" font-weight="800" fill="${kt.ink}" style="font-size:${Math.max(15, Math.min(26, cw / 7, h * 0.34))}px" data-value="${v}">${compact(v)}</text>${layer(x + 4, y, cw - 8, ch, sr.values, 87, v / 0.87 || v)}`
         }).join('')
       }
       const v = vals[vals.length - 1] ?? vals[0]
       const prev = vals.length > 1 ? vals[vals.length - 2] : null
       const delta = prev ? ((v - prev) / Math.abs(prev)) * 100 : null
       const target = vals2.length ? vals2[vals2.length - 1] : max
-      const spark = pts(vals, 30, Math.max(20, w - 60), h - 64, 34, hi || 1, lo)
-      return `<text x="24" y="${top + 12}" class="l">${esc(d.series[0]?.name ?? 'KPI')}</text>
-<text x="24" y="${top + Math.min(62, Math.max(44, h * 0.5))}" class="big countup" font-size="${Math.max(20, Math.min(34, h * 0.3))}" data-value="${v}">${compact(v)}</text>
-${delta !== null ? `<text x="24" y="${top + 80}" font-size="13" font-weight="700" fill="${delta >= 0 ? '#16a34a' : '#e5484d'}">${delta >= 0 ? '▲' : '▼'} ${Math.abs(delta).toFixed(1)}% vs previous</text>` : ''}
-<rect x="24" y="${h - 24}" width="${w - 48}" height="7" rx="3.5" fill="rgba(100,116,139,.25)"/><rect class="fade" x="24" y="${h - 24}" width="${Math.max(0, w - 48) * Math.max(0, Math.min(1, v / (target || 1)))}" height="7" rx="3.5" fill="${PAL[2]}"/>
-<path class="line" d="${pathOf(spark)}" fill="none" stroke="${PAL[0]}" stroke-width="2"/>`
+      const pct = target ? (v / target) * 100 : 87
+      const ch = Math.max(10, h - top - 12)
+      return `${cardBg(8, top + 4, w - 16, ch)}
+<text x="24" y="${top + 28}" font-size="11" letter-spacing=".12em" fill="${kt.ink}" opacity=".75">${esc((d.series[0]?.name ?? 'KPI').toUpperCase())}</text>
+<text x="24" y="${top + Math.min(78, Math.max(58, h * 0.52))}" class="countup" font-family="${kt.font ?? 'system-ui'}" font-weight="800" fill="${kt.ink}" font-size="${DESIGN === 'IBCS' ? 34 : Math.max(22, Math.min(42, h * 0.32))}" data-value="${v}">${compact(v)}</text>
+${delta !== null ? `<text x="24" y="${top + Math.min(102, Math.max(80, h * 0.52 + 24))}" font-size="13" font-weight="700" fill="${delta >= 0 ? '#16a34a' : '#e5484d'}">${delta >= 0 ? '▲' : '▼'} ${Math.abs(delta).toFixed(1)}%</text><text x="92" y="${top + Math.min(102, Math.max(80, h * 0.52 + 24))}" font-size="12" fill="${kt.ink}" opacity=".75">vs previous (${compact(prev ?? 0)})</text>` : ''}
+${layer(8, top + 4, w - 16, ch, vals, pct, target)}`
     }
     case 'multirow': {
       const cells = d.rows?.length && !d.series.length

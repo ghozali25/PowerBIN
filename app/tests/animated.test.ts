@@ -11,6 +11,7 @@ import {
   FIDELITY_VISUAL_TYPES,
   chartData,
   renderAnimated,
+  KPI_THEMES,
 } from '../src/lib/animated.ts'
 
 const data = chartData('Month,Sales,Qty\nJan,100,10\nFeb,160,14\nMar,90,8\nApr,220,20\n')
@@ -231,4 +232,17 @@ test('matrix: real labels/values survive (text, year, gauge min/max, multi-serie
           renderAnimated(c.id, chartData(MATRIX_DATASETS.negative), { width: 420, height: 300, design, theme }),
           `${c.id}/${design}/${theme}`,
         )
+})
+
+test('KPI Card: all 12 PowerBA designs render distinctly', () => {
+  const svgs = ANIMATED_DESIGNS.kpi.map((design) =>
+    renderAnimated('kpi', data, { width: 430, height: 240, design }))
+  assert.equal(new Set(svgs).size, 12)
+  for (const [i, design] of ANIMATED_DESIGNS.kpi.entries()) {
+    assert.ok(KPI_THEMES[design], design)
+    assert.ok(svgs[i].includes(KPI_THEMES[design].ink), design)
+  }
+  assert.ok(svgs[ANIMATED_DESIGNS.kpi.indexOf('IBCS')].includes('Actual vs target'))
+  assert.ok(svgs[ANIMATED_DESIGNS.kpi.indexOf('Pastel')].includes('Target'))
+  assert.ok(svgs[ANIMATED_DESIGNS.kpi.indexOf('Mint')].includes('of target'))
 })

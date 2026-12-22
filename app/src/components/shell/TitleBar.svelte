@@ -213,7 +213,7 @@
 
   .name { background: none; border: none; color: inherit; font: inherit; cursor: text; padding: 2px 6px; border-radius: 4px; }
   .name:hover { background: var(--color-ribbon-hover); }
-  .name-edit { font: inherit; text-align: center; border: 1px solid var(--color-brand); border-radius: 4px; padding: 2px 6px; background: var(--color-pane); color: var(--color-ribbon-text); }
+  .name-edit { font: inherit; text-align: center; border: 1px solid var(--color-brand); border-radius: 4px; padding: 2px 6px; background: var(--color-pane); color: var(--color-text); caret-color: var(--color-text); }
   .save-state { margin-left: 8px; font-size: 11px; color: var(--color-ribbon-muted); }
   .title {
     overflow: hidden;
@@ -249,7 +249,7 @@
     border: none;
     outline: none;
     background: transparent;
-    color: var(--color-ribbon-text);
+    color: var(--color-text);
     font-size: 13px;
   }
 

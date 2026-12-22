@@ -3567,7 +3567,7 @@
   {#if viewMode}
     <div class="view-bar">
       <span class="view-title">{publishedTitle ?? doc?.summary.fileName ?? 'Dashboard'}</span>
-      <span class="view-note">View mode</span><nav class="view-nav"><a href="/">Dashboards</a><a href="/visuals">Visuals</a><a href="/designs">Designs</a><a href="/app">Open app</a></nav>
+      <span class="view-note">View mode</span><nav class="view-nav"><a href="/">Dashboards</a><a href="/visuals#visuals">Visuals</a><a href="/visuals#designs">Designs</a><a href="/app">Open app</a></nav>
       <button class="view-edit" onclick={() => setViewMode(false)}>Edit</button>
     </div>
   {:else}

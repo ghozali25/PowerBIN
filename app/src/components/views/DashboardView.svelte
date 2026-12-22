@@ -110,7 +110,7 @@
 </div>
 
 <style>
-  .dashboard { padding: 18px 22px; background: linear-gradient(180deg, #eef3f9, #f7fafc); min-height: 100%; box-sizing: border-box; }
+  .dashboard { padding: 18px 22px; background: linear-gradient(180deg, #eef3f9, #f7fafc); height: 100%; min-height: 0; overflow-y: auto; overflow-x: hidden; box-sizing: border-box; }
   header { display: flex; align-items: baseline; gap: 14px; margin-bottom: 14px; }
   h1 { margin: 0; font-size: 28px; color: #0f3556; letter-spacing: -0.02em; }
   .page-name { color: #5b7186; font-size: 13px; }

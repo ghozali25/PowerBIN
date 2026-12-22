@@ -1011,10 +1011,9 @@ const LANDING_MAIN_JS: &str = include_str!("../landing/js/main.js");
 const LANDING_SCENE_JS: &str = include_str!("../landing/js/scene.js");
 const LANDING_SWAL_JS: &str = include_str!("../landing/js/sweetalert2.min.js");
 
-/// Documentation pages ported from ali's PowerBA (`visuals.html` /
-/// `designs.html`): live bklit chart catalog + design variants, embedded.
-const DOCS_VISUALS: &str = include_str!("../docs/visuals.html");
-const DOCS_DESIGNS: &str = include_str!("../docs/designs.html");
+/// Documentation catalog ported from ali's PowerBA: visuals + designs on
+/// one page (two container sections, #visuals / #designs), embedded.
+const DOCS_CATALOG: &str = include_str!("../docs/catalog.html");
 const WORLD_GEOJSON: &str = include_str!("../docs/world.geo.json");
 
 async fn docs_asset(UrlPath(path): UrlPath<String>) -> Response {
@@ -1175,8 +1174,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app = Router::new()
         .route("/", get(landing))
         .route("/landing/{*path}", get(landing_asset))
-        .route("/visuals", get(|| async { Html(DOCS_VISUALS) }))
-        .route("/designs", get(|| async { Html(DOCS_DESIGNS) }))
+        .route("/visuals", get(|| async { Html(DOCS_CATALOG) }))
+        .route("/designs", get(|| async { Html(DOCS_CATALOG) }))
         .route("/docs-assets/{*path}", get(docs_asset))
         .route(
             "/assets/world.geo.json",
