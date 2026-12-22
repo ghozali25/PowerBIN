@@ -33,6 +33,48 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
   save_in_place 24/24, pbi-model report_authoring 7/7, pbi-ops
   report_authoring 3/3, app check 268/268; clippy clean on touched
   crates. Full nextest not run (per instruction for this fix).
+### Audit remainder + clippy CI fix (chart-bklit)
+
+- **What**: catalog + app chart semantics (scatter x/y, rose, cross-tab
+  sankey/sunburst/heatmap, waterfall total, horizontal dimension),
+  catalog hover overlay (ring/gauge/gantt/sparkline/effects/KPI,
+  point-in-polygon choropleth/globe), real Slicer Panel/Date Picker
+  filters, in-place catalog search, dashboard multi-select slicers and
+  ctrl/shift cross-filter. `powerbin-web` delimiter search uses a char
+  array pattern (clippy `manual_pattern_char_comparison`, the Rust CI
+  failure on all three OS jobs).
+- **Why**: king audit remainder list; CI red since before PR #10.
+- **Numbers**: app check 277/277, build ok, node --check catalog ok,
+  cargo fmt + clippy `-p powerbin-web -D warnings` ok; headless
+  tooltip/filter/search checks pass, screenshots desktop+mobile.
+
+### Catalog label/hover geometry remainder (chart-bklit)
+
+- **What**: Radial/Pie centre compact format 2 fraction digits (1.05T =
+  legend), Radar margin 62→38 and sqrt scale to 96, Sunburst outer
+  labels destination codes + label-fit threshold, catalog bundle
+  cache-bust by content hash. Island click/hover geometry in host px
+  with fixed bklit margins, pie pixel-angle with hole/legend bounds,
+  chronological island data, stale-hover clear, renderCatalog
+  unchanged guard + stable pattern ids, partial morph on count change.
+- **Why**: king remainder list after the hover fix; audit found click
+  slots offset from island bars and pie corner/legend false hovers.
+- **Numbers**: headless viewer hover pie/bar/line all show data;
+  slicer West 457.4K→102.9K; console errors 0.
+
+### Chart hover data + catalog dedupe (chart-bklit)
+
+- **What**: shared hover model in `app/src/lib/animated.ts` (48 types:
+  category + series + format-string values, share %, snap geometry) drives
+  spring-follow tooltips, crosshair and sibling dim in AnimatedVisual
+  (editor + dashboard) and Fidelity ReportCanvas; bklit island receives
+  series names + `formatValue`, roots persist across generations for
+  morph. Catalog: `process.env.NODE_ENV` shim fixes the bklit bundle
+  crash (Combo was empty), duplicate Composed card removed (Designs
+  39→38, Visuals 42 unique), subtitles/notes corrected to drawn data.
+- **Why**: king audit 2026-12-22: hover showed no data and movement did
+  not match PowerBA/bklit; Designs/Visuals doubled charts.
+- **Numbers**: animated tests 21/21 (5 new); catalog console errors 0.
 
 ### Landing page and catalog fixes
 
