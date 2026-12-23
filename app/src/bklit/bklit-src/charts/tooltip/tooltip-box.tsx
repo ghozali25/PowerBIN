@@ -93,7 +93,7 @@ export interface TooltipBoxProps {
  * tokens (`border`, `--radius`) and Tailwind utilities.
  */
 export const TOOLTIP_PANEL_CLASS_NAME =
-  "relative min-w-[160px] rounded-xl border not-dark:bg-clip-padding text-chart-tooltip-foreground shadow-lg/5 before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-xl)-1px)] before:shadow-[0_1px_rgb(0_0_0/0.04)] dark:before:shadow-[0_-1px_rgb(255_255_255/0.06)]";
+  "relative min-w-[160px] max-w-[min(280px,calc(100vw-16px))] rounded-xl border not-dark:bg-clip-padding text-chart-tooltip-foreground shadow-lg/5 before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-xl)-1px)] before:shadow-[0_1px_rgb(0_0_0/0.04)] dark:before:shadow-[0_-1px_rgb(255_255_255/0.06)]";
 
 /** Clips content to the panel's inner radius without clipping the edge highlight. */
 export const TOOLTIP_PANEL_INNER_CLASS_NAME =
@@ -539,9 +539,12 @@ function resolveTooltipTarget({
   containerHeight: number;
 }) {
   const flipped = flipX + width + offset > containerWidth;
+  const rawLeft = flipped ? x - offset - width : x + offset;
   return {
     flipped,
-    left: flipped ? x - offset - width : x + offset,
+    // Clamp inside the container: a wide panel (Margin % rows) near
+    // either edge was clipped instead of adjusting to the screen.
+    left: Math.max(4, Math.min(rawLeft, containerWidth - width - 4)),
     top: Math.max(
       offset,
       Math.min(y - height / 2, containerHeight - height - offset)
