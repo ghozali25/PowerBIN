@@ -266,6 +266,14 @@ export interface VisualStyle {
 }
 
 export const FIDELITY: VisualStyle = { mode: 'fidelity', chart: null, effect: null, gaugeVariant: null, design: null, theme: null, utilities: [] }
+/** Every chart is a bklit Animated chart by default: opening a report,
+ * scrolling a chart into view, filtering, or toggling Utility/Effect
+ * plays its entrance without a manual Convert Style step. Fidelity is
+ * the explicit opt-out (Back to Fidelity / Convert Style -> Fidelity),
+ * stored per visual/page so it survives reloads. Slicers and decorative
+ * visuals still keep their fidelity rendering (AnimatedVisual), so
+ * filtering never breaks. */
+export const AUTO_ANIMATED: VisualStyle = { mode: 'animated', chart: null, effect: null, gaugeVariant: null, design: null, theme: null, utilities: [] }
 
 // Style persistence: PowerBIN metadata in localStorage, keyed by
 // report/page/visual name. The PBIX/PBIP file is never touched, so it stays
@@ -295,20 +303,16 @@ export function getStyle(report: string, page: string, visual: string): VisualSt
   const map = load()
   // A copy, never the cached object (or the shared FIDELITY constant):
   // a caller mutating the result must not mutate every other visual.
-  return { ...(map[styleKey(report, page, visual)] ?? map[styleKey(report, page, '*')] ?? FIDELITY) }
+  return { ...(map[styleKey(report, page, visual)] ?? map[styleKey(report, page, '*')] ?? AUTO_ANIMATED) }
 }
 
 export function setStyle(report: string, page: string, visual: string, style: VisualStyle): void {
   const map = load()
-  if (style.mode === 'fidelity' && !style.chart && !style.effect && !(style.utilities?.length)) {
-    // Back to Fidelity on one visual of an Animated page: deleting the
-    // per-visual key fell back to the page-level animated default, so
-    // the visual stayed animated and Back appeared to do nothing.
-    // Store an explicit fidelity override in that case only.
-    const pageDefault = visual === '*' ? undefined : map[styleKey(report, page, '*')]
-    if (pageDefault && pageDefault.mode === 'animated') map[styleKey(report, page, visual)] = { ...FIDELITY }
-    else delete map[styleKey(report, page, visual)]
-  } else map[styleKey(report, page, visual)] = { ...style }
+  // Fidelity is always stored explicitly: the no-style default is
+  // AUTO_ANIMATED, so deleting the key (the old behaviour) would flip
+  // Back to Fidelity / Convert Style -> Fidelity straight back to
+  // Animated on the next read.
+  map[styleKey(report, page, visual)] = { ...style }
   // Listeners fire even when the new style equals the old one:
   // re-picking the same Animated chart replays its entrance.
   try {
@@ -1005,7 +1009,7 @@ export function renderAnimated(
   const vals = data.series[0]?.values ?? []
   const labels = data.labels
   // KPI/card show the title as their own label, not a separate heading.
-  const titleAsLabel = chartId === 'kpi' || chartId === 'card' || chartId === 'slicerpanel' || chartId === 'datepicker'
+  const titleAsLabel = chartId === 'kpi' || chartId === 'card' || chartId === 'multirow' || chartId === 'slicerpanel' || chartId === 'datepicker'
   const title = opts.title && !titleAsLabel ? `<text x="12" y="20" class="t">${esc(fitText(opts.title, w - 24, 13))}</text>` : ''
   const top = opts.title && !titleAsLabel ? 30 : 10
   const grads = PAL.slice(0, 10).map((c, i) => `<linearGradient id="${GRAD}${i}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${c}"/><stop offset="1" stop-color="${c}" stop-opacity=".55"/></linearGradient>`).join('')
@@ -1490,10 +1494,15 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
     }
     case 'pie': case 'ring': case 'fx-glyph': case 'fx-sparks': {
       let a0 = -Math.PI / 2
-      // Reserve the legend band below the circle so slices never overlap it.
+      // Short visual (editor 60% zoom): circle left, legend column
+      // right. A legend band below clipped its second row.
+      const sideLegend = h < 170 && w >= 160
       const legendRows = Math.ceil(Math.min(labels.length, 6) / (w < 340 ? 2 : 3))
-      const legendH = legendRows * 15 + 4
-      const R = Math.max(12, Math.min(w, h - top - legendH) / 2 - 4)
+      const legendH = sideLegend ? 0 : legendRows * 15 + 4
+      const R = sideLegend
+        ? Math.max(12, Math.min((h - top) / 2 - 6, w * 0.27))
+        : Math.max(12, Math.min(w, h - top - legendH) / 2 - 4)
+      const cx = sideLegend ? R + 14 : w / 2
       const cy = top + (h - top - legendH) / 2
       const inner = DESIGN === 'Pie' ? 0 : DESIGN === 'Donut' ? R * 0.64
         : id === 'pie' ? 0 : R * (DESIGN === 'Thin' ? 0.8 : DESIGN === 'Thick' ? 0.44 : 0.64)
@@ -1539,7 +1548,18 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         s += `<text class="pie-center" data-value="${total}" data-format="${esc(fmtStringFor(d.series[0]?.name, total))}" data-label="${esc(label)}" x="${cx}" y="${cy + centerFs * 0.36 - 6}" text-anchor="middle" font-size="${centerFs.toFixed(1)}" ${inner ? '' : 'opacity="0" style="paint-order:stroke;stroke:#fff;stroke-width:4px"'}>${inner ? `<title>${esc(centerText)}</title>${esc(centerText)}` : ''}</text>`
           + `<text class="pie-center-label" x="${cx}" y="${cy + centerFs * 0.36 + 9}" text-anchor="middle" ${inner ? '' : 'opacity="0" style="paint-order:stroke;stroke:#fff;stroke-width:3px"'}>${inner ? esc(fitText(label, hole * 1.7, 10)) : ''}</text>`
       }
-      s += legend(labels, vals, w, h, d.series[0]?.name, true)
+      if (sideLegend) {
+        const lx = cx + R + 14
+        const shown = Math.min(labels.length, 6, Math.max(1, Math.floor((h - top - 8) / 16)))
+        s += labels.slice(0, shown).map((lab, i) => {
+          const y = top + 12 + i * 16
+          const pct = magTotal > 0 ? ` · ${((Math.abs(vals[i]) / magTotal) * 100).toFixed(1)}%` : ''
+          const text = `${String(lab)} ${fmtSeries(d.series[0]?.name, vals[i])}${pct}`
+          return `<rect x="${lx}" y="${y - 8}" width="9" height="9" rx="2" fill="${colorFor(i)}"/><text x="${lx + 13}" y="${y}" class="l"><title>${esc(text)}</title>${esc(fitText(text, w - lx - 20, 10))}</text>`
+        }).join('') + (labels.length > shown ? `<text x="${lx}" y="${top + 12 + shown * 16}" class="l">+${labels.length - shown} more</text>` : '')
+      } else {
+        s += legend(labels, vals, w, h, d.series[0]?.name, true)
+      }
       return s
     }
     case 'sunburst': {
@@ -1972,7 +1992,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       // New card visual with several measures (FMCG KPI strip): a row of
       // themed KPI cards, one per measure.
       if (d.series.length > 1 && labels.length <= 2) {
-        const cols = (w - 24) / d.series.length < 118 && d.series.length > 2 ? 2 : d.series.length
+        const cols = (w - 24) / d.series.length < 92 && d.series.length > 2 && w <= h * 2.2 ? 2 : d.series.length
         const rows = Math.ceil(d.series.length / cols)
         const cw = (w - 24) / cols
         return d.series.map((sr, i) => {
@@ -2038,6 +2058,18 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
         : d.rows?.length && !d.series.length
           ? d.rows.map((r) => [r[0] ?? '', r.slice(1).join(' · '), null, ''] as [string, string, number | null, string])
           : vals.map((v, i) => [labels[i] ?? '', fmtSeries(d.series[0]?.name, v), v, d.series[0]?.name ?? ''] as [string, string, number | null, string])
+      // Wide short strip (the sample's 5-measure card): one cell per
+      // measure across, like the fidelity card. Stacking them as rows
+      // in ~90px overlapped every label/value pair.
+      if (cells.length > 1 && cells.length <= 6 && w > h * 2.2) {
+        const cw = (w - 20) / cells.length
+        const ch = Math.max(24, h - top - 14)
+        return cells.map(([lab, val, raw, srName], i) => {
+          const x = 10 + i * cw
+          const valueFs = Math.max(11, Math.min(20, cw / 6.5, ch * 0.34))
+          return `<rect class="fade datum" data-index="${i}" data-pos="${i}" data-src-index="${i}" data-value="${raw ?? 0}" style="animation-delay:${i * 40}ms" x="${x + 3}" y="${top + 4}" width="${Math.max(10, cw - 6)}" height="${ch}" rx="7" fill="${PAL[i % 10]}" opacity=".10"><title>${esc(String(lab))}: ${esc(String(val))}</title></rect><text x="${x + 12}" y="${top + 22}" class="l"><title>${esc(String(lab))}</title>${esc(fitText(String(lab).toUpperCase(), cw - 20, 10))}</text><text x="${x + 12}" y="${top + 22 + valueFs + 8}" class="${raw !== null ? 'bar-label' : 'v'}" font-size="${valueFs}" font-weight="800"${raw !== null ? ` data-index="${i}" data-value="${raw}" data-format="${esc(fmtStringFor(srName, raw))}"` : ''}>${esc(fitText(String(val), cw - 20, valueFs))}</text>`
+        }).join('')
+      }
       const shown = Math.min(cells.length, fitRows(18))
       const footerH = cells.length > shown ? 16 : 0
       const rh = (h - top - 12 - footerH) / Math.max(shown, 1)
@@ -2810,7 +2842,7 @@ export function plotSlotGeometry(
   const { width: w, height: h } = opts
   if (count < 1 || pos < 0 || pos >= count || w <= 0 || h <= 0) return null
   const layout = hoverLayout(chart, opts.design)
-  const top = opts.title && chart !== 'kpi' && chart !== 'card' ? 30 : 10
+  const top = opts.title && chart !== 'kpi' && chart !== 'card' && chart !== 'multirow' ? 30 : 10
   const multi = (opts.seriesCount ?? 1) > 1
   if (layout === 'x') {
     if (!['bar', 'line', 'area', 'composed', 'waterfall', 'candlestick', 'profitloss', 'stream', 'sparkline', 'live', 'particle'].includes(chart))
@@ -2871,7 +2903,7 @@ export function hoverPoints(
   const formats = opts.formats ?? {}
   const height = opts.height ?? 300
   const width = opts.width ?? 420
-  const top = opts.title && chart !== 'kpi' && chart !== 'card' ? 30 : 10
+  const top = opts.title && chart !== 'kpi' && chart !== 'card' && chart !== 'multirow' ? 30 : 10
   const fitRows = (rowH: number) => Math.max(1, Math.floor((height - top - 18) / rowH))
   const labelOf = (i: number) => String(data.labels[i] ?? '').trim() || '(Blank)'
   const make = (label: string, rows: HoverRow[], index: number | null, share: number | null = null, pos?: number): HoverPoint => ({
@@ -2897,17 +2929,21 @@ export function hoverPoints(
   // KPI/card strip of measures: one point per measure.
   if ((chart === 'kpi' || chart === 'card' || chart === 'multirow') && data.series.length > 1 && data.labels.length <= 2) {
     if (chart === 'multirow') {
-      const shown = Math.min(data.series.length, fitRows(18))
+      const wide = data.series.length > 1 && data.series.length <= 6 && width > height * 2.2
+      const shown = wide ? data.series.length : Math.min(data.series.length, fitRows(18))
       const footerH = data.series.length > shown ? 16 : 0
       const rh = (height - top - 12 - footerH) / Math.max(shown, 1)
+      const cw = (width - 20) / Math.max(shown, 1)
       return data.series.slice(0, shown).map((sr, i) => ({
         ...make(sr.name, [{
           name: sr.name, value: fmtHover(sr.name, sr.values[sr.values.length - 1] ?? 0, formats, opts.title), color: pal[i % pal.length],
         }], i),
-        at: { x: 0.5, y: (top + 8 + i * rh + rh / 2) / height },
+        at: wide
+          ? { x: (10 + i * cw + cw / 2) / width, y: 0.5 }
+          : { x: 0.5, y: (top + 8 + i * rh + rh / 2) / height },
       }))
     }
-    const cols = (width - 24) / data.series.length < 118 && data.series.length > 2 ? 2 : data.series.length
+    const cols = (width - 24) / data.series.length < 92 && data.series.length > 2 && width <= height * 2.2 ? 2 : data.series.length
     const rowsN = Math.ceil(data.series.length / cols)
     const cw = (width - 24) / cols
     const ch = Math.max(10, (height - top - 14) / rowsN - (rowsN > 1 ? 8 : 0))
@@ -3471,7 +3507,7 @@ export function hoverIndexAt(
   if (!n) return null
   const width = opts.width ?? 420
   const height = opts.height ?? 300
-  const top = opts.title && chart !== 'kpi' && chart !== 'card' ? 30 : 10
+  const top = opts.title && chart !== 'kpi' && chart !== 'card' && chart !== 'multirow' ? 30 : 10
   const clampSlot = (f: number) => Math.min(n - 1, Math.max(0, Math.floor(f * n)))
   // Pictogram: cursor cell -> owning category, exact waffle geometry.
   if (chart === 'pictogram' && points.some((pt) => pt.cells)) {

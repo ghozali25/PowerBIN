@@ -7,6 +7,21 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 
 ## 2026-12-23
 
+### Auto-animate bklit by default (editor/view/catalog)
+- **What**: getStyle() defaults to AUTO_ANIMATED instead of FIDELITY
+  (setStyle stores Fidelity explicitly so the opt-out sticks);
+  catalog lazy margin 2400px -> 40px and renderWhenSeen queues
+  off-screen filter/search/theme/Utility rerenders until scroll
+  entry; wide card/multi-row strips one row; short pie/ring use
+  fitted SVG with side legend; pane hint says charts animate
+  automatically and the counterpart tile shows as current.
+- **Why**: king: charts did not auto-animate bklit; editor stayed
+  Fidelity until a manual Convert, catalog entrances finished
+  below the fold.
+- **Numbers**: app tests 320/320; PC frames in
+  powerbin-fix-shots/auto-animate (view filter, editor, catalog
+  scroll + Utility), fresh profile with no stored style.
+
 ### Bklit Utility (18) + Effects (Fig. 01-07) in Format visual and catalog
 - **What**: ANIMATED_UTILITIES registry + utilityOverlaySvg in
   animated.ts (least-squares trend/projection, mean±σ band, weekend

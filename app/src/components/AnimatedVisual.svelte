@@ -216,18 +216,6 @@
     })
   })
 
-  // Pie/ring/funnel and bar (small card, multi-series included) run as
-  // bklit islands on the full data (rows + realData): catalog counting
-  // centre, slice/bar hover pop and data labels live there, and forcing
-  // SVG killed them in both editor and viewer. bklitFits still gates
-  // data the island cannot draw whole (negative/multi-series share
-  // data) back to SVG. Only charts with no full-data island stay SVG.
-  const svgForced = $derived(
-    svgOnly ||
-      ['kpi', 'card', 'multirow', 'table', 'matrix', 'treemap', 'slicerpanel', 'datepicker'].includes(chartId) ||
-      (fields.length >= 3 && ['line', 'area', 'composed'].includes(chartId)),
-  )
-
   // Real host size, measured — the width/height props are caller guesses
   // (DashboardView: position*scale minus padding guesses) and charts
   // rendered at the guess did not fit their card. The host is inset:0
@@ -249,6 +237,23 @@
   })
   const renderW = $derived(measured?.w ?? width)
   const renderH = $derived(measured?.h ?? height)
+
+  // Pie/ring/funnel and bar (small card, multi-series included) run as
+  // bklit islands on the full data (rows + realData): catalog counting
+  // centre, slice/bar hover pop and data labels live there, and forcing
+  // SVG killed them in both editor and viewer. bklitFits still gates
+  // data the island cannot draw whole (negative/multi-series share
+  // data) back to SVG. Only charts with no full-data island stay SVG.
+  const svgForced = $derived(
+    svgOnly ||
+      ['kpi', 'card', 'multirow', 'table', 'matrix', 'treemap', 'slicerpanel', 'datepicker'].includes(chartId) ||
+      // Share islands enforce a 160px minimum donut + legend below:
+      // in a short editor visual (60% zoom) they overflow and clip.
+      // The SVG pie/ring fits the real box and still animates.
+      (['pie', 'ring', 'funnel', 'radar', 'radial'].includes(chartId) && renderH < 170) ||
+      (fields.length >= 3 && ['line', 'area', 'composed'].includes(chartId)),
+  )
+
   const tipPlace = $derived(tipPos
     ? tooltipPlacement(tipPos.x, tipPos.y, viewport.w, viewport.h, tipSize.w, tipSize.h)
     : null)
