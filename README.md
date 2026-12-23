@@ -4,11 +4,6 @@
 
 **Open Power BI files anywhere — browser, native app and CLI written in Rust.**
 
-🌐 **Live demo: [powerbin.hiddenlab.me](https://powerbin.hiddenlab.me)** —
-open the [Acme Outfitters sample dashboard](https://powerbin.hiddenlab.me/d/acme-outfitters)
-in your browser, slicers and cross-filtering included. No account, no
-per-user license.
-
 PBIP, PBIX and PBIT reports with their data, DAX and Power Query M engines,
 and interactive report pages, on macOS, Windows and Linux. No Power BI
 Desktop, no Windows VM, no sign-in.
@@ -88,13 +83,6 @@ as a demo, not a vault.
 CI runs on every push to `main` (fmt, clippy, tests on Linux/macOS/Windows,
 app build, cargo-deny) and is currently green.
 
-### Roadmap
-
-Next up is an **animated style** mode for the web version: convert a
-report's visuals from the faithful Power BI look to animated charts, saved
-with the dashboard — see
-[docs/PLAN-WEB-ANIMATED.md](docs/PLAN-WEB-ANIMATED.md).
-
 ## Status
 
 PowerBIN is mainly a **viewer** today, with a growing set of undoable
@@ -108,16 +96,10 @@ docker pull ghcr.io/ghozali25/powerbin-web:latest && docker rm -f powerbin-web &
 
 ## License and attribution
 
-PowerBIN is based on [DashCraft](https://github.com/Jxck-S/dashcraft) by
-Jack Sweeney and the DashCraft contributors, and is open source under
+PowerBIN is based on the DashCraft contributors, and is open source under
 either the [MIT License](LICENSE-MIT) or the
 [Apache License, Version 2.0](LICENSE-APACHE), at your option. See
 [NOTICE](NOTICE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-
-The web landing page is adapted from the MIT-licensed
-[Lumen template](https://github.com/MiddleSugar7000/lumen-saas-landing-page-template)
-by Vantle; its license text ships in
-`crates/powerbin-web/landing/LICENSE-lumen`.
 
 PowerBIN is an independent project, not affiliated with, endorsed or
 sponsored by Microsoft. "Power BI" and "Microsoft" are trademarks of
