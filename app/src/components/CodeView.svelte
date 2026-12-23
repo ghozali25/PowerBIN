@@ -43,6 +43,7 @@
   .code-view {
     display: flex;
     flex-direction: column;
+    min-width: 0;
     min-height: 0;
     margin: 0;
     border: 1px solid var(--color-border);
@@ -90,7 +91,9 @@
     min-height: 0;
     margin: 0;
     padding: 6px 0;
-    overflow: auto;
+    overflow-x: scroll;
+    overflow-y: auto;
+    scrollbar-gutter: stable;
     counter-reset: line;
     line-height: 1.5;
     tab-size: 4;

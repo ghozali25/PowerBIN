@@ -26,7 +26,7 @@
   .toasts {
     position: fixed;
     right: 16px;
-    bottom: calc(var(--statusbar-height) + 12px);
+    top: 84px;
     z-index: 200;
     display: flex;
     flex-direction: column;
