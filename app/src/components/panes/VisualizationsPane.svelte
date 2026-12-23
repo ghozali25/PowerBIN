@@ -10,7 +10,7 @@
   import { NOT_AVAILABLE } from '../../lib/shell'
   import { GALLERY, galleryEntry, visualKind } from '../../lib/visuals'
   import { chartIconSvg } from '../../lib/chartIcons'
-  import { ANIMATED_CHARTS, ANIMATED_EFFECTS, ANIMATED_THEMES, FIDELITY, GAUGE_VARIANTS, animatedFor, designsFor, getStyle, onStyleChange, setStyle } from '../../lib/animated'
+  import { ANIMATED_CHARTS, ANIMATED_EFFECTS, ANIMATED_THEMES, ANIMATED_UTILITIES, FIDELITY, GAUGE_VARIANTS, animatedFor, cleanUtilities, designsFor, getStyle, onStyleChange, setStyle } from '../../lib/animated'
 
   const wellCache = new Map<string, VisualWellOut[]>()
 
@@ -72,11 +72,21 @@
     return visual && page && reportName ? getStyle(reportName, page.name, visual.name) : null
   })
 
-  function applyAnimated(patch: Partial<{ chart: string | null; effect: string | null; gaugeVariant: string | null; design: string | null; theme: string | null }>) {
+  function applyAnimated(patch: Partial<{ chart: string | null; effect: string | null; gaugeVariant: string | null; design: string | null; theme: string | null; utilities: string[] }>) {
     if (!canEdit || !visual || !page || !reportName) return
     const current = getStyle(reportName, page.name, visual.name)
     setStyle(reportName, page.name, visual.name, { ...current, ...patch, mode: 'animated' })
     onstatus?.('Animated style applied to the selected visual', false)
+  }
+
+  // Bklit Utility layers live in Format visual (paintbrush tab), not a
+  // new menu: multi-toggle chips, stacked on the selected visual.
+  const activeUtilities = $derived(cleanUtilities(visualStyle?.utilities))
+  function toggleUtility(id: string) {
+    const next = activeUtilities.includes(id)
+      ? activeUtilities.filter((u) => u !== id)
+      : [...activeUtilities, id]
+    applyAnimated({ utilities: cleanUtilities(next) })
   }
 
   const entry = $derived(visual ? galleryEntry(visual.visualType) : null)
@@ -502,6 +512,53 @@
           <button role="tab" aria-selected={formatTab === 'visual'} class:active={formatTab === 'visual'} onclick={() => (formatTab = 'visual')}>Visual</button>
           <button role="tab" aria-selected={formatTab === 'general'} class:active={formatTab === 'general'} onclick={() => (formatTab = 'general')}>General</button>
         </div>
+        <section class="utility" aria-label="Effect">
+          <div class="utility-head">
+            <h4>Effect</h4>
+            <span class="utility-count">{visualStyle?.effect ? ANIMATED_EFFECTS.find((e) => e.id === visualStyle.effect)?.label : 'None'}</span>
+            <button class="utility-all" disabled={!canEdit || !page || !reportName || !visualStyle?.effect} onclick={() => applyAnimated({ effect: null })}>None</button>
+          </div>
+          <p class="hint">Bklit chart effects on this visual, Fig. 01 to Fig. 07. One at a time; it stacks with Utility layers below.</p>
+          <div class="utility-grid" role="group" aria-label="Chart effects">
+            {#each ANIMATED_EFFECTS as e (e.id)}
+              <button
+                type="button"
+                class="utility-chip"
+                class:on={visualStyle?.mode === 'animated' && visualStyle?.effect === e.id}
+                aria-pressed={visualStyle?.mode === 'animated' && visualStyle?.effect === e.id}
+                disabled={!canEdit || !page || !reportName}
+                title={`${e.fig} ${e.label} — ${e.note}`}
+                onclick={() => applyAnimated({ effect: visualStyle?.effect === e.id ? null : e.id })}
+              >
+                {e.label}
+              </button>
+            {/each}
+          </div>
+        </section>
+        <section class="utility" aria-label="Utility">
+          <div class="utility-head">
+            <h4>Utility</h4>
+            <span class="utility-count">{activeUtilities.length}/{ANIMATED_UTILITIES.length} on</span>
+            <button class="utility-all" disabled={!canEdit || !page || !reportName} onclick={() => applyAnimated({ utilities: ANIMATED_UTILITIES.map((u) => u.id) })}>All</button>
+            <button class="utility-all" disabled={!canEdit || !page || !reportName || activeUtilities.length === 0} onclick={() => applyAnimated({ utilities: [] })}>Clear</button>
+          </div>
+          <p class="hint">Bklit utility layers on this visual. Pick as many as you want; they stack in view and edit.</p>
+          <div class="utility-grid" role="group" aria-label="Utility layers">
+            {#each ANIMATED_UTILITIES as u (u.id)}
+              <button
+                type="button"
+                class="utility-chip"
+                class:on={activeUtilities.includes(u.id)}
+                aria-pressed={activeUtilities.includes(u.id)}
+                disabled={!canEdit || !page || !reportName}
+                title={`${u.label} — ${u.note}`}
+                onclick={() => toggleUtility(u.id)}
+              >
+                {u.label}{#if 'isNew' in u && u.isNew}<span class="utility-new">New</span>{/if}
+              </button>
+            {/each}
+          </div>
+        </section>
         {#if docId && page && !visual.isGroup}
           <FormatPane
             {docId}
@@ -1000,6 +1057,86 @@
     left: 8px;
     height: 2px;
     background: var(--color-brand);
+  }
+
+  .utility {
+    padding: 4px 0 10px;
+    border-bottom: 1px solid var(--color-border);
+  }
+  .utility-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .utility-head h4 {
+    margin: 6px 0;
+  }
+  .utility-count {
+    color: var(--color-text-subtle);
+    font-size: 11px;
+  }
+  .utility-all {
+    padding: 2px 8px;
+    border: 1px solid var(--color-border-strong);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--color-text);
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .utility-all:hover:not(:disabled) {
+    border-color: #f97316;
+    color: #f97316;
+  }
+  .utility-all:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+  .utility .hint {
+    margin: 0 0 8px;
+  }
+  .utility-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .utility-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 10px;
+    border: 1px solid var(--color-border-strong);
+    border-radius: 999px;
+    background: var(--color-chrome);
+    color: var(--color-text);
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .utility-chip:hover:not(:disabled) {
+    border-color: #f97316;
+  }
+  .utility-chip.on {
+    background: #f97316;
+    border-color: #f97316;
+    color: #fff;
+    font-weight: 700;
+  }
+  .utility-chip:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+  .utility-new {
+    padding: 0 5px;
+    border-radius: 4px;
+    background: #dbeafe;
+    color: #1d4ed8;
+    font-size: 10px;
+    font-weight: 700;
+  }
+  .utility-chip.on .utility-new {
+    background: #fff;
+    color: #c2410c;
   }
 
   .card {
