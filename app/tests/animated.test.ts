@@ -9,12 +9,14 @@ import {
   designsFor,
   animatedFor,
   animatedRenderKey,
+  tooltipPlacement,
   FIDELITY_VISUAL_TYPES,
   chartData,
   countUpText,
   formatWithString,
   renderAnimated,
   crossTab,
+  parseDateLabel,
   KPI_THEMES,
   boxStats,
   getStyle,
@@ -399,7 +401,9 @@ test('hover: share charts sort largest-first with share row and cross-filter pos
   const d = chartData('Channel,Sales\nRetail,75\nOnline,200\nOutlet,25\n')
   const pie = hoverPoints('pie', d)
   assert.deepEqual(pie.map((p) => p.label), ['Online', 'Retail', 'Outlet'])
-  assert.deepEqual(pie.map((p) => p.index), [0, 1, 2])
+  // index = original CSV row (cross-filter), pos = drawn position.
+  assert.deepEqual(pie.map((p) => p.index), [1, 0, 2])
+  assert.deepEqual(pie.map((p) => p.pos), [0, 1, 2])
   assert.equal(pie[0].rows.at(-1)?.name, 'Share')
   assert.equal(pie[0].rows.at(-1)?.value, '66.7%')
   // Angle geometry: top slice is the first (largest), centre is no datum.
@@ -667,6 +671,7 @@ test('animated render key replays on style re-pick and filter, not resize', () =
   assert.notEqual(animatedRenderKey(base), animatedRenderKey({ ...base, styleVersion: 2 }), 'same Animated chart re-picked')
   assert.notEqual(animatedRenderKey(base), animatedRenderKey({ ...base, generation: 4 }), 'filter generation')
   assert.notEqual(animatedRenderKey(base), animatedRenderKey({ ...base, design: 'Horizontal' }), 'design change')
+  assert.notEqual(animatedRenderKey(base), animatedRenderKey({ ...base, viewportSeq: 1 }), 'scroll re-entry replays entrance')
 })
 
 test('boxplot median/quartiles interpolate (even count averages the middle two)', () => {
@@ -792,8 +797,8 @@ test('owned SVG charts: hover geometry follows the drawn mark, caps are labelled
   // Pictogram: exact waffle cell ownership (Alpha 50% = first 50 cells).
   const pic = hoverPoints('pictogram', chartData('Cat,Sales\nAlpha,50\nBeta,30\nGamma,20\n'), { width: 420, height: 320, title: 'T' })
   assert.equal(pic[0].cells?.length, 50)
-  assert.equal(hoverIndexAt('pictogram', pic, 0.1, 0.15, { width: 420, height: 320, title: 'T' }), 0)
-  assert.equal(hoverIndexAt('pictogram', pic, 0.1, 0.62, { width: 420, height: 320, title: 'T' }), 1)
+  assert.equal(hoverIndexAt('pictogram', pic, 0.24, 0.17, { width: 420, height: 320, title: 'T' }), 0)
+  assert.equal(hoverIndexAt('pictogram', pic, 0.24, 0.63, { width: 420, height: 320, title: 'T' }), 1)
   assert.equal(hoverIndexAt('pictogram', pic, 0.99, 0.99, { width: 420, height: 320, title: 'T' }), null, 'legend band')
   // Parallel: nearest polyline at cursor x (Alpha is lowest on both axes).
   const par = hoverPoints('parallel', d, { width: 420, height: 300, title: 'T' })
@@ -815,7 +820,7 @@ test('owned SVG charts: hover geometry follows the drawn mark, caps are labelled
     const svg = renderAnimated(id, many, { width: 420, height: 300, title: 'T' })
     assert.ok(/\+\d+ more|Other/.test(svg), `${id}: cap labelled`)
     const pts = hoverPoints(id, many, { width: 420, height: 300, title: 'T' })
-    const datums = new Set([...svg.matchAll(/class="[^"]*\bdatum\b[^"]*" data-index="(\d+)"/g)].map((m) => Number(m[1])))
+    const datums = new Set([...svg.matchAll(/class="[^"]*\bdatum\b[^"]*" data-index="-?\d+" data-pos="(\d+)"/g)].map((m) => Number(m[1])))
     assert.equal(Math.max(...datums) + 1, pts.length, `${id}: hover points = drawn datums`)
   }
   // Word cloud scales its font so 30 words all place (or labels the cap).
@@ -848,4 +853,238 @@ test('owned SVG charts fit small and large PC cards (no geometry outside)', () =
         for (const m of svg.matchAll(/\b(?:y|cy|y1|y2)="(-?[\d.]+)"/g))
           assert.ok(Number(m[1]) >= -1 && Number(m[1]) <= h + 1, `${id}@${w}x${h} y=${m[1]}`)
       }
+})
+
+test('tooltip flips and clamps inside the card on PC and mobile widths', () => {
+  // Wide Margin % panel near the right edge: flips left, fully inside.
+  const pc = tooltipPlacement(560, 100, 600, 400, 280, 90)
+  assert.equal(pc.flipped, true)
+  assert.ok(pc.left >= 4 && pc.left + 280 <= 596, JSON.stringify(pc))
+  const mobile = tooltipPlacement(330, 500, 360, 560, 280, 90)
+  assert.equal(mobile.flipped, true)
+  assert.ok(mobile.left >= 4 && mobile.left + 280 <= 356, JSON.stringify(mobile))
+  assert.ok(mobile.top + 90 <= 556, JSON.stringify(mobile))
+  // Left side stays right of the cursor; oversized panel clamps.
+  assert.deepEqual(tooltipPlacement(40, 40, 600, 400, 200, 80), { left: 54, top: 54, flipped: false })
+  const big = tooltipPlacement(100, 100, 320, 240, 400, 300)
+  assert.ok(big.left >= 4 && big.top >= 4, JSON.stringify(big))
+})
+
+// ---------------------------------------------------------------------------
+// Chart-shape/index audit (23 Dec 2026): original vs drawn index, strict
+// dates, shared domains, real calendar/chord, labelled percent bases,
+// design variants that actually differ, gauge/activity value arcs.
+const stripVolatile = (svg: string) =>
+  svg.replace(/pba-g\d+-/g, 'pba-g-').replace(/<text x="[\d.]+" y="[\d.]+" text-anchor="end" class="l">[^<]*<\/text>(?=<\/svg>)/, '')
+
+test('audit 1: share datum data-src-index is the original row, data-pos drawn', () => {
+  const d = chartData('Channel,Sales\nRetail,75\nOnline,200\nOutlet,25\n')
+  for (const id of ['pie', 'ring', 'funnel', 'pictogram', 'treemap', 'chord']) {
+    const svg = renderAnimated(id, d, { width: 420, height: 320, title: 'T' })
+    const pairs = [...svg.matchAll(/class="[^"]*\bdatum\b[^"]*" data-index="(\d+)" data-pos="(\d+)" data-src-index="(-?\d+)"/g)]
+      .map((m) => [Number(m[3]), Number(m[2])] as const)
+    assert.ok([...svg.matchAll(/data-index="(\d+)" data-pos="(\d+)"/g)].every((m) => m[1] === m[2]),
+      `${id} data-index stays the drawn position for highlight/counting`)
+    assert.ok(pairs.length >= 3, `${id} datums carry index+pos`)
+    // First drawn (pos 0) is Online = original row 1, never Retail (0).
+    assert.equal(pairs.find(([, pos]) => pos === 0)?.[0], 1, `${id} first drawn is Online`)
+    const pts = hoverPoints(id, d, { width: 420, height: 320, title: 'T' })
+    assert.equal(pts[0].label, 'Online', id)
+    assert.equal(pts[0].index, 1, `${id} hover index`)
+    assert.equal(pts[0].pos, 0, `${id} hover pos`)
+  }
+})
+
+test('audit 2: funnel/pictogram date stages hover in drawn (time) order', () => {
+  const d = chartData('Month,Sales\nMar,30\nJan,100\nFeb,60\n')
+  for (const id of ['funnel', 'pictogram']) {
+    const pts = hoverPoints(id, d, { width: 420, height: 320, title: 'T' })
+    assert.deepEqual(pts.map((pt) => pt.label), ['Jan', 'Feb', 'Mar'], id)
+    assert.deepEqual(pts.map((pt) => pt.index), [1, 2, 0], `${id} original rows`)
+    const svg = renderAnimated(id, d, { width: 420, height: 320, title: 'T' })
+    assert.ok(svg.indexOf('Jan') < svg.indexOf('Feb') && svg.indexOf('Feb') < svg.indexOf('Mar'), `${id} drawn chronological`)
+  }
+})
+
+test('audit 3: candlestick real OHLC, strict dates, sequential categories', () => {
+  const ohlc = chartData('Day,Open,High,Low,Close\nMon,10,15,8,14\nTue,14,16,11,12\n')
+  const svg = renderAnimated('candlestick', ohlc, { width: 420, height: 300, title: 'OHLC' })
+  assert.ok(svg.includes('Open 10') && svg.includes('High 15') && svg.includes('Low 8') && svg.includes('Close 14'), 'real OHLC in title')
+  const pts = hoverPoints('candlestick', ohlc)
+  assert.ok(pts[1].rows.some((r) => r.name === 'Change' && r.value === '-2'), 'change from close, not open')
+  // Month-prefix words are not months; Jan2024/Jan2025 keep their years.
+  for (const word of ['Maritime', 'Mayonnaise', 'Juneau', 'May Special', 'Juniper'])
+    assert.equal(parseDateLabel(word), null, word)
+  assert.deepEqual(parseDateLabel('Jan2024'), { y: 2024, m: 1, d: 1 })
+  assert.deepEqual(parseDateLabel('Jan2025'), { y: 2025, m: 1, d: 1 })
+  const cats = renderAnimated('candlestick',
+    chartData('Cat,Sales\nMaritime,10\nMayonnaise,20\nJuneau,15\nJan2024,12\nJan2025,18\n'),
+    { width: 520, height: 300, title: 'Cats' })
+  const xs = [...cats.matchAll(/class="fade datum"[^>]* x="([\d.]+)"/g)].map((m) => Number(m[1]))
+  assert.equal(xs.length, 5)
+  assert.equal(new Set(xs.map((x) => Math.round(x))).size, 5, 'no category stacking')
+  assert.ok(xs.every((x, i) => i === 0 || x > xs[i - 1]), 'sequential positions')
+})
+
+test('audit 4: streamgraph axis and geometry share the stacked domain', () => {
+  const d = chartData('Cat,A,B,C\nX,100,100,100\nY,100,100,100\n')
+  const svg = renderAnimated('stream', d, { width: 420, height: 300, title: 'Stream' })
+  assert.ok(svg.includes('>300<'), 'axis top is the stacked total')
+  const cys = [...svg.matchAll(/class="pop datum"[^>]* cy="(-?[\d.]+)"/g)].map((m) => Number(m[1]))
+  assert.ok(cys.length && cys.every((y) => y >= 40), `top edge inside plot: ${cys}`)
+})
+
+test('audit 5: calendar weekday offset, missing-date cells, scale legend', () => {
+  // 2025-01-01 is a Wednesday (Mon-first offset 2); Jan 2,4,5,6,7 missing.
+  const d = chartData('Date,Sales\n2025-01-01,10\n2025-01-03,30\n2025-01-08,20\n')
+  const svg = renderAnimated('calendar', d, { width: 420, height: 320, title: 'Cal' })
+  assert.ok(svg.includes('>Mon<') && svg.includes('>Sun<'), 'weekday headers')
+  assert.ok((svg.match(/calendar-empty/g) ?? []).length >= 7, 'offset + missing dates are empty cells')
+  const first = /class="fade datum"[^>]* x="([\d.]+)"/.exec(svg)
+  assert.ok(first && Number(first[1]) > 100, `first day offset to Wednesday column: ${first?.[1]}`)
+  assert.ok(svg.includes('low') && svg.includes('high'), 'scale legend')
+  assert.ok(svg.includes(ANIMATED_THEMES.Default.pal[6]), 'legend colour matches cells')
+  const pts = hoverPoints('calendar', d, { width: 420, height: 320, title: 'Cal' })
+  assert.deepEqual(pts.map((pt) => pt.label), ['2025-01-01', '2025-01-03', '2025-01-08'])
+  pts.forEach((pt, k) =>
+    assert.equal(hoverIndexAt('calendar', pts, pt.at!.x, pt.at!.y, { width: 420, height: 320, title: 'Cal' }), k))
+})
+
+test('audit 6: chord draws cross-tab ribbons, centre text clamped', () => {
+  const d = chartData('Region,Channel,Sales\nWest,Online,60\nWest,Retail,40\nEast,Online,30\nEast,Retail,70\n')
+  const svg = renderAnimated('chord', d, { width: 520, height: 340, title: 'Chord' })
+  assert.ok(svg.includes('West → Online: 60') && svg.includes('East → Retail: 70'), 'ribbon flows from matrix')
+  const pts = hoverPoints('chord', d, { width: 520, height: 340, title: 'Chord' })
+  assert.equal(pts.length, 4)
+  assert.ok(pts.every((pt) => pt.label.includes('→')))
+  assert.deepEqual(pts.map((pt) => pt.pos), [0, 1, 2, 3])
+  const big = renderAnimated('network', chartData('Cat,Sales\nA,123456789\nB,987654321\n'),
+    { width: 300, height: 240, title: 'Net' })
+  assert.ok(/class="pie-center"[^>]*font-size="[\d.]+"/.test(big), 'centre font fitted')
+})
+
+test('audit 7: funnel percent bases labelled, narrow/duplicate labels', () => {
+  const d = chartData('Stage,Sales\nVisit,1000\nSignup,500\nBuy,10\nBuy,5\n')
+  const svg = renderAnimated('funnel', d, { width: 520, height: 320, title: 'Funnel' })
+  assert.ok(svg.includes('% of first'), 'segment basis labelled')
+  assert.ok(svg.includes('Segment % = of first stage'), 'basis footnote')
+  assert.ok(svg.includes('% of total'), 'share basis in title')
+  const poss = [...svg.matchAll(/class="fade datum"[^>]*data-pos="(\d+)"/g)].map((m) => m[1])
+  assert.equal(new Set(poss).size, poss.length, 'duplicate labels have unique pos keys')
+  // Narrow last stage: its label sits outside the bar (x past centre).
+  assert.ok(/<text x="2[7-9]\d"[^>]*class="l"><title>Buy/.test(svg), 'narrow label outside bar')
+  const pts = hoverPoints('funnel', d, { width: 520, height: 320, title: 'Funnel' })
+  assert.ok(pts[1].rows.some((r) => r.name === 'Of first stage' && r.value === '50%'))
+  assert.ok(pts[1].rows.some((r) => r.name === 'Share of total'))
+})
+
+test('audit 8: activity/ring percent basis, semi centred, pattern value', () => {
+  const d = chartData('Cat,Sales\nAlpha,100\nBeta,50\nGamma,25\n')
+  const act = renderAnimated('activity', d, { width: 420, height: 320, title: 'Act' })
+  assert.ok(act.includes('% of max'), 'activity legend basis')
+  const ring = renderAnimated('ring', d, { width: 420, height: 320, title: 'Ring' })
+  assert.ok(/Alpha 100 · 57\.1%/.test(ring), 'ring legend share of total')
+  const semi = renderAnimated('activity', d, { width: 420, height: 320, title: 'Act', design: 'Semi' })
+  assert.ok(semi.includes('pie-center'), 'semi centre text present')
+  const pts = hoverPoints('activity', d, { width: 420, height: 320, title: 'Act' })
+  assert.ok(pts[1].rows.some((r) => r.name === 'Of max' && r.value === '50%'))
+  const pat = renderAnimated('activity', d, { width: 420, height: 320, title: 'Act', design: 'Pattern fill' })
+  const dashes = [...pat.matchAll(/stroke-dasharray="([\d. ]+)"/g)].map((m) => m[1])
+  assert.ok(dashes.some((x) => x.split(' ').length > 4), 'pattern dashes bounded by value arc')
+  assert.ok(!dashes.includes('3 7'), 'no full-sweep pattern')
+})
+
+test('audit 9: pictogram +N more visible, colours past 10, square waffle', () => {
+  const many = chartData('Cat,Sales\n' + Array.from({ length: 30 }, (_, i) => `Category${i},${100 - i}`).join('\n'))
+  const svg = renderAnimated('pictogram', many, { width: 760, height: 320, title: 'Pic' })
+  assert.ok(svg.includes('+24 more'), 'legend overflow note not truncated')
+  const fills = new Set([...svg.matchAll(/class="pop datum"[^>]* fill="([^"]+)"/g)].map((m) => m[1]))
+  assert.ok(fills.size > 10, `distinct colours past palette: ${fills.size}`)
+  const centres = [...svg.matchAll(/class="pop datum"[^>]* cx="([\d.]+)" cy="([\d.]+)"/g)]
+    .map((m) => [Number(m[1]), Number(m[2])] as const)
+  const xs = [...new Set(centres.map(([x]) => Math.round(x * 10) / 10))].sort((a, b) => a - b)
+  const ys = [...new Set(centres.map(([, y]) => Math.round(y * 10) / 10))].sort((a, b) => a - b)
+  assert.ok(Math.abs((xs[1] - xs[0]) - (ys[1] - ys[0])) < 0.2, `square cells ${xs[1] - xs[0]} vs ${ys[1] - ys[0]}`)
+})
+
+test('audit 10: radar/gauge/axis anchors and short cards stay inside', () => {
+  const d = chartData('Cat,Sales\nNorthwestLongLabel,100\nEastLongLabel,80\nSouthLongLabel,60\nWestLongLabel,40\n')
+  const radar = renderAnimated('radar', d, { width: 300, height: 240, title: 'Radar' })
+  assert.ok(radar.includes('text-anchor="start"') && radar.includes('text-anchor="end"'), 'radar side anchors')
+  for (const [id, dd, opts] of [
+    ['gauge', chartData('Value,Min,Max,Target\n42,0,100,80\n'), { width: 300, height: 110, title: 'G' }],
+    ['kpi', chartData('Sales,Qty,Margin\n100,5,0.4\n'), { width: 300, height: 90, title: 'K' }],
+    ['ring', d, { width: 300, height: 110, title: 'R' }],
+  ] as const) {
+    const svg = renderAnimated(id, dd, opts).replace(/<style>[\s\S]*?<\/style>/, '')
+    for (const m of svg.matchAll(/\b(?:x|cx|x1|x2)="(-?[\d.]+)"/g))
+      assert.ok(Number(m[1]) >= -1 && Number(m[1]) <= opts.width + 1, `${id} x=${m[1]}`)
+    for (const m of svg.matchAll(/\b(?:y|cy|y1|y2)="(-?[\d.]+)"/g))
+      assert.ok(Number(m[1]) >= -1 && Number(m[1]) <= opts.height + 1, `${id} y=${m[1]}`)
+  }
+})
+
+test('audit 11: design variants differ in the SVG, not only the label', () => {
+  const d = chartData('Cat,Sales,Qty\nAlpha,100,10\nBeta,160,14\nGamma,90,8\nDelta,220,20\n')
+  const ct = chartData('Region,Channel,Sales\nWest,Online,60\nWest,Retail,40\nEast,Online,30\nEast,Retail,70\n')
+  const groups: [string, ReturnType<typeof chartData>, string[]][] = [
+    ['ring', d, ['Round', 'Square', 'Glow']],
+    ['funnel', d, ['Rounded', 'Sharp', 'Trapezoid', 'Outline']],
+    ['radar', d, ['Filled', 'Outline', 'Dots', 'Glow']],
+    ['candlestick', d, ['Solid', 'Hollow', 'Glow', 'Minimal']],
+    ['pictogram', d, ['Default', 'Glow', 'Mono']],
+    ['calendar', d, ['Default', 'Glow', 'Mono']],
+    ['chord', ct, ['Default', 'Glow', 'Mono']],
+    ['stream', d, ['Default', 'Glow', 'Mono']],
+  ]
+  for (const [id, dd, designs] of groups) {
+    const svgs = designs.map((design) =>
+      stripVolatile(renderAnimated(id, dd, { width: 460, height: 320, title: 'T', design })))
+    assert.equal(new Set(svgs).size, designs.length, `${id}: ${designs.join('/')}`)
+  }
+  const square = renderAnimated('ring', d, { width: 420, height: 320, title: 'T', design: 'Square' })
+  assert.ok(square.includes('pathLength="100"'), 'square ring perimeter segments')
+  const mono = renderAnimated('pictogram', d, { width: 420, height: 320, title: 'T', design: 'Mono' })
+  const monoFills = [...mono.matchAll(/class="pop datum"[^>]* fill="([^"]+)"/g)].map((m) => m[1])
+  assert.ok(monoFills.includes('#18181b') && !monoFills.includes(ANIMATED_THEMES.Default.pal[1]), 'mono single ramp')
+})
+
+test('audit 12: gauge Dots/Pattern respect value, Zones do not overlap', () => {
+  const low = renderAnimated('gauge', chartData('Value,Min,Max\n10,0,100\n'),
+    { width: 420, height: 300, title: 'G', gaugeVariant: 'Dots' })
+  const high = renderAnimated('gauge', chartData('Value,Min,Max\n90,0,100\n'),
+    { width: 420, height: 300, title: 'G', gaugeVariant: 'Dots' })
+  assert.notEqual(stripVolatile(low), stripVolatile(high), 'dots arc follows value')
+  const patLow = renderAnimated('gauge', chartData('Value,Min,Max\n10,0,100\n'),
+    { width: 420, height: 300, title: 'G', gaugeVariant: 'Pattern' })
+  assert.ok(patLow.includes('stroke-dasharray="7 5"'), 'pattern stripes')
+  const zones = renderAnimated('gauge', chartData('Value,Min,Max\n42,0,100\n'),
+    { width: 420, height: 300, title: 'G', gaugeVariant: 'Zones' })
+  for (const color of ['#e5484d', '#f5b301', ANIMATED_THEMES.Default.pal[6]])
+    assert.ok(zones.includes(`stroke="${color}"`), `zone ${color}`)
+  // Green segment starts at the 80% point, not at the left edge.
+  const green = new RegExp(`M([\\d.]+),[\\d.]+ A[\\d.]+,[\\d.]+ 0 0 1 [\\d.]+,[\\d.]+[^>]*stroke="${ANIMATED_THEMES.Default.pal[6]}"`).exec(zones)
+  assert.ok(green && Number(green[1]) > 210, `green zone start x=${green?.[1]}`)
+})
+
+test('audit 13: scatter domain/radius/-0 formatting', () => {
+  const d = chartData('Item,Price,Qty,Size\nA,0,0,1000000\nB,10,5,10\nC,4,2,10\n')
+  const svg = renderAnimated('scatter', d, {
+    width: 300, height: 160, title: 'Scatter', formats: { Price: '$#,0', Qty: '$#,0' },
+  })
+  assert.ok(!svg.includes('$-'), 'no negative currency ticks for non-negative data')
+  assert.ok(!/>-0</.test(svg), 'no -0 tick')
+  const radii = [...svg.matchAll(/class="pop datum"[^>]* r="([\d.]+)"/g)].map((m) => Number(m[1]))
+  assert.ok(radii.length && radii.every((r) => r <= 12), `radius clamped: ${radii}`)
+  assert.equal(formatWithString(-0.0001, '$#,0'), '$0')
+  assert.equal(formatWithString(-0, '#,0'), '0')
+})
+
+test('audit 14: table/matrix never leak raw float cells', () => {
+  const d = chartData('Cat,Sales,Note\nA,25598.64999999999,x\nB,unknown,y\n')
+  for (const id of ['table', 'matrix']) {
+    const svg = renderAnimated(id, d, { width: 460, height: 260, title: 'T' })
+    assert.ok(!svg.includes('25598.64999999999'), `${id} raw float gone`)
+    assert.ok(svg.includes('25.6K'), `${id} formatted value`)
+  }
 })
