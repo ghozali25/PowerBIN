@@ -7,6 +7,19 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 
 ## 2026-12-23
 
+### Re-audit fix: editor replay, tooltips, matrix/KPI, slicer, landing cards
+- **What**: ReportCanvas canvas-root observer remounts animated
+  visuals on scroll entry; AnimatedVisual tooltips portal to body
+  with flip/clamp; animated.ts table/matrix dedupe + proportional
+  translucent data-bars, KPI count-up safety + label wrap, near-zero
+  bar minimum, treemap fit/contrast; DashboardView slicer wrap and
+  single loading indicator; toast offset above status bar; landing
+  feature cards content-height and hero preview fallback without GL.
+- **Why**: king re-audited the updated live site; local fix, PC
+  screenshots, local commit, no push.
+- **Numbers**: animated tests 57/57.
+
+
 ### Live-audit sweep: landing/viewer/editor, catalog, chart renderer
 - **What**: three parallel fix passes over the 23 Dec audit list
   (landing/viewer/editor, Visuals/Designs catalog, animated.ts

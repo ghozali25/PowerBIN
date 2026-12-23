@@ -226,7 +226,7 @@ section{position:relative}
 /* ============ Bento ============ */
 .features{padding:clamp(120px,16vw,200px) 0 clamp(100px,12vw,160px)}
 .bento{display:grid;gap:14px;grid-template-columns:repeat(6,minmax(0,1fr))}
-.cell{--x:50%;--y:50%;position:relative;overflow:hidden;border-radius:var(--r-lg);padding:28px;min-height:300px;
+.cell{--x:50%;--y:50%;position:relative;overflow:hidden;border-radius:var(--r-lg);padding:26px 28px;
   display:flex;flex-direction:column;gap:22px;
   background:radial-gradient(500px circle at var(--x) var(--y),rgb(255 255 255/.045),transparent 45%),
     radial-gradient(120% 80% at 0% 0%,rgb(255 255 255/.035),transparent 50%),var(--bg-2);
@@ -236,7 +236,7 @@ section{position:relative}
 .cell.s4{grid-column:span 4}.cell.s3{grid-column:span 3}.cell.s2{grid-column:span 2}
 .cell h3{font-size:20px;font-weight:500;letter-spacing:-.025em;line-height:1.25}
 .cell p{font-size:14.5px;color:var(--fg-60);line-height:1.55;max-width:46ch}
-.cell .txt{display:grid;gap:8px;margin-top:auto}
+.cell .txt{display:grid;gap:8px;align-content:start}
 .panel{position:relative;border-radius:var(--r-md);background:rgb(255 255 255/.025);border:1px solid var(--line);overflow:hidden}
 .cell .leak{position:absolute;top:-35%;right:-15%;width:55%;height:70%;border-radius:50%;pointer-events:none;
   background:radial-gradient(circle,rgb(255 106 43/.28),transparent 70%);filter:blur(30px)}
@@ -651,3 +651,39 @@ a.dash-url{text-decoration:underline;text-underline-offset:3px}
 .dash-url-cell .dash-url{flex:1;min-width:0;overflow-wrap:anywhere}
 .dash-url-cell .dash-act{flex:none;margin-right:0}
 .pub-form button[type=submit]{justify-self:start;min-width:min(320px,100%)}
+
+/* Hero right column: the WebGL scene owns it when it runs. Until then
+   (or if it never can: no GPU, CDN blocked) a compact sample panel
+   fills the column instead of leaving it empty; the grid track stays
+   reserved either way, so nothing shifts when the scene fades in. */
+.hero-inner{display:grid;grid-template-columns:minmax(0,620px) minmax(0,1fr);column-gap:clamp(32px,5vw,72px);align-items:center}
+.hero-copy{max-width:620px}
+.telemetry{grid-column:1/-1}
+.hero-preview{justify-self:end;width:min(440px,100%);padding:8px 24px;border-radius:var(--r-lg);
+  background:rgb(10 16 30/.82);border:1px solid var(--line-2);
+  box-shadow:inset 0 1px 0 rgb(255 255 255/.06),0 30px 80px -30px rgb(0 0 0/.8);
+  transition:opacity .8s ease,visibility .8s}
+.gl-ready .hero-preview{opacity:0;visibility:hidden}
+.hp-head{display:flex;align-items:center;gap:10px;padding:16px 0 14px;border-bottom:1px solid var(--line)}
+.hp-head b{font-weight:550;letter-spacing:-.02em}
+.hp-head span{color:var(--fg-50);font-size:13px}
+.hp-row{display:grid;gap:2px;padding:13px 0}
+.hp-row+.hp-row{border-top:1px solid var(--line)}
+.hp-row span{font-size:12.5px;color:var(--fg-50)}
+.hp-row b{font-weight:500;font-size:15.5px;letter-spacing:-.015em}
+.hp-row b.mono{font-family:var(--mono);font-size:14.5px;color:var(--accent-2)}
+@media (max-width:1080px){
+  .hero-inner{grid-template-columns:minmax(0,1fr)}
+  .hero-copy{max-width:100%}
+  .hero-preview{justify-self:stretch;width:100%;margin-top:28px}
+  .gl-ready .hero-preview{display:none}
+}
+@media (max-width:900px){
+  /* The tall top padding reserves room for the scene above the copy;
+     without the scene it is just a void, so only apply it when ready. */
+  .hero{padding-top:120px}
+  .gl-ready .hero{padding-top:46svh}
+}
+/* No GSAP (CDN blocked): morph stage 1 is static, so show its tags
+   instead of leaving the right column blank. */
+.no-motion .hud .tag[data-hud="0"]{opacity:1}

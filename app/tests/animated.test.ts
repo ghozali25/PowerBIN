@@ -261,7 +261,9 @@ test('matrix: heat-cell values use a high-contrast inline ink, not .l grey', () 
   assert.ok(svg.includes('style="fill:#0b2a4a;font-weight:700"'), 'navy heat ink')
   assert.ok(!svg.includes('fill="#fff"'), 'no presentation-attribute fill')
   const ocean = renderAnimated('matrix', chartData(MATRIX_DATASETS.normal), { width: 560, height: 320, theme: 'Ocean' })
-  assert.ok(ocean.includes('style="fill:#ffffff;font-weight:700"'), 'white ink on dark heat cells')
+  // Heat opacity is capped translucent (audit24), so the composited
+  // cell is light enough for navy ink; either way ink is inline.
+  assert.ok(/style="fill:#(0b2a4a|ffffff);font-weight:700"/.test(ocean), 'inline heat ink on Ocean')
 })
 
 test('KPI Card: all 12 PowerBA designs render distinctly', () => {
@@ -865,7 +867,7 @@ test('tooltip flips and clamps inside the card on PC and mobile widths', () => {
   assert.ok(mobile.left >= 4 && mobile.left + 280 <= 356, JSON.stringify(mobile))
   assert.ok(mobile.top + 90 <= 556, JSON.stringify(mobile))
   // Left side stays right of the cursor; oversized panel clamps.
-  assert.deepEqual(tooltipPlacement(40, 40, 600, 400, 200, 80), { left: 54, top: 54, flipped: false })
+  assert.deepEqual(tooltipPlacement(40, 40, 600, 400, 200, 80), { left: 54, top: 54, flipped: false, flippedY: false })
   const big = tooltipPlacement(100, 100, 320, 240, 400, 300)
   assert.ok(big.left >= 4 && big.top >= 4, JSON.stringify(big))
 })
@@ -1087,4 +1089,102 @@ test('audit 14: table/matrix never leak raw float cells', () => {
     assert.ok(!svg.includes('25598.64999999999'), `${id} raw float gone`)
     assert.ok(svg.includes('25.6K'), `${id} formatted value`)
   }
+})
+
+
+// ---------------------------------------------------------------------------
+// Audit 24 fixes (23 Dec 2026): table/matrix duplicate + saturated bars,
+// KPI overlap/truncate, blank tiny bar, treemap fit, tooltip flip/clamp.
+test('audit24 1: table data-bar proportional + translucent, value once, year not counted', () => {
+  const d = chartData('Year,Month,Total Sales\n2024,Jan,19900\n2024,Feb,66400\n')
+  const svg = renderAnimated('table', d, { width: 792, height: 156, title: 'T' })
+  // Fade entrance must not end at opacity 1 over the translucent bar.
+  assert.ok(svg.includes('@keyframes fade{from{opacity:0}}'), 'fade keeps own opacity')
+  assert.ok(!svg.includes('@keyframes fade{from{opacity:0}to{opacity:1}}'))
+  const bars = [...svg.matchAll(/class="fade datum"[^>]* width="([\d.]+)"[^>]* opacity="([\d.]+)"/g)]
+    .map((m) => [Number(m[1]), Number(m[2])] as const)
+  assert.equal(bars.length, 2)
+  assert.ok(bars.every(([, o]) => o <= 0.2), `translucent bars ${bars}`)
+  assert.ok(bars[0][0] < bars[1][0] * 0.5, `proportional widths ${bars}`)
+  assert.ok(bars[1][0] <= 792 - 16, 'max bar within card')
+  // Visible cell text (after </title>) appears once per cell.
+  const visible = [...svg.matchAll(/<\/title>([^<]+)<\/text>/g)].map((m) => m[1])
+  assert.ok(visible.includes('2024') && !visible.includes('20242024'), JSON.stringify(visible))
+  assert.ok(visible.filter((t) => t === '19.9K').length === 1, JSON.stringify(visible))
+  // Year cell is not a count-up bar-label; the measure cell is.
+  assert.ok(!/class="bar-label"[^>]*data-value="2024"/.test(svg), 'year not counted')
+  assert.ok(/class="bar-label"[^>]*data-value="19900"/.test(svg), 'measure counted')
+  const matrix = renderAnimated('matrix',
+    chartData('Category,Subcategory,Total Sales\nCamping,Camp Kitchen,25600\nHiking,Footwear,67100\n'),
+    { width: 736, height: 240, title: 'T' })
+  const heats = [...matrix.matchAll(/<rect x="[\d.]+" y="[\d.]+" width="[\d.]+" height="[\d.]+" rx="3" fill="[^"]+" opacity="([\d.]+)"/g)]
+    .map((m) => Number(m[1]))
+  assert.ok(heats.length && heats.every((o) => o <= 0.56), `heat opacity capped ${heats}`)
+})
+
+test('audit24 2: KPI short card label/value do not overlap, long label wraps whole', () => {
+  const strip = renderAnimated('card', chartData('Total Sales\n41300\n'),
+    { width: 276, height: 80, title: 'Total Sales - Current' })
+  const labelY = Number(/TOTAL SALES - CURRENT<\/text>/.test(strip)
+    ? /<text x="24" y="([\d.]+)"[^>]*>(?:<title>[^<]*<\/title>)?TOTAL SALES - CURRENT<\/text>/.exec(strip)?.[1] : NaN)
+  const value = /<text x="24" y="([\d.]+)" class="countup"[^>]*font-size="([\d.]+)"/.exec(strip)
+  assert.ok(value, 'countup value present')
+  assert.ok(Number(value[1]) - Number(value[2]) >= labelY + 2,
+    `value top ${Number(value[1]) - Number(value[2])} clears label baseline ${labelY}`)
+  const orders = renderAnimated('card', chartData('Unknown Product Orders\n0\n'),
+    { width: 196, height: 80, title: 'Orders with unknown products' })
+  assert.ok(!orders.includes('…'), 'no ellipsis in KPI label')
+  assert.ok(orders.includes('ORDERS WITH') && orders.includes('UNKNOWN PRODUCTS'),
+    'wrapped label reads whole')
+  const target = renderAnimated('kpi', chartData('Month,Total Sales,Target\nJan,40100,40000\nFeb,50000,52000\nMar,56100,56000\n'),
+    { width: 276, height: 172, title: 'Sales vs target (latest month)' })
+  assert.ok(!target.includes('Total S…'), 'legend name not ellipsised')
+  assert.ok(/>Total Sales<\/text>/.test(target), 'full legend name')
+})
+
+test('audit24 3: tiny non-zero bar marked minimum, island gated to SVG', () => {
+  const d = chartData('Category,Total Sales\nApparel,106.2\nCamping,112100\nClimbing,87200\n')
+  assert.equal(bklitFits('bar', d), false, 'island would hide the tiny bar')
+  assert.equal(bklitFits('bar', chartData('Cat,Sales\nA,50000\nB,112100\n')), true)
+  const svg = renderAnimated('bar', d, { width: 276, height: 148, title: 'Sales by category' })
+  const min = /<rect class="bar datum"[^>]*data-min="1"[^>]*height="([\d.]+)"/.exec(svg)
+  assert.ok(min && Number(min[1]) >= 3, `minimum visible height ${min?.[1]}`)
+  assert.ok(svg.includes('minimum visible height, not to scale'), 'marker explained')
+  assert.ok(svg.includes('106.2'), 'tiny value label shown')
+  const horiz = renderAnimated('bar', d, { width: 420, height: 220, title: 'T', design: 'Horizontal' })
+  assert.ok(/data-min="1"[^>]*width="3"/.test(horiz), 'horizontal minimum width')
+})
+
+test('audit24 4: treemap fits card, labels wrap/shrink without ellipsis, ink contrasts', () => {
+  const d = chartData('Subcategory,Total Sales\nSleeping Bags,85300\nBackpacks,71400\nFootwear,67100\nTents,57700\nTrekking Poles,38800\nCamp Kitchen,25600\n')
+  const svg = renderAnimated('treemap', d, { width: 572, height: 256, title: 'Sales by subcategory' })
+  const tiles = [...svg.matchAll(/class="fade datum"[^>]* x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)"/g)]
+    .map((m) => m.slice(1).map(Number))
+  assert.equal(tiles.length, 6)
+  assert.ok(tiles.every(([x, y, w, h]) => x + w <= 572 - 8 && y + h <= 256 - 12),
+    `tiles inside card ${JSON.stringify(tiles)}`)
+  const visible = [...svg.matchAll(/<\/title>([^<]+)<\/text>|<text[^>]*>([^<]+)<\/text>/g)]
+    .map((m) => m[1] ?? m[2])
+  assert.ok(!visible.some((t) => t.includes('…')), `no truncated label ${visible}`)
+  for (const name of ['Sleeping Bags', 'Backpacks', 'Footwear', 'Tents', 'Trekking Poles', 'Camp Kitchen'])
+    assert.ok(visible.includes(name), `${name} label whole`)
+  // Value labels carry inline ink (class fill must not override).
+  assert.ok(/class="bar-label"[^>]*style="fill:#(ffffff|0b2a4a)"/.test(svg), 'value ink inline')
+  const narrow = renderAnimated('treemap',
+    chartData('Cat,Sales\nExtraordinarily Long Category Name,100\nOther,80\nThird,60\n'),
+    { width: 300, height: 220, title: 'T' })
+  const narrowVisible = [...narrow.matchAll(/<\/title>([^<]+)<\/text>|<text[^>]*>([^<]+)<\/text>/g)]
+    .map((m) => m[1] ?? m[2])
+  assert.ok(!narrowVisible.some((t) => t.includes('…')), `narrow labels ${narrowVisible}`)
+})
+
+test('audit24 5: tooltip flips above near bottom and clamps to viewport box', () => {
+  const br = tooltipPlacement(1550, 950, 1600, 1000, 220, 110)
+  assert.equal(br.flipped, true)
+  assert.equal(br.flippedY, true)
+  assert.ok(br.left >= 4 && br.left + 220 <= 1596, JSON.stringify(br))
+  assert.ok(br.top >= 4 && br.top + 110 <= 950, JSON.stringify(br))
+  const small = tooltipPlacement(300, 220, 320, 240, 280, 160)
+  assert.ok(small.left >= 4 && small.left + 280 <= 316, JSON.stringify(small))
+  assert.ok(small.top >= 4 && small.top + 160 <= 236, JSON.stringify(small))
 })

@@ -124,6 +124,57 @@
   const selectedName = $derived(selectedDto?.name ?? null)
   const visualInfo = $derived(new Map((rendered?.visuals ?? []).map((v) => [v.name, v])))
 
+  // Scroll replay in the editor: AnimatedVisual's own observer uses the
+  // browser viewport as root, but the canvas scrolls inside its own
+  // surround container (and the page box is zoom-scaled), so a chart
+  // that rendered below the canvas fold finished its entrance unseen
+  // and entering the visible canvas area did not reliably replay it.
+  // Observe each animated layer against that scroll container here:
+  // a visual that was outside the visible canvas area and scrolls in
+  // is remounted (key bump), which replays its entrance in front of
+  // the user. First entry on mount does not remount (that entrance is
+  // already playing); leaving the area re-arms the next entry.
+  let replaySeq = $state<Record<string, number>>({})
+  const canvasSeen = new Map<string, 'in' | 'out'>()
+  const lastReplayAt = new Map<string, number>()
+  $effect(() => {
+    const rootEl = pageEl
+    void rendered
+    if (!rootEl || typeof IntersectionObserver === 'undefined') return
+    let scroller: HTMLElement | null = rootEl.parentElement
+    while (scroller) {
+      const style = getComputedStyle(scroller)
+      if (/(auto|scroll)/.test(style.overflowY) || /(auto|scroll)/.test(style.overflowX)) break
+      scroller = scroller.parentElement
+    }
+    const io = new IntersectionObserver(
+      (entries) => {
+        for (const en of entries) {
+          const layer = en.target as HTMLElement
+          const name = layer.dataset.visualName
+          if (!name) continue
+          if (en.isIntersecting && en.intersectionRatio >= 0.15) {
+            const wasOut = canvasSeen.get(name) === 'out'
+            canvasSeen.set(name, 'in')
+            layer.classList.add('in-canvas-view')
+            layer.dispatchEvent(new CustomEvent('powerbin:visual-enter', { bubbles: true, detail: { visual: name } }))
+            const now = Date.now()
+            if (wasOut && now - (lastReplayAt.get(name) ?? 0) > 600) {
+              lastReplayAt.set(name, now)
+              replaySeq = { ...replaySeq, [name]: (replaySeq[name] ?? 0) + 1 }
+            }
+          } else if (en.intersectionRatio < 0.15) {
+            canvasSeen.set(name, 'out')
+            layer.classList.remove('in-canvas-view')
+          }
+        }
+      },
+      { root: scroller, threshold: [0, 0.15] },
+    )
+    for (const layer of rootEl.querySelectorAll<HTMLElement>('.animated-layer[data-visual-name]')) io.observe(layer)
+    return () => io.disconnect()
+  })
+
   interface DragState {
     visualId: number
     mode: 'move' | ResizeHandle
@@ -1061,11 +1112,13 @@
         {#if info.rect}
           <div
             class="animated-layer"
+            data-visual-name={info.name}
             style:left={px(info.rect.x)}
             style:top={px(info.rect.y)}
             style:width={px(info.rect.width)}
             style:height={px(info.rect.height)}
           >
+            {#key replaySeq[info.name] ?? 0}
             <AnimatedVisual
               reportId={report.id}
               pageId={page.id}
@@ -1079,6 +1132,7 @@
               generation={rendered.generation}
               fields={byName.get(info.name)?.fields ?? []}
             />
+            {/key}
           </div>
         {/if}
       {/each}
