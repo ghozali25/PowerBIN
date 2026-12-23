@@ -332,14 +332,14 @@
       <h4>Animated charts (PowerBA)</h4>
       <p class="hint">
         {visual && page
-          ? 'Pick a chart or effect for the selected visual. Convert Style in the Home ribbon converts the whole page.'
-          : 'Select a visual, then pick its animated chart. Convert Style in the Home ribbon converts the whole page.'}
+          ? 'Charts animate automatically in bklit style. Pick another chart or effect, or use Back to Fidelity below.'
+          : 'Charts animate automatically in bklit style. Select a visual to change its chart or effect.'}
       </p>
       <div class="animated-grid" role="list" aria-label="Animated charts">
         {#each ANIMATED_CHARTS as c (c.id)}
           <button
             class="animated-tile"
-            class:current={visualStyle?.mode === 'animated' && visualStyle?.chart === c.id}
+            class:current={visualStyle?.mode === 'animated' && (visualStyle?.chart ?? (visual ? animatedFor(visual.visualType) : null)) === c.id}
             disabled={!canEdit || !visual || !page || !reportName}
             title={`${c.label}${c.isNew ? ' (new in PowerBIN)' : ''}${c.note ? ` — ${c.note}` : ''}`}
             onclick={() => applyAnimated({ chart: c.id })}
