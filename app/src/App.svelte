@@ -92,6 +92,8 @@
   import { convertPage } from './lib/animated'
   import { uniqueMeasureName, type QuickMeasure } from './lib/quickMeasure'
   import { imageSpec, type InsertSpec } from './lib/insertVisual'
+  import { GALLERY } from './lib/visuals'
+  import { nextVisualPlacement } from './lib/canvasEdit'
   import { tabButtons, type MenuItem, type ViewId, type ZoomMode } from './lib/shell'
   import { readingNeighbour, readingPage, readingPages } from './lib/dashboard'
 
@@ -136,6 +138,10 @@
   setEditMode(!viewMode && publishedSlug !== null)
   /** The bundled sample is truly read-only in Edit: no edits, save, publish or rename. */
   const isSample = publishedSlug === 'acme-outfitters'
+  if (publishedSlug) {
+    busy = true
+    busyLabel = 'Loading dashboard…'
+  }
   function setViewMode(on: boolean) {
     viewMode = on
     setEditMode(!on && publishedSlug !== null)
@@ -784,6 +790,10 @@
         items.push({ kind: 'command', label: b.label, detail: tab.label, icon: b.icon, enabled: b.enabled && !!(b.onclick ?? b.menu), run: () => (b.onclick ? b.onclick() : (ribbonTab = tab.id)) })
       }
     }
+    for (const g of GALLERY) {
+      items.push({ kind: 'command', label: `Add ${g.label}`, detail: 'Visuals', icon: g.icon, enabled: canEdit, run: () => void addVisualFromRibbon(g.types[0]) })
+    }
+    items.push({ kind: 'command', label: 'Add Globe chart', detail: 'Visuals · Map with the Globe style', icon: 'vMap', enabled: canEdit, run: () => void addVisualFromRibbon('map') })
     for (const t of doc?.tree.tables ?? []) {
       items.push({ kind: 'field', label: t.name, detail: 'Table', icon: 'table', enabled: true, run: () => void select(t.id) })
       for (const m of t.measures) items.push({ kind: 'field', label: m.name, detail: `Measure · ${t.name}`, icon: 'measure', enabled: true, run: () => void select(m.id) })
@@ -1257,6 +1267,7 @@
   async function afterEdit() {
     if (!doc) return
     const docId = doc.summary.docId
+    const selectedVisualName = selectedVisual?.name ?? null
     // A selected model object the edit removed (a deleted hierarchy, a removed level) is unselected.
     const selectedModelObject = selected != null && owners.has(selected)
     const views = await backend.loadViews(docId)
@@ -1279,6 +1290,11 @@
       detailsError = null
       ++detailsSeq
     } else if (selected != null) void select(selected)
+    if (selectedVisualName) {
+      const restored = page?.visuals.find((v) => v.name === selectedVisualName)
+      if (restored && restored.id !== selectedVisualId) selectedVisualId = restored.id
+      else if (!restored) selectedVisualId = null
+    }
     await Promise.all([refreshHistory(), dataChanged()])
     scheduleAutosave()
   }
@@ -2164,13 +2180,15 @@
 
   async function addVisualFromRibbon(visualType: string) {
     if (!canEdit || !doc || !report || !page) return
-    const r = await ops.reportVisualAdd({ docId: doc.summary.docId, report: report.name, page: page.name, visualType })
+    const rect = nextVisualPlacement({ width: page.width, height: page.height, count: page.visuals.length })
+    const r = await ops.reportVisualAdd({ docId: doc.summary.docId, report: report.name, page: page.name, visualType, ...rect })
     if (!r.ok) {
       fail(r.error)
       return
     }
     status = { message: `Added ${visualType} visual — add fields in the Visualizations pane`, isError: false }
     await afterEdit()
+    selectVisualByName(r.value.visual)
   }
 
   // --- Ribbon wave: Clipboard, Format painter, Quick measure, Insert, Design ---
@@ -3619,6 +3637,7 @@
           const startup = await backend.startupPath()
           if (startup && !disposed) await openPath(startup)
         }
+        if (publishedSlug && busyLabel === 'Loading dashboard…') busy = false
         // Unsaved edits left by a session that ended without saving (Auto recovery).
         if (!disposed) await checkRecovery()
       } catch (e) {
@@ -3715,9 +3734,9 @@
   {#if viewMode}
     <div class="view-bar">
       <span class="view-note">View mode</span><nav class="view-nav"><a href="/">Dashboards</a><a href="/visuals">Visuals</a><a href="/designs">Designs</a><a href="/app">Open app</a></nav>
-      {#if publishedSlug}{#if isSample}<button class="view-edit view-export" disabled aria-disabled="true" title={readOnlyReason}>Export</button>{:else}<a class="view-edit view-export" href={`/api/dashboards/${publishedSlug}/export`} download title="Download the source file">Export</a>{/if}
-      <button class="view-edit view-export" onclick={() => { void navigator.clipboard?.writeText(location.href).then(() => toast('info', 'URL copied')).catch(() => toast('warning', location.href)) }}>Copy URL</button>{/if}
-      <button class="view-edit" onclick={() => setViewMode(false)}>Edit</button>
+      {#if publishedSlug}{#if isSample}<button class="view-edit view-export" disabled aria-disabled="true" title={readOnlyReason}>Export</button>{:else}<a class="view-edit view-export" class:disabled={!doc} aria-disabled={!doc} href={doc ? `/api/dashboards/${publishedSlug}/export` : undefined} download title="Download the source file">Export</a>{/if}
+      <button class="view-edit view-export" disabled={!doc} onclick={() => { void navigator.clipboard?.writeText(location.href).then(() => toast('info', 'URL copied')).catch(() => toast('warning', location.href)) }}>Copy URL</button>{/if}
+      <button class="view-edit" disabled={!doc} onclick={() => setViewMode(false)}>Edit</button>
     </div>
   {:else}
     <Ribbon tabs={ribbonTabs} active={ribbonTab} collapsed={ribbonCollapsed} onselect={(id) => (ribbonTab = id)} onfile={() => openBackstage()} ontogglecollapse={() => (ribbonCollapsed = !ribbonCollapsed)} onunavailable={(label, reason) => toast('warning', `${label}: ${reason}`)} />
@@ -3833,7 +3852,14 @@
     {#if !viewMode}<ViewRail active={activeView} onselect={setView} disabled={doc ? [] : ['table', 'model', 'dax', 'tmdl']} />{/if}
 
     <main class="center">
-      {#if !doc}
+      {#if !doc && publishedSlug && busy}
+        <div class="welcome" role="status" aria-busy="true">
+          <div class="welcome-card">
+            <h2>Loading dashboard…</h2>
+            <p class="muted">Opening {publishedSlug} on this server.</p>
+          </div>
+        </div>
+      {:else if !doc}
         <div class="welcome">
           <div class="welcome-card">
             <h2>Open a Power BI file</h2>
@@ -3880,6 +3906,7 @@
               oncanvasaction={canvasAction}
               oncanvaserror={fail}
               {canEdit}
+              readOnly={isSample}
               onmovevisual={(id, x, y) => void moveVisual(id, x, y)}
               onresizevisual={(id, x, y, w, h) => void resizeVisual(id, x, y, w, h)}
               ondeletevisual={(id) => void deleteVisual(id)}
@@ -4414,6 +4441,7 @@
   .view-nav a { color: #c7d3e6; text-decoration: none; font-size: 13px; }
   .view-nav a:hover { color: #f97316; }
   .view-note { color: #a9bcd6; font-size: 12px; }
+  .view-edit:disabled, .view-edit.disabled { opacity: .55; pointer-events: none; }
   .view-edit {
     margin-left: 8px;
     text-decoration: none;
