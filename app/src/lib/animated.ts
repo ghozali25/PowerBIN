@@ -279,6 +279,7 @@ export function animatedRenderKey(parts: {
   generation: number
   styleVersion: number
   retrySeq?: number
+  viewportSeq?: number
   chart: string
   effect: string | null
   gaugeVariant: string | null
@@ -286,8 +287,24 @@ export function animatedRenderKey(parts: {
   theme: string | null
   visualName: string
 }): string {
-  return [parts.generation, parts.styleVersion, parts.retrySeq ?? 0, parts.chart,
+  return [parts.generation, parts.styleVersion, parts.retrySeq ?? 0, parts.viewportSeq ?? 0, parts.chart,
     parts.effect, parts.gaugeVariant, parts.design, parts.theme, parts.visualName].join('|')
+}
+
+/** Tooltip panel placement inside its card: flip to the left of the
+ * cursor when the measured panel would cross the right edge, then
+ * clamp both axes inside the card (and therefore the viewport) so a
+ * wide panel (Margin % rows) is never clipped on PC or mobile. */
+export function tooltipPlacement(
+  x: number, y: number, cardW: number, cardH: number, tipW: number, tipH: number,
+): { left: number; top: number; flipped: boolean } {
+  const gap = 14
+  const w = Math.min(tipW, Math.max(0, cardW - 8))
+  const h = Math.min(tipH, Math.max(0, cardH - 8))
+  const flipped = x + gap + w > cardW - 4
+  const left = Math.max(4, Math.min(flipped ? x - gap - w : x + gap, cardW - w - 4))
+  const top = Math.max(4, Math.min(y + gap, cardH - h - 4))
+  return { left, top, flipped }
 }
 
 // ---------------------------------------------------------------------------
@@ -296,6 +313,12 @@ export function animatedRenderKey(parts: {
 export interface ChartData {
   labels: string[]
   series: { name: string; values: number[] }[]
+  /** Original CSV row index per drawn position, set by renderAnimated
+   * after its time/share reorder. Datum `data-index`/`data-pos` are the
+   * drawn position (highlight/counting contract); `data-src-index` is
+   * this original row for cross-filter. Without the split, clicking
+   * the largest slice (drawn first) cross-filtered row 0. */
+  srcIndex?: number[]
   /** Raw summarized rows (headers + cells) so text-only visuals (slicer,
    * table, narrative) render their real values, not "No data". */
   headers?: string[]
@@ -440,26 +463,58 @@ const monthIndex = (s: string): number => {
   if (iso) { const n = Number(iso[1]); if (n >= 1 && n <= 12) return n - 1 }
   return -1
 }
-/** Chronological sort key of a time label ("Jan", "Jan 2025", "2025-01",
- * "2025-01-15", "15/01/2025"); null when the label is not a time.
- * Whole-token month match (monthIndex), so "Juniper" is not June. */
-const timeKey = (s: string): number | null => {
+const MONTH_NAME = '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)'
+const monthOfName = (name: string): number =>
+  MONTHS.findIndex((names) => names.includes(name.toLowerCase().replace(/\.$/, '')))
+/** Strict calendar date of a label, or null. Only whole-label date shapes
+ * count: a loose month-token match read "May Special", "Juneau" (via a
+ * prefix in other renderers) and "Jan2024" as months, stacking distinct
+ * categories on one month. "Jan2024"/"Jan2025" keep their years. */
+export function parseDateLabel(s: string): { y: number; m: number; d: number } | null {
   const t = String(s).trim()
-  const iso = /^(\d{4})[-\/](\d{1,2})(?:[-\/](\d{1,2}))?$/.exec(t)
-  if (iso) return Number(iso[1]) * 372 + Number(iso[2]) * 31 + Number(iso[3] ?? 1)
-  const dmy = /^(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})$/.exec(t)
-  if (dmy) return Number(dmy[3]) * 372 + Number(dmy[2]) * 31 + Number(dmy[1])
-  const mi = monthIndex(t)
-  if (mi >= 0) {
-    const year = /(\d{4})/.exec(t)
-    return (year ? Number(year[1]) : 0) * 372 + (mi + 1) * 31
+  const ok = (y: number, m: number, d: number) =>
+    m >= 1 && m <= 12 && d >= 1 && d <= 31 ? { y, m, d } : null
+  let g = /^(\d{4})[-/](\d{1,2})(?:[-/](\d{1,2}))?$/.exec(t)
+  if (g) return ok(Number(g[1]), Number(g[2]), Number(g[3] ?? 1))
+  g = /^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/.exec(t)
+  if (g) return ok(Number(g[3]), Number(g[2]), Number(g[1]))
+  g = new RegExp(`^(${MONTH_NAME})\\.?[\\s-]+(\\d{4})$`, 'i').exec(t)
+    ?? new RegExp(`^(\\d{4})[\\s-]+(${MONTH_NAME})\\.?$`, 'i').exec(t)
+  if (g) {
+    const named = /^\d/.test(g[1]) ? g[2] : g[1]
+    const year = /^\d/.test(g[1]) ? g[1] : g[2]
+    return ok(Number(year), monthOfName(named) + 1, 1)
   }
-  if (/^\d{4}$/.test(t)) return Number(t) * 372
+  g = new RegExp(`^(${MONTH_NAME})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+(\\d{4})$`, 'i').exec(t)
+  if (g) return ok(Number(g[3]), monthOfName(g[1]) + 1, Number(g[2]))
+  g = new RegExp(`^(\\d{1,2})(?:st|nd|rd|th)?\\s+(${MONTH_NAME})\\.?\\s+(\\d{4})$`, 'i').exec(t)
+  if (g) return ok(Number(g[3]), monthOfName(g[2]) + 1, Number(g[1]))
+  g = new RegExp(`^(${MONTH_NAME})\\.?(\\d{4})$`, 'i').exec(t)
+  if (g) return ok(Number(g[2]), monthOfName(g[1]) + 1, 1)
+  g = new RegExp(`^(${MONTH_NAME})\\.?$`, 'i').exec(t)
+  if (g) return ok(0, monthOfName(g[1]) + 1, 1)
+  if (/^\d{4}$/.test(t)) return ok(Number(t), 1, 1)
   return null
 }
-const compact = (v: number) =>
-  Math.abs(v) >= 1e12 ? `${(v / 1e12).toFixed(2)}T` : Math.abs(v) >= 1e9 ? `${(v / 1e9).toFixed(1)}B` : Math.abs(v) >= 1e6 ? `${(v / 1e6).toFixed(1)}M`
-  : Math.abs(v) >= 1e3 ? `${(v / 1e3).toFixed(1)}K` : Number.isInteger(v) ? String(v) : String(Math.round(v * 100) / 100)
+/** Chronological sort key of a strict time label; null when not a time. */
+const timeKey = (s: string): number | null => {
+  const p = parseDateLabel(s)
+  return p ? p.y * 372 + p.m * 31 + p.d : null
+}
+const compact = (v0: number) => {
+  const v = v0 === 0 ? 0 : v0
+  const out = Math.abs(v) >= 1e12 ? `${(v / 1e12).toFixed(2)}T` : Math.abs(v) >= 1e9 ? `${(v / 1e9).toFixed(1)}B` : Math.abs(v) >= 1e6 ? `${(v / 1e6).toFixed(1)}M`
+    : Math.abs(v) >= 1e3 ? `${(v / 1e3).toFixed(1)}K` : Number.isInteger(v) ? String(v) : String(Math.round(v * 100) / 100)
+  return out === '-0' || out === '-0.0K' || out === '-0.0M' ? out.slice(1) : out
+}
+/** Category colour past the 10-colour palette: golden-angle hues, so
+ * category 11+ never repeats category 1's colour in the same chart. */
+const colorFor = (i: number): string =>
+  i < PAL.length ? PAL[i] : `hsl(${Math.round((i * 137.508) % 360)} 65% 48%)`
+const MONO_SHADES = ['#18181b', '#3f3f46', '#52525b', '#71717a', '#a1a1aa', '#27272a']
+const monoFor = (i: number): string => MONO_SHADES[i % MONO_SHADES.length]
+/** Design colour: Mono collapses to one grey ramp, else palette/hues. */
+const designColor = (i: number): string => (DESIGN === 'Mono' ? monoFor(i) : colorFor(i))
 
 /**
  * Formats `v` with a Power BI format string's common shapes (`0.0%`,
@@ -468,7 +523,8 @@ const compact = (v: number) =>
  * the compact display unit the fidelity cards use (457.4K), except
  * percent and explicit scaling formats, which are exact.
  */
-export function formatWithString(v: number, fmt: string | null | undefined, exact = false): string {
+export function formatWithString(vIn: number, fmt: string | null | undefined, exact = false): string {
+  let v = vIn === 0 ? 0 : vIn
   if (!Number.isFinite(v)) return '—'
   if (!fmt) return compact(v)
   // Dynamic format string (formatStringDefinition DAX, e.g. Sales (Scaled):
@@ -494,6 +550,8 @@ export function formatWithString(v: number, fmt: string | null | undefined, exac
     const m = /\.([0#]+)/.exec(section)
     return m ? m[1].length : 0
   })()
+  // A tiny negative that rounds to zero reads "0", never "-0" / "$-0".
+  if (Math.abs(section.includes('%') ? v * 100 : v) < 0.5 * 10 ** -decimals) v = 0
   if (section.includes('%')) return `${section.trimStart().startsWith('+') && v > 0 ? '+' : ''}${(v * 100).toFixed(decimals)}%`
   const scale = (section.match(/,(?=[^0-9]*$|[^0-9]*[A-Za-z"'])/g) ?? []).length
   const suffix = /([A-Za-z]+)["']?$/.exec(section.replace(/["']/g, ''))?.[1] ?? ''
@@ -582,6 +640,7 @@ export function renderAnimated(
         : Math.abs(data.series[0].values[b] ?? 0) - Math.abs(data.series[0].values[a] ?? 0) || a - b)
     data = {
       ...data,
+      srcIndex: order,
       labels: order.map((i) => data.labels[i]),
       series: data.series.map((sr) => ({ ...sr, values: order.map((i) => sr.values[i] ?? 0) })),
       rows: data.rows?.length === data.labels.length ? order.map((i) => data.rows![i]) : data.rows,
@@ -634,7 +693,8 @@ function axes(w: number, h: number, top: number, max: number, labels: string[], 
   let s = ''
   for (let i = 0; i <= 4; i++) {
     const yy = plotT + ph - (ph * i) / 4
-    s += `<line x1="${L}" y1="${yy}" x2="${w - R}" y2="${yy}" stroke="rgba(23,63,95,.1)"/><text x="${L - 5}" y="${yy + 3}" text-anchor="end" class="l">${esc(seriesName ? fmtSeries(seriesName, min + (span * i) / 4) : compact(min + (span * i) / 4))}</text>`
+    const tick = seriesName ? fmtSeries(seriesName, min + (span * i) / 4) : compact(min + (span * i) / 4)
+    s += `<line x1="${L}" y1="${yy}" x2="${w - R}" y2="${yy}" stroke="rgba(23,63,95,.1)"/><text x="${L - 5}" y="${yy + 3}" text-anchor="end" class="l"><title>${esc(tick)}</title>${esc(fitText(tick, L - 8, 10))}</text>`
   }
   const step = Math.max(1, Math.ceil(labels.length / 8))
   const shownCount = Math.ceil(labels.length / step)
@@ -646,9 +706,12 @@ function axes(w: number, h: number, top: number, max: number, labels: string[], 
     const x = L + (centers ? (pw * (i + 0.5)) / labels.length : labels.length === 1 ? pw / 2 : (pw * i) / (labels.length - 1))
     const text = String(lab)
     const shown = rotate ? text.slice(0, 16) : text.length > maxChars ? `${text.slice(0, Math.max(2, maxChars - 1))}…` : text
+    // Edge labels anchor inward instead of centring off the card.
+    const anchor = x < 42 ? 'start' : x > w - 42 ? 'end' : 'middle'
+    const lx = Math.min(Math.max(x, 4), w - 4)
     s += rotate
-      ? `<text x="${x}" y="${h - B + 14}" text-anchor="end" transform="rotate(-28 ${x} ${h - B + 14})" class="l"><title>${esc(text)}</title>${esc(shown)}</text>`
-      : `<text x="${x}" y="${h - 7}" text-anchor="middle" class="l"><title>${esc(text)}</title>${esc(shown)}</text>`
+      ? `<text x="${lx}" y="${h - B + 14}" text-anchor="end" transform="rotate(-28 ${lx} ${h - B + 14})" class="l"><title>${esc(text)}</title>${esc(shown)}</text>`
+      : `<text x="${lx}" y="${h - 7}" text-anchor="${anchor}" class="l"><title>${esc(text)}</title>${esc(shown)}</text>`
   })
   return { s, L, pw, ph, T: plotT, y }
 }
@@ -741,7 +804,11 @@ function scatterLayout(d: ChartData, w: number, h: number, top: number) {
   const ys = vals2.length ? vals2 : vals
   const pad = (lo: number, hi: number) => {
     const span = hi - lo || Math.abs(hi) || 1
-    return [lo - span * 0.06, hi + span * 0.06] as const
+    // Non-negative data never gets a negative axis ("$-886" ticks from
+    // padding below zero); the domain still starts near the data.
+    const lo2 = lo >= 0 ? Math.max(0, lo - span * 0.06) : lo - span * 0.06
+    const hi2 = hi <= 0 ? Math.min(0, hi + span * 0.06) : hi + span * 0.06
+    return [lo2, hi2 === lo2 ? lo2 + 1 : hi2] as const
   }
   const [xlo, xhi] = pad(Math.min(...xs), Math.max(...xs))
   const [ylo, yhi] = pad(Math.min(...ys), Math.max(...ys))
@@ -751,7 +818,10 @@ function scatterLayout(d: ChartData, w: number, h: number, top: number) {
   const points = xs.map((v, i) => ({
     x: a.L + (a.pw * (v - xlo)) / (xhi - xlo || 1),
     y: a.y(ys[i] ?? 0),
-    r: sizes.length ? 3.5 + 8.5 * Math.sqrt(Math.abs(sizes[i] ?? 0) / sizeMax) : 6,
+    // Radius clamped to the card: a huge size measure must not draw
+    // overlapping discs that swallow the plot on short cards.
+    r: Math.min(sizes.length ? 3.5 + 8.5 * Math.sqrt(Math.abs(sizes[i] ?? 0) / sizeMax) : 6,
+      Math.max(3, Math.min(12, Math.min(w, h - top) / 14))),
     xv: v, yv: ys[i] ?? 0,
   }))
   return { a, points, xlo, xhi, ylo, yhi, xs, ys }
@@ -869,6 +939,55 @@ function slicerLayout(id: string, labels: string[], w: number, h: number, top: n
   return { presets, availH, showLabel, labelH, footerH, cols, pillH, shown: presets.slice(0, shownCount), bw }
 }
 
+/** Calendar layout shared by render + hover. Day-dated labels get a real
+ * calendar: Monday-first weekday columns, an offset for the first day,
+ * and empty cells for missing dates (never compressed together).
+ * Other labels keep the sequential tile grid. */
+function calendarLayout(labels: string[], w: number, h: number, top: number) {
+  const dayDate = (lab: string) => {
+    const t = String(lab).trim()
+    if (!(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/.test(t) || /^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/.test(t)
+      || new RegExp(`^${MONTH_NAME}\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?,?\\s+\\d{4}$`, 'i').test(t)
+      || new RegExp(`^\\d{1,2}(?:st|nd|rd|th)?\\s+${MONTH_NAME}\\.?\\s+\\d{4}$`, 'i').test(t))) return null
+    const parsed = parseDateLabel(t)
+    return parsed ? Date.UTC(parsed.y, parsed.m - 1, parsed.d) : null
+  }
+  const dates = labels.map(dayDate)
+  const legendH = 30
+  if (dates.length && dates.every((d) => d !== null) && new Set(dates).size === dates.length) {
+    const min = Math.min(...dates as number[]), max = Math.max(...dates as number[])
+    const span = Math.round((max - min) / 86400000)
+    if (span <= 1096) {
+      const offset = (new Date(min).getUTCDay() + 6) % 7 // Monday = 0
+      const totalCells = offset + span + 1
+      const rows = Math.ceil(totalCells / 7)
+      const cw = (w - 24) / 7
+      const ch = Math.max(2, Math.min(cw, (h - top - legendH - 26) / Math.max(rows, 1)))
+      const cellAt = (slot: number) => ({
+        x: 12 + (slot % 7) * cw, y: top + 24 + Math.floor(slot / 7) * ch, cw, ch,
+      })
+      const byDate = new Map((dates as number[]).map((d, i) => [d, i]))
+      const cells: { i: number; x: number; y: number; cw: number; ch: number }[] = []
+      const empties: { x: number; y: number; cw: number; ch: number }[] = []
+      for (let slot = 0; slot < totalCells; slot++) {
+        const date = min + (slot - offset) * 86400000
+        const i = slot < offset ? undefined : byDate.get(date)
+        if (i === undefined) empties.push(cellAt(slot))
+        else cells.push({ i, ...cellAt(slot) })
+      }
+      return { cells, empties, headers: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'], cols: 7, cw, ch, legendH }
+    }
+  }
+  const cols = 14, rows = Math.ceil(labels.length / cols)
+  const cw = (w - 24) / cols
+  const ch = Math.max(2, Math.min(cw, (h - top - legendH - 12) / Math.max(rows, 1)))
+  return {
+    cells: labels.map((_, i) => ({ i, x: 12 + (i % cols) * cw, y: top + 8 + Math.floor(i / cols) * ch, cw, ch })),
+    empties: [] as { x: number; y: number; cw: number; ch: number }[],
+    headers: [] as string[], cols, cw, ch, legendH,
+  }
+}
+
 function renderBody(id: string, d: ChartData, w: number, h: number, top: number, variant: string | null): string {
   const labels = d.labels
   // Text-only visuals (slicer values, narrative, text table): render the
@@ -894,6 +1013,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
   const total = vals.reduce((a, b) => a + b, 0)
   const cx = w / 2, cy = top + (h - top) / 2, R = Math.max(12, Math.min(w, h - top) / 2 - 18)
   const fitRows = (rowH: number) => Math.max(1, Math.floor((h - top - 18) / rowH))
+  const src = (i: number) => d.srcIndex?.[i] ?? i
   const moreNote = (shown: number) =>
     vals.length > shown ? `<text x="${w - 12}" y="${h - 6}" text-anchor="end" class="l">+${vals.length - shown} more</text>` : ''
 
@@ -925,8 +1045,8 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
             const v = sr.values[i] ?? 0
             const x1 = lx + (tw * (v - blo)) / (bhi - blo || 1)
             const by = y + 3 + si * bh
-            const label = `<text class="bar-label" data-index="${i}" data-value="${v}" data-format="${esc(fmtStringFor(sr.name, v))}" x="${Math.min(w - 8, Math.max(x0, x1) + 5)}" y="${by + bh / 2 + 3}">${esc(fmtSeries(sr.name, v))}</text>`
-            return `<rect class="fade datum" data-index="${i}" data-value="${v}" x="${Math.min(x0, x1)}" y="${by}" width="${Math.max(2, Math.abs(x1 - x0))}" height="${Math.max(2, bh - 2)}" rx="4" fill="url(#${GRAD}${(multi ? si : i) % 10})"><title>${esc(String(lab))} · ${esc(sr.name)}: ${fmtSeries(sr.name, v)}</title></rect>${label}`
+            const label = `<text class="bar-label" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" data-format="${esc(fmtStringFor(sr.name, v))}" x="${Math.min(w - 8, Math.max(x0, x1) + 5)}" y="${by + bh / 2 + 3}">${esc(fmtSeries(sr.name, v))}</text>`
+            return `<rect class="fade datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" x="${Math.min(x0, x1)}" y="${by}" width="${Math.max(2, Math.abs(x1 - x0))}" height="${Math.max(2, bh - 2)}" rx="4" fill="url(#${GRAD}${(multi ? si : i) % 10})"><title>${esc(String(lab))} · ${esc(sr.name)}: ${fmtSeries(sr.name, v)}</title></rect>${label}`
           }).join('')
           return `<text x="${lx - 6}" y="${y + rh / 2 + 3}" text-anchor="end" class="l"><title>${esc(String(lab))}</title>${esc(fitText(String(lab), lx - 12, 10))}</text>${bars}`
         }).join('') + moreNote(shown)
@@ -944,8 +1064,8 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         // (AnimatedVisual reads data-value/data-format).
         const labelText = fmtSeries(sr.name, v)
         const label = bw >= 18 && labelText.length * 5.8 <= groupW + 10
-          ? `<text class="bar-label fade" data-index="${i}" data-value="${v}" data-format="${esc(fmtStringFor(sr.name, v))}" style="animation-delay:${i * 40 + 250}ms" x="${x + bw / 2}" y="${v >= 0 ? Math.min(y0, y1) - 4 : Math.max(y0, y1) + 12}" text-anchor="middle">${esc(labelText)}</text>` : ''
-        return `${glitch}<rect class="bar datum" data-index="${i}" data-value="${v}" style="animation-delay:${i * 40}ms" x="${x}" y="${Math.min(y0, y1)}" width="${bw}" height="${Math.max(1, Math.abs(y1 - y0))}" rx="4" fill="${d.series.length > 1 ? PAL[si % 10] : PAL[i % 10]}"><title>${esc(labels[i] ?? '')} · ${esc(sr.name)}: ${fmtSeries(sr.name, v)}</title></rect>${label}`
+          ? `<text class="bar-label fade" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" data-format="${esc(fmtStringFor(sr.name, v))}" style="animation-delay:${i * 40 + 250}ms" x="${x + bw / 2}" y="${v >= 0 ? Math.min(y0, y1) - 4 : Math.max(y0, y1) + 12}" text-anchor="middle">${esc(labelText)}</text>` : ''
+        return `${glitch}<rect class="bar datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" style="animation-delay:${i * 40}ms" x="${x}" y="${Math.min(y0, y1)}" width="${bw}" height="${Math.max(1, Math.abs(y1 - y0))}" rx="4" fill="${d.series.length > 1 ? PAL[si % 10] : PAL[i % 10]}"><title>${esc(labels[i] ?? '')} · ${esc(sr.name)}: ${fmtSeries(sr.name, v)}</title></rect>${label}`
       }).join('')).join('')
     }
     case 'line': case 'area': case 'sparkline': case 'composed': case 'live': case 'particle': case 'fx-lightband': case 'fx-aurora': {
@@ -957,11 +1077,11 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       let s = (multi ? seriesLegend(d.series.map((sr) => sr.name), id === 'composed' ? [PAL[0], PAL[2]] : PAL, w, top + 10) : '') + a.s
       if (id === 'composed') {
         const bw = Math.max(3, (a.pw / vals.length) * 0.55)
-        s += vals.map((v, i) => `<rect class="bar datum" data-index="${i}" data-value="${v}" x="${a.L + (a.pw * (i + 0.5)) / vals.length - bw / 2}" y="${Math.min(a.y(0), a.y(v))}" width="${bw}" height="${Math.max(1, Math.abs(a.y(v) - a.y(0)))}" rx="4" fill="${PAL[0]}" opacity=".8"/>`).join('')
+        s += vals.map((v, i) => `<rect class="bar datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" x="${a.L + (a.pw * (i + 0.5)) / vals.length - bw / 2}" y="${Math.min(a.y(0), a.y(v))}" width="${bw}" height="${Math.max(1, Math.abs(a.y(v) - a.y(0)))}" rx="4" fill="${PAL[0]}" opacity=".8"/>`).join('')
         if (vals2.length) {
           const lp = pts(vals2, a.L, a.pw, a.T, a.ph, lhi, llo)
           s += `<path class="line" d="${pathOf(lp)}" fill="none" stroke="${PAL[2]}" stroke-width="2.5"><title>${esc(d.series[1]?.name ?? '')}</title></path>`
-            + lp.map((q, i) => `<circle class="pop datum" data-index="${i}" data-value="${vals2[i] ?? 0}" cx="${q[0]}" cy="${q[1]}" r="3" fill="${PAL[2]}" stroke="#fff" stroke-width="1.5"/>`).join('')
+            + lp.map((q, i) => `<circle class="pop datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${vals2[i] ?? 0}" cx="${q[0]}" cy="${q[1]}" r="3" fill="${PAL[2]}" stroke="#fff" stroke-width="1.5"/>`).join('')
         }
         return s
       }
@@ -983,7 +1103,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         const seriesPts = (id === 'line' || id === 'area') ? d.series : d.series.slice(0, 1)
         s += seriesPts.map((sr, si) =>
           pts(sr.values, a.L, a.pw, a.T, a.ph, lhi, llo).map((q, i) =>
-            `<circle class="pop datum" data-index="${i}" data-value="${sr.values[i] ?? 0}" style="animation-delay:${i * 30}ms" cx="${q[0]}" cy="${q[1]}" r="${pr}" fill="${id === 'particle' ? PAL[i % 10] : PAL[si % 10]}" stroke="#fff" stroke-width="1.5"><title>${esc(labels[i] ?? '')} · ${esc(sr.name)}: ${fmtSeries(sr.name, sr.values[i] ?? 0)}</title></circle>`).join('')).join('')
+            `<circle class="pop datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${sr.values[i] ?? 0}" style="animation-delay:${i * 30}ms" cx="${q[0]}" cy="${q[1]}" r="${pr}" fill="${id === 'particle' ? PAL[i % 10] : PAL[si % 10]}" stroke="#fff" stroke-width="1.5"><title>${esc(labels[i] ?? '')} · ${esc(sr.name)}: ${fmtSeries(sr.name, sr.values[i] ?? 0)}</title></circle>`).join('')).join('')
       }
       if (id === 'live' || id === 'fx-lightband')
         s += `<circle cx="${p[p.length - 1][0]}" cy="${p[p.length - 1][1]}" r="6" fill="${PAL[2]}" style="animation:pulse 1.2s infinite"/>`
@@ -1017,7 +1137,16 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         a0 = a1
         const glyph = id === 'fx-glyph' ? `<text x="${cx + R * 0.79 * Math.cos(a0 - sweep / 2)}" y="${cy + R * 0.79 * Math.sin(a0 - sweep / 2)}" text-anchor="middle" fill="#fff" font-family="monospace" font-size="11" font-weight="700">01&lt;&gt;</text>` : ''
         const spark = id === 'fx-sparks' ? `<circle cx="${x1}" cy="${y1}" r="3" fill="#fbbf24" style="animation:pulse 1s infinite"/>` : ''
-        return `<path class="pop datum" data-index="${i}" data-value="${v}" style="animation-delay:${i * 70}ms" d="${dPath}" fill="${PAL[i % 10]}" fill-rule="evenodd" stroke="#fff" stroke-width="2"><title>${esc(labels[i] ?? '')}: ${fmtSeries(d.series[0]?.name, v)}</title></path>${glyph}${spark}`
+        if (DESIGN === 'Square' && id === 'ring') {
+          // Square ring: dash segments along a rounded-square perimeter
+          // (pathLength=100, so dash = share), not a circle in disguise.
+          const cum = weights.slice(0, i).reduce((acc, x) => acc + x, 0) / wTotal * 100
+          const sharePct = (weights[i] / wTotal) * 100
+          const half = Math.max(8, R - (R - inner) / 2)
+          const sq = `M${cx},${cy - half} H${cx + half} V${cy + half} H${cx - half} V${cy - half} Z`
+          return `<path class="pop datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" style="animation-delay:${i * 70}ms" d="${sq}" pathLength="100" fill="none" stroke="${colorFor(i)}" stroke-width="${Math.max(4, R - inner)}" stroke-dasharray="${sharePct} ${100 - sharePct}" stroke-dashoffset="${-cum}"><title>${esc(labels[i] ?? '')}: ${fmtSeries(d.series[0]?.name, v)}</title></path>`
+        }
+        return `<path class="pop datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" style="animation-delay:${i * 70}ms${DESIGN === 'Glow' ? ';filter:drop-shadow(0 0 6px rgba(17,141,255,.65))' : ''}" d="${dPath}" fill="${colorFor(i)}" fill-rule="evenodd" stroke="#fff" stroke-width="2"><title>${esc(labels[i] ?? '')}: ${fmtSeries(d.series[0]?.name, v)}</title></path>${glyph}${spark}`
       }).join('')
       // Counting centre (catalog behaviour): total at rest, hovered slice
       // value + category while hovering — AnimatedVisual animates the
@@ -1031,7 +1160,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         s += `<text class="pie-center" data-value="${total}" data-format="${esc(fmtStringFor(d.series[0]?.name, total))}" data-label="${esc(label)}" x="${cx}" y="${cy + centerFs * 0.36 - 6}" text-anchor="middle" font-size="${centerFs.toFixed(1)}" ${inner ? '' : 'opacity="0" style="paint-order:stroke;stroke:#fff;stroke-width:4px"'}>${inner ? `<title>${esc(centerText)}</title>${esc(centerText)}` : ''}</text>`
           + `<text class="pie-center-label" x="${cx}" y="${cy + centerFs * 0.36 + 9}" text-anchor="middle" ${inner ? '' : 'opacity="0" style="paint-order:stroke;stroke:#fff;stroke-width:3px"'}>${inner ? esc(fitText(label, hole * 1.7, 10)) : ''}</text>`
       }
-      s += legend(labels, vals, w, h, d.series[0]?.name)
+      s += legend(labels, vals, w, h, d.series[0]?.name, true)
       return s
     }
     case 'sunburst': {
@@ -1055,7 +1184,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
           const sweep = (weights[i] / wTotal) * Math.PI * 2
           const path = arc(R * 0.42, R, a0, a0 + sweep)
           a0 += sweep
-          return `<path class="pop datum" data-index="${pos}" data-value="${vals[i]}" style="animation-delay:${pos * 60}ms" d="${path}" fill="url(#${GRAD}${pos % 10})" stroke="#fff" stroke-width="2"><title>${esc(String(labels[i] ?? ''))}: ${fmtSeries(d.series[0]?.name, vals[i])} · ${((weights[i] / wTotal) * 100).toFixed(1)}%</title></path>`
+          return `<path class="pop datum" data-index="${pos}" data-pos="${pos}" data-src-index="${src(i)}" data-value="${vals[i]}" style="animation-delay:${pos * 60}ms" d="${path}" fill="url(#${GRAD}${pos % 10})" stroke="#fff" stroke-width="2"><title>${esc(String(labels[i] ?? ''))}: ${fmtSeries(d.series[0]?.name, vals[i])} · ${((weights[i] / wTotal) * 100).toFixed(1)}%</title></path>`
         }).join('')
         return s
           + `<text x="${cx}" y="${cy - 2}" text-anchor="middle" class="pie-center" data-value="${total}" data-format="${esc(fmtStringFor(d.series[0]?.name, total))}" data-label="${esc(d.series[0]?.name ?? 'Total')}" font-size="15">${fmtSeries(d.series[0]?.name, total)}</text><text x="${cx}" y="${cy + 14}" text-anchor="middle" class="pie-center-label">${esc(fitText(d.series[0]?.name ?? 'Total', R * 0.72, 10))}</text>`
@@ -1070,7 +1199,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       const s = ct.rows.map((r, ri) => {
         const rSweep = (rowWeight(r) / wTotal) * Math.PI * 2
         const inner = oneRing ? '' :
-          `<path class="pop datum" data-index="${pos++}" data-value="${ct.rowTotals.get(r) ?? 0}" d="${arc(R * 0.3, R * 0.58, a0, a0 + rSweep)}" fill="${PAL[ri % 10]}" stroke="#fff" stroke-width="2"><title>${esc(ct.rowName)}: ${esc(r)} · ${esc(ct.valueName)}: ${fmtSeries(ct.valueName, ct.rowTotals.get(r) ?? 0)} · ${((rowWeight(r) / wTotal) * 100).toFixed(1)}%</title></path>`
+          `<path class="pop datum" data-index="-1" data-pos="${pos++}" data-value="${ct.rowTotals.get(r) ?? 0}" d="${arc(R * 0.3, R * 0.58, a0, a0 + rSweep)}" fill="${PAL[ri % 10]}" stroke="#fff" stroke-width="2"><title>${esc(ct.rowName)}: ${esc(r)} · ${esc(ct.valueName)}: ${fmtSeries(ct.valueName, ct.rowTotals.get(r) ?? 0)} · ${((rowWeight(r) / wTotal) * 100).toFixed(1)}%</title></path>`
         let la = a0
         const leaves = ct.cols
           .filter((c) => ct.cells.has(cellKey(r, c)))
@@ -1080,7 +1209,8 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
             const sweep = ((weights.get(cellKey(r, c)) ?? 0) / wTotal) * Math.PI * 2
             const path = arc(oneRing ? R * 0.42 : R * 0.6, R, la, la + sweep)
             la += sweep
-            return `<path class="pop datum" data-index="${pos}" data-value="${v}" style="animation-delay:${pos++ * 40}ms" d="${path}" fill="url(#${GRAD}${ri % 10})" opacity="${0.55 + 0.45 * Math.min(1, Math.abs(v) / Math.max(...ct.cells.values(), 1e-9))}" stroke="#fff" stroke-width="1.5"><title>${esc(r)} · ${esc(c)}: ${fmtSeries(ct.valueName, v)} · ${(((weights.get(cellKey(r, c)) ?? 0) / wTotal) * 100).toFixed(1)}%</title></path>`
+            const seen = ct.cellRows.get(cellKey(r, c))
+            return `<path class="pop datum" data-index="${pos}" data-pos="${pos}" data-src-index="${seen && seen.count === 1 ? seen.first : -1}" data-value="${v}" style="animation-delay:${pos++ * 40}ms" d="${path}" fill="url(#${GRAD}${ri % 10})" opacity="${0.55 + 0.45 * Math.min(1, Math.abs(v) / Math.max(...ct.cells.values(), 1e-9))}" stroke="#fff" stroke-width="1.5"><title>${esc(r)} · ${esc(c)}: ${fmtSeries(ct.valueName, v)} · ${(((weights.get(cellKey(r, c)) ?? 0) / wTotal) * 100).toFixed(1)}%</title></path>`
           }).join('')
         a0 += rSweep
         return inner + leaves
@@ -1095,23 +1225,52 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       const gv = multi ? (d.series[0].values[0] ?? 0) : vals[0]
       const gmin = multi ? (d.series[1]?.values[0] ?? 0) : Math.min(0, gv)
       const gmax = multi ? (d.series[2]?.values[0] ?? Math.max(gv * 2, 1)) : Math.max(gv * 2, max, 1)
-      return gauge(gv, gmax, cx, cy, R, variant ?? DESIGN ?? 'Needle', d.series[0]?.name ?? '', gmin)
+      return gauge(gv, gmax, cx, cy, R, variant ?? DESIGN ?? 'Needle', d.series[0]?.name ?? '', gmin, top, h)
     }
     case 'funnel': {
-      const sorted = vals.map((v, i) => [v, labels[i]] as const).sort((x, y) => Math.abs(y[0]) - Math.abs(x[0])).slice(0, fitRows(18))
-      const fh = (h - top - 16) / Math.max(sorted.length, 1)
-      return sorted.map(([v, lab], i) => {
-        const fw = Math.max(4, (w * 0.72 * Math.abs(v)) / max)
-        return `<rect class="fade datum" data-index="${i}" data-value="${v}" style="animation-delay:${i * 80}ms" x="${cx - fw / 2}" y="${top + 8 + i * fh}" width="${fw}" height="${Math.max(3, fh - 4)}" rx="5" fill="${PAL[i % 10]}"/><text x="${cx}" y="${top + 8 + i * fh + fh / 2 + 3}" text-anchor="middle" fill="#fff" font-size="11" font-weight="700">${esc(String(lab).slice(0, 18))} · ${compact(v)}</text>`
-      }).join('') + (vals.length > sorted.length ? `<text x="${w - 12}" y="${h - 6}" text-anchor="end" class="l">+${vals.length - sorted.length} more</text>` : '')
+      // Date stages keep chronological order (renderAnimated already
+      // sorted them); categorical stages read largest-first. Hover uses
+      // the same order — it used to hover time order over value order.
+      const timeStages = labels.length > 1 && labels.every((l) => timeKey(String(l)) !== null)
+      const stages = vals.map((v, i) => ({ v, lab: labels[i], i }))
+      if (!timeStages) stages.sort((a, b) => Math.abs(b.v) - Math.abs(a.v) || a.i - b.i)
+      const shownStages = stages.slice(0, fitRows(18))
+      const fh = (h - top - 30) / Math.max(shownStages.length, 1)
+      const first = Math.abs(shownStages[0]?.v ?? 0) || 1
+      const widthOf = (v: number) => Math.max(4, (w * 0.72 * Math.abs(v)) / max)
+      const body = shownStages.map(({ v, lab, i }, pos) => {
+        const fw = widthOf(v)
+        const y = top + 8 + pos * fh
+        const fill = colorFor(pos)
+        const ofFirst = `${((Math.abs(v) / first) * 100).toFixed(0)}% of first`
+        const ofTotal = magTotal > 0 ? `${((Math.abs(v) / magTotal) * 100).toFixed(1)}% of total` : ''
+        const title = `<title>${esc(String(lab))}: ${fmtSeries(d.series[0]?.name, v)} · ${ofFirst}${ofTotal ? ` · ${ofTotal}` : ''}</title>`
+        const shape = DESIGN === 'Trapezoid'
+          ? `<polygon class="fade datum" data-index="${pos}" data-pos="${pos}" data-src-index="${src(i)}" data-value="${v}" style="animation-delay:${pos * 80}ms" points="${cx - fw / 2},${y} ${cx + fw / 2},${y} ${cx + widthOf(shownStages[pos + 1]?.v ?? v * 0.7) / 2},${y + Math.max(3, fh - 4)} ${cx - widthOf(shownStages[pos + 1]?.v ?? v * 0.7) / 2},${y + Math.max(3, fh - 4)}" fill="${fill}">${title}</polygon>`
+          : `<rect class="fade datum" data-index="${pos}" data-pos="${pos}" data-src-index="${src(i)}" data-value="${v}" style="animation-delay:${pos * 80}ms" x="${cx - fw / 2}" y="${y}" width="${fw}" height="${Math.max(3, fh - 4)}" rx="${DESIGN === 'Sharp' ? 0 : 8}" fill="${DESIGN === 'Outline' ? 'none' : fill}" ${DESIGN === 'Outline' ? `stroke="${fill}" stroke-width="2"` : ''}>${title}</rect>`
+        const text = `${String(lab)} · ${compact(v)} · ${ofFirst}`
+        const textW = text.length * 6.4
+        // Narrow stage: label moves outside the bar instead of vanishing
+        // or overflowing it; duplicate labels stay distinct via data-pos.
+        const label = fw >= textW + 10
+          ? `<text x="${cx}" y="${y + fh / 2 + 3}" text-anchor="middle" fill="${DESIGN === 'Outline' ? fill : '#fff'}" font-size="11" font-weight="700"><title>${esc(text)}</title>${esc(fitText(text, fw - 8, 11))}</text>`
+          : cx + fw / 2 + 8 + Math.min(textW, w * 0.4) <= w - 6
+            ? `<text x="${cx + fw / 2 + 8}" y="${y + fh / 2 + 3}" font-size="11" font-weight="700" class="l"><title>${esc(text)}</title>${esc(fitText(text, w - cx - fw / 2 - 14, 11))}</text>`
+            : `<text x="${cx - fw / 2 - 8}" y="${y + fh / 2 + 3}" text-anchor="end" font-size="11" font-weight="700" class="l"><title>${esc(text)}</title>${esc(fitText(text, cx - fw / 2 - 14, 11))}</text>`
+        return shape + label
+      }).join('')
+      return body
+        + `<text x="12" y="${h - 6}" class="l">${esc(fitText('Segment % = of first stage · share % = of total', w - 110, 10))}</text>`
+        + (vals.length > shownStages.length ? `<text x="${w - 12}" y="${h - 6}" text-anchor="end" class="l">+${vals.length - shownStages.length} more</text>` : '')
     }
     case 'waterfall': {
       // Delta bars float from the running total, connectors join them,
       // and a final Total bar closes the walk (a saved "Total" category
       // is that bar, never double-counted as another delta).
       const totalAt = labels.findIndex((l) => /^total$/i.test(String(l).trim()))
-      const deltas = vals.filter((_, i) => i !== totalAt)
-      const deltaLabels = labels.filter((_, i) => i !== totalAt)
+      const deltaIdx = vals.map((_, i) => i).filter((i) => i !== totalAt)
+      const deltas = deltaIdx.map((i) => vals[i])
+      const deltaLabels = deltaIdx.map((i) => labels[i])
       const finalTotal = totalAt >= 0 ? vals[totalAt] : deltas.reduce((x, y) => x + y, 0)
       const cum = deltas.map((_, i) => deltas.slice(0, i + 1).reduce((x, y) => x + y, 0))
       const wlo = Math.min(0, ...cum, finalTotal), whi = Math.max(0, ...cum, finalTotal) || 1
@@ -1125,10 +1284,10 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         const connector = i > 0
           ? `<line x1="${slotX(i - 1) + bw}" y1="${a.y(run)}" x2="${slotX(i)}" y2="${a.y(run)}" stroke="#94a3b8" stroke-dasharray="3 3"/>` : ''
         run += v
-        return `${connector}<rect class="bar datum" data-index="${i}" data-value="${v}" style="animation-delay:${i * 50}ms" x="${slotX(i)}" y="${Math.min(y0, y1)}" width="${bw}" height="${Math.max(2, Math.abs(y1 - y0))}" rx="3" fill="${v >= 0 ? PAL[6] : '#e5484d'}"><title>${esc(String(deltaLabels[i] ?? ''))}: ${v > 0 ? '+' : ''}${fmtSeries(d.series[0]?.name, v)} · running ${fmtSeries(d.series[0]?.name, run)}</title></rect><text class="bar-label" data-index="${i}" data-value="${v}" data-format="${esc(fmtStringFor(d.series[0]?.name, v))}" x="${slotX(i) + bw / 2}" y="${Math.min(y0, y1) - 4}" text-anchor="middle">${esc(fmtSeries(d.series[0]?.name, v))}</text>`
+        return `${connector}<rect class="bar datum" data-index="${i}" data-pos="${i}" data-src-index="${src(deltaIdx[i])}" data-value="${v}" style="animation-delay:${i * 50}ms" x="${slotX(i)}" y="${Math.min(y0, y1)}" width="${bw}" height="${Math.max(2, Math.abs(y1 - y0))}" rx="3" fill="${v >= 0 ? PAL[6] : '#e5484d'}"><title>${esc(String(deltaLabels[i] ?? ''))}: ${v > 0 ? '+' : ''}${fmtSeries(d.series[0]?.name, v)} · running ${fmtSeries(d.series[0]?.name, run)}</title></rect><text class="bar-label" data-index="${i}" data-pos="${i}" data-src-index="${src(deltaIdx[i])}" data-value="${v}" data-format="${esc(fmtStringFor(d.series[0]?.name, v))}" x="${slotX(i) + bw / 2}" y="${Math.min(y0, y1) - 4}" text-anchor="middle">${esc(fmtSeries(d.series[0]?.name, v))}</text>`
       }).join('')
       const ty0 = a.y(0), ty1 = a.y(finalTotal)
-      const totalBar = `<line x1="${slotX(deltas.length - 1) + bw}" y1="${a.y(run)}" x2="${slotX(deltas.length)}" y2="${a.y(run)}" stroke="#94a3b8" stroke-dasharray="3 3"/><rect class="bar datum" data-index="${deltas.length}" data-value="${finalTotal}" style="animation-delay:${deltas.length * 50}ms" x="${slotX(deltas.length)}" y="${Math.min(ty0, ty1)}" width="${bw}" height="${Math.max(2, Math.abs(ty1 - ty0))}" rx="3" fill="#173f5f"><title>Total: ${fmtSeries(d.series[0]?.name, finalTotal)}</title></rect><text class="bar-label" data-index="${deltas.length}" data-value="${finalTotal}" data-format="${esc(fmtStringFor(d.series[0]?.name, finalTotal))}" x="${slotX(deltas.length) + bw / 2}" y="${Math.min(ty0, ty1) - 4}" text-anchor="middle">${esc(fmtSeries(d.series[0]?.name, finalTotal))}</text>`
+      const totalBar = `<line x1="${slotX(deltas.length - 1) + bw}" y1="${a.y(run)}" x2="${slotX(deltas.length)}" y2="${a.y(run)}" stroke="#94a3b8" stroke-dasharray="3 3"/><rect class="bar datum" data-index="${deltas.length}" data-pos="${deltas.length}" data-src-index="${totalAt >= 0 ? src(totalAt) : -1}" data-value="${finalTotal}" style="animation-delay:${deltas.length * 50}ms" x="${slotX(deltas.length)}" y="${Math.min(ty0, ty1)}" width="${bw}" height="${Math.max(2, Math.abs(ty1 - ty0))}" rx="3" fill="#173f5f"><title>Total: ${fmtSeries(d.series[0]?.name, finalTotal)}</title></rect><text class="bar-label" data-index="${deltas.length}" data-pos="${deltas.length}" data-src-index="${totalAt >= 0 ? src(totalAt) : -1}" data-value="${finalTotal}" data-format="${esc(fmtStringFor(d.series[0]?.name, finalTotal))}" x="${slotX(deltas.length) + bw / 2}" y="${Math.min(ty0, ty1) - 4}" text-anchor="middle">${esc(fmtSeries(d.series[0]?.name, finalTotal))}</text>`
       return a.s + bars + (deltas.length ? totalBar : '')
     }
     case 'scatter': case 'fx-glow': {
@@ -1149,17 +1308,20 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       const xTicks = Array.from({ length: 5 }, (_, i) => {
         const v = xlo + ((xhi - xlo) * i) / 4
         const x = a.L + (a.pw * i) / 4
-        return `<line x1="${x}" y1="${a.T}" x2="${x}" y2="${a.T + a.ph}" stroke="rgba(23,63,95,.07)"/><text x="${x}" y="${h - 7}" text-anchor="middle" class="l">${esc(fmtSeries(xName, v))}</text>`
+        const tick = fmtSeries(xName, v)
+        return `<line x1="${x}" y1="${a.T}" x2="${x}" y2="${a.T + a.ph}" stroke="rgba(23,63,95,.07)"/><text x="${Math.min(Math.max(x, 4), w - 4)}" y="${h - 7}" text-anchor="${i === 0 ? 'start' : i === 4 ? 'end' : 'middle'}" class="l"><title>${esc(tick)}</title>${esc(fitText(tick, a.pw / 4, 10))}</text>`
       }).join('')
       const axisNames = `<text x="${a.L}" y="${top + 8}" class="l">${esc(fitText(yName ?? '', w * 0.45, 10))}</text><text x="${w - 12}" y="${top + 8}" text-anchor="end" class="l">${esc(fitText(xName ?? '', w * 0.45, 10))}</text>`
       return axisNames + a.s + xTicks + points.map((pt, i) => {
-        const glow = id === 'fx-glow' ? `<circle cx="${pt.x}" cy="${pt.y}" r="26" fill="#f59e0b" opacity=".28" style="animation:pulse 1.6s infinite"/>` : ''
+        const glow = id === 'fx-glow' ? `<circle cx="${pt.x}" cy="${pt.y}" r="${Math.max(8, Math.min(26, Math.min(w, h) / 8))}" fill="#f59e0b" opacity=".28" style="animation:pulse 1.6s infinite"/>` : ''
         const size = d.series[2] ? ` · ${esc(d.series[2].name)}: ${fmtSeries(d.series[2].name, d.series[2].values[i] ?? 0)}` : ''
-        return `${glow}<circle class="pop datum" data-index="${i}" data-value="${pt.yv}" style="animation-delay:${i * 40}ms" cx="${pt.x}" cy="${pt.y}" r="${pt.r}" fill="${PAL[i % 10]}" opacity=".85"><title>${esc(String(labels[i] ?? ''))} · ${esc(xName ?? 'X')}: ${fmtSeries(xName, pt.xv)} · ${esc(yName ?? 'Y')}: ${fmtSeries(yName, pt.yv)}${size}</title></circle>`
+        return `${glow}<circle class="pop datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${pt.yv}" style="animation-delay:${i * 40}ms" cx="${pt.x}" cy="${pt.y}" r="${pt.r}" fill="${PAL[i % 10]}" opacity=".85"><title>${esc(String(labels[i] ?? ''))} · ${esc(xName ?? 'X')}: ${fmtSeries(xName, pt.xv)} · ${esc(yName ?? 'Y')}: ${fmtSeries(yName, pt.yv)}${size}</title></circle>`
       }).join('') + pointLabels
     }
     case 'radar': {
       const n = Math.min(vals.length, 12)
+      // Leave room for axis labels inside the card on every side.
+      const R = Math.max(12, Math.min(w / 2 - 38, (h - top) / 2 - 24))
       const ring = (f: number) => Array.from({ length: n }, (_, i) => {
         const ang = (i / n) * Math.PI * 2 - Math.PI / 2
         return `${cx + R * f * Math.cos(ang)},${cy + R * f * Math.sin(ang)}`
@@ -1168,23 +1330,29 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         const ang = (i / n) * Math.PI * 2 - Math.PI / 2
         return `${cx + R * (Math.abs(v) / max) * Math.cos(ang)},${cy + R * (Math.abs(v) / max) * Math.sin(ang)}`
       }).join(' ')
+      const filled = DESIGN !== 'Outline' && DESIGN !== 'Dots'
       return [0.25, 0.5, 0.75, 1].map((f) => `<polygon points="${ring(f)}" fill="none" stroke="rgba(23,63,95,.15)"/>`).join('')
-        + `<polygon class="fade" points="${shape}" fill="${PAL[0]}" opacity=".35" stroke="${PAL[0]}" stroke-width="2"/>`
+        + `<polygon class="fade" points="${shape}" fill="${filled ? PAL[0] : 'none'}" opacity="${filled ? '.35' : '1'}" stroke="${PAL[0]}" stroke-width="2"${DESIGN === 'Glow' ? ' style="filter:drop-shadow(0 0 6px rgba(17,141,255,.65))"' : ''}/>`
         + vals.slice(0, n).map((v, i) => {
           const ang = (i / n) * Math.PI * 2 - Math.PI / 2
-          return `<circle class="pop datum" data-index="${i}" data-value="${v}" style="animation-delay:${i * 50}ms" cx="${cx + R * (Math.abs(v) / max) * Math.cos(ang)}" cy="${cy + R * (Math.abs(v) / max) * Math.sin(ang)}" r="4" fill="${PAL[i % 10]}" stroke="#fff" stroke-width="1.5"><title>${esc(String(labels[i] ?? ''))}: ${fmtSeries(d.series[0]?.name, v)}</title></circle>`
+          return `<circle class="pop datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" style="animation-delay:${i * 50}ms" cx="${cx + R * (Math.abs(v) / max) * Math.cos(ang)}" cy="${cy + R * (Math.abs(v) / max) * Math.sin(ang)}" r="${DESIGN === 'Dots' ? 6 : 4}" fill="${colorFor(i)}" stroke="#fff" stroke-width="1.5"><title>${esc(String(labels[i] ?? ''))}: ${fmtSeries(d.series[0]?.name, v)}</title></circle>`
         }).join('')
         + labels.slice(0, n).map((lab, i) => {
           const ang = (i / n) * Math.PI * 2 - Math.PI / 2
-          return `<text x="${cx + (R + 12) * Math.cos(ang)}" y="${cy + (R + 12) * Math.sin(ang)}" text-anchor="middle" class="l">${esc(String(lab).slice(0, 10))}</text>`
+          const cos = Math.cos(ang)
+          const anchor = cos > 0.3 ? 'start' : cos < -0.3 ? 'end' : 'middle'
+          const lx = Math.min(Math.max(cx + (R + 10) * cos, 4), w - 4)
+          const ly = Math.min(Math.max(cy + (R + 10) * Math.sin(ang) + 3, top + 8), h - 4)
+          const room = anchor === 'start' ? w - lx - 4 : anchor === 'end' ? lx - 4 : 72
+          return `<text x="${lx}" y="${ly}" text-anchor="${anchor}" class="l"><title>${esc(String(lab))}</title>${esc(fitText(String(lab), Math.max(18, room), 10))}</text>`
         }).join('') + (vals.length > n ? `<text x="${w - 12}" y="${h - 6}" text-anchor="end" class="l">+${vals.length - n} more</text>` : '')
     }
     case 'radial': {
       return vals.slice(0, 8).map((v, i) => {
         const r = R * (1 - i * 0.11)
         const c = 2 * Math.PI * r
-        return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="rgba(23,63,95,.12)" stroke-width="9"/><circle class="fade datum" data-index="${i}" data-value="${v}" cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${PAL[i % 10]}" stroke-width="9" stroke-linecap="round" stroke-dasharray="${(c * Math.abs(v)) / max} ${c}" transform="rotate(-90 ${cx} ${cy})"><title>${esc(labels[i] ?? '')}: ${fmtSeries(d.series[0]?.name, v)}</title></circle>`
-      }).join('') + legend(labels, vals, w, h, d.series[0]?.name)
+        return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="rgba(23,63,95,.12)" stroke-width="9"/><circle class="fade datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${colorFor(i)}" stroke-width="9" stroke-linecap="round" stroke-dasharray="${(c * Math.abs(v)) / max} ${c}" transform="rotate(-90 ${cx} ${cy})"><title>${esc(labels[i] ?? '')}: ${fmtSeries(d.series[0]?.name, v)} · ${((Math.abs(v) / max) * 100).toFixed(0)}% of max</title></circle>`
+      }).join('') + legend(labels, vals, w, h, d.series[0]?.name, 'max')
     }
     case 'heatmap': {
       // Full matrix: two dimensions (cross-tab) or categories x measures,
@@ -1198,7 +1366,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         const fill = c.value < 0 ? '#e5484d' : PAL[0]
         const showValue = c.cw > 34 && c.ch > 15
         const showLabel = !rowLabels.length && c.cw > 30 && c.ch > 24
-        return `<rect class="fade datum" data-index="${i}" data-value="${c.value}" style="animation-delay:${i * 20}ms" x="${c.x + 1.5}" y="${c.y + 1.5}" width="${Math.max(1, c.cw - 3)}" height="${Math.max(1, c.ch - 3)}" rx="4" fill="${fill}" opacity="${0.12 + t * 0.88}"><title>${esc(c.row)} · ${esc(c.col)}: ${fmtSeries(rowLabels.length && d.series.length > 1 && !crossTab(d) ? c.col : valueName, c.value)}</title></rect>`
+        return `<rect class="fade datum" data-index="${i}" data-pos="${i}" data-src-index="${c.index ?? -1}" data-value="${c.value}" style="animation-delay:${i * 20}ms" x="${c.x + 1.5}" y="${c.y + 1.5}" width="${Math.max(1, c.cw - 3)}" height="${Math.max(1, c.ch - 3)}" rx="4" fill="${fill}" opacity="${0.12 + t * 0.88}"><title>${esc(c.row)} · ${esc(c.col)}: ${fmtSeries(rowLabels.length && d.series.length > 1 && !crossTab(d) ? c.col : valueName, c.value)}</title></rect>`
           + (showLabel ? `<text x="${c.x + c.cw / 2}" y="${c.y + c.ch / 2 - 2}" text-anchor="middle" font-size="9" font-weight="700" fill="${t > 0.55 ? '#fff' : '#173f5f'}"><title>${esc(c.row)}</title>${esc(fitText(c.row, c.cw - 6, 9))}</text>` : '')
           + (showValue ? `<text x="${c.x + c.cw / 2}" y="${c.y + c.ch / 2 + (showLabel ? 11 : 3)}" text-anchor="middle" font-size="9" font-weight="700" fill="${t > 0.55 ? '#fff' : '#173f5f'}">${esc(fitText(fmtSeries(valueName, c.value), c.cw - 6, 9))}</text>` : '')
       }).join('')
@@ -1220,7 +1388,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       return vals.map((v, i) => {
         const x = 12 + (i % cols) * cw, y = top + 8 + Math.floor(i / cols) * ch
         const t = Math.abs(v) / max
-        return `<rect class="fade datum" data-index="${i}" data-value="${v}" style="animation-delay:${i * 30}ms" x="${x + 2}" y="${y + 2}" width="${Math.max(1, cw - 4)}" height="${Math.max(1, ch - 4)}" rx="6" fill="${PAL[0]}" opacity="${0.15 + t * 0.85}"><title>${esc(labels[i] ?? '')}: ${fmtSeries(d.series[0]?.name, v)}</title></rect><text x="${x + cw / 2}" y="${y + ch / 2 + 3}" text-anchor="middle" font-size="10" font-weight="700" fill="${t > 0.55 ? '#fff' : '#173f5f'}"><title>${esc(String(labels[i] ?? ''))}</title>${esc(fitText(String(labels[i] ?? ''), cw - 8, 10))}</text>`
+        return `<rect class="fade datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" style="animation-delay:${i * 30}ms" x="${x + 2}" y="${y + 2}" width="${Math.max(1, cw - 4)}" height="${Math.max(1, ch - 4)}" rx="6" fill="${PAL[0]}" opacity="${0.15 + t * 0.85}"><title>${esc(labels[i] ?? '')}: ${fmtSeries(d.series[0]?.name, v)}</title></rect><text x="${x + cw / 2}" y="${y + ch / 2 + 3}" text-anchor="middle" font-size="10" font-weight="700" fill="${t > 0.55 ? '#fff' : '#173f5f'}"><title>${esc(String(labels[i] ?? ''))}</title>${esc(fitText(String(labels[i] ?? ''), cw - 8, 10))}</text>`
       }).join('')
     }
     case 'boxplot': {
@@ -1234,16 +1402,34 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
 <text x="${cx}" y="${h - 7}" text-anchor="middle" class="l">min ${compact(st.min)} · Q1 ${compact(st.q1)} · median ${compact(st.median)} · Q3 ${compact(st.q3)} · max ${compact(st.max)}</text>`
     }
     case 'candlestick': {
-      const a = axes(w, h, top, hi || 1, labels, lo)
-      const bw = Math.max(2, (a.pw / vals.length) * 0.5)
+      // Real OHLC when four measures exist (named Open/High/Low/Close in
+      // any order, else first four columns O/H/L/C). One measure derives
+      // open from the previous close — labelled as derived in the title.
+      // Categories always sit at sequential positions: non-date labels
+      // (Maritime, Mayonnaise, Juneau) never stack on a parsed month.
+      const named = ['open', 'high', 'low', 'close'].map((k) =>
+        d.series.find((sr) => new RegExp(`^${k}$`, 'i').test(sr.name.trim())))
+      const ohlc = named.every(Boolean) ? named as typeof d.series
+        : d.series.length >= 4 ? d.series.slice(0, 4) : null
+      const closeVals = ohlc ? ohlc[3].values : vals
+      const allOhlc = ohlc ? ohlc.flatMap((sr) => sr.values) : vals
+      const clo = Math.min(...allOhlc), chi = Math.max(...allOhlc)
+      const pad = (chi - clo || 1) * 0.04
+      const a = axes(w, h, top, chi + pad, labels, clo - pad, true, ohlc?.[3].name ?? d.series[0]?.name)
+      const bw = Math.max(2, (a.pw / Math.max(closeVals.length, 1)) * 0.5)
       const Y = a.y
-      const pad = (hi - lo || 1) * 0.03
-      return a.s + vals.map((v, i) => {
-        const open = i ? vals[i - 1] : v
-        const hi2 = Math.max(open, v) + pad, lo2 = Math.min(open, v) - pad
-        const x = a.L + (a.pw * (i + 0.5)) / vals.length
-        const up = v >= open
-        return `<line x1="${x}" y1="${Y(hi2)}" x2="${x}" y2="${Y(lo2)}" stroke="${up ? PAL[6] : '#e5484d'}"/><rect class="fade datum" data-index="${i}" data-value="${v}" style="animation-delay:${i * 40}ms" x="${x - bw / 2}" y="${Y(Math.max(open, v))}" width="${bw}" height="${Math.max(2, Math.abs(Y(open) - Y(v)))}" fill="${up ? PAL[6] : '#e5484d'}"/>`
+      return a.s + closeVals.map((close, i) => {
+        const open = ohlc ? ohlc[0].values[i] ?? close : i ? vals[i - 1] : close
+        const high = ohlc ? Math.max(ohlc[1].values[i] ?? close, open, close) : Math.max(open, close) + pad
+        const low = ohlc ? Math.min(ohlc[2].values[i] ?? close, open, close) : Math.min(open, close) - pad
+        const x = a.L + (a.pw * (i + 0.5)) / Math.max(closeVals.length, 1)
+        const up = close >= open
+        const color = up ? PAL[6] : '#e5484d'
+        const title = ohlc
+          ? `${esc(String(labels[i] ?? ''))} · Open ${fmtSeries(ohlc[0].name, open)} · High ${fmtSeries(ohlc[1].name, high)} · Low ${fmtSeries(ohlc[2].name, low)} · Close ${fmtSeries(ohlc[3].name, close)}`
+          : `${esc(String(labels[i] ?? ''))}: ${fmtSeries(d.series[0]?.name, close)} (open derived from previous close)`
+        const wick = DESIGN === 'Minimal' ? '' : `<line x1="${x}" y1="${Y(high)}" x2="${x}" y2="${Y(low)}" stroke="${color}"/>`
+        return `${wick}<rect class="fade datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${close}" style="animation-delay:${i * 40}ms${DESIGN === 'Glow' ? ';filter:drop-shadow(0 0 5px rgba(17,141,255,.65))' : ''}" x="${x - bw / 2}" y="${Y(Math.max(open, close))}" width="${bw}" height="${Math.max(2, Math.abs(Y(open) - Y(close)))}" fill="${DESIGN === 'Hollow' ? 'none' : color}" stroke="${color}"><title>${title}</title></rect>`
       }).join('')
     }
     case 'gantt': {
@@ -1272,18 +1458,19 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         const title = hasEnd
           ? `${esc(String(labels[i] ?? ''))} · ${esc(d.series[0]?.name ?? 'Start')}: ${fmtSeries(d.series[0]?.name, v)} · ${esc(d.series[1]?.name ?? 'End')}: ${fmtSeries(d.series[1]?.name, ends[i])} · ${compact(Math.abs(ends[i] - v))}`
           : `${esc(String(labels[i] ?? ''))}: ${fmtSeries(d.series[0]?.name, v)}`
-        return `<text x="${lx - 6}" y="${top + 8 + i * rh + rh / 2 + 3}" text-anchor="end" class="l"><title>${esc(String(labels[i] ?? ''))}</title>${esc(fitText(String(labels[i] ?? ''), lx - 12, 10))}</text><rect class="fade datum" data-index="${i}" data-value="${v}" style="animation-delay:${i * 60}ms" x="${x}" y="${top + 8 + i * rh + 2}" width="${bw}" height="${Math.max(3, rh - 6)}" rx="5" fill="${PAL[i % 10]}"><title>${title}</title></rect>`
+        return `<text x="${lx - 6}" y="${top + 8 + i * rh + rh / 2 + 3}" text-anchor="end" class="l"><title>${esc(String(labels[i] ?? ''))}</title>${esc(fitText(String(labels[i] ?? ''), lx - 12, 10))}</text><rect class="fade datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" style="animation-delay:${i * 60}ms" x="${x}" y="${top + 8 + i * rh + 2}" width="${bw}" height="${Math.max(3, rh - 6)}" rx="5" fill="${PAL[i % 10]}"><title>${title}</title></rect>`
       }).join('') + moreNote(shown)
     }
     case 'sankey': {
       // Cross-tab: flows first dimension -> second dimension, node heights
       // are the dimension totals. One dimension: Total -> categories.
       const ct = crossTab(d)
-      const flows: { from: string; to: string; value: number; weight: number }[] = ct
+      const flows: { from: string; to: string; value: number; weight: number; index: number | null }[] = ct
         ? ct.rows.flatMap((r) => ct.cols
             .filter((c) => ct.cells.has(cellKey(r, c)))
-            .map((c) => ({ from: r, to: c, value: ct.cells.get(cellKey(r, c)) ?? 0, weight: Math.abs(ct.cells.get(cellKey(r, c)) ?? 0) })))
-        : vals.map((v, i) => ({ from: 'Total', to: String(labels[i] ?? ''), value: v, weight: Math.abs(v) }))
+            .map((c) => ({ from: r, to: c, value: ct.cells.get(cellKey(r, c)) ?? 0, weight: Math.abs(ct.cells.get(cellKey(r, c)) ?? 0),
+              index: ct.cellRows.get(cellKey(r, c))?.count === 1 ? ct.cellRows.get(cellKey(r, c))!.first : null })))
+        : vals.map((v, i) => ({ from: 'Total', to: String(labels[i] ?? ''), value: v, weight: Math.abs(v), index: src(i) }))
       const valueName = ct?.valueName ?? d.series[0]?.name
       const wTotal = flows.reduce((acc, f) => acc + f.weight, 0) || 1
       const leftNodes = [...new Set(flows.map((f) => f.from))]
@@ -1317,7 +1504,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         leftUsed.set(f.from, (leftUsed.get(f.from) ?? 0) + lh)
         rightUsed.set(f.to, (rightUsed.get(f.to) ?? 0) + rhgt)
         const mid = (lx + rx) / 2
-        return `<path class="fade datum" data-index="${i}" data-value="${f.value}" style="animation-delay:${i * 50}ms" d="M${lx},${ly} C${mid},${ly} ${mid},${ry} ${rx},${ry} L${rx},${ry + rhgt} C${mid},${ry + rhgt} ${mid},${ly + lh} ${lx},${ly + lh} Z" fill="${PAL[leftNodes.indexOf(f.from) % 10]}" opacity=".38"><title>${esc(f.from)} → ${esc(f.to)}: ${fmtSeries(valueName, f.value)} · ${((f.weight / wTotal) * 100).toFixed(1)}%</title></path>`
+        return `<path class="fade datum" data-index="${i}" data-pos="${i}" data-src-index="${f.index ?? -1}" data-value="${f.value}" style="animation-delay:${i * 50}ms" d="M${lx},${ly} C${mid},${ly} ${mid},${ry} ${rx},${ry} L${rx},${ry + rhgt} C${mid},${ry + rhgt} ${mid},${ly + lh} ${lx},${ly + lh} Z" fill="${PAL[leftNodes.indexOf(f.from) % 10]}" opacity=".38"><title>${esc(f.from)} → ${esc(f.to)}: ${fmtSeries(valueName, f.value)} · ${((f.weight / wTotal) * 100).toFixed(1)}%</title></path>`
       }).join('')
       const nodeSvg = (nodes: string[], map: Map<string, { y: number; height: number }>, x: number, side: 'from' | 'to') =>
         nodes.map((name, i) => {
@@ -1342,7 +1529,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       const bw = Math.max(3, (a.pw / vals.length) * 0.58)
       return a.s + `<line x1="${a.L}" y1="${mid}" x2="${w - 12}" y2="${mid}" stroke="#94a3b8"/>` + diffs.map((v, i) => {
         const bh = (a.ph / 2) * (Math.abs(v) / m)
-        return `<rect class="bar datum" data-index="${i}" data-value="${v}" style="animation-delay:${i * 40}ms" x="${a.L + (a.pw * (i + 0.5)) / vals.length - bw / 2}" y="${v >= 0 ? mid - bh : mid}" width="${bw}" height="${Math.max(2, bh)}" rx="3" fill="${v >= 0 ? PAL[6] : '#e5484d'}"><title>${esc(String(labels[i] ?? ''))}: ${v > 0 ? '+' : ''}${fmtSeries(d.series[0]?.name, v)}</title></rect>`
+        return `<rect class="bar datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" style="animation-delay:${i * 40}ms" x="${a.L + (a.pw * (i + 0.5)) / vals.length - bw / 2}" y="${v >= 0 ? mid - bh : mid}" width="${bw}" height="${Math.max(2, bh)}" rx="3" fill="${v >= 0 ? PAL[6] : '#e5484d'}"><title>${esc(String(labels[i] ?? ''))}: ${v > 0 ? '+' : ''}${fmtSeries(d.series[0]?.name, v)}</title></rect>`
       }).join('')
     }
     case 'globe': case 'globebklit': {
@@ -1360,7 +1547,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         const ang = (i / Math.max(shown, 1)) * Math.PI * 2 - Math.PI / 2
         const rr = R * (0.35 + ((i * 37) % 55) / 100)
         const x = cx + rr * Math.cos(ang), y = cy + rr * Math.sin(ang) * 0.8
-        return `<circle class="pop datum" data-index="${i}" data-value="${v}" style="animation-delay:${i * 70}ms" cx="${x}" cy="${y}" r="${4 + (10 * Math.abs(v)) / max}" fill="${PAL[i % 10]}" opacity=".9"><title>${esc(labels[i] ?? '')}: ${fmtSeries(d.series[0]?.name, v)}</title></circle>`
+        return `<circle class="pop datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" style="animation-delay:${i * 70}ms" cx="${x}" cy="${y}" r="${4 + (10 * Math.abs(v)) / max}" fill="${PAL[i % 10]}" opacity=".9"><title>${esc(labels[i] ?? '')}: ${fmtSeries(d.series[0]?.name, v)}</title></circle>`
       }).join('')
       return s + legend(labels, vals, w, h, d.series[0]?.name)
     }
@@ -1413,7 +1600,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
           const v = sr.values[sr.values.length - 1] ?? 0
           const x = 12 + (i % cols) * cw, y = top + 4 + Math.floor(i / cols) * ((h - top - 14) / rows), ch = Math.max(10, (h - top - 14) / rows - (rows > 1 ? 8 : 0))
           const [labelFs, labelText] = fitLabel(sr.name.toUpperCase(), cw - 32, 10, 0.08)
-          return `${cardBg(x + 4, y, cw - 8, ch, i, v)}<text x="${x + 16}" y="${y + 20}" font-size="${labelFs}" letter-spacing=".08em" fill="${kt.ink}" opacity=".75"><title>${esc(sr.name)}</title>${esc(labelText)}</text><text x="${x + 16}" y="${y + Math.max(46, Math.min(62, ch - 40))}" class="countup" font-family="${kt.font ?? 'system-ui'}" font-weight="800" fill="${kt.ink}" style="font-size:${Math.max(15, Math.min(26, cw / 7, h * 0.34))}px" data-value="${v}" data-format="${esc(fmtStringFor(sr.name, v))}">${fmtSeries(sr.name, v)}</text>${layer(x + 4, y, cw - 8, ch, sr.values, null, v)}`
+          return `${cardBg(x + 4, y, cw - 8, ch, i, v)}<text x="${x + 16}" y="${y + 20}" font-size="${labelFs}" letter-spacing=".08em" fill="${kt.ink}" opacity=".75"><title>${esc(sr.name)}</title>${esc(labelText)}</text><text x="${x + 16}" y="${y + Math.max(30, Math.min(62, ch - 10))}" class="countup" font-family="${kt.font ?? 'system-ui'}" font-weight="800" fill="${kt.ink}" style="font-size:${Math.max(12, Math.min(26, cw / 7, h * 0.34, Math.max(12, ch - 24)))}px" data-value="${v}" data-format="${esc(fmtStringFor(sr.name, v))}"><title>${esc(fmtSeries(sr.name, v))}</title>${esc(fitText(fmtSeries(sr.name, v), cw - 32, Math.max(12, Math.min(26, cw / 7))))}</text>${layer(x + 4, y, cw - 8, ch, sr.values, null, v)}`
         }).join('')
       }
       const v = vals[vals.length - 1] ?? vals[0]
@@ -1433,7 +1620,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       const [labelFs, labelText] = fitLabel(label.toUpperCase(), w - 40, 11, 0.12)
       return `${cardBg(8, top + 4, w - 16, ch, 0, v)}
 <text x="24" y="${top + 20}" font-size="${labelFs}" letter-spacing=".12em" fill="${kt.ink}" opacity=".75"><title>${esc(label)}</title>${esc(labelText)}</text>
-<text x="24" y="${valueY}" class="countup" font-family="${kt.font ?? 'system-ui'}" font-weight="800" fill="${kt.ink}" font-size="${DESIGN === 'IBCS' ? 32 : Math.max(20, Math.min(34, h * 0.26))}" data-value="${v}" data-format="${esc(fmtStringFor(d.series[0]?.name, v))}">${fmtSeries(d.series[0]?.name, v)}</text>
+<text x="24" y="${valueY}" class="countup" font-family="${kt.font ?? 'system-ui'}" font-weight="800" fill="${kt.ink}" font-size="${DESIGN === 'IBCS' ? 32 : Math.max(16, Math.min(34, h * 0.26, (w - 48) / Math.max(1, fmtSeries(d.series[0]?.name, v).length * 0.62)))}" data-value="${v}" data-format="${esc(fmtStringFor(d.series[0]?.name, v))}"><title>${esc(fmtSeries(d.series[0]?.name, v))}</title>${esc(fitText(fmtSeries(d.series[0]?.name, v), w - 48, 24))}</text>
 ${delta !== null && deltaY < h - 6 ? `<text x="24" y="${deltaY}" font-size="13" font-weight="700" fill="${delta >= 0 ? '#16a34a' : '#e5484d'}">${delta >= 0 ? '▲' : '▼'} ${Math.abs(delta).toFixed(1)}%</text>${w > 150 ? `<text x="92" y="${deltaY}" font-size="12" fill="${kt.ink}" opacity=".75">vs previous (${fmtSeries(d.series[0]?.name, prev ?? 0)})</text>` : ''}` : ''}
 ${targetRow}
 ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : delta !== null ? deltaY : valueY) + 10)}`
@@ -1449,7 +1636,7 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
       const shown = Math.min(cells.length, fitRows(18))
       const footerH = cells.length > shown ? 16 : 0
       const rh = (h - top - 12 - footerH) / Math.max(shown, 1)
-      return cells.slice(0, shown).map(([lab, val, raw, srName], i) => `<rect class="fade datum" data-index="${i}" data-value="${raw ?? 0}" style="animation-delay:${i * 40}ms" x="10" y="${top + 8 + i * rh}" width="${Math.max(10, w - 20)}" height="${Math.max(2, rh - 2)}" rx="5" fill="${PAL[i % 10]}" opacity=".08"><title>${esc(String(lab))}: ${esc(String(val))}</title></rect><text x="18" y="${top + 8 + i * rh + rh / 2}" class="l"><title>${esc(String(lab))}</title>${esc(fitText(String(lab), w * 0.58, 10))}</text><text x="${w - 18}" y="${top + 8 + i * rh + rh / 2}" text-anchor="end" class="${raw !== null ? 'bar-label' : 'v'}"${raw !== null ? ` data-index="${i}" data-value="${raw}" data-format="${esc(fmtStringFor(srName, raw))}"` : ''}>${esc(fitText(String(val), w * 0.34, 12))}</text><line x1="14" y1="${top + 8 + (i + 1) * rh}" x2="${w - 14}" y2="${top + 8 + (i + 1) * rh}" stroke="rgba(100,116,139,.2)"/>`).join('')
+      return cells.slice(0, shown).map(([lab, val, raw, srName], i) => `<rect class="fade datum" data-index="${i}" data-pos="${i}" data-src-index="${i}" data-value="${raw ?? 0}" style="animation-delay:${i * 40}ms" x="10" y="${top + 8 + i * rh}" width="${Math.max(10, w - 20)}" height="${Math.max(2, rh - 2)}" rx="5" fill="${PAL[i % 10]}" opacity=".08"><title>${esc(String(lab))}: ${esc(String(val))}</title></rect><text x="18" y="${top + 8 + i * rh + rh / 2}" class="l"><title>${esc(String(lab))}</title>${esc(fitText(String(lab), w * 0.58, 10))}</text><text x="${w - 18}" y="${top + 8 + i * rh + rh / 2}" text-anchor="end" class="${raw !== null ? 'bar-label' : 'v'}"${raw !== null ? ` data-index="${i}" data-value="${raw}" data-format="${esc(fmtStringFor(srName, raw))}"` : ''}>${esc(fitText(String(val), w * 0.34, 12))}</text><line x1="14" y1="${top + 8 + (i + 1) * rh}" x2="${w - 14}" y2="${top + 8 + (i + 1) * rh}" stroke="rgba(100,116,139,.2)"/>`).join('')
         + (cells.length > shown ? `<rect x="0" y="${h - 18}" width="${w}" height="18" fill="${BG}"/><text x="${w - 12}" y="${h - 6}" text-anchor="end" class="l">+${cells.length - shown} more</text>` : '')
     }
     case 'table': case 'matrix': {
@@ -1457,18 +1644,21 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
       // value exported as its scalar total duplicates the measure).
       const rawHeaders = d.headers?.length ? d.headers : ['Category', ...d.series.map((sr) => sr.name)]
       const rawRows = d.rows?.length ? d.rows : labels.map((l, i) => [l, ...d.series.map((sr) => compact(sr.values[i] ?? 0))])
-      const keep = rawHeaders.map((_, c) => c === 0 || !rawHeaders.some((_, p) => p < c && rawRows.length > 0 && rawRows.every((r) => r[p] === r[c])))
+      const keep = rawHeaders.map((_, c) => c === 0 || !(rawHeaders.some((_, p) => p < c && rawRows.length > 0 && rawRows.every((r) => r[p] === r[c])) || (c > 0 && rawHeaders[c].trim().toLowerCase() === rawHeaders[c-1].trim().toLowerCase())))
       const headers = rawHeaders.filter((_, c) => keep[c])
       let rows = rawRows.map((r) => r.filter((_, c) => keep[c]))
+      let rowSrc = rows.map((_, i) => src(i))
       // Chronological months: summarized rows arrive alphabetically
       // (Apr, Aug, Dec, Feb…); sort by year then month when present.
       const monthCol = headers.findIndex((hd, c) => /month/i.test(hd) || (rows.length > 0 && rows.filter((r) => monthIndex(r[c] ?? '') >= 0).length * 2 >= rows.length))
       if (monthCol >= 0 && rows.some((r) => monthIndex(r[monthCol] ?? '') >= 0)) {
         const yearCol = headers.findIndex((hd) => /^year$/i.test(hd.trim()))
-        rows = rows.slice().sort((a, b) =>
+        const paired = rows.map((r, i) => [r, rowSrc[i]] as const).sort(([a], [b]) =>
           (yearCol >= 0 ? (num(a[yearCol]) || 0) - (num(b[yearCol]) || 0) : 0)
           || monthIndex(a[monthCol] ?? '') - monthIndex(b[monthCol] ?? '')
           || String(a[monthCol]).localeCompare(String(b[monthCol])))
+        rows = paired.map(([r]) => r)
+        rowSrc = paired.map(([, i]) => i)
       }
       const cols = Math.max(headers.length, 1)
       // Text columns (Category, Subcategory, Month…) are left-aligned and
@@ -1496,22 +1686,25 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
       s += rows.slice(0, shown).map((row, i) => {
         const y = rowStart + (i + 1) * rh - 4
         const firstNum = row.findIndex((cell, c) => numericCol[c] && !Number.isNaN(num(cell)))
-        const rowDatum = `<rect class="fade datum" data-index="${i}" data-value="${firstNum >= 0 ? num(row[firstNum]) : 0}" style="animation-delay:${i * 30}ms" x="8" y="${y - rh + 5}" width="${Math.max(10, w - 16)}" height="${Math.max(2, rh - 3)}" rx="4" fill="${PAL[i % 10]}" opacity="${id === 'matrix' ? 0 : 0.07}"><title>${esc(String(row[0] ?? ''))}</title></rect>`
+        const rowDatum = `<rect class="fade datum" data-index="${i}" data-pos="${i}" data-src-index="${rowSrc[i] ?? i}" data-value="${firstNum >= 0 ? num(row[firstNum]) : 0}" style="animation-delay:${i * 30}ms" x="8" y="${y - rh + 5}" width="${Math.max(10, w - 16)}" height="${Math.max(2, rh - 3)}" rx="4" fill="${PAL[i % 10]}" opacity="${id === 'matrix' ? 0 : 0.07}"><title>${esc(String(row[0] ?? ''))}</title></rect>`
         return rowDatum + row.slice(0, cols).map((cell, c) => {
           const yearLike = /^(year|id|code|rank)$/i.test(headers[c].trim())
           const heatCell = id === 'matrix' && numericCol[c] && !yearLike && !Number.isNaN(num(cell))
           const heatOpacity = 0.08 + 0.75 * (Math.abs(num(cell)) / colMax[c])
           const heat = heatCell
             ? `<rect x="${colX[c]}" y="${y - rh + 5}" width="${Math.max(1, colW[c] - 3)}" height="${Math.max(1, rh - 3)}" rx="3" fill="${PAL[0]}" opacity="${heatOpacity}"/>` : ''
-          const shownCell = numericCol[c] && !yearLike && !Number.isNaN(num(cell)) && d.rows?.length ? formatWithString(num(cell), FORMATS[headers[c]]) : cell
+          // Any numeric-looking cell is formatted (a mixed column used to
+          // leak the raw CSV float, e.g. 25598.64999999999, verbatim).
+          const shownCell = (c > 0 || numericCol[c]) && !yearLike && !Number.isNaN(num(cell)) && String(cell).trim() !== '' && d.rows?.length
+            ? formatWithString(num(cell), FORMATS[headers[c]]) : cell
           // Inline style, not a fill attribute: the .l class fill wins over
           // presentation attributes and left grey-blue text on blue cells.
           const cellStyle = heatCell ? ` style="fill:${heatInk(heatOpacity)};font-weight:700"` : ''
           const counts = c === firstNum
-          return `${heat}<text x="${cellX(c)}" y="${y}"${anchor(c)} class="${counts ? 'bar-label' : 'l'}"${counts ? ` data-index="${i}" data-value="${num(cell)}" data-format="${esc(fmtStringFor(headers[c], num(cell)))}"` : ''}${cellStyle}><title>${esc(String(cell))}</title>${esc(fitText(String(shownCell), colW[c] - 10, 10))}</text>`
+          return `${heat}<text x="${cellX(c)}" y="${y}"${anchor(c)} class="${counts ? 'bar-label' : 'l'}"${counts ? ` data-index="${i}" data-pos="${i}" data-src-index="${rowSrc[i] ?? i}" data-value="${num(cell)}" data-format="${esc(fmtStringFor(headers[c], num(cell)))}"` : ''}${cellStyle}><title>${esc(String(shownCell))}</title>${esc(fitText(String(shownCell), colW[c] - 10, 10))}</text>`
         }).join('')
       }).join('')
-      return s + (rows.length > shown ? `<rect x="0" y="${h - 18}" width="${w}" height="18" fill="${BG}"/><text x="${w - 12}" y="${h - 6}" text-anchor="end" class="l">+${rows.length - shown} more rows</text>` : '')
+      return s + (rows.length > shown ? `<rect x="0" y="${h - 18}" width="${w}" height="18" fill="${BG}"/><rect x="${w - 7}" y="${rowStart}" width="4" height="${Math.max(12, (h - rowStart - 22) * shown / rows.length)}" rx="2" fill="${PAL[0]}" opacity=".45"/><text x="${w - 16}" y="${h - 6}" text-anchor="end" class="l">+${rows.length - shown} more rows, scroll for all</text>` : '')
     }
     case 'treemap': {
       // Two proportional rows (largest first) instead of one strip where
@@ -1519,9 +1712,9 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
       // to the tile with the full name in <title>.
       const y = top + 8
       const W = Math.max(20, w - 24), H = Math.max(20, h - top - 20)
-      const sortedAll = vals.map((v, i) => [Math.abs(v), labels[i], v] as const).sort((a, b) => b[0] - a[0])
+      const sortedAll = vals.map((v, i) => [Math.abs(v), labels[i], v, src(i)] as const).sort((a, b) => b[0] - a[0] || a[3] - b[3])
       const sorted = sortedAll.length > 12
-        ? [...sortedAll.slice(0, 11), [sortedAll.slice(11).reduce((a, b) => a + b[0], 0), 'Other', sortedAll.slice(11).reduce((a, b) => a + b[2], 0)] as const]
+        ? [...sortedAll.slice(0, 11), [sortedAll.slice(11).reduce((a, b) => a + b[0], 0), 'Other', sortedAll.slice(11).reduce((a, b) => a + b[2], 0), -1] as const]
         : sortedAll
       const weights = magTotal > 0 ? sorted.map((t) => t[0]) : sorted.map(() => 1)
       const wTotal = weights.reduce((a, b) => a + b, 0) || 1
@@ -1539,13 +1732,13 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
         const rh = (H * row.weight) / wTotal
         const ry = y + rows.slice(0, r).reduce((a, x) => a + (H * x.weight) / wTotal, 0)
         let x = 12
-        return row.items.map(([, lab, v], j) => {
+        return row.items.map(([, lab, v, orig], j) => {
           const bw = (W * weights[index]) / (row.weight || 1)
           const i = index++
           const label = bw > 34 && rh > 26
-            ? `<text x="${x + 7}" y="${ry + 17}" fill="#fff" font-size="11" font-weight="700"><title>${esc(String(lab))}: ${fmtSeries(d.series[0]?.name, v)}</title>${esc(fitText(String(lab), bw - 14, 11))}</text>${rh > 44 ? `<text class="bar-label" data-index="${i}" data-value="${v}" data-format="${esc(fmtStringFor(d.series[0]?.name, v))}" x="${x + 7}" y="${ry + 33}" fill="#fff" font-size="10">${esc(fitText(fmtSeries(d.series[0]?.name, v), bw - 14, 10))}</text>` : ''}`
+            ? `<text x="${x + 7}" y="${ry + 17}" fill="#fff" font-size="11" font-weight="700"><title>${esc(String(lab))}: ${fmtSeries(d.series[0]?.name, v)}</title>${esc(fitText(String(lab), bw - 14, 11))}</text>${rh > 44 ? `<text class="bar-label" data-index="${i}" data-pos="${i}" data-src-index="${orig}" data-value="${v}" data-format="${esc(fmtStringFor(d.series[0]?.name, v))}" x="${x + 7}" y="${ry + 33}" fill="#fff" font-size="10">${esc(fitText(fmtSeries(d.series[0]?.name, v), bw - 14, 10))}</text>` : ''}`
             : ''
-          const s = `<rect class="fade datum" data-index="${i}" data-value="${v}" style="animation-delay:${i * 50}ms" x="${x}" y="${ry}" width="${Math.max(1, bw - 3)}" height="${Math.max(1, rh - 3)}" rx="6" fill="${PAL[i % 10]}"><title>${esc(String(lab))}: ${fmtSeries(d.series[0]?.name, v)}</title></rect>${label}`
+          const s = `<rect class="fade datum" data-index="${i}" data-pos="${i}" data-src-index="${orig}" data-value="${v}" style="animation-delay:${i * 50}ms" x="${x}" y="${ry}" width="${Math.max(1, bw - 3)}" height="${Math.max(1, rh - 3)}" rx="6" fill="${colorFor(i)}"><title>${esc(String(lab))}: ${fmtSeries(d.series[0]?.name, v)}</title></rect>${label}`
           x += bw
           void j
           return s
@@ -1553,6 +1746,55 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
       }).join('')
     }
     case 'chord': case 'network': case 'decomposition': {
+      // Chord with a two-dimension cross-tab draws real arcs + ribbons
+      // from the matrix (node arc = in+out total, ribbon = cell flow),
+      // not a hub with spokes that ignores the second dimension.
+      const chordCt = id === 'chord' ? crossTab(d) : null
+      if (chordCt) {
+        const allNodes = [...new Set([...chordCt.rows, ...chordCt.cols])]
+        const nodes = allNodes.slice(0, 12)
+        const flowOf = (a: string, b: string) => Math.abs(chordCt.cells.get(cellKey(a, b)) ?? 0)
+        const nodeTotal = nodes.map((n) => nodes.reduce((acc, m) => acc + flowOf(n, m) + flowOf(m, n), 0))
+        const grand = nodeTotal.reduce((a, b) => a + b, 0) || 1
+        const gap = 0.03
+        const arcs: { a0: number; a1: number }[] = []
+        let ang = -Math.PI / 2
+        nodes.forEach((_, i) => {
+          const sweep = Math.max(0.02, (nodeTotal[i] / grand) * Math.PI * 2 - gap)
+          arcs.push({ a0: ang, a1: ang + sweep })
+          ang += sweep + gap
+        })
+        const pt = (a: number, r: number) => `${cx + r * Math.cos(a)},${cy + r * Math.sin(a)}`
+        const used = nodes.map(() => 0)
+        let flowPos = 0
+        const ribbons = nodes.flatMap((a, ai) => nodes.map((b, bi) => {
+          const v = chordCt.cells.get(cellKey(a, b))
+          if (v === undefined || v === 0) return ''
+          const wgt = Math.abs(v)
+          const aSweep = (arcs[ai].a1 - arcs[ai].a0) * (nodeTotal[ai] ? wgt / nodeTotal[ai] : 0)
+          const bSweep = (arcs[bi].a1 - arcs[bi].a0) * (nodeTotal[bi] ? wgt / nodeTotal[bi] : 0)
+          const a0 = arcs[ai].a0 + used[ai]; used[ai] += aSweep
+          const b0 = arcs[bi].a0 + used[bi]; used[bi] += bSweep
+          const seen = chordCt.cellRows.get(cellKey(a, b))
+          const color = DESIGN === 'Mono' ? monoFor(ai) : colorFor(ai)
+          return `<path class="fade datum" data-index="${flowPos++}" data-pos="${flowPos++}" data-src-index="${seen && seen.count === 1 ? seen.first : -1}" data-value="${v}" style="animation-delay:${flowPos * 40}ms${DESIGN === 'Glow' ? ';filter:drop-shadow(0 0 5px rgba(17,141,255,.65))' : ''}" d="M${pt(a0, R)} A${R},${R} 0 0 1 ${pt(a0 + aSweep, R)} Q${cx},${cy} ${pt(b0 + bSweep, R)} A${R},${R} 0 0 1 ${pt(b0, R)} Q${cx},${cy} ${pt(a0, R)} Z" fill="${color}" opacity=".42"><title>${esc(a)} → ${esc(b)}: ${fmtSeries(chordCt.valueName, v)}</title></path>`
+        })).join('')
+        const arcSvg = nodes.map((n, i) => {
+          const mid = (arcs[i].a0 + arcs[i].a1) / 2
+          const cos = Math.cos(mid)
+          const lx = Math.min(Math.max(cx + (R + 8) * cos, 4), w - 4)
+          const ly = Math.min(Math.max(cy + (R + 8) * Math.sin(mid) + 3, top + 8), h - 4)
+          const anchor = cos > 0.3 ? 'start' : cos < -0.3 ? 'end' : 'middle'
+          const room = anchor === 'start' ? w - lx - 4 : anchor === 'end' ? lx - 4 : 80
+          const color = DESIGN === 'Mono' ? monoFor(i) : colorFor(i)
+          return `<path class="fade" d="M${pt(arcs[i].a0, R)} A${R},${R} 0 ${arcs[i].a1 - arcs[i].a0 > Math.PI ? 1 : 0} 1 ${pt(arcs[i].a1, R)}" fill="none" stroke="${color}" stroke-width="9"><title>${esc(n)}: ${fmtSeries(chordCt.valueName, (chordCt.rowTotals.get(n) ?? 0) + (chordCt.colTotals.get(n) ?? 0))}</title></path><text x="${lx}" y="${ly}" text-anchor="${anchor}" class="l"><title>${esc(n)}</title>${esc(fitText(n, Math.max(18, room), 10))}</text>`
+        }).join('')
+        const centreText = fmtSeries(chordCt.valueName, chordCt.total)
+        const centreFs = Math.max(8, Math.min(15, (R * 0.9) / Math.max(1, centreText.length * 0.62)))
+        return ribbons + arcSvg
+          + `<text x="${cx}" y="${cy + centreFs * 0.36}" text-anchor="middle" class="pie-center" data-value="${chordCt.total}" data-format="${esc(fmtStringFor(chordCt.valueName, chordCt.total))}" data-label="${esc(chordCt.valueName)}" font-size="${centreFs.toFixed(1)}"><title>${esc(centreText)}</title>${esc(fitText(centreText, R * 0.95, centreFs))}</text>`
+          + (allNodes.length > nodes.length ? `<text x="${w - 12}" y="${h - 6}" text-anchor="end" class="l">+${allNodes.length - nodes.length} more</text>` : '')
+      }
       const nodes = labels.slice(0, 10)
       const pos = nodes.map((_, i) => {
         const ang = (i / Math.max(nodes.length, 1)) * Math.PI * 2 - Math.PI / 2
@@ -1572,15 +1814,20 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
         s += nodes.map((lab, i) => {
           const x = 12 + ((w - 24) * (i + 0.5)) / Math.max(nodes.length, 1)
           const midY = (top + 38 + nodeY) / 2
-          return `<path class="fade" d="M${cx},${top + 38} C${cx},${midY} ${x},${midY} ${x},${nodeY}" fill="none" stroke="${PAL[i % 10]}" stroke-width="${2 + 8 * (magTotal ? Math.abs(vals[i]) / magTotal : 0)}" opacity=".7"/><rect class="fade datum" data-index="${i}" data-value="${vals[i]}" style="animation-delay:${i * 50}ms" x="${Math.max(2, x - nodeW / 2)}" y="${nodeY}" width="${nodeW}" height="${nodeH}" rx="8" fill="${PAL[i % 10]}"><title>${esc(String(lab))}: ${fmtSeries(d.series[0]?.name, vals[i])}</title></rect><text x="${x}" y="${nodeY + nodeH / 2 - 2}" text-anchor="middle" fill="${inkFor(PAL[i % 10])}" font-size="10" font-weight="700"><title>${esc(String(lab))}</title>${esc(fitText(String(lab), nodeW - 8, 10))}</text><text class="bar-label" data-index="${i}" data-value="${vals[i]}" data-format="${esc(fmtStringFor(d.series[0]?.name, vals[i]))}" x="${x}" y="${nodeY + nodeH / 2 + 13}" text-anchor="middle" fill="${inkFor(PAL[i % 10])}" font-size="10" style="fill:${inkFor(PAL[i % 10])}">${esc(fmtSeries(d.series[0]?.name, vals[i]))}</text>`
+          return `<path class="fade" d="M${cx},${top + 38} C${cx},${midY} ${x},${midY} ${x},${nodeY}" fill="none" stroke="${PAL[i % 10]}" stroke-width="${2 + 8 * (magTotal ? Math.abs(vals[i]) / magTotal : 0)}" opacity=".7"/><rect class="fade datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${vals[i]}" style="animation-delay:${i * 50}ms" x="${Math.max(2, x - nodeW / 2)}" y="${nodeY}" width="${nodeW}" height="${nodeH}" rx="8" fill="${PAL[i % 10]}"><title>${esc(String(lab))}: ${fmtSeries(d.series[0]?.name, vals[i])}</title></rect><text x="${x}" y="${nodeY + nodeH / 2 - 2}" text-anchor="middle" fill="${inkFor(PAL[i % 10])}" font-size="10" font-weight="700"><title>${esc(String(lab))}</title>${esc(fitText(String(lab), nodeW - 8, 10))}</text><text class="bar-label" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${vals[i]}" data-format="${esc(fmtStringFor(d.series[0]?.name, vals[i]))}" x="${x}" y="${nodeY + nodeH / 2 + 13}" text-anchor="middle" fill="${inkFor(PAL[i % 10])}" font-size="10" style="fill:${inkFor(PAL[i % 10])}">${esc(fmtSeries(d.series[0]?.name, vals[i]))}</text>`
         }).join('')
         return s + (labels.length > nodes.length ? `<text x="${w - 12}" y="${h - 6}" text-anchor="end" class="l">+${labels.length - nodes.length} more</text>` : '')
       }
-      s += pos.map((p, i) => `<path class="fade" d="M${cx},${cy} Q${(cx + p[0]) / 2},${(cy + p[1]) / 2} ${p[0]},${p[1]}" fill="none" stroke="${PAL[i % 10]}" stroke-width="${1 + 5 * (Math.abs(vals[i]) / max)}" opacity=".45"/>`).join('')
-      s += `<circle class="fade" cx="${cx}" cy="${cy}" r="17" fill="#173f5f"/><text x="${cx}" y="${cy + 3}" text-anchor="middle" class="pie-center" data-value="${total}" data-format="${esc(fmtStringFor(d.series[0]?.name, total))}" data-label="${esc(d.series[0]?.name ?? 'Total')}" font-size="9" style="fill:#fff">${esc(fmtSeries(d.series[0]?.name, total))}</text>`
+      s += pos.map((p, i) => `<path class="fade" d="M${cx},${cy} Q${(cx + p[0]) / 2},${(cy + p[1]) / 2} ${p[0]},${p[1]}" fill="none" stroke="${designColor(i)}" stroke-width="${1 + 5 * (Math.abs(vals[i]) / max)}" opacity=".45"/>`).join('')
+      {
+        const centreText = fmtSeries(d.series[0]?.name, total)
+        const centreR = Math.max(17, Math.min(30, R * 0.24))
+        const centreFs = Math.max(7, Math.min(11, (centreR * 1.8) / Math.max(1, centreText.length * 0.62)))
+        s += `<circle class="fade" cx="${cx}" cy="${cy}" r="${centreR}" fill="#173f5f"/><text x="${cx}" y="${cy + centreFs * 0.36}" text-anchor="middle" class="pie-center" data-value="${total}" data-format="${esc(fmtStringFor(d.series[0]?.name, total))}" data-label="${esc(d.series[0]?.name ?? 'Total')}" font-size="${centreFs.toFixed(1)}" style="fill:#fff"><title>${esc(centreText)}</title>${esc(fitText(centreText, centreR * 1.85, centreFs))}</text>`
+      }
       s += pos.map((p, i) => {
         const r = 9 + 15 * (Math.abs(vals[i]) / max)
-        return `<circle class="pop datum" data-index="${i}" data-value="${vals[i]}" style="animation-delay:${i * 60}ms" cx="${p[0]}" cy="${p[1]}" r="${r}" fill="${PAL[i % 10]}"><title>${esc(String(nodes[i]))}: ${fmtSeries(d.series[0]?.name, vals[i])}</title></circle><text x="${p[0]}" y="${p[1] + 3}" text-anchor="middle" fill="#fff" font-size="9" font-weight="700"><title>${esc(String(nodes[i]))}</title>${esc(fitText(String(nodes[i]), r * 1.7, 9))}</text>`
+        return `<circle class="pop datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${vals[i]}" style="animation-delay:${i * 60}ms${DESIGN === 'Glow' ? ';filter:drop-shadow(0 0 6px rgba(17,141,255,.65))' : ''}" cx="${p[0]}" cy="${p[1]}" r="${r}" fill="${designColor(i)}"><title>${esc(String(nodes[i]))}: ${fmtSeries(d.series[0]?.name, vals[i])}</title></circle><text x="${p[0]}" y="${p[1] + 3}" text-anchor="middle" fill="#fff" font-size="9" font-weight="700"><title>${esc(String(nodes[i]))}</title>${esc(fitText(String(nodes[i]), r * 1.7, 9))}</text>`
       }).join('')
       return s + (labels.length > nodes.length ? `<text x="${w - 12}" y="${h - 6}" text-anchor="end" class="l">+${labels.length - nodes.length} more</text>` : '')
     }
@@ -1595,25 +1842,39 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
         const tx = lx + (tw * Math.min(target, max)) / max
         const title = `${esc(String(labels[i] ?? ''))}: ${fmtSeries(d.series[0]?.name, v)}${id === 'bullet' ? ` · target ${fmtSeries(d.series[1]?.name ?? d.series[0]?.name, target)}` : ''}`
         const bar = id === 'bullet'
-          ? `<rect x="${lx}" y="${y - rh * 0.32}" width="${tw}" height="${Math.max(2, rh * 0.64)}" rx="4" fill="rgba(100,116,139,.18)"/><rect class="fade datum" data-index="${i}" data-value="${v}" style="animation-delay:${i * 40}ms" x="${lx}" y="${y - rh * 0.2}" width="${Math.max(1, x2 - lx)}" height="${Math.max(2, rh * 0.4)}" rx="3" fill="${PAL[i % 10]}"><title>${title}</title></rect><line x1="${tx}" y1="${y - rh * 0.42}" x2="${tx}" y2="${y + rh * 0.42}" stroke="#173f5f" stroke-width="3"/>`
-          : `<line class="fade" x1="${lx}" y1="${y}" x2="${x2}" y2="${y}" stroke="${PAL[i % 10]}" stroke-width="3"/><circle class="pop datum" data-index="${i}" data-value="${v}" style="animation-delay:${i * 40}ms" cx="${x2}" cy="${y}" r="7" fill="${PAL[i % 10]}"><title>${title}</title></circle>`
-        return `<text x="${lx - 8}" y="${y + 3}" text-anchor="end" class="l"><title>${esc(String(labels[i] ?? ''))}</title>${esc(fitText(String(labels[i] ?? ''), lx - 14, 10))}</text>${bar}<text class="bar-label" data-index="${i}" data-value="${v}" data-format="${esc(fmtStringFor(d.series[0]?.name, v))}" x="${w - 12}" y="${y + 3}" text-anchor="end">${esc(fmtSeries(d.series[0]?.name, v))}</text>`
+          ? `<rect x="${lx}" y="${y - rh * 0.32}" width="${tw}" height="${Math.max(2, rh * 0.64)}" rx="4" fill="rgba(100,116,139,.18)"/><rect class="fade datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" style="animation-delay:${i * 40}ms" x="${lx}" y="${y - rh * 0.2}" width="${Math.max(1, x2 - lx)}" height="${Math.max(2, rh * 0.4)}" rx="3" fill="${PAL[i % 10]}"><title>${title}</title></rect><line x1="${tx}" y1="${y - rh * 0.42}" x2="${tx}" y2="${y + rh * 0.42}" stroke="#173f5f" stroke-width="3"/>`
+          : `<line class="fade" x1="${lx}" y1="${y}" x2="${x2}" y2="${y}" stroke="${PAL[i % 10]}" stroke-width="3"/><circle class="pop datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" style="animation-delay:${i * 40}ms" cx="${x2}" cy="${y}" r="7" fill="${PAL[i % 10]}"><title>${title}</title></circle>`
+        return `<text x="${lx - 8}" y="${y + 3}" text-anchor="end" class="l"><title>${esc(String(labels[i] ?? ''))}</title>${esc(fitText(String(labels[i] ?? ''), lx - 14, 10))}</text>${bar}<text class="bar-label" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" data-format="${esc(fmtStringFor(d.series[0]?.name, v))}" x="${w - 12}" y="${y + 3}" text-anchor="end">${esc(fmtSeries(d.series[0]?.name, v))}</text>`
       }).join('') + moreNote(shown)
     }
     case 'calendar': {
-      const cols = 14, rows = Math.ceil(vals.length / cols)
-      const legendRows = Math.ceil(Math.min(labels.length, 6) / (w < 340 ? 2 : 3))
-      const legendH = legendRows * 15 + 10
-      const cw = (w - 24) / cols, ch = Math.max(2, Math.min(cw, (h - top - legendH - 12) / Math.max(rows, 1)))
-      return vals.map((v, i) => `<rect class="fade datum" data-index="${i}" data-value="${v}" style="animation-delay:${i * 25}ms" x="${12 + (i % cols) * cw + 1.5}" y="${top + 8 + Math.floor(i / cols) * ch + 1.5}" width="${Math.max(1, cw - 3)}" height="${Math.max(1, ch - 3)}" rx="3" fill="${PAL[6]}" opacity="${0.12 + 0.88 * (Math.abs(v) / max)}"><title>${esc(String(labels[i] ?? ''))}: ${fmtSeries(d.series[0]?.name, v)}</title></rect>`).join('')
-        + legend(labels, vals, w, h, d.series[0]?.name)
+      const lay = calendarLayout(labels.map(String), w, h, top)
+      const fill = DESIGN === 'Mono' ? '#52525b' : PAL[6]
+      const heads = lay.headers.map((hd, i) =>
+        `<text x="${12 + i * lay.cw + lay.cw / 2}" y="${top + 16}" text-anchor="middle" class="l">${hd}</text>`).join('')
+      const empties = lay.empties.map((c) =>
+        `<rect class="calendar-empty" x="${c.x + 1.5}" y="${c.y + 1.5}" width="${Math.max(1, c.cw - 3)}" height="${Math.max(1, c.ch - 3)}" rx="3" fill="rgba(100,116,139,.12)"/>`).join('')
+      const cells = lay.cells.map((c) => {
+        const v = vals[c.i]
+        return `<rect class="fade datum" data-index="${c.i}" data-pos="${c.i}" data-src-index="${src(c.i)}" data-value="${v}" style="animation-delay:${c.i * 25}ms${DESIGN === 'Glow' ? ';filter:drop-shadow(0 0 5px rgba(34,160,107,.7))' : ''}" x="${c.x + 1.5}" y="${c.y + 1.5}" width="${Math.max(1, c.cw - 3)}" height="${Math.max(1, c.ch - 3)}" rx="3" fill="${fill}" opacity="${0.12 + 0.88 * (Math.abs(v) / max)}"><title>${esc(String(labels[c.i] ?? ''))}: ${fmtSeries(d.series[0]?.name, v)}</title></rect>`
+      }).join('')
+      // Scale legend in the cell colour/opacity ramp (the category legend
+      // used palette colours the cells never had).
+      const steps = [0.12, 0.34, 0.56, 0.78, 1]
+      const nameW = Math.min(w * 0.3, 90)
+      const stepsX = 18 + nameW
+      const stepW = Math.max(7, Math.min(16, (w - stepsX - 64) / steps.length))
+      const scale = `<text x="12" y="${h - 8}" class="l">${esc(fitText(`${d.series[0]?.name ?? 'Value'} low`, nameW, 10))}</text>`
+        + steps.map((o, i) => `<rect x="${stepsX + i * stepW}" y="${h - 17}" width="${Math.max(4, stepW - 3)}" height="9" rx="2" fill="${fill}" opacity="${o}"/>`).join('')
+        + `<text x="${w - 8}" y="${h - 8}" text-anchor="end" class="l">${esc(fitText(`high ${fmtSeries(d.series[0]?.name, max)}`, 62, 10))}</text>`
+      return heads + empties + cells + scale
     }
     case 'wordcloud': {
       // Flow layout (largest first): pseudo-random placement overlapped
       // badly in short-wide visuals. Estimate word widths, wrap rows.
       const placed = wordcloudLayout(d, w, h, top)
       const out = placed.map((it, pos) =>
-        `<text class="pop datum" data-index="${pos}" data-value="${it.v}" style="animation-delay:${it.i * 70}ms" x="${it.x}" y="${it.y + it.fs}" font-size="${it.fs}" font-weight="800" fill="${PAL[it.i % 10]}" opacity=".9"><title>${esc(String(labels[it.i] ?? ''))}: ${fmtSeries(d.series[0]?.name, it.v)}</title>${esc(it.text)}</text>`).join('')
+        `<text class="pop datum" data-index="${pos}" data-pos="${pos}" data-src-index="${src(it.i)}" data-value="${it.v}" style="animation-delay:${it.i * 70}ms" x="${it.x}" y="${it.y + it.fs}" font-size="${it.fs}" font-weight="800" fill="${colorFor(it.i)}" opacity=".9"><title>${esc(String(labels[it.i] ?? ''))}: ${fmtSeries(d.series[0]?.name, it.v)}</title>${esc(it.text)}</text>`).join('')
       return out + (placed.length < vals.length ? `<text x="${w - 12}" y="${h - 6}" text-anchor="end" class="l">+${vals.length - placed.length} more</text>` : '')
     }
     case 'parallel': {
@@ -1626,23 +1887,28 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
           const smin = Math.min(...sr.values), smax = Math.max(...sr.values)
           return [ax(c), top + 18 + Math.max(10, h - top - 52) * (1 - ((sr.values[i] ?? 0) - smin) / ((smax - smin) || 1))] as const
         })
-        return `<path class="line datum" data-index="${i}" data-value="${d.series[0]?.values[i] ?? 0}" style="animation-delay:${i * 50}ms" d="${pathOf(p as [number, number][])}" fill="none" stroke="${PAL[i % 10]}" stroke-width="2" opacity=".75"><title>${esc(String(lab))}: ${d.series.map((sr) => `${esc(sr.name)} ${fmtSeries(sr.name, sr.values[i] ?? 0)}`).join(' · ')}</title></path>`
+        return `<path class="line datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${d.series[0]?.values[i] ?? 0}" style="animation-delay:${i * 50}ms" d="${pathOf(p as [number, number][])}" fill="none" stroke="${PAL[i % 10]}" stroke-width="2" opacity=".75"><title>${esc(String(lab))}: ${d.series.map((sr) => `${esc(sr.name)} ${fmtSeries(sr.name, sr.values[i] ?? 0)}`).join(' · ')}</title></path>`
       }).join('')
       return s
     }
     case 'stream': case 'horizon': case 'ridge': {
       if (id === 'stream') {
         const multi = d.series.length > 1
-        const a = axes(w, h, multi ? top + 16 : top, max, labels)
         const layers = d.series.map((sr) => ({ name: sr.name, values: sr.values.map(Math.abs) }))
         const stacked = vals.map((_, i) => layers.reduce((acc, x) => acc + (x.values[i] ?? 0), 0))
-        const topEdge = pts(stacked, a.L, a.pw, a.T, a.ph, max * 1.9)
+        // Axis and geometry share the stacked-total domain: the axis used
+        // the first series' max while layers were drawn to 1.9x it, so
+        // three series of 100 clipped above the plot (y < 0).
+        const domain = Math.max(...stacked, 1e-9)
+        const a = axes(w, h, multi ? top + 16 : top, domain, labels, 0, false, d.series[0]?.name)
+        const topEdge = pts(stacked, a.L, a.pw, a.T, a.ph, domain)
         return (multi ? seriesLegend(d.series.map((sr) => sr.name), PAL, w, top + 10) : '') + a.s + layers.map((sr, li) => {
-          const topP = pts(sr.values.map((v, i) => v + layers.slice(0, li).reduce((acc, x) => acc + (x.values[i] ?? 0), 0)), a.L, a.pw, a.T, a.ph, max * 1.9)
-          const botP = pts(layers.slice(0, li).reduce((acc, x) => acc.map((v, i) => v + (x.values[i] ?? 0)), vals.map(() => 0)), a.L, a.pw, a.T, a.ph, max * 1.9).reverse()
-          return `<path class="fade" style="animation-delay:${li * 90}ms" d="${pathOf(topP)} ${botP.map((q) => `L${q[0].toFixed(1)},${q[1].toFixed(1)}`).join(' ')} Z" fill="${PAL[li % 10]}" opacity=".75"><title>${esc(sr.name)}</title></path>`
+          const topP = pts(sr.values.map((v, i) => v + layers.slice(0, li).reduce((acc, x) => acc + (x.values[i] ?? 0), 0)), a.L, a.pw, a.T, a.ph, domain)
+          const botP = pts(layers.slice(0, li).reduce((acc, x) => acc.map((v, i) => v + (x.values[i] ?? 0)), vals.map(() => 0)), a.L, a.pw, a.T, a.ph, domain).reverse()
+          const fill = DESIGN === 'Mono' ? monoFor(li) : PAL[li % 10]
+          return `<path class="fade" style="animation-delay:${li * 90}ms${DESIGN === 'Glow' ? ';filter:drop-shadow(0 0 6px rgba(17,141,255,.65))' : ''}" d="${pathOf(topP)} ${botP.map((q) => `L${q[0].toFixed(1)},${q[1].toFixed(1)}`).join(' ')} Z" fill="${fill}" opacity="${DESIGN === 'Mono' ? 0.45 + li * 0.18 : 0.75}"><title>${esc(sr.name)}</title></path>`
         }).join('')
-          + topEdge.map((q, i) => `<circle class="pop datum" data-index="${i}" data-value="${vals[i]}" style="animation-delay:${i * 40}ms" cx="${q[0]}" cy="${q[1]}" r="3" fill="${PAL[0]}" stroke="#fff" stroke-width="1.5"><title>${esc(String(labels[i] ?? ''))}: ${d.series.map((sr) => `${esc(sr.name)} ${fmtSeries(sr.name, sr.values[i] ?? 0)}`).join(' · ')}</title></circle>`).join('')
+          + topEdge.map((q, i) => `<circle class="pop datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${vals[i]}" style="animation-delay:${i * 40}ms" cx="${q[0]}" cy="${q[1]}" r="3" fill="${PAL[0]}" stroke="#fff" stroke-width="1.5"><title>${esc(String(labels[i] ?? ''))}: ${d.series.map((sr) => `${esc(sr.name)} ${fmtSeries(sr.name, sr.values[i] ?? 0)}`).join(' · ')}</title></circle>`).join('')
       }
       const bands = id === 'horizon' ? 3 : Math.min(d.series.length, 6)
       const bh = Math.max(8, (h - top - 30) / bands)
@@ -1650,7 +1916,7 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
         const slice = id === 'ridge' ? (d.series[b]?.values ?? vals).map(Math.abs) : mag.map((v) => Math.min(max / bands, Math.max(0, v - (max * b) / bands)))
         const p = pts(slice, 52, Math.max(20, w - 70), top + 8 + b * bh, Math.max(4, bh - 6), max / (id === 'horizon' ? bands : 1))
         const datumPts = (id === 'ridge' || b === 0)
-          ? p.map((q, i) => `<circle class="pop datum" data-index="${i}" data-value="${id === 'ridge' ? (d.series[b]?.values[i] ?? 0) : vals[i]}" style="animation-delay:${i * 40}ms" cx="${q[0]}" cy="${q[1]}" r="2.5" fill="${PAL[b % 10]}" stroke="#fff"><title>${esc(String(labels[i] ?? ''))}: ${fmtSeries(id === 'ridge' ? d.series[b]?.name : d.series[0]?.name, id === 'ridge' ? (d.series[b]?.values[i] ?? 0) : vals[i])}</title></circle>`).join('')
+          ? p.map((q, i) => `<circle class="pop datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${id === 'ridge' ? (d.series[b]?.values[i] ?? 0) : vals[i]}" style="animation-delay:${i * 40}ms" cx="${q[0]}" cy="${q[1]}" r="2.5" fill="${PAL[b % 10]}" stroke="#fff"><title>${esc(String(labels[i] ?? ''))}: ${fmtSeries(id === 'ridge' ? d.series[b]?.name : d.series[0]?.name, id === 'ridge' ? (d.series[b]?.values[i] ?? 0) : vals[i])}</title></circle>`).join('')
           : ''
         return `<path class="fade" style="animation-delay:${b * 80}ms" d="${pathOf(p)} L${w - 18},${top + 8 + (b + 1) * bh} L52,${top + 8 + (b + 1) * bh} Z" fill="${PAL[b % 10]}" opacity="${0.35 + b * 0.18}"/><text x="46" y="${top + 8 + b * bh + bh / 2}" text-anchor="end" class="l">${id === 'ridge' ? esc(fitText(String(d.series[b]?.name ?? ''), 40, 10)) : `band ${b + 1}`}</text>${datumPts}`
       }).join('')
@@ -1669,7 +1935,7 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
         const a0 = (i / n) * Math.PI * 2 - Math.PI / 2, a1 = ((i + 1) / n) * Math.PI * 2 - Math.PI / 2
         const r = R * Math.sqrt(Math.abs(v) / max)
         const share = magTotal > 0 ? ((Math.abs(v) / magTotal) * 100).toFixed(1) : '0.0'
-        return `<path class="pop datum" data-index="${i}" data-value="${v}" style="animation-delay:${i * 60}ms" d="M${cx},${cy} L${cx + r * Math.cos(a0)},${cy + r * Math.sin(a0)} A${r},${r} 0 0 1 ${cx + r * Math.cos(a1)},${cy + r * Math.sin(a1)} Z" fill="${PAL[i % 10]}" opacity=".88" stroke="#fff" stroke-width="2"><title>${esc(String(labels[i] ?? ''))}: ${fmtSeries(d.series[0]?.name, v)} · ${share}%</title></path>`
+        return `<path class="pop datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" style="animation-delay:${i * 60}ms" d="M${cx},${cy} L${cx + r * Math.cos(a0)},${cy + r * Math.sin(a0)} A${r},${r} 0 0 1 ${cx + r * Math.cos(a1)},${cy + r * Math.sin(a1)} Z" fill="${PAL[i % 10]}" opacity=".88" stroke="#fff" stroke-width="2"><title>${esc(String(labels[i] ?? ''))}: ${fmtSeries(d.series[0]?.name, v)} · ${share}%</title></path>`
       }).join('')
         + `<text class="pie-center" data-value="${total}" data-format="${esc(fmtStringFor(d.series[0]?.name, total))}" data-label="${esc(d.series[0]?.name ?? 'Total')}" x="${cx}" y="${cy}" text-anchor="middle" font-size="14" opacity="0" style="paint-order:stroke;stroke:#fff;stroke-width:4px"></text><text class="pie-center-label" x="${cx}" y="${cy + 15}" text-anchor="middle" opacity="0" style="paint-order:stroke;stroke:#fff;stroke-width:3px"></text>`
         + legend(labels, vals, w, h, d.series[0]?.name, true)
@@ -1678,15 +1944,40 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
       const semi = DESIGN === 'Semi', sweep = DESIGN === '270°' ? 0.75 : semi ? 0.5 : 1
       const legendRows = Math.ceil(Math.min(labels.length, 6) / (w < 340 ? 2 : 3))
       const legendH = legendRows * 15 + 10
-      const R = Math.max(12, Math.min(w, h - top - legendH) / 2 - 10)
-      const cy = top + (h - top - legendH) / 2
-      const rings = vals.slice(0, 6).map((v, i) => {
-        const r = R * (1 - i * 0.15), c = 2 * Math.PI * r
-        return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="rgba(100,116,139,.18)" stroke-width="11" stroke-dasharray="${c * sweep} ${c}" transform="rotate(${semi ? 180 : -90} ${cx} ${cy})"/><circle class="fade datum" data-index="${i}" data-value="${v}" style="animation-delay:${i * 70}ms" cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${PAL[i % 10]}" stroke-width="11" stroke-linecap="round" stroke-dasharray="${DESIGN === 'Pattern fill' ? '3 7' : `${c * sweep * (Math.abs(v) / max)} ${c}`}" transform="rotate(${semi ? 180 : -90} ${cx} ${cy})"><title>${esc(String(labels[i] ?? ''))}: ${fmtSeries(d.series[0]?.name, v)}</title></circle>`
+      const plotH = Math.max(20, h - top - legendH)
+      // Semi is a half-disc: centre it in the plot area instead of
+      // centring the full circle and leaving the bottom half empty.
+      const R = semi
+        ? Math.max(12, Math.min(w / 2 - 10, plotH - 8))
+        : Math.max(12, Math.min(w, plotH) / 2 - 10)
+      const cy = semi ? top + plotH / 2 + R / 2 : top + plotH / 2
+      const shown = vals.slice(0, 6)
+      const stroke = Math.max(3, Math.min(11, R * 0.13, shown.length > 1 ? (R * 0.75) / shown.length : 11))
+      const rings = shown.map((v, i) => {
+        const r = Math.max(stroke, R * (1 - i * 0.15) - stroke / 2), c = 2 * Math.PI * r
+        const frac = Math.abs(v) / max
+        const arcLen = c * sweep * frac
+        // Pattern fill: dashes only along the value arc, then one big
+        // gap — the pattern used to run the full sweep at any value.
+        let dash = `${arcLen} ${c}`
+        if (DESIGN === 'Pattern fill') {
+          const parts: number[] = []
+          let left = arcLen
+          while (left > 0) { parts.push(Math.min(3, left)); left -= 3; if (left > 0) { parts.push(Math.min(7, left)); left -= 7 } }
+          if (parts.length % 2) parts.push(0)
+          dash = [...parts, c].join(' ')
+        }
+        return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="rgba(100,116,139,.18)" stroke-width="${stroke}" stroke-dasharray="${c * sweep} ${c}" transform="rotate(${semi ? 180 : -90} ${cx} ${cy})"/><circle class="fade datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" style="animation-delay:${i * 70}ms" cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${colorFor(i)}" stroke-width="${stroke}" stroke-linecap="round" stroke-dasharray="${dash}" transform="rotate(${semi ? 180 : -90} ${cx} ${cy})"><title>${esc(String(labels[i] ?? ''))}: ${fmtSeries(d.series[0]?.name, v)} · ${((frac) * 100).toFixed(0)}% of max</title></circle>`
       }).join('')
-      const centre = semi ? '' :
-        `<text class="pie-center" data-value="${total}" data-format="${esc(fmtStringFor(d.series[0]?.name, total))}" data-label="${esc(d.series[0]?.name ?? 'Total')}" x="${cx}" y="${cy}" text-anchor="middle" font-size="15">${esc(fmtSeries(d.series[0]?.name, total))}</text><text class="pie-center-label" x="${cx}" y="${cy + 15}" text-anchor="middle">${esc(fitText(d.series[0]?.name ?? 'Total', R * 0.5, 10))}</text>`
-      return rings + centre + legend(labels, vals, w, h, d.series[0]?.name)
+      const centreText = fmtSeries(d.series[0]?.name, total)
+      const innerR = Math.max(10, R * (1 - Math.max(0, shown.length - 1) * 0.15) - stroke)
+      const centreFs = Math.max(8, Math.min(15, (innerR * 1.8) / Math.max(1, centreText.length * 0.62)))
+      const centreY = semi ? cy - Math.max(10, R * 0.22) : cy
+      const centre =
+        `<text class="pie-center" data-value="${total}" data-format="${esc(fmtStringFor(d.series[0]?.name, total))}" data-label="${esc(d.series[0]?.name ?? 'Total')}" x="${cx}" y="${centreY}" text-anchor="middle" font-size="${centreFs.toFixed(1)}"><title>${esc(centreText)}</title>${esc(fitText(centreText, innerR * 1.85, centreFs))}</text><text class="pie-center-label" x="${cx}" y="${centreY + 15}" text-anchor="middle">${esc(fitText(d.series[0]?.name ?? 'Total', innerR * 1.7, 10))}</text>`
+      // Ring fraction is value/max; the legend says so ("% of max")
+      // instead of implying a share of the total.
+      return rings + centre + legend(labels, vals, w, h, d.series[0]?.name, 'max')
     }
     case 'linear': {
       const vertical = (DESIGN ?? '').includes('Vertical')
@@ -1697,17 +1988,17 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
         const f = Math.abs(v) / max
         if (vertical) {
           const bw = Math.max(14, (w - 40) / Math.max(shown, 1)), x = 20 + i * bw, bh = Math.max(20, h - top - 44)
-          return `<rect x="${x + 4}" y="${top + 8}" width="${Math.max(4, bw - 10)}" height="${bh}" rx="8" fill="rgba(100,116,139,.18)"/><rect class="fade datum" data-index="${i}" data-value="${v}" style="animation-delay:${i * 40}ms" x="${x + 4}" y="${top + 8 + bh * (1 - f)}" width="${Math.max(4, bw - 10)}" height="${Math.max(1, bh * f)}" rx="8" fill="${PAL[i % 10]}"><title>${esc(String(labels[i] ?? ''))}: ${fmtSeries(d.series[0]?.name, v)}</title></rect><text x="${x + bw / 2}" y="${h - 12}" text-anchor="middle" class="l"><title>${esc(String(labels[i] ?? ''))}</title>${esc(fitText(String(labels[i] ?? ''), bw - 2, 10))}</text>`
+          return `<rect x="${x + 4}" y="${top + 8}" width="${Math.max(4, bw - 10)}" height="${bh}" rx="8" fill="rgba(100,116,139,.18)"/><rect class="fade datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" style="animation-delay:${i * 40}ms" x="${x + 4}" y="${top + 8 + bh * (1 - f)}" width="${Math.max(4, bw - 10)}" height="${Math.max(1, bh * f)}" rx="8" fill="${PAL[i % 10]}"><title>${esc(String(labels[i] ?? ''))}: ${fmtSeries(d.series[0]?.name, v)}</title></rect><text x="${x + bw / 2}" y="${h - 12}" text-anchor="middle" class="l"><title>${esc(String(labels[i] ?? ''))}</title>${esc(fitText(String(labels[i] ?? ''), bw - 2, 10))}</text>`
         }
         const y = top + 8 + i * rh
         const inner = DESIGN === 'Bar in Bar'
-          ? `<rect x="${lx}" y="${y + rh * 0.18}" width="${tw}" height="${Math.max(2, rh * 0.64)}" rx="6" fill="rgba(100,116,139,.2)"/><rect class="fade datum" data-index="${i}" data-value="${v}" style="animation-delay:${i * 40}ms" x="${lx}" y="${y + rh * 0.3}" width="${Math.max(1, tw * f)}" height="${Math.max(2, rh * 0.4)}" rx="4" fill="${PAL[i % 10]}"/>`
+          ? `<rect x="${lx}" y="${y + rh * 0.18}" width="${tw}" height="${Math.max(2, rh * 0.64)}" rx="6" fill="rgba(100,116,139,.2)"/><rect class="fade datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" style="animation-delay:${i * 40}ms" x="${lx}" y="${y + rh * 0.3}" width="${Math.max(1, tw * f)}" height="${Math.max(2, rh * 0.4)}" rx="4" fill="${PAL[i % 10]}"/>`
           : DESIGN === 'Thermometer'
-            ? `<circle cx="${lx + 14}" cy="${y + rh / 2}" r="${Math.max(3, rh * 0.34)}" fill="${PAL[i % 10]}"/><rect x="${lx + 14}" y="${y + rh * 0.34}" width="${Math.max(10, tw - 14)}" height="${Math.max(2, rh * 0.32)}" rx="${rh * 0.16}" fill="rgba(100,116,139,.2)"/><rect class="fade datum" data-index="${i}" data-value="${v}" style="animation-delay:${i * 40}ms" x="${lx + 14}" y="${y + rh * 0.34}" width="${Math.max(1, (tw - 14) * f)}" height="${Math.max(2, rh * 0.32)}" rx="${rh * 0.16}" fill="${PAL[i % 10]}"/>`
+            ? `<circle cx="${lx + 14}" cy="${y + rh / 2}" r="${Math.max(3, rh * 0.34)}" fill="${PAL[i % 10]}"/><rect x="${lx + 14}" y="${y + rh * 0.34}" width="${Math.max(10, tw - 14)}" height="${Math.max(2, rh * 0.32)}" rx="${rh * 0.16}" fill="rgba(100,116,139,.2)"/><rect class="fade datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" style="animation-delay:${i * 40}ms" x="${lx + 14}" y="${y + rh * 0.34}" width="${Math.max(1, (tw - 14) * f)}" height="${Math.max(2, rh * 0.32)}" rx="${rh * 0.16}" fill="${PAL[i % 10]}"/>`
             : DESIGN === 'Cylinder'
-              ? `<rect x="${lx}" y="${y + rh * 0.16}" width="${tw}" height="${Math.max(2, rh * 0.68)}" rx="${rh * 0.34}" fill="rgba(100,116,139,.2)"/><rect class="fade datum" data-index="${i}" data-value="${v}" style="animation-delay:${i * 40}ms" x="${lx}" y="${y + rh * 0.16}" width="${Math.max(1, tw * f)}" height="${Math.max(2, rh * 0.68)}" rx="${rh * 0.34}" fill="${PAL[i % 10]}" opacity=".85"/><ellipse cx="${lx + tw * f}" cy="${y + rh / 2}" rx="6" ry="${Math.max(2, rh * 0.34)}" fill="${PAL[i % 10]}"/>`
-              : `<rect x="${lx}" y="${y + rh * 0.24}" width="${tw}" height="${Math.max(2, rh * 0.52)}" rx="7" fill="rgba(100,116,139,.18)"/><rect class="fade datum" data-index="${i}" data-value="${v}" style="animation-delay:${i * 40}ms" x="${lx}" y="${y + rh * 0.24}" width="${Math.max(1, tw * f)}" height="${Math.max(2, rh * 0.52)}" rx="7" fill="${PAL[i % 10]}"/>`
-        return `<text x="${lx - 8}" y="${y + rh / 2 + 3}" text-anchor="end" class="l"><title>${esc(String(labels[i] ?? ''))}</title>${esc(fitText(String(labels[i] ?? ''), lx - 14, 10))}</text>${inner}<text class="bar-label" data-index="${i}" data-value="${v}" data-format="${esc(fmtStringFor(d.series[0]?.name, v))}" x="${w - 12}" y="${y + rh / 2 + 3}" text-anchor="end">${esc(fmtSeries(d.series[0]?.name, v))}</text>`
+              ? `<rect x="${lx}" y="${y + rh * 0.16}" width="${tw}" height="${Math.max(2, rh * 0.68)}" rx="${rh * 0.34}" fill="rgba(100,116,139,.2)"/><rect class="fade datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" style="animation-delay:${i * 40}ms" x="${lx}" y="${y + rh * 0.16}" width="${Math.max(1, tw * f)}" height="${Math.max(2, rh * 0.68)}" rx="${rh * 0.34}" fill="${PAL[i % 10]}" opacity=".85"/><ellipse cx="${lx + tw * f}" cy="${y + rh / 2}" rx="6" ry="${Math.max(2, rh * 0.34)}" fill="${PAL[i % 10]}"/>`
+              : `<rect x="${lx}" y="${y + rh * 0.24}" width="${tw}" height="${Math.max(2, rh * 0.52)}" rx="7" fill="rgba(100,116,139,.18)"/><rect class="fade datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" style="animation-delay:${i * 40}ms" x="${lx}" y="${y + rh * 0.24}" width="${Math.max(1, tw * f)}" height="${Math.max(2, rh * 0.52)}" rx="7" fill="${PAL[i % 10]}"/>`
+        return `<text x="${lx - 8}" y="${y + rh / 2 + 3}" text-anchor="end" class="l"><title>${esc(String(labels[i] ?? ''))}</title>${esc(fitText(String(labels[i] ?? ''), lx - 14, 10))}</text>${inner}<text class="bar-label" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" data-format="${esc(fmtStringFor(d.series[0]?.name, v))}" x="${w - 12}" y="${y + rh / 2 + 3}" text-anchor="end">${esc(fmtSeries(d.series[0]?.name, v))}</text>`
       }).join('') + moreNote(shown)
     }
     case 'datepicker': case 'slicerpanel': {
@@ -1721,7 +2012,7 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
       let s = showLabel ? `<text x="12" y="${top + 11}" font-size="10" font-weight="700" letter-spacing=".06em" fill="#64748b"><title>${esc(TITLE ?? '')}</title>${esc(fitText((TITLE ?? '').toUpperCase(), w - 24, 10, 0.6))}</text>` : ''
       s += shown.map((p, i) => {
         const x = 12 + (i % cols) * (bw + 6), y = top + labelH + Math.floor(i / cols) * (pillH + 6)
-        return `<rect class="fade datum" data-index="${i}" data-value="${id === 'datepicker' ? 0 : (vals[i] ?? 1)}" style="animation-delay:${i * 40}ms" x="${x}" y="${y}" width="${Math.max(10, bw)}" height="${pillH}" rx="${Math.min(16, pillH / 2)}" fill="${id === 'datepicker' && i === 0 ? PAL[0] : 'rgba(100,116,139,.14)'}"><title>${esc(p)}${id === 'slicerpanel' && d.series.length ? `: ${fmtSeries(d.series[0]?.name, vals[i] ?? 0)}` : ''}</title></rect><text x="${x + bw / 2}" y="${y + pillH / 2 + 4}" text-anchor="middle" font-size="${pillH < 20 ? 10 : 11}" font-weight="700" fill="${id === 'datepicker' && i === 0 ? '#fff' : '#64748b'}">${esc(fitText(p, bw - 10, pillH < 20 ? 10 : 11))}</text>`
+        return `<rect class="fade datum" data-index="${i}" data-pos="${i}" data-src-index="${id === 'datepicker' ? i : src(i)}" data-value="${id === 'datepicker' ? 0 : (vals[i] ?? 1)}" style="animation-delay:${i * 40}ms" x="${x}" y="${y}" width="${Math.max(10, bw)}" height="${pillH}" rx="${Math.min(16, pillH / 2)}" fill="${id === 'datepicker' && i === 0 ? PAL[0] : 'rgba(100,116,139,.14)'}"><title>${esc(p)}${id === 'slicerpanel' && d.series.length ? `: ${fmtSeries(d.series[0]?.name, vals[i] ?? 0)}` : ''}</title></rect><text x="${x + bw / 2}" y="${y + pillH / 2 + 4}" text-anchor="middle" font-size="${pillH < 20 ? 10 : 11}" font-weight="700" fill="${id === 'datepicker' && i === 0 ? '#fff' : '#64748b'}">${esc(fitText(p, bw - 10, pillH < 20 ? 10 : 11))}</text>`
       }).join('')
       if (id === 'datepicker' && availH >= 120) {
         const a = axes(w, h, top + labelH + pillH + 26, hi || 1, labels, lo)
@@ -1736,7 +2027,8 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
     }
     case 'pictogram': {
       // Waffle: 100 cells apportioned across EVERY category (largest
-      // remainder), not only the first category's share of the total.
+      // remainder), in drawn order (share, or chronological for dates —
+      // renderAnimated already ordered the data; hover mirrors it).
       const exact = vals.map((v) => (magTotal > 0 ? (Math.abs(v) / magTotal) * 100 : 100 / Math.max(vals.length, 1)))
       const cells = exact.map(Math.floor)
       let rest = 100 - cells.reduce((a, b) => a + b, 0)
@@ -1746,45 +2038,62 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
       cells.forEach((n, i) => { for (let k = 0; k < n; k++) owner.push(i) })
       const legendRows = Math.ceil(Math.min(labels.length, 6) / (w < 340 ? 2 : 3))
       const gridH = Math.max(20, h - top - legendRows * 15 - 28)
-      const cellW = (w - 48) / 10, cellH = gridH / 10
-      const r = Math.max(2.5, Math.min(8, Math.min(cellW, cellH) * 0.36))
+      // Square waffle even on wide cards: one cell size both axes,
+      // centred in the card.
+      const side = Math.min(w - 48, gridH)
+      const cell = side / 10
+      const ox = (w - side) / 2, oy = top + 12 + (gridH - side) / 2
+      const r = Math.max(2.5, Math.min(8, cell * 0.36))
       const dots = Array.from({ length: 100 }, (_, i) => {
-        const x = 24 + (i % 10) * cellW + cellW / 2, y = top + 12 + Math.floor(i / 10) * cellH + cellH / 2
+        const x = ox + (i % 10) * cell + cell / 2, y = oy + Math.floor(i / 10) * cell + cell / 2
         const o = owner[i]
         return o === undefined
           ? `<circle class="pop" style="animation-delay:${i * 12}ms" cx="${x}" cy="${y}" r="${r}" fill="rgba(100,116,139,.22)"/>`
-          : `<circle class="pop datum" data-index="${o}" data-value="${vals[o]}" style="animation-delay:${i * 12}ms" cx="${x}" cy="${y}" r="${r}" fill="${PAL[o % 10]}"><title>${esc(String(labels[o] ?? ''))}: ${fmtSeries(d.series[0]?.name, vals[o])} · ${exact[o].toFixed(1)}%</title></circle>`
+          : `<circle class="pop datum" data-index="${o}" data-pos="${o}" data-src-index="${src(o)}" data-value="${vals[o]}" style="animation-delay:${i * 12}ms${DESIGN === 'Glow' ? ';filter:drop-shadow(0 0 4px rgba(17,141,255,.65))' : ''}" cx="${x}" cy="${y}" r="${r}" fill="${designColor(o)}"><title>${esc(String(labels[o] ?? ''))}: ${fmtSeries(d.series[0]?.name, vals[o])} · ${exact[o].toFixed(1)}%</title></circle>`
       }).join('')
-      return dots + legend(labels, vals, w, h, d.series[0]?.name, true)
+      return dots + legend(labels, vals, w, h, d.series[0]?.name, true, labels.map((_, i) => designColor(i)))
     }
     default:
       return renderBody('bar', d, w, h, top, variant)
   }
 }
 
-function legend(labels: string[], vals: number[], w: number, h: number, seriesName?: string, share = false): string {
-  const items = labels.slice(0, 6)
-  const magTotal = vals.reduce((a, v) => a + Math.abs(v), 0)
+function legend(labels: string[], vals: number[], w: number, h: number, seriesName?: string, share: boolean | 'max' = false, colors?: string[]): string {
   const perRow = w < 340 ? 2 : 3, cw = (w - 24) / perRow
+  // Short cards: fewer legend rows (the rest is "+N more"), never a band
+  // that starts above the plot or off the card.
+  const maxRows = Math.max(1, Math.floor((h - 70) / 15))
+  const shownCount = Math.min(labels.length, 6, perRow * maxRows)
+  const items = labels.slice(0, shownCount)
+  const magTotal = vals.reduce((a, v) => a + Math.abs(v), 0)
+  const magMax = Math.max(...vals.map(Math.abs), 1e-9)
   const rows = Math.ceil(items.length / perRow)
-  const bandY = h - 8 - rows * 15
+  const bandY = Math.max(24, h - 8 - rows * 15)
+  const hidden = labels.length - items.length
   // Opaque band so legend text never sits on top of the chart itself.
   return `<rect x="6" y="${bandY - 3}" width="${w - 12}" height="${rows * 15 + 8}" rx="6" fill="${BG}" opacity=".92"/>`
     + items.map((lab, i) => {
       const x = 12 + (i % perRow) * cw, y = bandY + Math.floor(i / perRow) * 15
-      const pct = share && magTotal > 0 ? ` · ${((Math.abs(vals[i]) / magTotal) * 100).toFixed(1)}%` : ''
-      const more = i === items.length - 1 && labels.length > items.length ? ` +${labels.length - items.length} more` : ''
-      const text = `${String(lab)} ${fmtSeries(seriesName, vals[i])}${pct}${more}`
-      return `<rect x="${x}" y="${y}" width="9" height="9" rx="2" fill="${PAL[i % 10]}"/><text x="${x + 13}" y="${y + 8}" class="l"><title>${esc(text)}</title>${esc(fitText(text, cw - 20, 10))}</text>`
+      const pct = share === 'max' ? ` · ${((Math.abs(vals[i]) / magMax) * 100).toFixed(0)}% of max`
+        : share && magTotal > 0 ? ` · ${((Math.abs(vals[i]) / magTotal) * 100).toFixed(1)}%` : ''
+      const text = `${String(lab)} ${fmtSeries(seriesName, vals[i])}${pct}`
+      return `<rect x="${x}" y="${y}" width="9" height="9" rx="2" fill="${colors?.[i] ?? colorFor(i)}"/><text x="${x + 13}" y="${y + 8}" class="l"><title>${esc(text)}</title>${esc(fitText(text, cw - 20, 10))}</text>`
     }).join('')
+    // "+N more" is its own untruncated note, not a suffix fitText eats.
+    + (hidden > 0 ? `<text x="${w - 10}" y="${bandY - 6}" text-anchor="end" class="l">+${hidden} more</text>` : '')
 }
-
-function gauge(value: number, max: number, cx: number, cy: number, R: number, variant: string, name: string, min = 0): string {
+function gauge(value: number, max: number, cx: number, cy0: number, R0: number, variant: string, name: string, min = 0, top = 10, cardH = 300): string {
   const f = Math.max(0, Math.min(1, (value - min) / ((max - min) || 1)))
-  const arc = (frac: number, r: number, color: string, width: number) => {
-    const a0 = Math.PI, a1 = Math.PI + frac * Math.PI
-    return `<path d="M${cx + r * Math.cos(a0)},${cy + r * Math.sin(a0)} A${r},${r} 0 0 1 ${cx + r * Math.cos(a1)},${cy + r * Math.sin(a1)}" fill="none" stroke="${color}" stroke-width="${width}" stroke-linecap="round"/>`
+  // Short cards: shrink the arc and pull the value/label inside instead
+  // of drawing them past the card bottom (cy + 58 clipped).
+  const textBand = Math.min(64, Math.max(30, cardH - top - 40))
+  const R = Math.max(10, Math.min(R0, cx - 16, cardH - top - textBand - 6))
+  const cy = Math.min(cy0, cardH - textBand - 4)
+  const arcRange = (f0: number, f1: number, r: number, color: string, width: number, dash = '') => {
+    const a0 = Math.PI + f0 * Math.PI, a1 = Math.PI + f1 * Math.PI
+    return `<path d="M${cx + r * Math.cos(a0)},${cy + r * Math.sin(a0)} A${r},${r} 0 0 1 ${cx + r * Math.cos(a1)},${cy + r * Math.sin(a1)}" fill="none" stroke="${color}" stroke-width="${width}" stroke-linecap="round" ${dash}/>`
   }
+  const arc = (frac: number, r: number, color: string, width: number) => arcRange(0, frac, r, color, width)
   let s = ''
   switch (variant) {
     case 'Linear': {
@@ -1792,13 +2101,27 @@ function gauge(value: number, max: number, cx: number, cy: number, R: number, va
       s = `<rect x="${cx - bw / 2}" y="${cy - 12}" width="${bw}" height="24" rx="12" fill="rgba(23,63,95,.12)"/><rect class="fade" x="${cx - bw / 2}" y="${cy - 12}" width="${bw * f}" height="24" rx="12" fill="${PAL[2]}"/>`
       break
     }
-    case 'Progress Ring': case 'Dots': case 'Pattern': {
+    case 'Progress Ring': {
       const c = 2 * Math.PI * R * 0.8
-      s = `<circle cx="${cx}" cy="${cy}" r="${R * 0.8}" fill="none" stroke="rgba(23,63,95,.12)" stroke-width="14"/><circle class="fade" cx="${cx}" cy="${cy}" r="${R * 0.8}" fill="none" stroke="${PAL[2]}" stroke-width="14" stroke-linecap="round" stroke-dasharray="${variant === 'Dots' ? '2 10' : `${c * f} ${c}`}" transform="rotate(-90 ${cx} ${cy})"/>`
+      s = `<circle cx="${cx}" cy="${cy}" r="${R * 0.8}" fill="none" stroke="rgba(23,63,95,.12)" stroke-width="14"/><circle class="fade" cx="${cx}" cy="${cy}" r="${R * 0.8}" fill="none" stroke="${PAL[2]}" stroke-width="14" stroke-linecap="round" stroke-dasharray="${c * f} ${c}" transform="rotate(-90 ${cx} ${cy})"/>`
       break
     }
+    case 'Dots':
+      // Dotted arc only up to the value (was a full dotted circle at
+      // any value).
+      s = arcRange(0, 1, R, 'rgba(23,63,95,.18)', 13, 'stroke-dasharray="0.1 9"')
+        + (f > 0 ? arcRange(0, f, R, PAL[2], 13, 'stroke-dasharray="0.1 9"') : '')
+      break
+    case 'Pattern':
+      // Striped arc only up to the value (was a plain progress ring).
+      s = arc(1, R, 'rgba(23,63,95,.15)', 16)
+        + (f > 0 ? arcRange(0, f, R, PAL[2], 16, 'stroke-dasharray="7 5"') : '')
+      break
     case 'Zones':
-      s = arc(0.5, R, '#e5484d', 18) + arc(0.8, R, '#f5b301', 18) + arc(1, R, PAL[6], 18) + needle(cx, cy, R, f)
+      // Disjoint zone segments; overlapping arcs painted green over
+      // everything, so the whole gauge read green.
+      s = arcRange(0, 0.5, R, '#e5484d', 18) + arcRange(0.5, 0.8, R, '#f5b301', 18)
+        + arcRange(0.8, 1, R, PAL[6], 18) + needle(cx, cy, R, f)
       break
     case 'Notches':
       s = arc(1, R, 'rgba(23,63,95,.15)', 10) + Array.from({ length: 11 }, (_, i) => {
@@ -1823,7 +2146,16 @@ function gauge(value: number, max: number, cx: number, cy: number, R: number, va
       s = arc(1, R, 'rgba(23,63,95,.15)', 14) + arc(f, R, PAL[2], 14) + needle(cx, cy, R * 0.85, f)
       break
   }
-  return `<g class="fade datum" data-index="0" data-value="${value}"><title>${esc(name)}: ${fmtSeries(name, value)} · ${fmtSeries(name, min)} – ${fmtSeries(name, max)}</title>${s}</g><text x="${cx - R}" y="${cy + 18}" text-anchor="middle" class="l">${esc(fmtSeries(name, min))}</text><text x="${cx + R}" y="${cy + 18}" text-anchor="middle" class="l">${esc(fmtSeries(name, max))}</text><text x="${cx}" y="${cy + 40}" text-anchor="middle" class="big fade countup" data-value="${value}" data-format="${esc(fmtStringFor(name, value))}">${esc(fmtSeries(name, value))}</text><text x="${cx}" y="${cy + 58}" text-anchor="middle" class="l">${esc(name)} · ${esc(variant)}</text>`
+  const valueText = fmtSeries(name, value)
+  const valueFs = Math.max(13, Math.min(34, textBand * 0.52, (cx * 1.8) / Math.max(1, valueText.length * 0.62)))
+  const valueY = Math.min(cy + 40, cardH - 24)
+  const labelY = Math.min(cy + 58, cardH - 6)
+  const minText = fmtSeries(name, min), maxText = fmtSeries(name, max)
+  return `<g class="fade datum" data-index="0" data-value="${value}"><title>${esc(name)}: ${valueText} · ${minText} – ${maxText}</title>${s}</g>`
+    + `<text x="${Math.max(4, cx - R)}" y="${Math.min(cy + 18, cardH - 6)}" text-anchor="start" class="l"><title>${esc(minText)}</title>${esc(fitText(minText, R, 10))}</text>`
+    + `<text x="${cx + R}" y="${Math.min(cy + 18, cardH - 6)}" text-anchor="end" class="l"><title>${esc(maxText)}</title>${esc(fitText(maxText, R, 10))}</text>`
+    + `<text x="${cx}" y="${valueY}" text-anchor="middle" class="big fade countup" data-value="${value}" data-format="${esc(fmtStringFor(name, value))}" font-size="${valueFs.toFixed(1)}"><title>${esc(valueText)}</title>${esc(fitText(valueText, cx * 1.85, valueFs))}</text>`
+    + (labelY - valueY >= 12 ? `<text x="${cx}" y="${labelY}" text-anchor="middle" class="l"><title>${esc(name)} · ${esc(variant)}</title>${esc(fitText(`${name} · ${variant}`, cx * 1.85, 10))}</text>` : '')
 }
 
 function needle(cx: number, cy: number, len: number, f: number): string {
@@ -1852,7 +2184,12 @@ export interface HoverPoint {
   rows: HoverRow[]
   /** One-line "Series: value · …" for aria labels. */
   detail: string
+  /** Original CSV row index for cross-filter (null = aggregate). */
   index: number | null
+  /** Drawn position in the points array / chart (0 = first drawn).
+   * Distinct from `index`: the largest slice is drawn first (pos 0)
+   * but cross-filters its own original row. */
+  pos: number
   /** Share of the absolute total for share charts, else null. */
   share: number | null
   /** Datum centre as visual fractions (scatter/heatmap/sankey), for
@@ -2095,8 +2432,8 @@ export function hoverPoints(
   const top = opts.title && chart !== 'kpi' && chart !== 'card' ? 30 : 10
   const fitRows = (rowH: number) => Math.max(1, Math.floor((height - top - 18) / rowH))
   const labelOf = (i: number) => String(data.labels[i] ?? '').trim() || '(Blank)'
-  const make = (label: string, rows: HoverRow[], index: number | null, share: number | null = null): HoverPoint => ({
-    label, rows, index, share,
+  const make = (label: string, rows: HoverRow[], index: number | null, share: number | null = null, pos?: number): HoverPoint => ({
+    label, rows, index, share, pos: pos ?? index ?? 0,
     detail: rows.map((r) => `${r.name}: ${r.value}`).join(' · '),
   })
 
@@ -2200,7 +2537,7 @@ export function hoverPoints(
         }
       }).filter((r) => r.value !== '')
       return {
-        ...make(String(row[0] ?? '').trim() || '(Blank)', rows, ri),
+        ...make(String(row[0] ?? '').trim() || '(Blank)', rows, ri, null, pos),
         at: { x: 0.5, y: (rowStart - 4 + pos * rh + (rh - 3) / 2 + 5) / height },
       }
     })
@@ -2226,12 +2563,12 @@ export function hoverPoints(
   if (chart === 'heatmap' && data.series.length) {
     const { cells, valueName } = heatmapLayout(data, width, height, top)
     const ct = crossTab(data)
-    return cells.map((c) => ({
+    return cells.map((c, pos) => ({
       ...make(ct || data.series.length > 1 ? `${c.row} · ${c.col}` : c.row, [{
         name: ct ? valueName : c.col,
         value: fmtHover(ct ? valueName : c.col, c.value, formats, opts.title),
         color: c.value < 0 ? '#e5484d' : pal[0],
-      }], c.index),
+      }], c.index, null, pos),
       at: { x: (c.x + c.cw / 2) / width, y: (c.y + c.ch / 2) / height },
     }))
   }
@@ -2266,7 +2603,7 @@ export function hoverPoints(
     const right = nodeMap('to', rightNodes)
     const leftUsed = new Map<string, number>()
     const rightUsed = new Map<string, number>()
-    return flows.map((f) => {
+    return flows.map((f, pos) => {
       const ln = left.get(f.from)!, rn = right.get(f.to)!
       const lh = (ln.height * Math.abs(f.value)) / Math.max(nodeWeight('from', f.from), 1e-9)
       const rh = (rn.height * Math.abs(f.value)) / Math.max(nodeWeight('to', f.to), 1e-9)
@@ -2279,7 +2616,7 @@ export function hoverPoints(
         ...make(`${f.from} → ${f.to}`, [
           { name: valueName, value: fmtHover(valueName, f.value, formats, opts.title), color: pal[leftNodes.indexOf(f.from) % pal.length] },
           { name: 'Share', value: `${(share * 100).toFixed(1)}%`, color: pal[leftNodes.indexOf(f.from) % pal.length] },
-        ], f.index, share),
+        ], f.index, share, pos),
         at: { x: 0.5, y: ((ly + ry) / 2) / height, y0: ly / height, y1: ry / height },
       }
     })
@@ -2298,7 +2635,7 @@ export function hoverPoints(
           ...make(labelOf(i), [
             { name: data.series[0].name, value: fmtHover(data.series[0].name, data.series[0].values[i] ?? 0, formats, opts.title), color: pal[pos % pal.length] },
             { name: 'Share', value: `${(share * 100).toFixed(1)}%`, color: pal[pos % pal.length] },
-          ], pos, share),
+          ], i, share, pos),
           level: 0,
         }
       })
@@ -2306,9 +2643,10 @@ export function hoverPoints(
     const wTotal = [...ct.cells.values()].reduce((acc, v) => acc + Math.abs(v), 0) || 1
     const points: HoverPoint[] = []
     ct.rows.forEach((r, ri) => {
+      const pushPoint = (pt: HoverPoint) => points.push({ ...pt, pos: points.length })
       const rowShare = ct.cols.reduce((acc, c) => acc + Math.abs(ct.cells.get(cellKey(r, c)) ?? 0), 0) / wTotal
       if (opts.design !== 'One Ring')
-        points.push({
+        pushPoint({
           ...make(r, [
             { name: ct.valueName, value: fmtHover(ct.valueName, ct.rowTotals.get(r) ?? 0, formats, opts.title), color: pal[ri % pal.length] },
             { name: 'Share', value: `${(rowShare * 100).toFixed(1)}%`, color: pal[ri % pal.length] },
@@ -2322,7 +2660,7 @@ export function hoverPoints(
           const v = ct.cells.get(cellKey(r, c)) ?? 0
           const share = Math.abs(v) / wTotal
           const seen = ct.cellRows.get(cellKey(r, c))
-          points.push({
+          pushPoint({
             ...make(`${r} · ${c}`, [
               { name: ct.valueName, value: fmtHover(ct.valueName, v, formats, opts.title), color: pal[ri % pal.length] },
               { name: 'Share', value: `${(share * 100).toFixed(1)}%`, color: pal[ri % pal.length] },
@@ -2342,17 +2680,17 @@ export function hoverPoints(
     const deltaIdx = data.labels.map((_, i) => i).filter((i) => i !== totalAt)
     if (timeLike0) deltaIdx.sort((a, b) => (keys0[a]! - keys0[b]!) || a - b)
     let run = 0
-    const points = deltaIdx.map((i) => {
+    const points = deltaIdx.map((i, pos) => {
       run += vals[i] ?? 0
       return make(labelOf(i), [
         { name: data.series[0].name, value: `${(vals[i] ?? 0) > 0 ? '+' : ''}${fmtHover(data.series[0].name, vals[i] ?? 0, formats, opts.title)}`, color: (vals[i] ?? 0) >= 0 ? '#22a06b' : '#e5484d' },
         { name: 'Running total', value: fmtHover(data.series[0].name, run, formats, opts.title), color: pal[0] },
-      ], i)
+      ], i, null, pos)
     })
     const finalTotal = totalAt >= 0 ? vals[totalAt] : run
     points.push(make('Total', [{
       name: data.series[0].name, value: fmtHover(data.series[0].name, finalTotal, formats, opts.title), color: '#173f5f',
-    }], totalAt >= 0 ? totalAt : null))
+    }], totalAt >= 0 ? totalAt : null, null, points.length))
     return points
   }
 
@@ -2364,7 +2702,7 @@ export function hoverPoints(
       ...make(preset, [
         { name: 'Range', value: `${labelOf(0)} – ${labelOf(data.labels.length - 1)}`, color: pal[i % pal.length] },
         { name: 'Categories', value: String(data.labels.length), color: pal[i % pal.length] },
-      ], null),
+      ], null, null, i),
       at: {
         x: (12 + (i % lay.cols) * (lay.bw + 6) + lay.bw / 2) / width,
         y: (top + lay.labelH + Math.floor(i / lay.cols) * (lay.pillH + 6) + lay.pillH / 2) / height,
@@ -2387,7 +2725,7 @@ export function hoverPoints(
           }))
         : [{ name: data.headers?.[0] ?? 'Value', value: labelOf(i), color: pal[pos % pal.length] }]
       return {
-        ...make(labelOf(i), rows, i),
+        ...make(labelOf(i), rows, i, null, pos),
         at: {
           x: (12 + (pos % lay.cols) * (lay.bw + 6) + lay.bw / 2) / width,
           y: (top + lay.labelH + Math.floor(pos / lay.cols) * (lay.pillH + 6) + lay.pillH / 2) / height,
@@ -2398,10 +2736,10 @@ export function hoverPoints(
   // Word cloud: placed words only, centre of each word.
   if (chart === 'wordcloud' && data.labels.length) {
     const wd = data.series.length ? data : { ...data, series: [{ name: 'Count', values: data.labels.map(() => 1) }] }
-    return wordcloudLayout(wd, width, height, top).map((it) => ({
+    return wordcloudLayout(wd, width, height, top).map((it, pos) => ({
       ...make(labelOf(it.i), [{
         name: wd.series[0].name, value: fmtHover(wd.series[0].name, it.v, formats, opts.title), color: pal[it.i % pal.length],
-      }], it.i),
+      }], it.i, null, pos),
       at: { x: (it.x + it.ww / 2) / width, y: (it.y + it.fs / 2) / height },
       detail: `${wd.series[0].name}: ${fmtHover(wd.series[0].name, it.v, formats, opts.title)}`,
       share: null,
@@ -2429,7 +2767,10 @@ export function hoverPoints(
     const pd = data.series.length ? data : { ...data, series: [{ name: 'Count', values: data.labels.map(() => 1) }] }
     const mag = pd.series[0].values.map(Math.abs)
     const magTotal = mag.reduce((a, b) => a + b, 0)
-    const order0 = data.labels.map((_, i) => i).sort((a, b) => mag[b] - mag[a] || a - b)
+    const keys0 = data.labels.map((l) => timeKey(String(l)))
+    const timeLike0 = keys0.length > 1 && keys0.every((k) => k !== null)
+    const order0 = data.labels.map((_, i) => i).sort((a, b) =>
+      timeLike0 ? (keys0[a]! - keys0[b]!) || a - b : mag[b] - mag[a] || a - b)
     const exact = order0.map((i) => (magTotal > 0 ? (mag[i] / magTotal) * 100 : 100 / Math.max(order0.length, 1)))
     const cellsN = exact.map(Math.floor)
     let rest = 100 - cellsN.reduce((a, b) => a + b, 0)
@@ -2439,14 +2780,58 @@ export function hoverPoints(
     cellsN.forEach((n, pos) => { for (let k = 0; k < n; k++) owner.push(pos) })
     return order0.map((i, pos) => {
       const share = magTotal > 0 ? mag[i] / magTotal : null
+      const col = pos < pal.length ? pal[pos] : `hsl(${Math.round((pos * 137.508) % 360)} 65% 48%)`
       return {
         ...make(labelOf(i), [
-          { name: pd.series[0].name, value: fmtHover(pd.series[0].name, pd.series[0].values[i] ?? 0, formats, opts.title), color: pal[pos % pal.length] },
-          ...(share !== null ? [{ name: 'Share', value: `${(share * 100).toFixed(1)}%`, color: pal[pos % pal.length] }] : []),
-        ], pos, share),
+          { name: pd.series[0].name, value: fmtHover(pd.series[0].name, pd.series[0].values[i] ?? 0, formats, opts.title), color: col },
+          ...(share !== null ? [{ name: 'Share', value: `${(share * 100).toFixed(1)}%`, color: col }] : []),
+        ], i, share, pos),
         cells: owner.map((o, cell) => (o === pos ? cell : -1)).filter((cell) => cell >= 0),
       }
     })
+  }
+
+  // Chord cross-tab: one point per ribbon flow, centre near the ribbon.
+  if (chart === 'chord' && data.series.length) {
+    const ct = crossTab(data)
+    if (ct) {
+      const nodes = [...new Set([...ct.rows, ...ct.cols])].slice(0, 12)
+      const flowOf = (a: string, b: string) => Math.abs(ct.cells.get(cellKey(a, b)) ?? 0)
+      const nodeTotal = nodes.map((n) => nodes.reduce((acc, m) => acc + flowOf(n, m) + flowOf(m, n), 0))
+      const grand = nodeTotal.reduce((a, b) => a + b, 0) || 1
+      const R = Math.max(12, Math.min(width, height - top) / 2 - 18)
+      const cy = top + (height - top) / 2
+      const arcs: { a0: number; a1: number }[] = []
+      let ang = -Math.PI / 2
+      nodes.forEach((_, i) => {
+        const sweep = Math.max(0.02, (nodeTotal[i] / grand) * Math.PI * 2 - 0.03)
+        arcs.push({ a0: ang, a1: ang + sweep })
+        ang += sweep + 0.03
+      })
+      const used = nodes.map(() => 0)
+      const points: HoverPoint[] = []
+      nodes.forEach((a, ai) => nodes.forEach((b, bi) => {
+        const v = ct.cells.get(cellKey(a, b))
+        if (v === undefined || v === 0) return
+        const wgt = Math.abs(v)
+        const aSweep = (arcs[ai].a1 - arcs[ai].a0) * (nodeTotal[ai] ? wgt / nodeTotal[ai] : 0)
+        const bSweep = (arcs[bi].a1 - arcs[bi].a0) * (nodeTotal[bi] ? wgt / nodeTotal[bi] : 0)
+        const aMid = arcs[ai].a0 + used[ai] + aSweep / 2; used[ai] += aSweep
+        const bMid = arcs[bi].a0 + used[bi] + bSweep / 2; used[bi] += bSweep
+        const mx = width / 2 + (R * 0.55 * (Math.cos(aMid) + Math.cos(bMid))) / 2
+        const my = cy + (R * 0.55 * (Math.sin(aMid) + Math.sin(bMid))) / 2
+        const seen = ct.cellRows.get(cellKey(a, b))
+        const share = wgt / (grand / 2 || 1)
+        points.push({
+          ...make(`${a} → ${b}`, [
+            { name: ct.valueName, value: fmtHover(ct.valueName, v, formats, opts.title), color: pal[ai % pal.length] },
+            { name: 'Share', value: `${(share * 100).toFixed(1)}%`, color: pal[ai % pal.length] },
+          ], seen && seen.count === 1 ? seen.first : null, share, points.length),
+          at: { x: mx / width, y: my / height },
+        })
+      }))
+      if (points.length) return points
+    }
   }
 
   // Drawn order, mirroring renderAnimated.
@@ -2493,17 +2878,29 @@ export function hoverPoints(
         rows.push({ name: 'Duration', value: compact(dur), color: pal[pos % pal.length] })
       }
       if ((chart === 'profitloss' || chart === 'candlestick') && pos > 0) {
-        const prev = data.series[0].values[order[pos - 1]] ?? 0
-        const change = (data.series[0].values[i] ?? 0) - prev
+        const closeSr = chart === 'candlestick'
+          ? data.series.find((sr) => /^close$/i.test(sr.name.trim())) ?? (data.series.length >= 4 ? data.series[3] : data.series[0])
+          : data.series[0]
+        const prev = closeSr.values[order[pos - 1]] ?? 0
+        const change = (closeSr.values[i] ?? 0) - prev
         rows.push({
           name: 'Change',
-          value: `${change > 0 ? '+' : ''}${fmtHover(data.series[0].name, change, formats, opts.title)}`,
+          value: `${change > 0 ? '+' : ''}${fmtHover(closeSr.name, change, formats, opts.title)}`,
           color: change >= 0 ? '#22a06b' : '#e5484d',
         })
       }
     }
-    if (share !== null) rows.push({ name: 'Share', value: `${(share * 100).toFixed(1)}%`, color: pal[pos % pal.length] })
-    return make(labelOf(i), rows, shareSort && !timeLike ? pos : i, share)
+    if (share !== null) rows.push({ name: chart === 'funnel' ? 'Share of total' : 'Share', value: `${(share * 100).toFixed(1)}%`, color: pal[pos % pal.length] })
+    if (chart === 'funnel' && data.series.length) {
+      const firstIdx = order[0]
+      const firstVal = Math.abs(data.series[0].values[firstIdx] ?? 0) || 1
+      rows.push({ name: 'Of first stage', value: `${((Math.abs(data.series[0].values[i] ?? 0) / firstVal) * 100).toFixed(0)}%`, color: pal[pos % pal.length] })
+    }
+    if ((chart === 'activity' || chart === 'radial') && data.series.length) {
+      const mx = Math.max(...data.series[0].values.map(Math.abs), 1e-9)
+      rows.push({ name: 'Of max', value: `${((Math.abs(data.series[0].values[i] ?? 0) / mx) * 100).toFixed(0)}%`, color: pal[pos % pal.length] })
+    }
+    return make(labelOf(i), rows, i, share, pos)
   }
 
   // Datum centres for the SVG-only charts: hover picks the mark under
@@ -2543,12 +2940,9 @@ export function hoverPoints(
       return { x: 0.5, y: (top + 8 + pos * rh + rh / 2) / height }
     }
     if (chart === 'calendar') {
-      const cols = 14, rows = Math.ceil(count / cols)
-      const legendRows = Math.ceil(Math.min(data.labels.length, 6) / (width < 340 ? 2 : 3))
-      const legendH = legendRows * 15 + 10
-      const cw = (width - 24) / cols
-      const ch = Math.max(2, Math.min(cw, (height - top - legendH - 12) / Math.max(rows, 1)))
-      return { x: (12 + (pos % cols) * cw + cw / 2) / width, y: (top + 8 + Math.floor(pos / cols) * ch + ch / 2) / height }
+      const lay = calendarLayout(order.map((i) => String(data.labels[i])), width, height, top)
+      const cell = lay.cells.find((c) => c.i === pos)
+      return cell ? { x: (cell.x + cell.cw / 2) / width, y: (cell.y + cell.ch / 2) / height } : undefined
     }
     if (chart === 'choropleth') {
       const cols = Math.ceil(Math.sqrt(count * (width / Math.max(height - top, 1))))
@@ -2557,7 +2951,7 @@ export function hoverPoints(
       return { x: (12 + (pos % cols) * cw + cw / 2) / width, y: (top + 8 + Math.floor(pos / cols) * ch + ch / 2) / height }
     }
     if (chart === 'funnel') {
-      const fh = (height - top - 16) / Math.max(count, 1)
+      const fh = (height - top - 30) / Math.max(count, 1)
       return { x: 0.5, y: (top + 8 + pos * fh + fh / 2) / height }
     }
     if (chart === 'gantt') {
@@ -2612,7 +3006,7 @@ export function hoverPoints(
           { name: data.series[0]?.name ?? 'Value', value: fmtHover(data.series[0]?.name ?? '', restValue, formats, opts.title), color: pal[11 % pal.length] },
           ...(restShare !== null ? [{ name: 'Share', value: `${(restShare * 100).toFixed(1)}%`, color: pal[11 % pal.length] }] : []),
           { name: 'Categories', value: String(rest.length), color: pal[11 % pal.length] },
-        ], null, restShare),
+        ], null, restShare, 11),
         at: centres[11],
       },
     ]
@@ -2641,8 +3035,10 @@ export function hoverIndexAt(
   if (chart === 'pictogram' && points.some((pt) => pt.cells)) {
     const legendRows = Math.ceil(Math.min(n, 6) / (width < 340 ? 2 : 3))
     const gridH = Math.max(20, height - top - legendRows * 15 - 28)
-    const col = Math.floor((xFrac * width - 24) / ((width - 48) / 10))
-    const row = Math.floor((yFrac * height - top - 12) / (gridH / 10))
+    const side = Math.min(width - 48, gridH)
+    const ox = (width - side) / 2, oy = top + 12 + (gridH - side) / 2
+    const col = Math.floor((xFrac * width - ox) / (side / 10))
+    const row = Math.floor((yFrac * height - oy) / (side / 10))
     if (col < 0 || col > 9 || row < 0 || row > 9) return null
     const cell = row * 10 + col
     const hit = points.findIndex((pt) => pt.cells?.includes(cell))
@@ -2751,7 +3147,16 @@ export function hoverIndexAt(
     if (['pie', 'ring', 'sunburst', 'rose'].includes(chart)) {
       if (dist > R + 6 || dist < inner) return null
     } else if (dist < Math.min(width, height) * 0.07 && chart !== 'radar') return null
-    const frac = (((Math.atan2(dy, dx) + Math.PI / 2) / (Math.PI * 2)) % 1 + 1) % 1
+    let frac = (((Math.atan2(dy, dx) + Math.PI / 2) / (Math.PI * 2)) % 1 + 1) % 1
+    if (chart === 'ring' && opts.design === 'Square' && !opts.island) {
+      // Perimeter fraction of the square ring (starts top centre, clockwise).
+      const half = Math.max(Math.abs(dx), Math.abs(dy), 1e-9)
+      const px = dx / half, py = dy / half
+      frac = py <= -0.999 ? (px + 1) / 8
+        : px >= 0.999 ? 0.25 + (py + 1) / 8
+        : py >= 0.999 ? 0.5 + (1 - px) / 8
+        : 0.75 + (1 - py) / 8
+    }
     // Equal-sector / equal-node charts: sector by angle, never by share.
     if (chart === 'rose') return clampSlot(frac)
     if (chart === 'radar' || chart === 'chord' || chart === 'network' || chart === 'globe' || chart === 'globebklit')
@@ -2781,14 +3186,21 @@ export function hoverIndexAt(
     // activity rings 0.15R with the legend band reserved below.
     const legendRows = Math.ceil(Math.min(n, 6) / (width < 340 ? 2 : 3))
     const legendH = chart === 'activity' ? legendRows * 15 + 10 : 0
+    const semi = chart === 'activity' && opts.design === 'Semi'
+    const plotH = Math.max(20, height - top - legendH)
     const R = chart === 'activity'
-      ? Math.max(12, Math.min(width, height - top - legendH) / 2 - 10)
+      ? semi ? Math.max(12, Math.min(width / 2 - 10, plotH - 8))
+        : Math.max(12, Math.min(width, plotH) / 2 - 10)
       : Math.max(12, Math.min(width, height - top) / 2 - 18)
-    const cy = chart === 'activity' ? top + (height - top - legendH) / 2 : top + (height - top) / 2
+    const cy = chart === 'activity'
+      ? semi ? top + plotH / 2 + R / 2 : top + plotH / 2
+      : top + (height - top) / 2
     const dx = xFrac * width - width / 2, dy = yFrac * height - cy
     const dist = Math.hypot(dx, dy)
+    const stroke = chart === 'activity'
+      ? Math.max(3, Math.min(11, R * 0.13, n > 1 ? (R * 0.75) / n : 11)) : 0
     const step = R * (chart === 'activity' ? 0.15 : 0.11)
-    const band = Math.max(0, Math.round((R - dist) / step))
+    const band = Math.max(0, Math.round(((chart === 'activity' ? R - stroke / 2 : R) - dist) / step))
     if (band < 0 || band >= n || dist > R + 14) return null
     if (chart === 'activity') {
       // Sweep gap is no datum: Semi draws the top half, 270° leaves the

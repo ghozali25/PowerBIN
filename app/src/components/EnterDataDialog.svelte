@@ -88,14 +88,24 @@
     void focusCell(to.row, to.column)
   }
 
-  function onpaste(event: ClipboardEvent, row: number, column: number) {
-    const text = event.clipboardData?.getData('text/plain') ?? ''
-    if (!/[\t\r\n]/.test(text)) return
-    event.preventDefault()
+  function pasteText(text: string, row: number, column: number): boolean {
+    if (!/[\t\r\n]/.test(text)) return false
     const cells = parseClipboard(text)
-    if (cells.length === 0) return
+    if (cells.length === 0) return false
     edit(paste(grid, row, column, cells))
     void focusCell(row, column)
+    return true
+  }
+
+  function onpaste(event: ClipboardEvent, row: number, column: number) {
+    const text = event.clipboardData?.getData('text/plain') ?? ''
+    if (pasteText(text, row, column)) event.preventDefault()
+  }
+
+  // Some paste paths (synthetic insertText, IME) never fire `paste`:
+  // the tab/newline text would be stripped by the <input> and cells merge.
+  function onbeforeinput(event: InputEvent, row: number, column: number) {
+    if (event.data && pasteText(event.data, row, column)) event.preventDefault()
   }
 
   function newColumn() {
@@ -185,6 +195,8 @@
                       }
                     }}
                     onblur={(e) => finishRename(ci, e.currentTarget.value)}
+                    onpaste={(e) => onpaste(e, 0, ci)}
+                    onbeforeinput={(e) => onbeforeinput(e, 0, ci)}
                   />
                 {:else}
                   <button class="header" title="Double-click to rename; right-click for more" ondblclick={() => void startRename(ci)} onkeydown={(e) => e.key === 'F2' && void startRename(ci)}>{column.name}</button>
@@ -209,9 +221,10 @@
                     data-col={ci}
                     aria-label={`Row ${ri + 1}, ${grid.columns[ci]?.name ?? ''}`}
                     value={cell}
-                    oninput={(e) => edit(setCell(grid, ri, ci, e.currentTarget.value))}
+                    oninput={(e) => { if (!pasteText(e.currentTarget.value, ri, ci)) edit(setCell(grid, ri, ci, e.currentTarget.value)) }}
                     onkeydown={(e) => keydown(e, ri, ci)}
                     onpaste={(e) => onpaste(e, ri, ci)}
+                    onbeforeinput={(e) => onbeforeinput(e, ri, ci)}
                   />
                 </td>
               {/each}

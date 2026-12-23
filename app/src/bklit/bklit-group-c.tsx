@@ -189,15 +189,17 @@ function FloatTip({ x, y, w, title, rows }: {
   x: number; y: number; w: number; title: string;
   rows: { color: string; label: string; value: string }[];
 }) {
-  const flipX = x > w * 0.62;
+  const estW = Math.min(280, Math.max(0, w - 8));
+  const flipX = x + 14 + estW > w - 4;
+  const left = Math.max(4, Math.min(flipX ? x - 14 - estW : x + 14, w - estW - 4));
   return (
     <div style={{
       position: "absolute", left: 0, top: 0, zIndex: 8, pointerEvents: "none",
-      transform: `translate(${x}px,${y}px) translate(${flipX ? "calc(-100% - 14px)" : "14px"},14px)`,
+      transform: `translate(${left}px,${y + 14}px)`,
       background: "var(--chart-tooltip-background,#111827)",
       color: "var(--chart-tooltip-foreground,#f9fafb)",
       borderRadius: 10, padding: "8px 10px", fontSize: 11, lineHeight: 1.45,
-      boxShadow: "0 8px 24px rgba(0,0,0,.28)", maxWidth: 280,
+      boxShadow: "0 8px 24px rgba(0,0,0,.28)", maxWidth: "min(280px, calc(100vw - 16px))", overflowWrap: "anywhere",
     }}>
       <div style={{ fontWeight: 700, marginBottom: 2 }}>{title}</div>
       {rows.map((r, i) => (

@@ -102,7 +102,8 @@ export function CursorTooltipBox({
     const { width, height } = sizeRef.current;
     const pointer = pointerRef.current;
     const flip = pointer.x + offset + width > container.clientWidth;
-    const left = flip ? pointer.x - offset - width : pointer.x + offset;
+    const rawLeft = flip ? pointer.x - offset - width : pointer.x + offset;
+    const left = Math.max(4, Math.min(rawLeft, container.clientWidth - width - 4));
     const top = Math.max(
       offset,
       Math.min(pointer.y - height / 2, container.clientHeight - height - offset)

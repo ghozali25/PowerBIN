@@ -45,8 +45,9 @@
 (function(){
  if(!window.PowerBACatalog||window.__pbaHoverOverlay)return;
  window.__pbaHoverOverlay=true;
- var HANDLED={ring:1,gauge:1,gantt:1,sparkline:1,kpi:1,choropleth:1,
-  globe:1,globebklit:1,particle:1,'fx-lightband':1,'fx-aurora':1,
+ /* ring/particle/live draw their own tooltips in bklit-catalog.js */
+ var HANDLED={gauge:1,gantt:1,sparkline:1,kpi:1,choropleth:1,
+  globe:1,globebklit:1,'fx-lightband':1,'fx-aurora':1,
   'fx-glitch':1,'fx-glyph':1,'fx-sparks':1,'fx-glow':1};
  var jobs=new WeakMap(),wired=new WeakSet();
  var compact=function(v){v=+v||0;return Math.abs(v)>=1e12?(v/1e12).toFixed(2)+'T':
@@ -240,7 +241,7 @@
    return null;
   }
   if(type==='gauge'){
-   var gc=catsOf(d),gt=gc.reduce(function(s,c){return s+c[1]},0)||1;
+   var gc=(d.cats||[]).filter(function(c){return c[1]>0}),gt=gc.reduce(function(s,c){return s+c[1]},0)||1;
    var share=gc[0]?Math.min(1,gc[0][1]/gt):0;
    var label=gc[0]?esc(gc[0][0])+' · <b>'+compact(gc[0][1])+'</b> · '+
     (share*100).toFixed(1)+'% of total':null;
@@ -337,9 +338,9 @@
   }
   if(type==='choropleth'){
    if(!feats)return null;
-   var mw=Math.min(w,h*2),mh=mw/2,ox=(w-mw)/2,oy=(h-mh)/2;
-   if(x<ox||x>ox+mw||y<oy||y>oy+mh)return null;
-   var lon=(x-ox)/mw*360-180,lat=90-(y-oy)/mh*180;
+   var mh=h-36;
+   if(y<2||y>2+mh)return null;
+   var lon=x/w*360-180,lat=84-(y-2)/mh*142;
    for(var ci=0;ci<feats.length;ci++)
     if(inFeatureLonLat(feats[ci],lon,lat))return geoTip(d,feats[ci]);
    return null;
@@ -391,7 +392,7 @@
     'transition:opacity .15s;background:#101828;color:#fff;'+
     'border-radius:8px;padding:6px 9px;'+
     'font:600 12px "Segoe UI",system-ui;'+
-    'box-shadow:0 8px 22px rgba(0,0,0,.28);z-index:7;white-space:nowrap';
+    'box-shadow:0 8px 22px rgba(0,0,0,.28);z-index:7;max-width:min(280px,calc(100vw - 16px));overflow-wrap:anywhere';
    el.appendChild(tip);
   }
   return tip;
@@ -410,7 +411,7 @@
    var job=jobs.get(el);
    if(!job||!HANDLED[job.type])return;
    var st=job.globe;
-   if(st)st.hover=e.target.tagName==='CANVAS';
+   if(st)st.hover=e.target.tagName==='CANVAS'||!!(e.target.closest&&e.target.closest('.pba-facing'));
    if(st){
     if(st.drag){
      if(job.type==='globebklit'){
@@ -438,9 +439,11 @@
     if(!html){hideTips(el);return}
     var tip=tipEl(el);
     tip.innerHTML=html;tip.style.opacity=1;
-    tip.style.left=Math.max(4,Math.min(x+12,
-     r.width-tip.offsetWidth-6))+'px';
-    tip.style.top=Math.max(4,y-36)+'px';
+    var tw=tip.offsetWidth,th=tip.offsetHeight;
+    var flip=x+12+tw>r.width-4;
+    tip.style.left=Math.max(4,Math.min(flip?x-12-tw:x+12,
+     r.width-tw-4))+'px';
+    tip.style.top=Math.max(4,Math.min(y-36,r.height-th-4))+'px';
     /* Supersede the catalog's own centroid tooltip. */
     el.querySelectorAll(':scope > .pba-tip').forEach(function(t){
      t.style.opacity=0});
@@ -489,9 +492,10 @@
    var job=jobs.get(el);
    if(job&&job.globe)job.globe.drag=null;
   });
-  el.addEventListener('pointerenter',function(){
+  el.addEventListener('pointerenter',function(e){
    var job=jobs.get(el);
-   if(job&&job.globe)job.globe.hover=true;
+   if(job&&job.globe)job.globe.hover=
+    e.target.tagName==='CANVAS'||!!(e.target.closest&&e.target.closest('.pba-facing'));
   });
   el.addEventListener('pointerleave',function(){
    var job=jobs.get(el);
@@ -518,7 +522,12 @@
    var b=e.target.closest?e.target.closest('button'):null;
    if(!b)return;
    var st=job.globe,label=b.textContent.trim();
-   if(b.classList.contains('pba-globe-reset')){
+   if(b.classList.contains('pba-facing-row')){
+    slerpTo(st,qmul(qAxis('x',parseFloat(b.dataset.lat)),
+     qAxis('y',-parseFloat(b.dataset.lon))),950);
+    st.flatTarget=0;
+    if(job.type==='globebklit')st.zoomTarget=2.1;
+   }else if(b.classList.contains('pba-globe-reset')){
     slerpTo(st,HOME,700);st.zoomTarget=1;st.flatTarget=0;
    }else if(label==='Globe')st.flatTarget=0;
    else if(label==='Map')st.flatTarget=1;
@@ -527,8 +536,7 @@
   },true);
  }
 
- var origRender=window.PowerBACatalog.render;
- window.PowerBACatalog.render=function(el,type,data,variant,design){
+ function noteRender(el,type,data,variant,design){
   var job={type:type,data:data,variant:variant,design:design};
   if(type==='globe'||type==='globebklit'){
    var old=globeStates.get(el);
@@ -540,6 +548,17 @@
   }
   jobs.set(el,job);
   wire(el);
+ }
+ /* Catalog replay/theme/lazy rerenders call renderNow directly,
+    bypassing the render wrapper below; without this the globe
+    mirror kept the old rotation while the canvas reset home. */
+ document.addEventListener('powerba:rendered',function(e){
+  var d=e.detail||{};
+  if(d.el&&d.type)noteRender(d.el,d.type,d.data,d.variant,d.design);
+ });
+ var origRender=window.PowerBACatalog.render;
+ window.PowerBACatalog.render=function(el,type,data,variant,design){
+  noteRender(el,type,data,variant,design);
   return origRender.call(window.PowerBACatalog,el,type,data,variant,design);
  };
 

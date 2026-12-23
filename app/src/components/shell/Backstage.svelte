@@ -91,7 +91,7 @@
     { id: 'import', label: 'Import', icon: 'importTheme', enabled: true, onclick: () => onimport?.(), title: 'About importing' },
     { id: 'export', label: 'Export', icon: 'export', section: 'export', enabled: true },
     { id: 'compare', label: 'Compare', icon: 'arrowBoth', section: 'compare', enabled: true },
-    { id: 'publish', label: 'Publish', icon: 'publish', section: 'publish', enabled: true, title: readOnlySample ? 'Sample is read-only: Publish is disabled; copy the sample link here' : isWeb ? 'Publish this dashboard to a shareable URL on this server' : 'Publish needs the PowerBIN web server: the desktop app has no server to publish to' },
+    { id: 'publish', label: 'Publish', icon: 'publish', section: 'publish', enabled: hasDoc && !readOnlySample, title: readOnlySample ? 'Sample is read-only: Publish is disabled' : !hasDoc ? 'Publish: open a document first' : isWeb ? 'Publish this dashboard to a shareable URL on this server' : 'Publish needs the PowerBIN web server: the desktop app has no server to publish to' },
     null,
     { id: 'options', label: 'Options and settings', icon: 'settings', section: 'options', enabled: true },
     { id: 'about', label: 'Get help', icon: 'help', section: 'about', enabled: true },

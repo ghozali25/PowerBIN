@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte'
+  import { onDestroy, untrack } from 'svelte'
   import * as backend from '../lib/backend'
   import {
     ANIMATED_THEMES,
@@ -20,6 +20,7 @@
     plotSlotGeometry,
     formatWithString,
     renderAnimated,
+  tooltipPlacement,
     type ChartData,
     type HoverPoint,
   } from '../lib/animated'
@@ -121,8 +122,21 @@
   let pointsDesign = $state<string | null>(null)
   let loadError = $state<string | null>(null)
   let retrySeq = $state(0)
+  let viewportSeq = $state(0)
   let hoverPoint = $state<number | null>(null)
-  let tipPos = $state<{ x: number; y: number; flipX: boolean; flipY: boolean } | null>(null)
+  let tipPos = $state<{ x: number; y: number } | null>(null)
+  let tipEl = $state<HTMLDivElement | null>(null)
+  let tipSize = $state({ w: 220, h: 84 })
+  $effect(() => {
+    const el = tipEl
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => {
+      const w = el.offsetWidth, h = el.offsetHeight
+      if (w > 0 && h > 0 && (w !== tipSize.w || h !== tipSize.h)) tipSize = { w, h }
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  })
   let seq = 0
   /** Last island payload, so a cross-filter selection re-renders the
    * island with selectedIndices (slice/bar highlight in its own shape)
@@ -209,6 +223,34 @@
   })
   const renderW = $derived(measured?.w ?? width)
   const renderH = $derived(measured?.h ?? height)
+  const tipPlace = $derived(tipPos
+    ? tooltipPlacement(tipPos.x, tipPos.y, renderW, renderH, tipSize.w, tipSize.h)
+    : null)
+
+  // Scroll replay: a chart rendered off-screen (below the fold in the
+  // viewer, or outside the editor canvas viewport) finishes its
+  // entrance unseen. When it enters the viewport, rerender once so
+  // the entrance plays in front of the user; leaving re-arms it, so
+  // each entry replays exactly once and it never loops while visible.
+  // The first entry before the first render does not count: that
+  // entrance is already about to play.
+  $effect(() => {
+    const el = host
+    if (!el || typeof IntersectionObserver === 'undefined') return
+    let armed = true
+    const io = new IntersectionObserver((entries) => {
+      for (const en of entries) {
+        if (en.isIntersecting && en.intersectionRatio >= 0.15) {
+          if (armed && untrack(() => (svg || reactMode) && !reduced())) untrack(() => viewportSeq++)
+          armed = false
+        } else if (!en.isIntersecting) {
+          armed = true
+        }
+      }
+    }, { threshold: [0, 0.15] })
+    io.observe(el)
+    return () => io.disconnect()
+  })
 
   const reduced = () =>
     typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -458,12 +500,7 @@
     hoverPoint = hoverIndexAt(pointsChart || chartId, points, xFrac, yFrac, {
       design: pointsDesign, width: r.width, height: r.height, title, island: reactMode,
     })
-    tipPos = {
-      x: e.clientX - r.left,
-      y: e.clientY - r.top,
-      flipX: e.clientX - r.left > r.width - 300 && e.clientX - r.left > 300,
-      flipY: e.clientY - r.top > r.height - 150 && e.clientY - r.top > 150,
-    }
+    tipPos = { x: e.clientX - r.left, y: e.clientY - r.top }
   }
 
   function clearHover() {
@@ -516,6 +553,7 @@
     const gen = generation
     void gen
     void retrySeq
+    void viewportSeq
     // Resize re-renders at the measured host size (the width/height
     // props are only the pre-measure guess). A pure resize keeps the
     // fetch key, so it debounces below instead of refetching per pixel.
@@ -560,7 +598,7 @@
     const fmtMap = formats
     // A pure resize (dragging a visual, rotating the phone) debounces the
     // refetch instead of firing one per pixel; data changes fetch at once.
-    const fetchKey = animatedRenderKey({ generation, styleVersion, retrySeq, chart, effect, gaugeVariant: variant, design, theme, visualName })
+    const fetchKey = animatedRenderKey({ generation, styleVersion, retrySeq, viewportSeq, chart, effect, gaugeVariant: variant, design, theme, visualName })
     const resizeOnly = fetchKey === lastFetchKey
     lastFetchKey = fetchKey
     // Every style choice/change and every filter generation is a fresh
@@ -854,8 +892,8 @@
                 const w = host.clientWidth
                 const h = host.clientHeight
                 tipPos = layout === 'y'
-                  ? { x: w * 0.55, y: ((i + 0.5) / points.length) * h, flipX: false, flipY: i / points.length > 0.7 }
-                  : { x: ((i + 0.5) / points.length) * w, y: h * 0.3, flipX: i / points.length > 0.62, flipY: false }
+                  ? { x: w * 0.55, y: ((i + 0.5) / points.length) * h }
+                  : { x: ((i + 0.5) / points.length) * w, y: h * 0.3 }
               }
             }}
             onblur={clearHover}
@@ -882,7 +920,8 @@
       <div
         class="point-tip"
         role="tooltip"
-        style="transform:translate({tipPos.x}px,{tipPos.y}px) translate({tipPos.flipX ? 'calc(-100% - 14px)' : '14px'},{tipPos.flipY ? 'calc(-100% - 14px)' : '14px'})"
+        bind:this={tipEl}
+        style="transform:translate({tipPlace?.left ?? 4}px,{tipPlace?.top ?? 4}px)"
       >
         <strong>{points[hoverPoint].label}</strong>
         {#each points[hoverPoint].rows as row (row.name)}
@@ -1018,7 +1057,8 @@
     position: absolute;
     left: 0;
     top: 0;
-    max-width: min(280px, 88%);
+    max-width: min(280px, calc(100% - 8px), calc(100vw - 16px));
+    overflow-wrap: anywhere;
     padding: 8px 11px;
     border-radius: 10px;
     background: rgb(15 23 42 / 0.94);

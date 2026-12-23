@@ -514,17 +514,7 @@
     if (vw > 0 && vh > 0 && cards.length > 0 && key !== fittedFor) {
       untrack(() => {
         fittedFor = key
-        if (fitToken === 0) {
-          // Fit-all at ~50% is unreadable/overlapping on open: floor the
-          // initial zoom at 75% and pan to the first cards (Fit still fits all).
-          const initial = Math.max(75, Math.round(layout?.zoom ?? 75))
-          fitMode = false
-          fitZoom = initial
-          onzoom(initial)
-          const minX = Math.min(...cards.map((c) => c.x)) - 20
-          const minY = Math.min(...cards.map((c) => c.y)) - 20
-          pan = { x: -minX * (initial / 100) + 12, y: -minY * (initial / 100) + 12 }
-        } else fit()
+        fit()
       })
     }
   })

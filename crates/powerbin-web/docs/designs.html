@@ -113,7 +113,7 @@ window.__pbStatus=fetch('/api/version').then(r=>r.json())
  .then(v=>`${v.name} ${v.version} online`).catch(()=>'Server status unknown');
 new MutationObserver((_,o)=>{const e=document.getElementById('footStatus');
  if(e){o.disconnect();window.__pbStatus.then(t=>{e.textContent=t})}})
- .observe(document.documentElement,{childList:true,subtree:true});</script></head><body><script>history.scrollRestoration="manual";addEventListener("load",()=>setTimeout(()=>scrollTo(0,0),50))</script>
+ .observe(document.documentElement,{childList:true,subtree:true});</script></head><body><script>history.scrollRestoration="manual";addEventListener("load",()=>{if(!location.hash)setTimeout(()=>scrollTo(0,0),50)})</script>
 <header class="nav" id="nav">
   <a href="/" class="brand" aria-label="PowerBIN home"><img class="brand-mark" src="/favicon.png" alt="" width="32" height="32">PowerBIN</a>
   <nav class="nav-links" aria-label="Primary">
@@ -158,10 +158,10 @@ h1{color:#0f3556}
 <script src="/docs-assets/js/powerba-ui.js"></script>
 <script>(function(){
 
-const D={"rev": 1564812898287.0, "qty": 2842573.0, "months": [["2019-04", 686730251.0], ["2019-05", 829573480.0], ["2019-06", 440303622.0], ["2019-07", 2705606163.0], ["2019-08", 2305747732.0], ["2019-09", 28449778.0], ["2019-10", 1876494852.0], ["2019-11", 3101688949.0], ["2019-12", 5868161154.0], ["2020-01", 7006714548.0], ["2020-02", 5853809444.0], ["2020-03", 41115832.0], ["2020-04", 43528278.0], ["2020-05", 167063180.0], ["2020-06", 1204275899.0], ["2020-07", 605196605.0], ["2020-08", 1875417632.0], ["2020-09", 8368002544.0], ["2020-10", 3927354550.0], ["2020-11", 2784572058.0], ["2020-12", 2599374152.0], ["2021-01", 5749696132.0], ["2021-02", 42531866659.0], ["2021-03", 88048054397.0], ["2021-04", 28259621414.0], ["2021-05", 51098364108.0], ["2021-06", 69489026667.0], ["2021-07", 16596962319.0], ["2021-08", 92407343634.0], ["2021-09", 66986594818.0], ["2021-10", 136579958888.0], ["2021-11", 100171280532.0], ["2021-12", 207881120944.0], ["2022-01", 247646069747.0], ["2022-02", 127099348014.0], ["2022-03", 217174899799.0], ["2022-04", 1271449052.0], ["2022-05", 2107909827.0], ["2022-06", 4363056622.0], ["2022-07", 4292927419.0], ["2022-08", 899405328.0], ["2022-09", 1838761264.0]], "cats": [["Category4", 627548043032.0], ["Category7", 518018821489.0], ["Category8", 139657454091.0], ["Category2", 116276913418.0], ["Category6", 86345597677.0], ["Category5", 65011989645.0], ["Category3", 9979107418.0], ["Category9", 1678457592.0], ["Category1", 284553276.0], ["Category10", 11960649.0]], "dests": [["IRQ", 836898370465.0], ["AFG", 201005874548.0], ["AZE", 199478418230.0], ["PAK", 104658754776.0], ["BHR", 83444357979.0], ["ROU", 34077814586.0], ["KWT", 31381835052.0], ["UAE", 26177845155.0]], "rows": 7701},fmt=v=>v>=1e12?(v/1e12).toFixed(2)+'T':v>=1e9?(v/1e9).toFixed(1)+'B':v>=1e6?(v/1e6).toFixed(1)+'M':Math.round(v).toLocaleString();
+const D={"rev": 1564812898287.0, "qty": 2842573.0, "months": [["2019-04", 686730251.0], ["2019-05", 829573480.0], ["2019-06", 440303622.0], ["2019-07", 2705606163.0], ["2019-08", 2305747732.0], ["2019-09", 28449778.0], ["2019-10", 1876494852.0], ["2019-11", 3101688949.0], ["2019-12", 5868161154.0], ["2020-01", 7006714548.0], ["2020-02", 5853809444.0], ["2020-03", 41115832.0], ["2020-04", 43528278.0], ["2020-05", 167063180.0], ["2020-06", 1204275899.0], ["2020-07", 605196605.0], ["2020-08", 1875417632.0], ["2020-09", 8368002544.0], ["2020-10", 3927354550.0], ["2020-11", 2784572058.0], ["2020-12", 2599374152.0], ["2021-01", 5749696132.0], ["2021-02", 42531866659.0], ["2021-03", 88048054397.0], ["2021-04", 28259621414.0], ["2021-05", 51098364108.0], ["2021-06", 69489026667.0], ["2021-07", 16596962319.0], ["2021-08", 92407343634.0], ["2021-09", 66986594818.0], ["2021-10", 136579958888.0], ["2021-11", 100171280532.0], ["2021-12", 207881120944.0], ["2022-01", 247646069747.0], ["2022-02", 127099348014.0], ["2022-03", 217174899799.0], ["2022-04", 1271449052.0], ["2022-05", 2107909827.0], ["2022-06", 4363056622.0], ["2022-07", 4292927419.0], ["2022-08", 899405328.0], ["2022-09", 1838761264.0]], "cats": [["Category4", 627548043032.0], ["Category7", 518018821489.0], ["Category8", 139657454091.0], ["Category2", 116276913418.0], ["Category6", 86345597677.0], ["Category5", 65011989645.0], ["Category3", 9979107418.0], ["Category9", 1678457592.0], ["Category1", 284553276.0], ["Category10", 11960649.0]], "dests": [["IRQ", 836898370465.0], ["AFG", 201005874548.0], ["AZE", 199478418230.0], ["PAK", 104658754776.0], ["BHR", 83444357979.0], ["ROU", 34077814586.0], ["KWT", 31381835052.0], ["UAE", 26177845155.0], ["AUS", 18493553993.0], ["OMN", 7761157879.0], ["FIN", 4082295093.0], ["DJI", 3899424310.0]], "rows": 7701},fmt=v=>v>=1e12?(v/1e12).toFixed(2)+'T':v>=1e9?(v/1e9).toFixed(1)+'B':v>=1e6?(v/1e6).toFixed(1)+'M':Math.round(v).toLocaleString();
 const last12=D.months.slice(-12),prev12=D.months.slice(-24,-12);
 const sum=a=>a.reduce((s,x)=>s+x[1],0),rev12=sum(last12),revPrev=sum(prev12),delta=(rev12/revPrev-1)*100,target=rev12/0.87,pct=Math.round(rev12/target*100);
-function selector(id,items,fn){const el=document.getElementById(id);items.forEach((n,i)=>{const b=document.createElement('button');b.textContent=n;if(!i)b.className='on';b.onclick=()=>{el.querySelectorAll('button').forEach(x=>x.classList.remove('on'));b.classList.add('on');fn(n)};if(i)el.appendChild(document.createTextNode(' '));el.appendChild(b)});fn(items[0])}
+function selector(id,items,fn){const el=document.getElementById(id);items.forEach((n,i)=>{const b=document.createElement('button');b.type='button';b.textContent=n;if(!i)b.className='on';b.setAttribute('aria-pressed',String(!i));b.onclick=()=>{el.querySelectorAll('button').forEach(x=>{x.classList.remove('on');x.setAttribute('aria-pressed','false')});b.classList.add('on');b.setAttribute('aria-pressed','true');fn(n)};if(i)el.appendChild(document.createTextNode(' '));el.appendChild(b)});fn(items[0])}
 function spark(cv,color){const c=cv.getContext('2d'),w=cv.width=380,h=cv.height=64,v=last12.map(x=>x[1]),mx=Math.max(...v),mn=Math.min(...v);
  /* Min-baseline domain: a zero baseline flattened the ~1B tail against
     the 247B peak ("sparkline flat to zero"). Labels keep it honest. */
@@ -180,7 +180,7 @@ selector('kpiSel',kpiThemes,t=>{
  if(layer==='spark')extra='<canvas id="kcv"></canvas>';
  if(layer==='bar'){const mx=Math.max(...last12.map(x=>x[1]));extra='<div class="bar-row">'+last12.map(x=>`<i style="height:${Math.max(8,x[1]/mx*100)}%"></i>`).join('')+'</div>'}
  if(layer==='progress')extra=`<div class="progress"><i style="width:${pct}%"></i></div><div style="margin-top:6px;font-size:12px">${pct}% of target ${fmt(target)}</div>`;
- if(layer==='bullet')extra=`<div class="bullet"><i style="width:${pct}%"></i><b style="left:100%"></b></div><div style="font-size:12px;margin-top:5px">Actual vs target (red tick)</div>`;
+ if(layer==='bullet')extra=`<div class="bullet"><i style="width:${pct}%"></i><b style="left:calc(100% - 3px)"></b></div><div style="font-size:12px;margin-top:5px">Actual vs target (red tick)</div>`;
  if(layer==='donut')extra=`<div class="donut-wrap"><div class="donut"><span>${pct}%</span></div><div>Target<br><b>${fmt(target)}</b></div></div>`;
  document.getElementById('kpiStage').innerHTML=`<div class="kpi-card ${kpiClass[t]}"><div class="lab">Total Revenue · last 12 months</div><div class="val">${fmt(rev12)}</div>
  <span class="delta" style="color:${delta>=0?'#16a34a':'#e5484d'}">${delta>=0?'▲':'▼'} ${Math.abs(delta).toFixed(1)}%</span> <span style="opacity:.75">vs prev. 12 months (${fmt(revPrev)})</span>${extra}</div>`;
@@ -207,10 +207,10 @@ function drawCombo(){
 selector('comboSel',['Bar + Line','Area + Line','Stacked Bar + Line','Dual Axis','Powerviz'],t=>{comboVariant=t;drawCombo()});
 addEventListener('powerba:replay',drawCombo);
 /* Date picker: presets + calendar range filter the monthly chart */
-const dpState={preset:'Last 12 months',range:[12,19],picking:false};
+const dpState={preset:'Last 12 months',range:null,picking:false};
 function calendar(){let h='<div class="cal"><b>Su</b><b>Mo</b><b>Tu</b><b>We</b><b>Th</b><b>Fr</b><b>Sa</b>';
  for(let i=0;i<4;i++)h+='<span></span>';
- const[a,b]=dpState.range;
+ const[a,b]=dpState.range||[0,0];
  for(let d=1;d<=30;d++)h+=`<span data-day="${d}" class="${d===a||d===b?'sel-d':d>a&&d<b?'range':''}">${d}</span>`;
  return h+'</div>'}
 function dpMonths(){
@@ -225,12 +225,15 @@ function dpMonths(){
 function dpChartHtml(){
  const ms=dpMonths(),mx=Math.max(...ms.map(m=>m[1]),1);
  const total=ms.reduce((s,m)=>s+m[1],0);
- return `<div style="display:flex;align-items:flex-end;gap:2px;height:120px;border-bottom:1px solid #dbe4ec;margin-top:16px">${ms.map(m=>`<i title="${m[0]} · ${fmt(m[1])}" style="flex:1;background:#118dff;border-radius:3px 3px 0 0;height:${Math.max(2,Math.pow(m[1]/mx,0.35)*100)}%"></i>`).join('')}</div>
- <div style="display:flex;justify-content:space-between;gap:12px;font-size:12px;margin-top:6px"><span>${ms[0][0]}</span><span><b>${dpState.preset}</b> · ${ms.length} month${ms.length===1?'':'s'} · total <b>${fmt(total)}</b> · compressed scale</span><span>${ms[ms.length-1][0]}</span></div>`;
+ const custom=dpState.preset==='Custom'&&dpState.range;
+ const scope=custom?`<b>${dpState.range[0]} \u2013 ${dpState.range[1]} Sep 2022</b> \u00b7 September total <b>${fmt(total)}</b> (daily split not in sample)`
+  :`<b>${dpState.preset}</b> \u00b7 ${ms.length} month${ms.length===1?'':'s'} \u00b7 total <b>${fmt(total)}</b>`;
+ return `<div style="display:flex;align-items:flex-end;gap:2px;height:120px;border-bottom:1px solid #dbe4ec;margin-top:16px">${ms.map(m=>`<i title="${m[0]} · ${fmt(m[1])}" style="flex:1;background:#118dff;border-radius:3px 3px 0 0;height:${Math.max(1.5,m[1]/mx*100)}%"></i>`).join('')}</div>
+ <div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:12px;margin-top:6px"><span>${ms[0][0]}</span><span>${scope} \u00b7 linear scale</span><span>${ms[ms.length-1][0]}</span></div>`;
 }
 function wireDp(st,withPresets){
  const wrap=document.createElement('div');wrap.className='dp-chart';
- wrap.style.cssText='width:640px;max-width:100%;margin-top:8px';
+ wrap.style.cssText='width:min(640px,100%);max-width:100%;margin:8px auto 0';
  if(withPresets)wrap.innerHTML=`<div class="dp-presets" style="display:flex;gap:6px;flex-wrap:wrap">${['All time','Last 12 months','Last 6 months','Last 3 months','Year to date','Custom'].map(x=>`<button type="button" data-preset="${x}" aria-pressed="${dpState.preset===x}" style="padding:6px 12px;border-radius:999px;border:1px solid #c8d6e2;cursor:pointer;font-weight:600;background:${dpState.preset===x?'#118dff':'#fff'};color:${dpState.preset===x?'#fff':'#173f5f'}">${x}</button>`).join('')}</div>`;
  const chart=document.createElement('div');wrap.appendChild(chart);
  st.appendChild(wrap);
@@ -240,17 +243,21 @@ function wireDp(st,withPresets){
    b.style.background=on?'#118dff':'#fff';b.style.color=on?'#fff':'#173f5f';
    b.setAttribute('aria-pressed',String(on))});
   st.querySelectorAll('aside button').forEach(b=>b.classList.toggle('on',b.textContent===dpState.preset));
-  const[a,b]=dpState.range,label=`${a} – ${b} Sep 2022`;
+  const[a,b]=dpState.range||[0,0];
+  const label=dpState.range?`${a} \u2013 ${b} Sep 2022`:'Pick a date range';
   const pop=document.getElementById('popBtn');if(pop)pop.textContent=label;
-  const sel=st.querySelector('.dp-selected');if(sel)sel.innerHTML=`Selected: <b>${label}</b>`;
+  const sel=st.querySelector('.dp-selected');
+  if(sel)sel.innerHTML=dpState.range?`Selected: <b>${label}</b>`:'No range selected \u00b7 preset applies';
   st.querySelectorAll('.cal [data-day]').forEach(sp=>{
    const d=+sp.dataset.day;
-   sp.className=d===a||d===b?'sel-d':d>a&&d<b?'range':''});};
+   sp.className=d===a||d===b?'sel-d':d>a&&d<b?'range':''});
+  st.querySelectorAll('aside button').forEach(x=>
+   x.setAttribute('aria-pressed',String(x.textContent===dpState.preset)));};
  wrap.querySelectorAll('[data-preset]').forEach(b=>b.onclick=()=>{dpState.preset=b.dataset.preset;draw()});
  st.querySelectorAll('aside button').forEach(b=>b.onclick=()=>{dpState.preset=b.textContent;draw()});
  st.querySelectorAll('.cal [data-day]').forEach(sp=>sp.onclick=()=>{
   const d=+sp.dataset.day;
-  if(!dpState.picking){dpState.range=[d,d];dpState.picking=true}
+  if(!dpState.picking||!dpState.range){dpState.range=[d,d];dpState.picking=true}
   else{dpState.range=[Math.min(dpState.range[0],d),Math.max(dpState.range[0],d)];dpState.picking=false}
   dpState.preset='Custom';draw()});
  draw();
@@ -258,31 +265,34 @@ function wireDp(st,withPresets){
 const dpThemes=['Cream','Dark Yellow','White','Teal','Pop-up','Preset Sidebar'];
 selector('dpSel',dpThemes,t=>{
  const st=document.getElementById('dpStage');
- if(t==='Pop-up'){st.innerHTML=`<div class="dp-popup-wrap"><button class="bigbtn" id="popBtn">12 Sep 2022 – 19 Sep 2022</button><div id="popBox" style="display:none;margin-top:14px"><div class="dp dp-white"><h3><span>‹</span> September 2022 <span>›</span></h3>${calendar()}</div></div></div>`;
+ if(t==='Pop-up'){st.innerHTML=`<div class="dp-popup-wrap"><button class="bigbtn" id="popBtn">Pick a date range</button><div id="popBox" style="display:none;margin-top:14px"><div class="dp dp-white"><h3><span>‹</span> September 2022 <span>›</span></h3>${calendar()}</div></div></div>`;
   document.getElementById('popBtn').onclick=()=>{const b=document.getElementById('popBox');b.style.display=b.style.display==='none'?'block':'none'};wireDp(st,true);return}
- if(t==='Preset Sidebar'){st.innerHTML=`<div class="dp dp-white dp-preset"><aside>${['All time','Last 12 months','Last 6 months','Last 3 months','Year to date','Custom'].map(x=>`<button class="${x===dpState.preset?'on':''}">${x}</button>`).join('')}</aside><div class="inner"><h3><span>‹</span> September 2022 <span>›</span></h3>${calendar()}</div></div>`;
+ if(t==='Preset Sidebar'){st.innerHTML=`<div class="dp dp-white dp-preset"><aside>${['All time','Last 12 months','Last 6 months','Last 3 months','Year to date','Custom'].map(x=>`<button type="button" aria-pressed="${x===dpState.preset}" class="${x===dpState.preset?'on':''}">${x}</button>`).join('')}</aside><div class="inner"><h3><span>‹</span> September 2022 <span>›</span></h3>${calendar()}</div></div>`;
   wireDp(st,false);return}
  const cls={'Cream':'dp-cream','Dark Yellow':'dp-darkyellow','White':'dp-white','Teal':'dp-teal'}[t];
- st.innerHTML=`<div class="dp ${cls}"><h3><span>‹</span> September 2022 <span>›</span></h3>${calendar()}<div class="dp-selected" style="margin-top:12px;font-size:13px">Selected: <b>${dpState.range[0]} – ${dpState.range[1]} Sep 2022</b></div></div>`;
+ st.innerHTML=`<div class="dp ${cls}"><h3><span>‹</span> September 2022 <span>›</span></h3>${calendar()}<div class="dp-selected" style="margin-top:12px;font-size:13px">No range selected \u00b7 preset applies</div></div>`;
  wireDp(st,true);
 });
 /* Activity gauge: original SVG arcs */
-const agColors=['#0f7ea8','#14b8a6','#f59e0b','#8b5cf6','#e5484d'];
+const agColors=['#0f7ea8','#14b8a6','#f59e0b','#8b5cf6','#e5484d','#94a3b8'];
 let agMode='Full',agPattern=false;
 function arc(cx,cy,r,a0,a1){const p=a=>[cx+r*Math.cos(a),cy+r*Math.sin(a)],[x0,y0]=p(a0),[x1,y1]=p(a1);
  return `M ${x0} ${y0} A ${r} ${r} 0 ${Math.abs(a1-a0)>Math.PI?1:0} 1 ${x1} ${y1}`}
 function drawAG(){
- const top=D.cats.slice(0,5),span={'Full':Math.PI*2,'270°':Math.PI*1.5,'Semi':Math.PI}[agMode];
+ const top=[...D.cats.slice(0,5),
+  ['Other',D.rev-D.cats.slice(0,5).reduce((a,c)=>a+c[1],0)]],
+  span={'Full':Math.PI*2,'270°':Math.PI*1.5,'Semi':Math.PI}[agMode];
  const start={'Full':-Math.PI/2,'270°':Math.PI*0.75,'Semi':Math.PI}[agMode];
  let paths='';
- top.forEach((c,i)=>{const r=150-i*26,share=c[1]/D.rev;
-  paths+=`<path d="${arc(190,190,r,start,start+span)}" stroke="#e2e8f0" stroke-width="19" fill="none" stroke-linecap="round"/>`;
-  paths+=`<path d="${arc(190,190,r,start,start+span*Math.min(1,Math.min(1,share/0.45)))}" stroke="${agPattern?'url(#pat'+i+')':agColors[i]}" stroke-width="19" fill="none" stroke-linecap="round"><title>${c[0]} ${fmt(c[1])} (${(share*100).toFixed(1)}%)</title></path>`});
+ top.forEach((c,i)=>{const r=152-i*23,share=c[1]/D.rev;
+  paths+=`<path d="${arc(190,190,r,start,start+span)}" stroke="#e2e8f0" stroke-width="16" fill="none" stroke-linecap="round"/>`;
+  paths+=`<path d="${arc(190,190,r,start,start+span*Math.min(1,Math.min(1,share/0.45)))}" stroke="${agPattern?'url(#pat'+i+')':agColors[i]}" stroke-width="16" fill="none" stroke-linecap="round"><title>${c[0]} ${fmt(c[1])} (${(share*100).toFixed(1)}%)</title></path>`});
  const defs=agColors.map((c,i)=>`<pattern id="pat${i}" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="8" height="8" fill="${c}"/><rect width="4" height="8" fill="#ffffff" opacity=".55"/></pattern>`).join('');
- document.getElementById('agStage').innerHTML=`<div style="max-width:100%"><svg width="380" height="380" viewBox="0 0 380 380" style="max-width:100%;height:auto;display:block;margin:auto"><defs>${defs}</defs>${paths}
- <text x="190" y="185" text-anchor="middle" font-size="15" fill="#5b7186">Revenue share</text>
- <text x="190" y="215" text-anchor="middle" font-size="26" font-weight="800" fill="#173f5f">${(top[0][1]/D.rev*100).toFixed(1)}%</text></svg>
- <div class="docs-legend">${top.map((c,i)=>`<span><i class="dot" style="background:${agColors[i]}"></i>${c[0]} ${(c[1]/D.rev*100).toFixed(1)}%</span>`).join(' ')}</div></div>`;
+ const semi=agMode==='Semi';
+ document.getElementById('agStage').innerHTML=`<div style="max-width:100%;margin:auto"><svg width="380" height="${semi?248:380}" viewBox="0 0 380 ${semi?248:380}" style="max-width:100%;height:auto;display:block;margin:auto"><defs>${defs}</defs>${paths}
+ <text x="190" y="${semi?196:185}" text-anchor="middle" font-size="15" fill="#5b7186">Revenue share</text>
+ <text x="190" y="${semi?226:215}" text-anchor="middle" font-size="26" font-weight="800" fill="#173f5f">${(top[0][1]/D.rev*100).toFixed(1)}%</text></svg>
+ <div class="docs-legend" style="justify-content:center">${top.map((c,i)=>`<span><i class="dot" style="background:${agColors[i]}"></i>${c[0]} ${(c[1]/D.rev*100).toFixed(1)}%</span>`).join(' ')}</div></div>`;
 }
 selector('agSel',['Full','270°','Semi','Pattern fill'],t=>{if(t==='Pattern fill'){agPattern=!agPattern}else agMode=t;drawAG()});
 /* Slicer panel: every control filters the chart/summary below it.
@@ -304,10 +314,11 @@ function spChartHtml(){
  let months=D.months.filter(x=>spState.year==='All years'||x[0].startsWith(spState.year));
  if(m)months=months.filter(x=>x[0]>=m[1]&&x[0]<=m[2]);
  const monthTotal=months.reduce((s,x)=>s+x[1],0);
- const bars=rows.length?rows.map((c,i)=>`<div style="display:grid;grid-template-columns:96px 1fr 64px;gap:10px;align-items:center;margin:7px 0;font-size:12px"><span style="text-align:right;font-weight:600">${c[0]}</span><span style="height:18px;background:rgba(127,127,127,.18);border-radius:5px;overflow:hidden"><i style="display:block;height:100%;width:${Math.max(2,Math.pow(c[1]/mx,0.35)*100)}%;background:${['#118dff','#12b5a5','#ff8a3d','#7c5cff'][i%4]};border-radius:5px"></i></span><span>${fmt(c[1])}</span></div>`).join('')
+ const bars=rows.length?rows.map((c,i)=>`<div style="display:grid;grid-template-columns:96px 1fr 64px;gap:10px;align-items:center;margin:7px 0;font-size:12px"><span style="text-align:right;font-weight:600">${c[0]}</span><span style="height:18px;background:rgba(127,127,127,.18);border-radius:5px;overflow:hidden"><i style="display:block;height:100%;width:${Math.max(1,c[1]/mx*100)}%;background:${['#118dff','#12b5a5','#ff8a3d','#7c5cff'][i%4]};border-radius:5px"></i></span><span>${fmt(c[1])}</span></div>`).join('')
   :'<p style="font-size:13px;margin:10px 0">No category passes the current selection and percentile.</p>';
- return `${bars}<div style="font-size:12px;margin-top:10px">Categories <b>${fmt(catTotal)}</b> (${rows.length} shown, ≥ ${spState.pctile}th percentile) · Destinations <b>${fmt(destTotal)}</b> (${destRows.map(d=>d[0]).join(', ')||'none'}${spState.topOnly?', top 3 only':''}) · Monthly revenue <b>${fmt(monthTotal)}</b> (${months.length} months, ${spState.year}) · compressed scale</div>`;
+ return `${bars}<div style="font-size:12px;margin-top:10px">Categories <b>${fmt(catTotal)}</b> (${rows.length} shown, ≥ ${spState.pctile}th percentile) · Destinations <b>${fmt(destTotal)}</b> (${destRows.map(d=>d[0]).join(', ')||'none'} selected${spState.topOnly?' from top-3 pool':''}) · Monthly revenue <b>${fmt(monthTotal)}</b> (${months.length} months, ${spState.year}) · linear scale</div>`;
 }
+const SP_NAMES={IRQ:'Iraq',AFG:'Afghanistan',AZE:'Azerbaijan',PAK:'Pakistan',BHR:'Bahrain',ROU:'Romania',KWT:'Kuwait',UAE:'United Arab Emirates'};
 const spThemes=['Light','Dark','Navy','Mint'];
 selector('spSel',spThemes,t=>{
  const cats=D.cats.map(c=>c[0]),dests=D.dests.map(d=>d[0]);
@@ -315,15 +326,15 @@ selector('spSel',spThemes,t=>{
  <div><h4>1 · Dropdown</h4><select id="spCatSelect">${cats.map(c=>`<option${spState.cats.size===1&&spState.cats.has(c)?' selected':''}>${c}</option>`).join('')}</select>
  <h4 style="margin-top:16px">2 · Checkbox list</h4>${cats.slice(0,4).map(c=>`<label><input type="checkbox" data-cat="${c}" ${spState.cats.has(c)?'checked':''}> ${c}</label>`).join('')}
  <h4 style="margin-top:16px">3 · Radio</h4>${['All years','2021','2022'].map(y=>`<label><input type="radio" name="yr" value="${y}" ${spState.year===y?'checked':''}> ${y}</label>`).join('')}</div>
- <div><h3>4 · Buttons</h3>${dests.slice(0,5).map(d=>`<button class="chipbtn ${spState.dests.has(d)?'on':''}" data-dest="${d}">${d}</button>`).join('')}
+ <div><h3>4 · Buttons</h3>${dests.slice(0,5).map(d=>`<button type="button" aria-pressed="${spState.dests.has(d)}" class="chipbtn ${spState.dests.has(d)?'on':''}" data-dest="${d}" data-search="${d} ${SP_NAMES[d]||''} ${{IRQ:'irak',AFG:'afganistan',ROU:'rumania',UAE:'uni emirat arab'}[d]||''}">${d} · ${SP_NAMES[d]||d}</button>`).join('')}
  <h3 style="margin-top:16px">5 · Range slider</h3><input id="spPctile" type="range" min="0" max="100" value="${spState.pctile}" style="width:100%"><div id="spPctileLabel" style="font-size:12px">Revenue ≥ ${spState.pctile}th percentile</div>
  <h3 style="margin-top:16px">6 · Date range</h3><input id="spRange" type="text" value="${spState.range}"></div>
- <div><h3>7 · Search</h3><input id="spSearch" type="text" placeholder="Search destination…">
+ <div><h3>7 · Search</h3><input id="spSearch" type="text" placeholder="Search destination…"><div id="spSearchNote" style="font-size:12px;margin-top:4px"></div>
  <h3 style="margin-top:16px">8 · Toggle switch</h3><label><span id="spTop" class="switch ${spState.topOnly?'on':''}" role="switch" aria-checked="${spState.topOnly}" tabindex="0"></span> Only top destinations</label>
  <h3 style="margin-top:16px">9 · Hierarchy tree</h3><div class="tree">▾ 2022<div>▾ Q1<div>Jan · Feb · Mar</div></div><div>▸ Q2</div><div>▸ Q3</div></div>▸ 2021</div></div></div>`;
  const st=document.getElementById('spStage');
  const chart=document.createElement('div');chart.className='sp-chart';
- chart.style.cssText='width:760px;max-width:100%;margin-top:16px';
+ chart.style.cssText='width:min(760px,100%);max-width:100%;margin:16px auto 0';
  st.appendChild(chart);
  const draw=()=>{chart.innerHTML=spChartHtml()};
  st.querySelector('#spCatSelect').onchange=e=>{
@@ -335,15 +346,19 @@ selector('spSel',spThemes,t=>{
  st.querySelectorAll('input[name=yr]').forEach(r=>r.onchange=()=>{spState.year=r.value;draw()});
  st.querySelectorAll('.chipbtn').forEach(b=>b.onclick=()=>{
   const on=b.classList.toggle('on');
+  b.setAttribute('aria-pressed',String(on));
   on?spState.dests.add(b.dataset.dest):spState.dests.delete(b.dataset.dest);draw()});
  const pctile=st.querySelector('#spPctile');
  pctile.oninput=()=>{spState.pctile=+pctile.value;
   st.querySelector('#spPctileLabel').textContent=`Revenue ≥ ${spState.pctile}th percentile`;draw()};
  st.querySelector('#spRange').onchange=e=>{spState.range=e.target.value;draw()};
  st.querySelector('#spSearch').oninput=e=>{
-  const q=e.target.value.trim().toLowerCase();
+  const q=e.target.value.trim().toLowerCase();let shown=0;
   st.querySelectorAll('.chipbtn').forEach(b=>{
-   b.style.display=!q||b.dataset.dest.toLowerCase().includes(q)?'':'none'})};
+   const hit=!q||(b.dataset.search||b.dataset.dest).toLowerCase().includes(q);
+   b.style.display=hit?'':'none';if(hit)shown++});
+  st.querySelector('#spSearchNote').textContent=
+   q?(shown?shown+' destination button'+(shown===1?'':'s')+' match':'No destination matches \u201c'+e.target.value.trim()+'\u201d'):''};
  const top=st.querySelector('#spTop');
  const flipTop=()=>{spState.topOnly=!spState.topOnly;
   top.classList.toggle('on',spState.topOnly);
@@ -364,31 +379,37 @@ selector('lgSel',lgTypes,t=>{
  else st.innerHTML=`<div class="lg-v"><div class="vtrack"><div class="vfill" style="height:100%;opacity:.28"></div><div class="vfill" style="height:${pct}%;left:7px;width:20px"></div></div><div>${label}</div></div>`;
 });
 
-/* Bklit catalog: all 24 components, FMCG data */
-const catData={months:D.months.map(m=>[m[0],m[1],0,0]),cats:D.cats,dests:D.dests,
- destNames:{IRQ:'Irak',AFG:'Afganistan',AZE:'Azerbaijan',PAK:'Pakistan',BHR:'Bahrain',
- ROU:'Rumania',KWT:'Kuwait',ARE:'Uni Emirat Arab',UAE:'Uni Emirat Arab',AUS:'Australia',OMN:'Oman',FIN:'Finlandia',DJI:'Djibouti',CHN:'Tiongkok',TKM:'Turkmenistan'}};
+/* Bklit catalog cards on this page (see count scope in hero) */
+const comboByMonth=Object.fromEntries(COMBO.map(r=>[r[0],r]));
+const catData={months:D.months.map(m=>{const c=comboByMonth[m[0]];
+  return[m[0],m[1],c?c[2]:0,c?c[3]:0]}),
+ cats:D.cats,dests:D.dests,
+ combo:COMBO.map(r=>({label:r[0],revenue:r[1],invoice:r[2],qty:r[3],
+  cat4:r[4],cat7:r[5],cat8:r[6],other:r[7]})),
+ destNames:{IRQ:'Iraq',AFG:'Afghanistan',AZE:'Azerbaijan',PAK:'Pakistan',BHR:'Bahrain',
+ ROU:'Romania',KWT:'Kuwait',ARE:'United Arab Emirates',UAE:'United Arab Emirates',AUS:'Australia',OMN:'Oman',FIN:'Finland',DJI:'Djibouti',CHN:'China',TKM:'Turkmenistan'}};
 const VAR_BG={Default:'',Ocean:'#f0f9ff',Sunset:'#fff7ed',Forest:'#f0fdf4',Neon:'#09090b',Pastel:'#fdf4ff',Mono:'#fafafa',IBCS:'#ffffff'};
 function variantCard(type,label){
  const card=document.createElement('div');card.className='cat-card';
  const notes={area:'Revenue + Invoice by month, dual axis',
   line:'Revenue + Invoice by month, dual axis',
   bar:'Revenue by category · Horizontal = category axis vertical',
-  pie:'Revenue by category · Rose = equal angles, area = revenue',
+  pie:'Revenue by category · total 1.56T, all categories · Rose = equal angles, area = revenue',
   boxplot:'Distribution derived from category revenue',
-  candlestick:'OHLC derived from monthly revenue',
-  choropleth:'Destination revenue by country, compressed scale',
-  funnel:'Top destinations by revenue',
+  candlestick:'Monthly revenue OHLC · open = previous close',
+  choropleth:'Destination revenue by country · darker = more, compressed scale',
+  funnel:'Top-4 destinations by revenue · width proportional',
   gantt:'Illustrative schedule from category share',
-  heatmap:'Revenue by month × category · all 48 cells',
+  heatmap:'Revenue, last 12 months × 4 category groups · all 48 cells',
   profitloss:'Monthly revenue change',
-  radial:'Monthly revenue cycle',
+  radial:'Top-10 destination revenue · centre = their total',
   scatter:'Invoice vs revenue by month · bubble = QTY',
   sparkline:'Monthly revenue, log scale',
   waterfall:'Opening + monthly changes = total',
-  kpi:'Target is illustrative',gauge:'Top destination share of destination revenue',
-  ring:'Share of total revenue',sunburst:'Category → month revenue · combo cross-tab',
-  sankey:'Month → category revenue · combo cross-tab'};
+  kpi:'Target is illustrative',gauge:'Iraq share of top-12 destination revenue',
+  ring:'Share of total revenue (1.56T, all categories)',sunburst:'Category → month revenue · last-12 combo cross-tab (1.05T)',
+  sankey:'Month → category revenue · last-12 combo cross-tab (1.05T)',
+  radar:'Revenue vs invoice by period · sqrt scale'};
  card.innerHTML=`<h3>${label}</h3> ${notes[type]?`<small class="card-sub">${notes[type]}</small> `:''}
   <div class="sel var-sel" role="group" aria-label="${label} design"></div>
   <div class="sel theme-sel" role="group" aria-label="${label} theme"></div>
@@ -405,22 +426,24 @@ function variantCard(type,label){
   const named=rows=>rows.map(([c,v])=>[catData.destNames[c]||c,v]);
   const data=type==='funnel'?{...catData,cats:named(catData.dests.slice(0,4))}
    :type==='gauge'?{...catData,cats:named(catData.dests)}
-   :type==='waterfall'?{...catData,buildup:true,months:named(catData.dests.slice(0,8)).map(([n,v])=>[n,v,0,0])}
-   :type==='radial'?{...catData,months:named(catData.dests.slice(0,10)).map(([n,v])=>[n,v,0,0])}
+   :type==='radial'?{...catData,centreLabel:'Top-10 destinations',
+     months:named(catData.dests.slice(0,10)).map(([n,v])=>[n,v,0,0])}
    :catData;
   PowerBACatalog.render(host,type,data,theme,design)};
  PowerBACatalog.designsFor(type).forEach(name=>{
   const b=document.createElement('button');b.type='button';b.textContent=name;
   if(name===design)b.className='on';
-  b.onclick=()=>{dsel.querySelectorAll('button').forEach(x=>x.classList.remove('on'));
-   b.classList.add('on');design=name;draw()};
+  b.setAttribute('aria-pressed',String(name===design));
+  b.onclick=()=>{dsel.querySelectorAll('button').forEach(x=>{x.classList.remove('on');x.setAttribute('aria-pressed','false')});
+   b.classList.add('on');b.setAttribute('aria-pressed','true');design=name;draw()};
   if(dsel.children.length)dsel.appendChild(document.createTextNode(' '));
   dsel.appendChild(b)});
  PowerBACatalog.VARIANTS.forEach((name,i)=>{
   const b=document.createElement('button');b.type='button';b.textContent=name;
   if(!i)b.className='on';
-  b.onclick=()=>{tsel.querySelectorAll('button').forEach(x=>x.classList.remove('on'));
-   b.classList.add('on');theme=name;draw()};
+  b.setAttribute('aria-pressed',String(!i));
+  b.onclick=()=>{tsel.querySelectorAll('button').forEach(x=>{x.classList.remove('on');x.setAttribute('aria-pressed','false')});
+   b.classList.add('on');b.setAttribute('aria-pressed','true');theme=name;draw()};
   if(tsel.children.length)tsel.appendChild(document.createTextNode(' '));
   tsel.appendChild(b)});
  draw();
@@ -545,7 +568,7 @@ footer.footer h5{color:#f4f7fc}
       a.style.display = c && c.style.display !== 'none' ? '' : 'none';
     });
     const total = cards.filter((c) => !c.querySelector('.cat-card')).length;
-    count.textContent = q ? `${n} of ${total} shown` : `${total} items`;
+    count.textContent = q ? `${n} of ${total} shown on this page` : '36 design items on this catalog page (8 sections + 21 chart types + 7 effects) \u00b7 editor palette: 48 visuals + 7 effects';
     document.getElementById('docsNoResults')?.classList.toggle('show', n === 0);
     return n;
   };
@@ -634,10 +657,13 @@ footer.footer h5{color:#f4f7fc}
   syncTheme();
   if (themeBtn) themeBtn.onclick = () => {
     const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    const y = scrollY;
     document.documentElement.dataset.theme = next;
     localStorage.setItem('powerba-theme', next);
     syncTheme();
     dispatchEvent(new Event('resize'));
+    requestAnimationFrame(() => scrollTo(0, y));
+    setTimeout(() => scrollTo(0, y), 180);
   };
 
   fetch('/api/version').then((r) => r.json())
@@ -695,5 +721,33 @@ html[data-theme=dark] .docs-noresults{background:#101012;border-color:#3f3f46;co
  .docs-noresults{margin:14px 12px}
  .sel button{min-height:36px}
 }
+</style>
+<style>/* audit23 catalog chrome */
+.card,.cat-card{scroll-margin-top:164px}
+html[data-theme=light],html[data-theme=light] body{background:#eef4f9!important;color:#173f5f}
+html[data-theme=light] .docs-hero h1{color:#0f3556}
+html[data-theme=light] .docs-hero .lead{color:#40566b}
+html[data-theme=light] .docs-hero .crumbs{color:#5b7186}
+html[data-theme=light] .docs-hero .crumbs a{color:#173a5e}
+html[data-theme=light] .docs-search input{background:#fff;color:#173f5f;border-color:#c8d6e2}
+html[data-theme=light] #paletteBtn,html[data-theme=light] #docsThemeBtn{background:#fff;border-color:#c8d6e2;color:#173a5e}
+html[data-theme=light] .docs-count{color:#5b7186}
+html[data-theme=light] header.nav{background:rgba(255,255,255,.94)!important;color:#173a5e;box-shadow:0 1px 0 #dbe4ec}
+html[data-theme=light] header.nav .brand,html[data-theme=light] header.nav .nav-links a,html[data-theme=light] header.nav .link{color:#173a5e!important}
+html[data-theme=light] footer.footer{background:#e3edf6;color:#40566b}
+html[data-theme=light] footer.footer h5,html[data-theme=light] footer.footer .brand{color:#0f3556!important}
+html[data-theme=light] footer.footer a{color:#31536e}
+html[data-theme=light] .palette-box{background:#fff;border-color:#c8d6e2}
+html[data-theme=light] .palette-box input{background:#f7fafc;color:#173f5f;border-color:#c8d6e2}
+html[data-theme=light] .palette-list button{color:#173a5e}
+html[data-theme=light] .palette-list button:hover,html[data-theme=light] .palette-list button.sel{background:#e8eef4;color:#c2410c}
+#dpStage,#agStage,#kpiStage{flex-direction:column;align-items:center;justify-content:center}
+#kpiStage .kpi-card{margin:auto;width:min(430px,100%)}
+.slicer-panel{grid-template-columns:repeat(3,minmax(0,1fr))}
+.slicer-panel>*{min-width:0}
+.slicer-panel input[type=text],.slicer-panel select{min-width:0;box-sizing:border-box;font-size:12px}
+#spRange{font-size:11.5px;padding:8px 6px}
+.dp-popup-wrap{margin:auto;text-align:center}
+@media(max-width:1080px){.card,.cat-card{scroll-margin-top:198px!important}}
 </style>
 </body></html>

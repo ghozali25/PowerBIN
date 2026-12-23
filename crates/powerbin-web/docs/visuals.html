@@ -113,7 +113,7 @@ window.__pbStatus=fetch('/api/version').then(r=>r.json())
  .then(v=>`${v.name} ${v.version} online`).catch(()=>'Server status unknown');
 new MutationObserver((_,o)=>{const e=document.getElementById('footStatus');
  if(e){o.disconnect();window.__pbStatus.then(t=>{e.textContent=t})}})
- .observe(document.documentElement,{childList:true,subtree:true});</script></head><body><script>history.scrollRestoration="manual";addEventListener("load",()=>setTimeout(()=>scrollTo(0,0),50))</script>
+ .observe(document.documentElement,{childList:true,subtree:true});</script></head><body><script>history.scrollRestoration="manual";addEventListener("load",()=>{if(!location.hash)setTimeout(()=>scrollTo(0,0),50)})</script>
 <header class="nav" id="nav">
   <a href="/" class="brand" aria-label="PowerBIN home"><img class="brand-mark" src="/favicon.png" alt="" width="32" height="32">PowerBIN</a>
   <nav class="nav-links" aria-label="Primary">
@@ -126,7 +126,7 @@ new MutationObserver((_,o)=>{const e=document.getElementById('footStatus');
 </header><main><section class="docs-hero"><div class="wrap">
 <div class="crumbs"><a href="/">Home</a> / <span>Visuals</span></div>
 <h1 class="display">Visuals <em>catalog.</em></h1>
-<p class="lead">Every chart type PowerBIN renders, live on sample data — the same visuals the report canvas draws.</p>
+<p class="lead">Catalog page scope: 42 visuals live on sample data. The editor palette has 48 visuals + 7 effects.</p>
 <div class="docs-search"><input id="docsSearch" type="search" placeholder="Search visuals…" aria-label="Search Visuals"><button type="button" id="paletteBtn" aria-label="Open search palette"><kbd>⌘K</kbd></button><button type="button" id="docsThemeBtn" aria-label="Toggle dark theme">Dark</button><span class="docs-count" id="docsCount"></span></div>
 </div></section><div class="catalog-container"><section class="catalog-page" id="visuals">
 
@@ -141,11 +141,11 @@ const PAL=['#118dff','#12b5a5','#ff8a3d','#7c5cff','#e5488c','#f5b301','#22a06b'
 const fmt=v=>v>=1e12?(v/1e12).toFixed(2)+'T':v>=1e9?(v/1e9).toFixed(1)+'B':v>=1e6?(v/1e6).toFixed(1)+'M':v>=1e3?(v/1e3).toFixed(1)+'K':Math.round(v);
 const cards=[
 ['Globe Chart','Destination revenue, drag to rotate','globe'],['Globe Chart Bklit','Quantile buckets, hatch, fly to country','globebklit'],
-['Choropleth Chart','Destination revenue by country','choropleth'],
-['Live Line Chart','Monthly revenue, streaming','live'],
+['Choropleth Chart','Top-12 destination revenue · darker = more','choropleth'],
+['Live Line Chart','Simulated stream from last month','live'],
 ['Particle Line','Monthly revenue, particles','particle'],
 ['Ring Chart','Category progress rings','ring'],
-['Radial Chart','Revenue by destination','radial'],
+['Radial Chart','Top-10 destination revenue · centre = their total','radial'],
 ['Profit/Loss Line','Monthly revenue change','profitloss'],
 ['Light Band','Effect, light follows the curve','fx-lightband'],
 ['Aurora Strands','Effect, strands of light','fx-aurora'],
@@ -153,34 +153,34 @@ const cards=[
 ['Glyph Rain','Effect, glyphs through slices','fx-glyph'],
 ['Slice Sparks','Effect, sparks trace slice edge','fx-sparks'],
 ['Warm Glow','Effect, glow from each point','fx-glow'],
-['Sankey','Month → Category revenue flow (combo cross-tab)','sankey'],
-['Chord','Category and destination','chord'],
-['Sunburst','Category → month revenue (combo cross-tab)','sunburst'],
-['Treemap','Revenue by category','treemap'],
+['Sankey','Category → destination · derived, exact margins (1.56T)','sankey'],
+['Chord','Category → destination QTY ribbons','chord'],
+['Sunburst','Category → destination · derived, exact margins','sunburst'],
+['Treemap','Revenue by category · total 1.56T, all categories','treemap'],
 ['Gauge','Top destination share of top-12 revenue','gauge'],
-['Funnel','Top destinations by QTY','funnel'],
-['Waterfall','Opening + monthly changes = total','waterfall'],
+['Funnel','Top-4 destinations by QTY · width proportional','funnel'],
+['Waterfall','Opening month + monthly changes = last month','waterfall'],
 ['Bullet','Category QTY vs target','bullet'],
-['Radar','Revenue vs invoice by period','radar'],
-['Heatmap','Month × Category QTY','heatmap'],
-['Calendar Heatmap','Daily QTY','calendar'],
+['Radar','Category metrics, normalised per axis','radar'],
+['Heatmap','Month × category QTY · darker blue = more','heatmap'],
+['Calendar Heatmap','Daily QTY by weekday · darker = more','calendar'],
 ['Word Cloud','Destinations & categories by revenue','wordcloud'],
 ['Gantt','Category active months','gantt'],
 ['Network Graph','Destinations network','network'],
 ['Boxplot','Price distribution by category','boxplot'],
-['Candlestick','Monthly price range','candle'],
-['Parallel Coordinates','Destination metrics','parallel'],
-['Streamgraph','Revenue, invoice and QTY streams','stream'],
-['Activity Gauge','Category share of revenue','activity'],
+['Candlestick','Monthly revenue OHLC · open = previous close','candle'],
+['Parallel Coordinates','Destination revenue / QTY / rank','parallel'],
+['Streamgraph','Yearly revenue by category','stream'],
+['Activity Gauge','Category share of revenue, incl. Other','activity'],
 ['Horizon Chart','Monthly revenue, folded bands','horizon'],
 ['Ridgeline Plot','Price distribution shape by category','ridge'],
 ['Lollipop Chart','Revenue by destination','lollipop'],
-['Rose Donut','Equal angles, area = category revenue','rose'],
+['Rose Donut','Equal angles, area = category revenue · total 1.56T','rose'],
 ['Linear Gauge','Bar-in-bar / cylinder / thermometer','linear'],
 ['Date Picker Slicer','Preset ranges filter monthly revenue','datepicker'],
 ['Slicer Panel','Category + destination multi-select','slicerpanel'],
 ['KPI Card','Sparkline, delta, target','kpipro'],
-['Pictogram','Top destination share','pictogram'],
+['Pictogram','Iraq share of top-12 destination revenue','pictogram'],
 ];
 const grid=document.getElementById('grid');
 cards.forEach(([t,s,id])=>{const d=document.createElement('div');d.className='card';d.innerHTML=`<h3>${t}</h3><small>${s}</small><div class="chart" id="${id}"></div>`;grid.appendChild(d);});
@@ -224,12 +224,13 @@ const val={};let mx=0;D.heat.forEach(x=>{val[x[1]+'|'+x[0]]=x[2];mx=Math.max(mx,
 el.innerHTML=`<div class="heatgrid" style="display:grid;grid-template-columns:74px repeat(12,1fr);gap:3px;font-size:10px;color:#5b7186;align-items:center">
 <span></span>${months.map(m=>`<span style="text-align:center">${m}</span>`).join('')}
 ${cats.map(c=>`<span style="text-align:right;font-weight:600;font-size:11px;color:#173f5f">${c}</span>`+months.map((m,i)=>{const v=val[c+'|'+(i+1)]||0;return `<span title="${c} \u00b7 ${m} \u00b7 QTY ${fmt(v)}" style="height:32px;border-radius:4px;background:rgba(17,141,255,${(0.07+0.93*Math.pow(v/mx,0.4)).toFixed(3)})"></span>`}).join('')).join('')}
-</div><p style="font-size:12px;color:#5b7186;margin:10px 2px 0">Month \u00d7 category QTY \u00b7 darker = more</p>`;})();
+</div><p style="font-size:12px;color:#5b7186;margin:10px 2px 0">Month \u00d7 category QTY \u00b7 darker blue = more
+ <span style="display:inline-block;vertical-align:middle;width:90px;height:8px;border-radius:2px;margin:0 6px;background:linear-gradient(90deg,rgba(17,141,255,.07),rgba(17,141,255,1))"></span>0 \u2192 max ${fmt(mx)}</p>`;})();
 C('calendar').setOption({tooltip:tip,visualMap:{min:0,max:Math.max(...D.cal.map(x=>x[1])),orient:'horizontal',left:'center',bottom:0,inRange:{color:['#e8f6ff','#12b5a5','#0f4c5c']}},calendar:{range:'2022',cellSize:['auto',15],top:30},series:[{type:'heatmap',coordinateSystem:'calendar',data:D.cal.filter(x=>x[0].startsWith('2022'))}]});
 // word cloud original HTML
 (()=>{const el=document.getElementById('wordcloud');el.className='chart wc';
 el.style.cssText='display:flex;flex-wrap:wrap;align-content:center;justify-content:center;align-items:center;text-align:center';
-const names={IRQ:'Irak',AFG:'Afganistan',AZE:'Azerbaijan',PAK:'Pakistan',BHR:'Bahrain',ROU:'Rumania',KWT:'Kuwait',UAE:'Uni Emirat Arab',AUS:'Australia',OMN:'Oman',FIN:'Finlandia',DJI:'Djibouti',CHN:'Tiongkok',TKM:'Turkmenistan'};
+const names={IRQ:'Iraq',AFG:'Afghanistan',AZE:'Azerbaijan',PAK:'Pakistan',BHR:'Bahrain',ROU:'Romania',KWT:'Kuwait',UAE:'United Arab Emirates',AUS:'Australia',OMN:'Oman',FIN:'Finland',DJI:'Djibouti',CHN:'China',TKM:'Turkmenistan'};
 const words=[...D.dest.map(x=>[names[x[0]]||x[0],x[1]]),...D.cat].sort((a,b)=>b[1]-a[1]);
 const mx=words[0][1];
 el.innerHTML=words.map((x,i)=>`<span style="font-size:${Math.round(13+27*Math.sqrt(x[1]/mx))}px;color:${PAL[i%10]}" title="${x[0]} · ${fmt(x[1])}">${x[0]}</span>`).join('');})();
@@ -249,21 +250,22 @@ C('parallel').setOption({parallel:{left:70,right:44,top:44,bottom:30},parallelAx
 C('stream').setOption({tooltip:{trigger:'axis'},singleAxis:{type:'time',top:40,bottom:30,left:76,right:24},series:[{type:'themeRiver',data:D.stream.map(x=>[x[0]+'-06-01',x[2],x[1]]),label:{show:true,fontSize:11}}]});
 // pictogram
 (()=>{const el=document.getElementById('pictogram');const tot=D.dest.reduce((a,x)=>a+x[1],0);const share=D.dest[0][1]/tot;const on=Math.round(share*20);
-el.innerHTML=`<div style="padding:16px 6px"><div class="picto" style="display:grid;grid-template-columns:repeat(10,1fr);gap:8px;max-width:420px;margin:0 auto">
-${Array.from({length:20},(_,i)=>`<i class="${i<on?'on':''}" style="width:auto;height:34px"></i>`).join('')}</div>
-<p style="text-align:center;font-size:15px;margin:20px 0 4px"><b>${D.dest[0][0]}</b> \u2014 ${(share*100).toFixed(1)}% of top-12 destination revenue</p>
-<p style="text-align:center;color:#5b7186;font-size:13px;margin:0">${on} of 20 icons \u00b7 ${fmt(D.dest[0][1])} of ${fmt(tot)}</p></div>`;})();
+ el.innerHTML=`<div style="padding:10px 6px;height:100%;display:flex;flex-direction:column;justify-content:center"><div class="picto" style="display:grid;grid-template-columns:repeat(10,1fr);gap:10px;width:min(520px,100%);margin:0 auto">
+ ${Array.from({length:20},(_,i)=>`<i class="${i<on?'on':''}" style="width:auto;height:64px;border-radius:8px"></i>`).join('')}</div>
+ <p style="text-align:center;font-size:17px;margin:24px 0 4px"><b>Iraq (${D.dest[0][0]})</b> \u2014 ${(share*100).toFixed(1)}% of top-12 destination revenue</p>
+ <p style="text-align:center;color:#5b7186;font-size:13px;margin:0">${on} of 20 icons \u00b7 ${fmt(D.dest[0][1])} of ${fmt(tot)}</p></div>`;})();
 
 // ===== Powerviz-style visuals (original build) =====
 const totCat=D.cat.reduce((a,x)=>a+x[1],0);
 // Activity gauge multi-ring
-(()=>{const el=document.getElementById('activity');const rows=D.cat.slice(0,5);
+ (()=>{const el=document.getElementById('activity');
+ const rows=[...D.cat.slice(0,5),['Other',totCat-D.cat.slice(0,5).reduce((a,x)=>a+x[1],0)]];
 el.innerHTML=`<div style="display:flex;flex-wrap:wrap;gap:16px;align-items:center;justify-content:center;height:100%">
 <svg width="208" height="208" style="max-width:min(208px,46vw);height:auto" viewBox="0 0 230 230" role="img" aria-label="Activity gauge, category revenue share rings">
-${rows.map((x,i)=>{const r=102-i*17,c=2*Math.PI*r,f=x[1]/totCat;return `<circle cx="115" cy="115" r="${r}" fill="none" stroke="#e8eef4" stroke-width="12"/><circle cx="115" cy="115" r="${r}" fill="none" stroke="${PAL[i]}" stroke-width="12" stroke-linecap="round" stroke-dasharray="${(c*f).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 115 115)"><title>${x[0]} ${(f*100).toFixed(1)}%</title></circle>`}).join('')}
+${rows.map((x,i)=>{const r=102-i*15,c=2*Math.PI*r,f=x[1]/totCat;return `<circle cx="115" cy="115" r="${r}" fill="none" stroke="#e8eef4" stroke-width="12"/><circle cx="115" cy="115" r="${r}" fill="none" stroke="${x[0]==='Other'?'#94a3b8':PAL[i]}" stroke-width="11" stroke-linecap="round" stroke-dasharray="${(c*f).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 115 115)"><title>${x[0]} ${(f*100).toFixed(1)}%</title></circle>`}).join('')}
 <text x="115" y="112" text-anchor="middle" font-size="13" fill="#5b7186">${rows[0][0]}</text>
 <text x="115" y="134" text-anchor="middle" font-size="17" font-weight="800" fill="#173f5f">${(rows[0][1]/totCat*100).toFixed(1)}%</text></svg>
-<div style="font-size:12px;display:grid;gap:8px">${rows.map((x,i)=>`<span><i style="display:inline-block;width:11px;height:11px;border-radius:50%;background:${PAL[i]};margin-right:7px"></i>${x[0]} <b>${(x[1]/totCat*100).toFixed(1)}%</b></span>`).join('')}</div></div>`;})();
+<div style="font-size:12px;display:grid;gap:8px">${rows.map((x,i)=>`<span><i style="display:inline-block;width:11px;height:11px;border-radius:50%;background:${x[0]==='Other'?'#94a3b8':PAL[i]};margin-right:7px"></i>${x[0]} <b>${(x[1]/totCat*100).toFixed(1)}%</b></span>`).join('')}</div></div>`;})();
 // Horizon: folded bands
 (()=>{const v=D.ym.map(x=>x[1][0]);const mx=Math.max(...v);const bands=[0,1,2,3].map(b=>({type:'line',stack:'h',areaStyle:{color:PAL[b],opacity:.75},lineStyle:{width:0},symbol:'none',data:v.map(x=>Math.max(0,Math.min(mx/4,x-b*mx/4)))}));
 C('horizon').setOption({tooltip:{trigger:'axis',formatter:p=>D.ym[p[0].dataIndex][0]+'<br>'+fmt(v[p[0].dataIndex])},xAxis:{type:'category',data:D.ym.map(x=>x[0]),axisLabel:{rotate:40,fontSize:9}},yAxis:{max:mx/4,axisLabel:{formatter:fmt}},series:bands});})();
@@ -289,8 +291,8 @@ return `<div style="margin:14px 4px"><div style="display:flex;justify-content:sp
 const presets=[['All',999],['Last 12M',12],['Last 6M',6],['Last 3M',3],['YTD',0]];
 const draw=n=>{let d=D.ym;if(n===0){const y=D.ym[D.ym.length-1][0].slice(0,4);d=D.ym.filter(x=>x[0].startsWith(y));}else if(n<999)d=D.ym.slice(-n);
 const mx=Math.max(...d.map(x=>x[1][0]));
-document.getElementById('dpChart').innerHTML=`<div style="display:flex;align-items:flex-end;gap:2px;height:214px;border-bottom:1px solid #dbe4ec;padding-top:8px">${d.map(x=>`<i class="dp-bar" title="${x[0]} \u00b7 ${fmt(x[1][0])}" style="flex:1;background:#118dff;border-radius:3px 3px 0 0;height:${Math.max(2,Math.pow(x[1][0]/mx,0.35)*100)}%"></i>`).join('')}</div>
-<div style="display:flex;justify-content:space-between;font-size:11px;color:#5b7186;margin-top:6px"><span>${d[0][0]}</span><span>Monthly revenue \u00b7 ${d.length} months \u00b7 total <b>${fmt(d.reduce((s,x)=>s+x[1][0],0))}</b> \u00b7 compressed scale</span><span>${d[d.length-1][0]}</span></div>`;};
+document.getElementById('dpChart').innerHTML=`<div style="display:flex;align-items:flex-end;gap:2px;height:214px;border-bottom:1px solid #dbe4ec;padding-top:8px">${d.map(x=>`<i class="dp-bar" title="${x[0]} \u00b7 ${fmt(x[1][0])}" style="flex:1;background:#118dff;border-radius:3px 3px 0 0;height:${Math.max(1,x[1][0]/mx*100)}%"></i>`).join('')}</div>
+<div style="display:flex;justify-content:space-between;font-size:11px;color:#5b7186;margin-top:6px"><span>${d[0][0]}</span><span>Monthly revenue \u00b7 ${d.length} months \u00b7 total <b>${fmt(d.reduce((s,x)=>s+x[1][0],0))}</b> \u00b7 linear scale</span><span>${d[d.length-1][0]}</span></div>`;};
 const btns=document.getElementById('dpBtns');presets.forEach(([t,n],i)=>{const b=document.createElement('button');b.textContent=t;b.style.cssText='padding:6px 12px;border-radius:999px;border:1px solid #c8d6e2;background:'+(i?'#fff':'#118dff')+';color:'+(i?'#173f5f':'#fff')+';cursor:pointer;font-weight:600';
 b.setAttribute('aria-pressed',String(!i));b.onclick=()=>{[...btns.children].forEach(x=>{x.style.background='#fff';x.style.color='#173f5f';x.setAttribute('aria-pressed','false')});b.style.background='#118dff';b.style.color='#fff';b.setAttribute('aria-pressed','true');draw(n);};btns.appendChild(b);});draw(999);})();
 // Slicer panel: category + destination multi-select filters the chart below
@@ -304,9 +306,9 @@ b.setAttribute('aria-pressed',String(!i));b.onclick=()=>{[...btns.children].forE
   const rows=D.cat.slice(0,5).filter(x=>selCat.has(x[0]));
   const destRows=D.dest.slice(0,5).filter(x=>selDest.has(x[0]));
   const mx=Math.max(...rows.map(x=>x[1]),1);
-  chart.innerHTML=(rows.length?rows.map((x,i)=>`<div style="display:grid;grid-template-columns:96px 1fr 64px;gap:10px;align-items:center;margin:7px 0;font-size:12px"><span style="text-align:right;font-weight:600">${x[0]}</span><span style="height:18px;background:rgba(127,127,127,.18);border-radius:5px;overflow:hidden"><i style="display:block;height:100%;width:${Math.max(2,Math.pow(x[1]/mx,0.35)*100)}%;background:${PAL[i%10]};border-radius:5px"></i></span><span>${fmt(x[1])}</span></div>`).join('')
+  chart.innerHTML=(rows.length?rows.map((x,i)=>`<div style="display:grid;grid-template-columns:96px 1fr 64px;gap:10px;align-items:center;margin:7px 0;font-size:12px"><span style="text-align:right;font-weight:600">${x[0]}</span><span style="height:18px;background:rgba(127,127,127,.18);border-radius:5px;overflow:hidden"><i style="display:block;height:100%;width:${Math.max(1,x[1]/mx*100)}%;background:${PAL[i%10]};border-radius:5px"></i></span><span>${fmt(x[1])}</span></div>`).join('')
    :'<p style="font-size:13px;margin:10px 0">No category selected.</p>')
-   +`<div style="font-size:12px;margin-top:10px">Category revenue <b>${fmt(rows.reduce((s,x)=>s+x[1],0))}</b> (${rows.length} of 5) \u00b7 Destination revenue <b>${fmt(destRows.reduce((s,x)=>s+x[1],0))}</b> (${destRows.length} of 5) \u00b7 compressed scale</div>`;};
+   +`<div style="font-size:12px;margin-top:10px">Category revenue <b>${fmt(rows.reduce((s,x)=>s+x[1],0))}</b> (${rows.length} of 5) \u00b7 Destination revenue <b>${fmt(destRows.reduce((s,x)=>s+x[1],0))}</b> (${destRows.length} of 5) \u00b7 linear scale</div>`;};
  el.querySelectorAll('input[type=checkbox]').forEach(cb=>cb.onchange=()=>{
   const set=cb.dataset.kind==='cat'?selCat:selDest;
   cb.checked?set.add(cb.value):set.delete(cb.value);draw()});
@@ -326,20 +328,32 @@ PowerBACatalog.render(document.getElementById('kpiSpark'),'sparkline',{months:D.
    stream, horizon, ridgeline). SVG/canvas, theme via currentColor. */
 const escHtml=t=>String(t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const cap=t=>`<p style="font-size:12px;opacity:.65;margin:8px 2px 0">${t}</p>`;
-// Chord: category -> destination QTY ribbons on a circle
+// Chord: category -> destination QTY, arc spans + ribbons
 (()=>{const el=document.getElementById('chord');
  const cats=D.topcat.slice(0,5),dests=D.topdest.slice(0,5),nodes=[...cats,...dests];
  const links=D.sankey.filter(x=>cats.includes(x[0])&&dests.includes(x[1]));
- const mx=Math.max(...links.map(x=>x[2]),1),cx=210,cy=150,R=104;
- const pos=nodes.map((n,i)=>{const a=-Math.PI/2+i/nodes.length*Math.PI*2;
-  return[n,cx+Math.cos(a)*R,cy+Math.sin(a)*R,a]});
- const at=n=>pos[nodes.indexOf(n)];
+ const tot={};nodes.forEach(n=>tot[n]=0);
+ links.forEach(x=>{tot[x[0]]+=x[2];tot[x[1]]+=x[2]});
+ const grand=nodes.reduce((a,n)=>a+tot[n],0)||1,cx=210,cy=150,R=104;
+ const seg={},cursor={};let a=-Math.PI/2;
+ nodes.forEach(n=>{const sweep=Math.max(.03,tot[n]/grand*Math.PI*2);
+  seg[n]=[a,a+sweep];cursor[n]=a;a+=sweep+.015});
+ const pt=(ang,r)=>[cx+Math.cos(ang)*r,cy+Math.sin(ang)*r];
+ const ribbons=links.map(x=>{
+  const w0=(seg[x[0]][1]-seg[x[0]][0])*(tot[x[0]]?x[2]/tot[x[0]]:0);
+  const w1=(seg[x[1]][1]-seg[x[1]][0])*(tot[x[1]]?x[2]/tot[x[1]]:0);
+  const a0=cursor[x[0]],a1=cursor[x[1]];cursor[x[0]]+=w0;cursor[x[1]]+=w1;
+  const p0=pt(a0,R),p1=pt(a0+w0,R),p2=pt(a1,R),p3=pt(a1+w1,R);
+  const arc=(r,s0,s1)=>'A '+r+' '+r+' 0 '+(Math.abs(s1-s0)>Math.PI?1:0)+' '+(s1>s0?1:0)+' '+pt(s1,r).join(' ');
+  return `<path d="M ${p0.join(' ')} Q ${cx} ${cy} ${p3.join(' ')} ${arc(R,a1+w1,a1)} Q ${cx} ${cy} ${p1.join(' ')} ${arc(R,a0+w0,a0)} Z" fill="${PAL[cats.indexOf(x[0])]}" fill-opacity=".45"><title>${escHtml(x[0])} \u2192 ${escHtml(x[1])} \u00b7 QTY ${fmt(x[2])}</title></path>`}).join('');
  el.innerHTML=`<svg viewBox="0 0 420 300" style="width:100%;height:288px" role="img" aria-label="Chord diagram, category to destination quantity">
- ${links.map(x=>{const[,x1,y1]=at(x[0]),[,x2,y2]=at(x[1]);
-  return `<path d="M ${x1} ${y1} Q ${cx} ${cy} ${x2} ${y2}" fill="none" stroke="${PAL[cats.indexOf(x[0])]}" stroke-width="${1+7*x[2]/mx}" opacity=".45"><title>${escHtml(x[0])} → ${escHtml(x[1])} · QTY ${fmt(x[2])}</title></path>`}).join('')}
- ${pos.map(([n,x,y,a],i)=>`<circle cx="${x}" cy="${y}" r="7" fill="${PAL[i%10]}"><title>${escHtml(n)}</title></circle>
-  <text x="${cx+Math.cos(a)*(R+18)}" y="${cy+Math.sin(a)*(R+18)+4}" text-anchor="${Math.cos(a)>.3?'start':Math.cos(a)<-.3?'end':'middle'}" font-size="11" font-weight="600" fill="currentColor">${escHtml(n.replace('Category','Cat '))}</text>`).join('')}
- </svg>`+cap('Ribbon width = QTY from category to destination');})();
+ ${ribbons}
+ ${nodes.map((n,i)=>{const mid=(seg[n][0]+seg[n][1])/2;
+   const p0=pt(seg[n][0],R),p1=pt(seg[n][1],R);
+   const lx=cx+Math.cos(mid)*(R+18),ly=cy+Math.sin(mid)*(R+18)+4;
+   return `<path d="M ${p0.join(' ')} A ${R} ${R} 0 ${(seg[n][1]-seg[n][0])>Math.PI?1:0} 1 ${p1.join(' ')}" fill="none" stroke="${PAL[i%10]}" stroke-width="11"><title>${escHtml(n)} \u00b7 QTY ${fmt(tot[n])}</title></path>
+   <text x="${Math.max(4,Math.min(416,lx))}" y="${ly}" text-anchor="${Math.cos(mid)>.3?'start':Math.cos(mid)<-.3?'end':'middle'}" font-size="11" font-weight="600" fill="currentColor">${escHtml(n.replace('Category','Cat '))}</text>`}).join('')}
+ </svg>`+cap('Ribbon width = QTY category \u2192 destination \u00b7 arc = node total');})();
 // Radar: real metrics, each axis normalised to its max (labelled)
 (()=>{const el=document.getElementById('radar');
  const keys=Object.keys(D.radar),names=['Revenue','QTY','Rows','Destinations','Avg price'];
@@ -352,22 +366,33 @@ const cap=t=>`<p style="font-size:12px;opacity:.65;margin:8px 2px 0">${t}</p>`;
  ${keys.map((k,i)=>`<polygon points="${D.radar[k].map((v,j)=>pt(j,Math.sqrt(v/max[j])).join(',')).join(' ')}" fill="${PAL[i]}" fill-opacity=".14" stroke="${PAL[i]}" stroke-width="2"><title>${escHtml(k)}: ${names.map((n,j)=>n+' '+fmt(D.radar[k][j])).join(', ')}</title></polygon>`).join('')}
  </svg><div style="display:flex;gap:12px;flex-wrap:wrap;font-size:12px">${keys.map((k,i)=>`<span><i style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${PAL[i]};margin-right:5px"></i>${escHtml(k)}</span>`).join('')}</div>`
  +cap('Each axis sqrt-scaled to its own maximum (100% = top category)');})();
-// Calendar heatmap: daily QTY, last 12 months of D.cal
+// Calendar heatmap: daily QTY, weekday rows x week columns
 (()=>{const el=document.getElementById('calendar');
  const rows=D.cal.slice(-365),mx=Math.max(...rows.map(x=>x[1]),1);
- const byMonth={};rows.forEach(([d,v])=>{(byMonth[d.slice(0,7)]=byMonth[d.slice(0,7)]||[]).push([d,v])});
- const months=Object.keys(byMonth).sort().slice(-12);
- el.innerHTML=months.map(m=>`<div style="display:grid;grid-template-columns:52px 1fr;gap:8px;align-items:center;margin:5px 0">
-  <span style="font-size:11px;font-weight:600;text-align:right">${m}</span>
-  <span style="display:grid;grid-template-columns:repeat(31,1fr);gap:2px">${Array.from({length:31},(_,i)=>{
-   const day=String(i+1).padStart(2,'0');
-   /* Months shorter than 31 days: blank cell, no invalid-date title. */
-   if(i>=new Date(+m.slice(0,4),+m.slice(5,7),0).getDate())
-    return '<i aria-hidden="true" style="height:14px"></i>';
-   const hit=byMonth[m].find(x=>x[0].endsWith('-'+day));
-   const v=hit?hit[1]:0,f=v?0.15+0.85*Math.pow(v/mx,.4):0;
-   return `<i class="cal-day" title="${m}-${day} · QTY ${fmt(v)}" style="height:14px;border-radius:3px;background:${v?`rgba(18,181,165,${f})`:'rgba(127,127,127,.14)'}"></i>`}).join('')}</span></div>`).join('')
- +cap('Daily QTY · darker = more · max day '+fmt(mx));})();
+ const byDate=Object.fromEntries(rows);
+ const start=new Date(rows[0][0]+'T00:00:00');
+ start.setDate(start.getDate()-((start.getDay()+6)%7)); /* Monday */
+ const end=new Date(rows[rows.length-1][0]+'T00:00:00');
+ const weeks=Math.ceil(((end-start)/86400000+1)/7);
+ const MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+ let monthLabels='',cells='';
+ for(let wI=0;wI<weeks;wI++){
+  const d0=new Date(start);d0.setDate(start.getDate()+wI*7);
+  monthLabels+=`<span style="font-size:9px;color:#5b7186">${d0.getDate()<=7?MON[d0.getMonth()]:''}</span>`;
+ }
+ for(let dow=0;dow<7;dow++){
+  cells+=`<span style="font-size:9px;color:#5b7186;text-align:right">${['Mo','Tu','We','Th','Fr','Sa','Su'][dow]}</span>`;
+  for(let wI=0;wI<weeks;wI++){
+   const dt=new Date(start);dt.setDate(start.getDate()+wI*7+dow);
+   const key=dt.getFullYear()+'-'+String(dt.getMonth()+1).padStart(2,'0')+'-'+String(dt.getDate()).padStart(2,'0'),v=byDate[key];
+   if(v===undefined){cells+='<i aria-hidden="true" style="height:14px"></i>';continue}
+   const f=v?0.15+0.85*Math.pow(v/mx,.4):0;
+   cells+=`<i class="cal-day" title="${key} \u00b7 QTY ${fmt(v)}" style="height:14px;border-radius:3px;background:${v?`rgba(18,181,165,${f})`:'rgba(127,127,127,.14)'}"></i>`;
+  }
+ }
+ el.innerHTML=`<div style="display:grid;grid-template-columns:22px repeat(${weeks},1fr);gap:2px;align-items:center">
+ <span></span>${monthLabels}${cells}</div>`
+ +cap('Daily QTY \u00b7 rows = weekday (Mon\u2013Sun), columns = weeks \u00b7 darker = more \u00b7 max day '+fmt(mx));})();
 // Network: destinations sized by revenue, linked to the top destination
 (()=>{const el=document.getElementById('network');
  const cx=210,cy=148,R=102,nodes=D.dest.slice(0,10);
@@ -395,8 +420,9 @@ const cap=t=>`<p style="font-size:12px;opacity:.65;margin:8px 2px 0">${t}</p>`;
  </svg>`+cap('Price samples per category · log scale · label = median');})();
 // Parallel coordinates: destination revenue / QTY / rank, normalised
 (()=>{const el=document.getElementById('parallel');
- const rows=D.dest.slice(0,8).map((x,i)=>({name:x[0],rev:x[1],
-  qty:(D.destq.find(d=>d[0]===x[0])||[0,0])[1],rank:i+1}));
+  const rows=D.dest.filter(x=>D.destq.some(d=>d[0]===x[0])).slice(0,8)
+  .map((x,i)=>({name:x[0],rev:x[1],
+   qty:D.destq.find(d=>d[0]===x[0])[1],rank:i+1}));
  const axes=[['Revenue','rev'],['QTY','qty'],['Rank','rank']];
  const max={rev:Math.max(...rows.map(r=>r.rev)),qty:Math.max(...rows.map(r=>r.qty)),rank:rows.length};
  const X=j=>70+j*140,Y=(r,k)=>250-200*(k==='rank'?1-(r.rank-1)/Math.max(1,rows.length-1):r[k]/max[k]);
@@ -406,7 +432,7 @@ const cap=t=>`<p style="font-size:12px;opacity:.65;margin:8px 2px 0">${t}</p>`;
   <text x="${X(j)}" y="270" text-anchor="middle" font-size="10" fill="currentColor" opacity=".65">${j<2?'max '+fmt(max[axes[j][1]]):'1 = top'}</text>`).join('')}
  ${rows.map((r,i)=>`<polyline points="${axes.map(([,k],j)=>X(j)+','+Y(r,k)).join(' ')}" fill="none" stroke="${PAL[i%10]}" stroke-width="2.2" opacity=".8"><title>${escHtml(r.name)} · revenue ${fmt(r.rev)} · QTY ${fmt(r.qty)} · rank ${r.rank}</title></polyline>
   <text x="${X(0)-8}" y="${Y(r,'rev')+4}" text-anchor="end" font-size="11" font-weight="600" fill="currentColor">${escHtml(r.name)}</text>`).join('')}
- </svg>`+cap('Each axis normalised to its maximum');})();
+ </svg>`+cap('Each axis normalised to its maximum \u00b7 destinations with QTY in top-12 only (KWT QTY not in sample, excluded)');})();
 // Streamgraph: stacked yearly revenue by category, centred
 (()=>{const el=document.getElementById('stream');
  const years=[...new Set(D.stream.map(x=>x[0]))].sort(),
@@ -417,8 +443,11 @@ const cap=t=>`<p style="font-size:12px;opacity:.65;margin:8px 2px 0">${t}</p>`;
  let base=years.map((_,i)=>148-totals[i]/mx*118);
  const layers=cats.map((c,ci)=>{const top=years.map((y,i)=>base[i]);
   years.forEach((y,i)=>base[i]+=(val[y+'|'+c]||0)/mx*236);
-  const pts=years.map((y,i)=>[X(i),top[i]]),bot=years.map((y,i)=>[X(i),base[i]]).reverse();
-  return `<path d="M ${pts.map(p=>p.join(' ')).join(' L ')} L ${bot.map(p=>p.join(' ')).join(' L ')} Z" fill="${PAL[ci%10]}" fill-opacity=".75"><title>${escHtml(c)}</title></path>`});
+    const pts=years.map((y,i)=>[X(i),top[i]]),bot=years.map((y,i)=>[X(i),base[i]]).reverse();
+   const curve=q=>q.map((pt,i)=>{if(!i)return 'M '+pt.join(' ');
+    const pr=q[i-1],mx=(pr[0]+pt[0])/2;
+    return 'C '+mx+' '+pr[1]+', '+mx+' '+pt[1]+', '+pt.join(' ')}).join(' ');
+   return `<path d="${curve(pts)} L ${bot[0].join(' ')} ${curve(bot).slice(2)} Z" fill="${PAL[ci%10]}" fill-opacity=".75"><title>${escHtml(c)}</title></path>`});
  el.innerHTML=`<svg viewBox="0 0 420 292" style="width:100%;height:288px" role="img" aria-label="Streamgraph of yearly revenue by category">
  ${layers.join('')}
  ${years.map((y,i)=>`<text x="${X(i)}" y="282" text-anchor="middle" font-size="11" fill="currentColor" opacity=".75">${y}</text>`).join('')}
@@ -451,9 +480,9 @@ const cap=t=>`<p style="font-size:12px;opacity:.65;margin:8px 2px 0">${t}</p>`;
 
 /* Bklit catalog additions */
 const catData={months:D.ym.map(x=>[x[0],x[1][0],x[1][2]||0,x[1][1]||0]),cats:D.cat,dests:D.dest,
- destNames:{IRQ:'Irak',AFG:'Afganistan',AZE:'Azerbaijan',PAK:'Pakistan',BHR:'Bahrain',
- ROU:'Rumania',KWT:'Kuwait',ARE:'Uni Emirat Arab',UAE:'Uni Emirat Arab',AUS:'Australia',
- OMN:'Oman',FIN:'Finlandia',DJI:'Djibouti',CHN:'Tiongkok',TKM:'Turkmenistan'}};
+ destNames:{IRQ:'Iraq',AFG:'Afghanistan',AZE:'Azerbaijan',PAK:'Pakistan',BHR:'Bahrain',
+ ROU:'Romania',KWT:'Kuwait',ARE:'United Arab Emirates',UAE:'United Arab Emirates',AUS:'Australia',
+ OMN:'Oman',FIN:'Finland',DJI:'Djibouti',CHN:'China',TKM:'Turkmenistan'}};
 /* treemap/kpi render as themselves now (canvas catalog); aliasing
    treemap->sunburst made the Treemap card draw a sunburst. Rendering
    is lazy (IntersectionObserver in bklit-catalog.js): offscreen cards
@@ -472,8 +501,7 @@ const renderCards=()=>cards.map(c=>c[2]).forEach(t=>{
  const data=(t==='chord'||t==='network')?{...catData,flows:D.sankey}
    :t==='funnel'?{...catData,cats:named(D.destq.slice(0,4))}
   :t==='gauge'?{...catData,cats:named(D.dest)}
-  :t==='waterfall'?{...catData,buildup:true,months:named(D.dest.slice(0,8)).map(([n,v])=>[n,v,0,0])}
-  :t==='radial'?{...catData,months:named(D.dest.slice(0,10)).map(([n,v])=>[n,v,0,0])}
+     :t==='radial'?{...catData,centreLabel:'Top-10 destinations',months:named(D.dest.slice(0,10)).map(([n,v])=>[n,v,0,0])}
   :t==='lollipop'?{...catData,cats:D.dest.slice(0,10)}
   :t==='rose'?{...catData,cats:D.cat.slice(0,8)}
   :catData;
@@ -575,7 +603,7 @@ addEventListener('resize',()=>document.querySelectorAll('.chart').forEach(el=>{c
       a.style.display = c && c.style.display !== 'none' ? '' : 'none';
     });
     const total = cards.filter((c) => !c.querySelector('.cat-card')).length;
-    count.textContent = q ? `${n} of ${total} shown` : `${total} items`;
+    count.textContent = q ? `${n} of ${total} shown on this page` : '42 visuals on this catalog page \u00b7 editor palette: 48 visuals + 7 effects';
     document.getElementById('docsNoResults')?.classList.toggle('show', n === 0);
     return n;
   };
@@ -664,10 +692,13 @@ addEventListener('resize',()=>document.querySelectorAll('.chart').forEach(el=>{c
   syncTheme();
   if (themeBtn) themeBtn.onclick = () => {
     const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    const y = scrollY;
     document.documentElement.dataset.theme = next;
     localStorage.setItem('powerba-theme', next);
     syncTheme();
     dispatchEvent(new Event('resize'));
+    requestAnimationFrame(() => scrollTo(0, y));
+    setTimeout(() => scrollTo(0, y), 180);
   };
 
   fetch('/api/version').then((r) => r.json())
@@ -746,5 +777,33 @@ html[data-theme=dark] .docs-noresults{background:#101012;border-color:#3f3f46;co
  .heatgrid{grid-template-columns:56px repeat(12,1fr)!important;font-size:8px!important;gap:2px!important}
  .chart{height:300px}
 }
+</style>
+<style>/* audit23 catalog chrome */
+.card,.cat-card{scroll-margin-top:164px}
+html[data-theme=light],html[data-theme=light] body{background:#eef4f9!important;color:#173f5f}
+html[data-theme=light] .docs-hero h1{color:#0f3556}
+html[data-theme=light] .docs-hero .lead{color:#40566b}
+html[data-theme=light] .docs-hero .crumbs{color:#5b7186}
+html[data-theme=light] .docs-hero .crumbs a{color:#173a5e}
+html[data-theme=light] .docs-search input{background:#fff;color:#173f5f;border-color:#c8d6e2}
+html[data-theme=light] #paletteBtn,html[data-theme=light] #docsThemeBtn{background:#fff;border-color:#c8d6e2;color:#173a5e}
+html[data-theme=light] .docs-count{color:#5b7186}
+html[data-theme=light] header.nav{background:rgba(255,255,255,.94)!important;color:#173a5e;box-shadow:0 1px 0 #dbe4ec}
+html[data-theme=light] header.nav .brand,html[data-theme=light] header.nav .nav-links a,html[data-theme=light] header.nav .link{color:#173a5e!important}
+html[data-theme=light] footer.footer{background:#e3edf6;color:#40566b}
+html[data-theme=light] footer.footer h5,html[data-theme=light] footer.footer .brand{color:#0f3556!important}
+html[data-theme=light] footer.footer a{color:#31536e}
+html[data-theme=light] .palette-box{background:#fff;border-color:#c8d6e2}
+html[data-theme=light] .palette-box input{background:#f7fafc;color:#173f5f;border-color:#c8d6e2}
+html[data-theme=light] .palette-list button{color:#173a5e}
+html[data-theme=light] .palette-list button:hover,html[data-theme=light] .palette-list button.sel{background:#e8eef4;color:#c2410c}
+#dpStage,#agStage,#kpiStage{flex-direction:column;align-items:center;justify-content:center}
+#kpiStage .kpi-card{margin:auto;width:min(430px,100%)}
+.slicer-panel{grid-template-columns:repeat(3,minmax(0,1fr))}
+.slicer-panel>*{min-width:0}
+.slicer-panel input[type=text],.slicer-panel select{min-width:0;box-sizing:border-box;font-size:12px}
+#spRange{font-size:11.5px;padding:8px 6px}
+.dp-popup-wrap{margin:auto;text-align:center}
+@media(max-width:1080px){.card,.cat-card{scroll-margin-top:198px!important}}
 </style>
 </body></html>

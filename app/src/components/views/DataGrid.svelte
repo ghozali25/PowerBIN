@@ -325,7 +325,9 @@
   .scroller {
     position: relative;
     height: 100%;
-    overflow: auto;
+    overflow-x: scroll;
+    overflow-y: auto;
+    scrollbar-gutter: stable;
     font-size: 12px;
     background: var(--color-pane);
   }
