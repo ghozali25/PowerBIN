@@ -215,3 +215,10 @@ pre {
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+/* Toasts (SweetAlert2 bottom-end) sit above the page tabs + status bar
+   instead of covering the zoom slider and status controls. */
+.swal2-container.swal2-bottom-end {
+  padding-bottom: calc(var(--statusbar-height) + var(--pagetabs-height) + 12px);
+  padding-right: 16px;
+}

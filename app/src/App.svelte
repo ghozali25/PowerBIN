@@ -2656,7 +2656,9 @@
     const asOf = formatTimestamp(doc.summary.cache?.modified)
     run = newRun(docId, tables)
     // Loading saved data is quick and quiet: the panel opens only if something fails.
-    refreshPanelOpen = !fromCache
+    // In published view mode the status bar already reports the refresh;
+    // auto-opening the panel added a second loading surface over the board.
+    refreshPanelOpen = !fromCache && !viewMode
     status = {
       message: pbipCache ? 'Loading cached data…' : fromCache ? 'Loading data…' : tables ? `Refreshing ${tables.join(', ')}…` : 'Refreshing all tables…',
       isError: false,
@@ -4411,7 +4413,9 @@
   />
 {/if}
 
-{#if busy}
+<!-- The published-dashboard welcome card is the one loading indicator
+     before the document arrives; the busy overlay would duplicate it. -->
+{#if busy && !(!doc && publishedSlug)}
   <div class="busy" role="progressbar" aria-label={busyLabel}>
     <div class="busy-card">
       <span class="spinner" aria-hidden="true"></span>
