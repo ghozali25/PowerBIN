@@ -171,7 +171,8 @@
   });
 
   if (!hasGsap || !hasST) {
-    // No animation library: never leave hero copy hidden.
+    // No animation library: never leave hero copy or morph tags hidden.
+    document.documentElement.classList.add('no-motion');
     $$('[data-hero-fade]').forEach((e) => { e.style.opacity = 1; });
     return;
   }
