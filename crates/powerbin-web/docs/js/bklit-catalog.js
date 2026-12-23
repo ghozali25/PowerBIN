@@ -96,15 +96,17 @@ function setup(el){
  const tip=document.createElement('div');tip.className='pba-tip';
  tip.style.cssText='position:absolute;pointer-events:none;opacity:0;transition:opacity .15s;'+
   'background:#101828;color:#fff;border-radius:8px;padding:6px 9px;font:600 12px "Segoe UI",system-ui;'+
-  'box-shadow:0 8px 22px rgba(0,0,0,.28);z-index:5;white-space:nowrap';
+  'box-shadow:0 8px 22px rgba(0,0,0,.28);z-index:5;max-width:min(280px,calc(100vw - 16px));overflow-wrap:anywhere';
  el.appendChild(tip);
  const ctx=cv.getContext('2d');
  const size=()=>{const w=el.clientWidth||320,h=el.clientHeight||260,d=devicePixelRatio||1;
   cv.width=w*d;cv.height=h*d;ctx.setTransform(d,0,0,d,0,0);return[w,h]};
  return {cv,ctx,tip,size,
   showTip(x,y,html){tip.innerHTML=html;tip.style.opacity=1;
-   tip.style.left=Math.min(x+12,(el.clientWidth||320)-tip.offsetWidth-6)+'px';
-   tip.style.top=Math.max(4,y-34)+'px'},
+   const W=el.clientWidth||320,H=el.clientHeight||260,tw=tip.offsetWidth,th=tip.offsetHeight;
+   const flip=x+12+tw>W-4;
+   tip.style.left=Math.max(4,Math.min(flip?x-12-tw:x+12,W-tw-4))+'px';
+   tip.style.top=Math.max(4,Math.min(y-34,H-th-4))+'px'},
   hideTip(){tip.style.opacity=0}};
 }
 function animate(el,draw,dur){
@@ -169,11 +171,21 @@ function crossTab(d){
    cells:d.combo.map(r=>COMBO_CATS.map(([k])=>Math.max(0,r[k]||0))),
    derived:false,note:'Month \u00d7 category revenue \u00b7 combo cross-tab'};
  }
- const cats=catsOf(d).filter(c=>c[1]>0).slice(0,6);
- const dests=destsOf(d).filter(c=>c[1]>0).slice(0,6);
- const rowT=cats.map(c=>c[1]),tot=rowT.reduce((a,b)=>a+b,0)||1;
- const dTot=dests.reduce((s2,c)=>s2+c[1],0)||1;
- const colT=dests.map(c=>c[1]/dTot*tot);
+ const allCats=catsOf(d).filter(c=>c[1]>0);
+ const allDests=(d.dests||[]).filter(c=>c[1]>0);
+ const cats=allCats.slice(0,5),dests=allDests.slice(0,5);
+ const catTot=allCats.reduce((a,c)=>a+c[1],0)||1;
+ const destTot=allDests.reduce((a,c)=>a+c[1],0);
+ /* Exact margins: top-5 + Other on both sides, grand total = category
+    total. Rescaling destinations to the category total inflated the
+    Iraq margin to 890B; Other destination absorbs the residual
+    (destinations beyond the sample list) so IRQ stays 836.9B. */
+ const otherCat=catTot-cats.reduce((a,c)=>a+c[1],0);
+ if(otherCat>0)cats.push(['Other categories',otherCat]);
+ const otherDest=catTot-dests.reduce((a,c)=>a+c[1],0);
+ if(otherDest>0)dests.push(['Other destinations',otherDest]);
+ const rowT=cats.map(c=>c[1]),tot=catTot;
+ const colT=dests.map(c=>c[1]);
  let cells=cats.map((c,i)=>dests.map((x,j)=>Math.exp(-Math.abs(i-j)*.7)));
  for(let it=0;it<80;it++){
   cells=cells.map((row,i)=>{const sm=row.reduce((a,b)=>a+b,0)||1;
@@ -183,7 +195,7 @@ function crossTab(d){
  }
  return {rows:cats.map(c=>c[0]),cols:dests.map(c=>c[0]),cells,
   derived:true,
-  note:'Derived allocation \u00b7 margins match category/destination totals'};
+  note:'Derived allocation \u00b7 exact category/destination margins, total '+compact(tot)};
 }
 
 /* ---- time series family ---- */
@@ -247,42 +259,70 @@ function tsChart(el,d,mode){
  });
 }
 function profitLoss(el,d){
- const {ctx,size}=setup(el),ms=monthsOf(d);
+ const {ctx,size,cv,showTip,hideTip}=setup(el),ms=monthsOf(d);
  const diffs=ms.map((m,i)=>i?m[1]-ms[i-1][1]:0);
  const max=Math.max(...diffs.map(Math.abs),1);
  animate(el,p=>{const[w,h]=size();ctx.clearRect(0,0,w,h);
-  const L=52,R=14,T=16,B=26,pw=w-L-R,ph=h-T-B,zero=T+ph/2;
+  const L=68,R=14,T=16,B=26,pw=w-L-R,ph=h-T-B,zero=T+ph/2;
   ctx.strokeStyle=gridC();ctx.beginPath();ctx.moveTo(L,zero);ctx.lineTo(w-R,zero);ctx.stroke();
   ctx.fillStyle=mut(d);ctx.font='10px "Segoe UI"';ctx.textAlign='right';
   ctx.fillText('+'+compact(max),L-6,T+8);ctx.fillText('-'+compact(max),L-6,T+ph);
   const X=i=>L+pw*i/(ms.length-1),Y=v=>zero-(v/max)*(ph/2-6)*p;
   const pts=diffs.map((v,i)=>[X(i),Y(v)]);
-  for(let i=1;i<pts.length;i++){ctx.strokeStyle=diffs[i]>=0?'#22a06b':'#e5484d';
-   ctx.lineWidth=2.5;ctx.beginPath();ctx.moveTo(pts[i-1][0],pts[i-1][1]);
-   ctx.lineTo(pts[i][0],pts[i][1]);ctx.stroke()}
+  if(d.design==='Bars'){const bw=Math.max(3,pw/ms.length*.55);
+   diffs.forEach((v,i)=>{if(!i)return;ctx.fillStyle=v>=0?'#22a06b':'#e5484d';
+    ctx.beginPath();ctx.roundRect(pts[i][0]-bw/2,Math.min(zero,pts[i][1]),bw,
+     Math.max(2,Math.abs(pts[i][1]-zero)),3);ctx.fill()})}
+  else for(let i=1;i<pts.length;i++){ctx.strokeStyle=diffs[i]>=0?'#22a06b':'#e5484d';
+   ctx.lineWidth=2.5;if(d.design==='Glow'){ctx.shadowColor=ctx.strokeStyle;ctx.shadowBlur=10}
+   ctx.beginPath();ctx.moveTo(pts[i-1][0],pts[i-1][1]);
+   ctx.lineTo(pts[i][0],pts[i][1]);ctx.stroke();ctx.shadowBlur=0}
   ctx.textAlign='center';ctx.fillStyle=mut(d);
   ms.forEach((m,i)=>{const step=Math.max(1,Math.ceil(ms.length/Math.max(2,Math.floor(pw/58))));if(i%step&&i!==ms.length-1)return;ctx.fillText(xLab(m[0]),X(i),h-8)})});
+ cv.onmousemove=e=>{const r=cv.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;
+  const L=68,pw=r.width-L-14;
+  const i=Math.max(0,Math.min(ms.length-1,Math.round((x-L)/pw*(ms.length-1))));
+  showTip(x,y,ms[i][0]+' \u00b7 revenue <b>'+compact(ms[i][1])+'</b>'+
+   (i?' \u00b7 change '+(diffs[i]>=0?'+':'-')+compact(Math.abs(diffs[i])):''))};
+ cv.onmouseleave=hideTip;
 }
 function liveLine(el,d){
- const {ctx,size}=setup(el);
- let vals=monthsOf(d).map(m=>m[1]);
- const draw=()=>{const[w,h]=size();ctx.clearRect(0,0,w,h);
-  const max=Math.max(...vals)*1.15,a=axes(ctx,w,h,max,monthsOf(d).map(m=>xLab(m[0])),false,d);
+ const {ctx,size,cv,showTip,hideTip}=setup(el);
+ const base=monthsOf(d),lastVal=base.length?base[base.length-1][1]:1;
+ /* Simulated stream as a pure function of wall-clock time: Visuals
+    and Designs showed different "current" values because each page
+    ran its own random walk from whenever it happened to render. */
+ const sim=step=>lastVal*(1+.16*Math.sin(step/2.7)+.07*Math.sin(step/1.3+1.7));
+ let vals=[],labels=[];
+ const refresh=()=>{const step=Math.floor(Date.now()/1100);
+  vals=Array.from({length:24},(_,i)=>sim(step-23+i));
+  labels=vals.map((_,i)=>'simulated +'+(i-23)+' ticks')};
+ const draw=()=>{refresh();const[w,h]=size();ctx.clearRect(0,0,w,h);
+  const max=Math.max(...vals)*1.15,a=axes(ctx,w,h,max,base.map(m=>xLab(m[0])),false,d);
   const pts=vals.map((v,i)=>[a.L+a.pw*i/(vals.length-1),a.T+a.ph-a.ph*v/max]);
   smooth(ctx,pts);ctx.lineTo(a.L+a.pw,a.T+a.ph);ctx.lineTo(a.L,a.T+a.ph);ctx.closePath();
   ctx.fillStyle=grad(ctx,a.T,a.T+a.ph,(d.pal||PAL)[1],.4);ctx.fill();
-  smooth(ctx,pts);ctx.strokeStyle=(d.pal||PAL)[1];ctx.lineWidth=2.5;ctx.stroke();
+  smooth(ctx,pts);ctx.strokeStyle=(d.pal||PAL)[1];ctx.lineWidth=2.5;
+  if(d.design==='Glow'){ctx.shadowColor=(d.pal||PAL)[1];ctx.shadowBlur=14}
+  ctx.stroke();ctx.shadowBlur=0;
   const last=pts[pts.length-1];
   ctx.fillStyle=(d.pal||PAL)[1];ctx.beginPath();ctx.arc(last[0],last[1],5,0,7);ctx.fill();
   ctx.strokeStyle=dark()?'#101014':'#fff';ctx.lineWidth=2;ctx.stroke();
   ctx.fillStyle=ink(d);ctx.font='700 13px "Segoe UI"';ctx.textAlign='right';
-  ctx.fillText(compact(vals[vals.length-1]),w-16,22)};
+  ctx.fillText(compact(vals[vals.length-1]),w-16,22);
+  ctx.fillStyle=mut(d);ctx.font='10px "Segoe UI"';ctx.textAlign='left';
+  ctx.fillText('Simulated stream from last month '+compact(lastVal),a.L,22)};
  draw();
- if(!reduced())track(el,setInterval(()=>{if(!nearViewport(el))return;const last=vals[vals.length-1];
-  vals.push(Math.max(1,last*(0.82+Math.random()*0.42)));vals.shift();draw()},1100));
+ if(!reduced())track(el,setInterval(()=>{if(nearViewport(el))draw()},1100));
+ cv.onmousemove=e=>{const r=cv.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;
+  const L=52,pw=r.width-L-18;
+  const i=Math.max(0,Math.min(vals.length-1,Math.round((x-L)/pw*(vals.length-1))));
+  showTip(x,y,(i===vals.length-1?'Current (simulated)':labels[i])+
+   ' \u00b7 <b>'+compact(vals[i])+'</b>')};
+ cv.onmouseleave=hideTip;
 }
 function particleLine(el,d){
- const {ctx,size}=setup(el),ms=monthsOf(d),rev=ms.map(m=>m[1]);
+ const {ctx,size,cv,showTip,hideTip}=setup(el),ms=monthsOf(d),rev=ms.map(m=>m[1]);
  const max=Math.max(...rev,1);let t=0;
  const draw=()=>{const[w,h]=size();ctx.clearRect(0,0,w,h);
   const a=axes(ctx,w,h,max,ms.map(m=>xLab(m[0])),false,d);
@@ -294,6 +334,11 @@ function particleLine(el,d){
    ctx.fillStyle=(d.pal||PAL)[i%4];ctx.globalAlpha=.35+.65*Math.sin(f*Math.PI);
    ctx.beginPath();ctx.arc(x,y,2.4,0,7);ctx.fill()}
   ctx.globalAlpha=1};
+ cv.onmousemove=e=>{const r=cv.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;
+  const L=52,pw=r.width-L-18;
+  const i=Math.max(0,Math.min(ms.length-1,Math.round((x-L)/pw*(ms.length-1))));
+  showTip(x,y,ms[i][0]+' \u00b7 revenue <b>'+compact(ms[i][1])+'</b>')};
+ cv.onmouseleave=hideTip;
  if(reduced()){draw();return}
  const step=ts=>{t=ts;if(nearViewport(el))draw();track(el,requestAnimationFrame(step))};
  track(el,requestAnimationFrame(step));
@@ -301,10 +346,17 @@ function particleLine(el,d){
 
 /* ---- categorical family ---- */
 function pieLike(el,d,ringMode){
- const {ctx,size,cv,showTip,hideTip}=setup(el),cats=catsOf(d);
- const total=cats.reduce((s,c)=>s+c[1],0)||1;let prog=0;
+ const {ctx,size,cv,showTip,hideTip}=setup(el);
+ const all=catsOf(d).filter(c=>c[1]>0).sort((a,b)=>b[1]-a[1]);
+ const total=all.reduce((s,c)=>s+c[1],0)||1;
+ const cats=all.length>7?[...all.slice(0,6),
+  ['Other',all.slice(6).reduce((s,c)=>s+c[1],0)]]:all;
+ let prog=0,geom=null;
  const draw=p=>{prog=p;const[w,h]=size();ctx.clearRect(0,0,w,h);
-  const cx=w/2,cy=h/2,R=Math.min(w,h)/2-18,des=d.design||'Donut';let a0=-Math.PI/2;
+  const narrow=w<430,legendW=narrow?0:148;
+  const cx=(w-legendW)/2,cy=narrow?(h-58)/2:h/2;
+  const R=Math.min((w-legendW)/2-14,(h-(narrow?76:24))/2-6),des=d.design||'Donut';let a0=-Math.PI/2;
+  geom={cx,cy,R};
   cats.forEach((c,i)=>{const sweep=c[1]/total*Math.PI*2*p;
    const mid=a0+sweep/2,off=des==='Exploded'?10:0;
    const ox=cx+Math.cos(mid)*off,oy=cy+Math.sin(mid)*off;
@@ -313,7 +365,7 @@ function pieLike(el,d,ringMode){
    if(inner)ctx.arc(ox,oy,inner,a0+sweep,a0,true);else ctx.lineTo(ox,oy);
    ctx.closePath();
    if(des==='Glow'){ctx.shadowColor=(d.pal||PAL)[i%10];ctx.shadowBlur=16}
-   ctx.fillStyle=(d.pal||PAL)[i%10];ctx.fill();ctx.shadowBlur=0;
+   ctx.fillStyle=c[0]==='Other'?'#94a3b8':(d.pal||PAL)[i%10];ctx.fill();ctx.shadowBlur=0;
    if(des==='Pattern'){ctx.save();ctx.clip();ctx.strokeStyle='rgba(255,255,255,.55)';
     ctx.lineWidth=2;for(let k=-R*2;k<R*2;k+=8){ctx.beginPath();
      ctx.moveTo(cx-R+k,cy+R);ctx.lineTo(cx-R+k+R*2,cy-R);ctx.stroke()}ctx.restore()}
@@ -323,11 +375,20 @@ function pieLike(el,d,ringMode){
    ctx.strokeStyle=dark()?'#101014':'#fff';ctx.lineWidth=3;ctx.stroke();a0+=sweep});
   ctx.fillStyle=ink(d);ctx.textAlign='center';ctx.font='800 20px "Segoe UI"';
   if(des!=='Pie'&&des!=='Exploded')ctx.fillText(compact(total),cx,cy+2);
-  ctx.fillStyle=mut(d);ctx.font='11px "Segoe UI"';if(des!=='Pie'&&des!=='Exploded')ctx.fillText('Total',cx,cy+20)};
+  ctx.fillStyle=mut(d);ctx.font='11px "Segoe UI"';if(des!=='Pie'&&des!=='Exploded')ctx.fillText('All categories',cx,cy+20);
+  ctx.textAlign='left';cats.forEach((c,i)=>{
+   const lx=narrow?(i%2?w/2+10:16):w-legendW+16;
+   const y=narrow?h-46+Math.floor(i/2)*20:cy-cats.length*12+i*24;
+   ctx.fillStyle=c[0]==='Other'?'#94a3b8':(d.pal||PAL)[i%10];
+   ctx.beginPath();ctx.arc(lx-10,y-4,5,0,7);ctx.fill();
+   ctx.fillStyle=ink(d);ctx.font='600 '+(narrow?'10px':'11px')+' "Segoe UI"';
+   ctx.fillText(c[0].replace(/^Category\s*/i,'Cat ')+' '+(c[1]/total*100).toFixed(1)+'%',lx,y)})};
  animate(el,draw);
  cv.onmousemove=e=>{const r=cv.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;
-  const[w,h]=[r.width,r.height],dx=x-w/2,dy=y-h/2,dist=Math.hypot(dx,dy),R=Math.min(w,h)/2-18;
-  if(dist>R||dist<R*.58){hideTip();return}
+  if(!geom){hideTip();return}
+  const dx=x-geom.cx,dy=y-geom.cy,dist=Math.hypot(dx,dy),R=geom.R;
+  const inner=(d.design==='Pie'||d.design==='Exploded')?0:R*.58;
+  if(dist>R+12||dist<inner){hideTip();return}
   let ang=Math.atan2(dy,dx)+Math.PI/2;if(ang<0)ang+=Math.PI*2;
   let acc=0;for(let i=0;i<cats.length;i++){acc+=cats[i][1]/total*Math.PI*2;
    if(ang<=acc*prog||i===cats.length-1){
@@ -419,7 +480,7 @@ function ringChart(el,d){
  /* Percentages are share of the TOTAL (top 4 + Other = 100%), and each
     arc sweeps that share of a full circle. The bklit ring normalised to
     the largest category, so its legend read 100%+83%+22%+19%+26%. */
- const {ctx,size}=setup(el),all=catsOf(d).filter(c=>c[1]>0)
+ const {ctx,size,cv,showTip,hideTip}=setup(el),all=catsOf(d).filter(c=>c[1]>0)
   .sort((a,b)=>b[1]-a[1]);
  const total=all.reduce((sum,c)=>sum+c[1],0)||1;
  const cats=all.length>5?[...all.slice(0,4),
@@ -429,15 +490,26 @@ function ringChart(el,d){
   const R=narrow?Math.max(40,Math.min(w/2-14,(h-118)/2))
    :Math.max(46,Math.min((w-190)/2,h/2-16));
   const cx=narrow?w/2:R+18,cy=narrow?R+12:h/2;
+  const squarePath=(r,frac)=>{/* perimeter from top-centre, clockwise */
+   const pts=[[cx,cy-r],[cx+r,cy-r],[cx+r,cy+r],[cx-r,cy+r],[cx-r,cy-r],[cx,cy-r]];
+   const segLens=[r,2*r,2*r,2*r,r],per=8*r;let left=per*frac;
+   ctx.beginPath();ctx.moveTo(pts[0][0],pts[0][1]);
+   for(let k=0;k<5&&left>0;k++){const take=Math.min(left,segLens[k]);
+    const f=segLens[k]?take/segLens[k]:0;
+    ctx.lineTo(pts[k][0]+(pts[k+1][0]-pts[k][0])*f,
+     pts[k][1]+(pts[k+1][1]-pts[k][1])*f);left-=take}};
   cats.forEach((c,i)=>{const r=R-i*(R/6.2),share=c[1]/total;
-   ctx.beginPath();ctx.arc(cx,cy,r,0,7);
-   ctx.strokeStyle=gridC();ctx.lineWidth=d.design==='Thin'?R/16:d.design==='Thick'?R/6:R/9;ctx.stroke();
-   ctx.beginPath();ctx.arc(cx,cy,r,-Math.PI/2,-Math.PI/2+Math.PI*2*share*p);
+   ctx.lineWidth=d.design==='Thin'?R/16:d.design==='Thick'?R/6:R/9;
+   if(d.design==='Square'){squarePath(r,1);ctx.strokeStyle=gridC();ctx.lineCap='butt';ctx.stroke();
+    squarePath(r,share*p)}
+   else{ctx.beginPath();ctx.arc(cx,cy,r,0,7);
+    ctx.strokeStyle=gridC();ctx.stroke();
+    ctx.beginPath();ctx.arc(cx,cy,r,-Math.PI/2,-Math.PI/2+Math.PI*2*share*p)}
    ctx.strokeStyle=c[0]==='Other'?'#94a3b8':(d.pal||PAL)[i];ctx.lineCap=d.design==='Square'?'butt':'round';if(d.design==='Glow'){ctx.shadowColor=(d.pal||PAL)[i];ctx.shadowBlur=12}ctx.stroke();ctx.shadowBlur=0});
   ctx.fillStyle=ink(d);ctx.textAlign='center';ctx.font='800 19px "Segoe UI"';
   ctx.fillText(compact(total),cx,cy+2);
   ctx.fillStyle=mut(d);ctx.font='11px "Segoe UI"';
-  ctx.fillText('Revenue',cx,cy+19);
+  ctx.fillText('All categories',cx,cy+19);
   ctx.textAlign='left';cats.forEach((c,i)=>{
    const lx=narrow?(i%2?w/2+8:14):cx+R+34;
    const y=narrow?cy+R+30+Math.floor(i/2)*24:cy-cats.length*13+i*26;
@@ -446,6 +518,23 @@ function ringChart(el,d){
    ctx.fillText(`${c[0].replace(/^Category\s*/i,'Cat ')}  ${compact(c[1])}  ${(c[1]/total*100).toFixed(1)}%`,lx,y)});
   ctx.fillStyle=mut(d);ctx.font='10px "Segoe UI"';
   if(!narrow)ctx.fillText('share of total',cx+R+34,cy+cats.length*13+4)});
+ cv.onmousemove=e=>{const r=cv.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;
+  const narrow=r.width<430;
+  const R=narrow?Math.max(40,Math.min(r.width/2-14,(r.height-118)/2))
+   :Math.max(46,Math.min((r.width-190)/2,r.height/2-16));
+  const cx=narrow?r.width/2:R+18,cy=narrow?R+12:r.height/2;
+  const dist=d.design==='Square'?Math.max(Math.abs(x-cx),Math.abs(y-cy))
+   :Math.hypot(x-cx,y-cy);
+  let ang=Math.atan2(y-cy,x-cx)+Math.PI/2;if(ang<0)ang+=Math.PI*2;
+  for(let i=0;i<cats.length;i++){const rr=R-i*(R/6.2),share=cats[i][1]/total;
+   const ly=narrow?cy+R+30+Math.floor(i/2)*24:cy-cats.length*13+i*26;
+   const onLegend=narrow?Math.abs(y-ly)<=12&&x>=(i%2?r.width/2:0)&&x<(i%2?r.width:r.width/2)
+    :x>cx+R+10&&Math.abs(y-ly)<=13;
+   if(onLegend||(Math.abs(dist-rr)<=R/9&&ang<=Math.PI*2*share)){
+    showTip(x,y,cats[i][0]+' \u00b7 <b>'+compact(cats[i][1])+'</b> ('+
+     (share*100).toFixed(1)+'% of total)');return}}
+  hideTip()};
+ cv.onmouseleave=hideTip;
 }
 function radialChart(el,d){
  const {ctx,size}=setup(el),ms=monthsOf(d).slice(-12),max=Math.max(...ms.map(m=>m[1]),1);
@@ -474,7 +563,7 @@ function radialChart(el,d){
   ctx.fillStyle=ink(d);ctx.font='800 15px "Segoe UI"';ctx.textAlign='center';
   ctx.fillText(compact(total),cx,cy+2);
   ctx.fillStyle=mut(d);ctx.font='10px "Segoe UI"';
-  ctx.fillText(d.centreLabel||'Revenue',cx,cy+17)});
+  ctx.fillText(d.centreLabel||(/^\d{4}-/.test(String(ms[0]&&ms[0][0]))?'Last 12 months':'Top destinations'),cx,cy+17)});
 }
 function radarChart(el,d){
  const {ctx,size}=setup(el),ms=monthsOf(d);
@@ -509,18 +598,26 @@ function radarChart(el,d){
    ctx.fillStyle=ink(d);ctx.fillText(name,x+9,h-6)})});
 }
 function funnelChart(el,d){
- const {ctx,size}=setup(el),cats=catsOf(d).slice(0,6),max=cats[0]?cats[0][1]:1;
+ const {ctx,size,cv,showTip,hideTip}=setup(el),cats=catsOf(d).slice(0,6),max=cats[0]?cats[0][1]:1;
  animate(el,p=>{const[w,h]=size();ctx.clearRect(0,0,w,h);
   const bh=(h-30)/cats.length;
-  cats.forEach((c,i)=>{const fw=(w*.62)*(0.3+0.7*c[1]/max)*p,x=(w-fw)/2,y=12+i*bh;
+  cats.forEach((c,i)=>{const fw=Math.max(10,(w*.62)*(c[1]/max)*p),x=(w-fw)/2,y=12+i*bh;
    ctx.fillStyle=(d.pal||PAL)[i];ctx.beginPath();
-   if(d.design==='Trapezoid'){const nw=(w*.62)*(0.3+0.7*(cats[i+1]?cats[i+1][1]:c[1]) /max)*p;ctx.moveTo((w-fw)/2,y+2);ctx.lineTo((w+fw)/2,y+2);ctx.lineTo((w+nw)/2,y+bh-4);ctx.lineTo((w-nw)/2,y+bh-4);ctx.closePath()}else ctx.roundRect(x,y+2,fw,bh-6,d.design==='Sharp'?0:7);if(d.design==='Outline'){ctx.strokeStyle=(d.pal||PAL)[i];ctx.lineWidth=2;ctx.stroke()}else ctx.fill();
+   if(d.design==='Trapezoid'){const nw=Math.max(10,(w*.62)*((cats[i+1]?cats[i+1][1]:c[1])/max)*p);ctx.moveTo((w-fw)/2,y+2);ctx.lineTo((w+fw)/2,y+2);ctx.lineTo((w+nw)/2,y+bh-4);ctx.lineTo((w-nw)/2,y+bh-4);ctx.closePath()}else ctx.roundRect(x,y+2,fw,bh-6,d.design==='Sharp'?0:7);if(d.design==='Outline'){ctx.strokeStyle=(d.pal||PAL)[i];ctx.lineWidth=2;ctx.stroke()}else ctx.fill();
    const label=`${c[0]} · ${compact(c[1])}`;
    ctx.font='700 12px "Segoe UI"';
    if(fw>ctx.measureText(label).width+18){ctx.fillStyle=d.design==='Outline'||i===5?'#173f5f':'#fff';
     ctx.textAlign='center';ctx.fillText(label,w/2,y+bh/2+4)}
    else{ctx.fillStyle=ink(d);ctx.textAlign='left';
-    ctx.fillText(label,Math.min(w-ctx.measureText(label).width-4,(w+fw)/2+10),y+bh/2+4)}})});
+    ctx.fillText(label,Math.min(w-ctx.measureText(label).width-4,(w+fw)/2+10),y+bh/2+4)}});
+  ctx.fillStyle=mut(d);ctx.font='10px "Segoe UI"';ctx.textAlign='left';
+  ctx.fillText('Width proportional to value',8,h-4)});
+ cv.onmousemove=e=>{const r=cv.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;
+  const bh=(r.height-30)/Math.max(1,cats.length),i=Math.floor((y-12)/bh);
+  if(i<0||i>=cats.length){hideTip();return}
+  showTip(x,y,cats[i][0]+' \u00b7 <b>'+compact(cats[i][1])+'</b> ('+
+   (cats[i][1]/max*100).toFixed(1)+'% of top stage)')};
+ cv.onmouseleave=hideTip;
 }
 
 function waterfallChart(el,d){
@@ -566,9 +663,10 @@ function waterfallChart(el,d){
     ctx.fillStyle='#fff';ctx.fillText(txt,0,3);ctx.restore()}
    else ctx.fillText(txt,x+bw/2,above?Math.max(30,yTop-4-(i%2)*10)
     :Math.min(h-B+12,yBot+11+(i%2)*10));
-   ctx.save();ctx.translate(x+bw/2,h-B+8);ctx.rotate(-.6);
+   ctx.save();ctx.translate(Math.max(34,Math.min(w-6,x+bw/2)),h-B+8);ctx.rotate(-.55);
    ctx.fillStyle=mut(d);ctx.font='9px "Segoe UI"';ctx.textAlign='right';
-   ctx.fillText(b.kind==='open'?'Open '+b.name.slice(2):b.label,0,0);ctx.restore();
+   const xlab=b.kind==='open'?'Open '+b.name.slice(2):b.label;
+   ctx.fillText(xlab.length>11?xlab.slice(0,10)+'\u2026':xlab,0,0);ctx.restore();
    pos.push({x,y:yTop,w:bw,h:Math.max(8,yBot-yTop),b});
    if(i<bars.length-1&&bars[i+1].kind==='change'){
     ctx.strokeStyle=mut(d);ctx.setLineDash([3,3]);ctx.beginPath();
@@ -606,18 +704,39 @@ function boxPlot(el,d){
    ctx.lineWidth=3;ctx.stroke()})});
 }
 function candlestick(el,d){
- const {ctx,size}=setup(el),ms=monthsOf(d).slice(-16);
- const rows=ms.map((m,i)=>{const o=i?ms[i-1][1]:m[1]*.8,c=m[1];
-  return[o,Math.max(o,c)*1.18,Math.min(o,c)*.82,c]});
- const max=Math.max(...rows.map(r=>r[1]),1);
+ const {ctx,size,cv,showTip,hideTip}=setup(el),ms=monthsOf(d).slice(-16);
+ /* OHLC from monthly revenue: open = previous month close,
+    close = this month, high/low = max/min of the two. No invented
+    wick beyond the data (the old +/-18% high/low was fabricated). */
+ const rows=ms.map((m,i)=>{const o=i?ms[i-1][1]:m[1],c=m[1];
+  return{name:String(m[0]),o,h:Math.max(o,c),l:Math.min(o,c),c}});
+ const max=Math.max(...rows.map(r=>r.h),1);let pos=[];
  animate(el,p=>{const[w,h]=size();ctx.clearRect(0,0,w,h);
   const a=axes(ctx,w,h,max,ms.map(m=>xLab(m[0])),false,d);
   const bw=Math.max(4,a.pw/rows.length*.5),Y=v=>a.T+a.ph-a.ph*v/max*p;
-  rows.forEach((r,i)=>{const x=a.L+a.pw*(i+.5)/rows.length,up=r[3]>=r[0];
-   ctx.strokeStyle=up?'#22a06b':'#e5484d';ctx.lineWidth=1.6;
-   ctx.beginPath();ctx.moveTo(x,Y(r[1]));ctx.lineTo(x,Y(r[2]));ctx.stroke();
-   ctx.fillStyle=up?'#22a06b':'#e5484d';ctx.beginPath();
-   ctx.roundRect(x-bw/2,Y(Math.max(r[0],r[3])),bw,Math.max(2,Math.abs(Y(r[0])-Y(r[3]))),2);ctx.fill()})});
+  ctx.fillStyle=mut(d);ctx.font='10px "Segoe UI"';ctx.textAlign='left';
+  ctx.fillText('Monthly revenue OHLC \u00b7 open = previous close',a.L,12);
+  pos=rows.map((r,i)=>{const x=a.L+a.pw*(i+.5)/rows.length,up=r.c>=r.o;
+   const col=up?'#22a06b':'#e5484d';
+   ctx.strokeStyle=col;ctx.lineWidth=d.design==='Minimal'?1:1.6;
+   if(d.design==='Glow'){ctx.shadowColor=col;ctx.shadowBlur=10}
+   ctx.beginPath();ctx.moveTo(x,Y(r.h));ctx.lineTo(x,Y(r.l));ctx.stroke();
+   ctx.beginPath();
+   ctx.roundRect(x-bw/2,Y(Math.max(r.o,r.c)),bw,
+    Math.max(2,Math.abs(Y(r.o)-Y(r.c))),2);
+   if(d.design==='Hollow'){ctx.strokeStyle=col;ctx.lineWidth=2;ctx.stroke()}
+   else{ctx.fillStyle=col;ctx.fill()}
+   ctx.shadowBlur=0;
+   return{x,y:Y(r.h),w:bw,h:Math.max(10,Y(r.l)-Y(r.h)),r}});
+  });
+ cv.onmousemove=e=>{const r=cv.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;
+  let best=null,bd=1e9;pos.forEach(q=>{const dd=Math.abs(q.x-x);
+   if(dd<bd){bd=dd;best=q}});
+  if(!best||bd>24){hideTip();return}
+  const q=best.r;
+  showTip(x,y,q.name+' \u00b7 O <b>'+compact(q.o)+'</b> H '+compact(q.h)+
+   ' L '+compact(q.l)+' C <b>'+compact(q.c)+'</b>')};
+ cv.onmouseleave=hideTip;
 }
 
 function scatterChart(el,d){
@@ -626,7 +745,7 @@ function scatterChart(el,d){
  const {ctx,size,cv,showTip,hideTip}=setup(el),ms=monthsOf(d);
  const useQty=!ms.some(m=>m[2]>0)&&ms.some(m=>m[3]>0);
  const xName=useQty?'QTY':'Invoice count';
- const pts=ms.map(m=>({n:String(m[0]),x:(useQty?m[3]:m[2])||0,
+ const pts=ms.filter(m=>(useQty?m[3]:m[2])>0).map(m=>({n:String(m[0]),x:(useQty?m[3]:m[2])||0,
   y:m[1]||0,q:m[3]||0,inv:m[2]||0}));
  const mx=Math.max(...pts.map(pt=>pt.x),1)*1.1;
  const my=Math.max(...pts.map(pt=>pt.y),1)*1.1;
@@ -686,11 +805,14 @@ function heatmapChart(el,d){
   cells=[ms.map(m=>m[1]||0)];note='Monthly revenue · all '+cols.length+' months'}
  const max=Math.max(...cells.flat(),1);let pos=[];
  animate(el,p=>{const[w,h]=size();ctx.clearRect(0,0,w,h);
-  const L=78,R=8,T=44,B=30,cw=(w-L-R)/cols.length,ch=(h-T-B)/rows.length;
+  const L=78,R=8,T=52,B=30,cw=(w-L-R)/cols.length,ch=(h-T-B)/rows.length;
   ctx.fillStyle=ink(d);ctx.font='600 11px "Segoe UI"';ctx.textAlign='left';
   ctx.fillText(note,8,14);
-  ctx.fillStyle=mut(d);ctx.font='9px "Segoe UI"';ctx.textAlign='center';
-  cols.forEach((c,i)=>ctx.fillText(c.length>=7?c.slice(2):c,L+cw*(i+.5),T-8));
+  ctx.fillStyle=mut(d);ctx.font='9px "Segoe UI"';
+  const labStep=Math.max(1,Math.ceil(cols.length/Math.max(2,Math.floor((w-L-R)/52))));
+  cols.forEach((c,i)=>{if(i%labStep&&i!==cols.length-1)return;
+   ctx.save();ctx.translate(L+cw*(i+.5),T-6);ctx.rotate(-.45);
+   ctx.textAlign='right';ctx.fillText(xLab(c),0,0);ctx.restore()});
   pos=[];
   rows.forEach((rName,j)=>{
    ctx.fillStyle=ink(d);ctx.font='600 11px "Segoe UI"';ctx.textAlign='right';
@@ -749,20 +871,26 @@ function ganttChart(el,d){
     const prog=Math.min(.95,.35+share);
     ctx.fillStyle=(d.pal||PAL)[i];ctx.beginPath();
     ctx.roundRect(bx,y,bw*prog,bh*.5,6);ctx.fill();
-    ctx.fillStyle=ink(d);ctx.font='600 10px "Segoe UI"';ctx.textAlign='left';
-    ctx.fillText(Math.round(prog*100)+'%',bx+bw+18,y+bh*.32)}
-   else{ctx.fillStyle=mut(d);ctx.font='600 10px "Segoe UI"';ctx.textAlign='left';
-    ctx.fillText(compact(c[1]),bx+bw+18,y+bh*.32)}
+    ctx.fillStyle=ink(d);ctx.font='600 10px "Segoe UI"';
+    const plab=Math.round(prog*100)+'%';
+    if(bx+bw+18+ctx.measureText(plab).width>w-4){ctx.textAlign='right';
+     ctx.fillText(plab,Math.min(w-4,bx+bw-4),y+bh*.32)}
+    else{ctx.textAlign='left';ctx.fillText(plab,bx+bw+18,y+bh*.32)}}
+   else{ctx.fillStyle=mut(d);ctx.font='600 10px "Segoe UI"';
+    const vlab=compact(c[1]);
+    if(bx+bw+18+ctx.measureText(vlab).width>w-4){ctx.textAlign='right';
+     ctx.fillText(vlab,Math.min(w-4,bx+bw-4),y+bh*.32)}
+    else{ctx.textAlign='left';ctx.fillText(vlab,bx+bw+18,y+bh*.32)}}
    if(d.design==='Milestone'){const mx=Math.min(w-14,L+(w-L-R)*(start+len));
    ctx.save();ctx.translate(mx+10,y+bh*.25);ctx.rotate(Math.PI/4);
    ctx.fillStyle=(d.pal||PAL)[i];ctx.fillRect(-5,-5,10,10);ctx.restore()}})});
 }
 function gaugeChart(el,d){
- const {ctx,size}=setup(el),cats=catsOf(d),des=d.design||'Notches';
+ const {ctx,size}=setup(el),cats=(d.cats||[]).filter(c=>c[1]>0),des=d.design||'Notches';
  const total=cats.reduce((s,c)=>s+c[1],0)||1;
  const share=Math.min(1,Math.max(0,cats[0]?cats[0][1]/total:0));
  /* Needle only on Needle/Triangle; every other design is needle-free. */
- const hasNeedle=des==='Needle'||des==='Triangle'||des==='Polygon';
+ const hasNeedle=des==='Needle'||des==='Triangle';
  animate(el,p=>{const[w,h]=size();ctx.clearRect(0,0,w,h);
   if(des==='Linear'){
    const col=(d.pal||PAL)[0],x0=36,x1=w-36,y=h/2-14;
@@ -770,7 +898,7 @@ function gaugeChart(el,d){
    ctx.fillStyle=col;ctx.beginPath();
    ctx.roundRect(x0,y,Math.max(28,(x1-x0)*share*p),28,14);ctx.fill();
    ctx.fillStyle=ink(d);ctx.textAlign='center';ctx.font='800 30px "Segoe UI"';
-   ctx.fillText((share*100*p).toFixed(1)+'%',w/2,y-18);
+   ctx.fillText((share*100).toFixed(1)+'%',w/2,y-18);
    ctx.fillStyle=mut(d);ctx.font='12px "Segoe UI"';
    ctx.fillText((cats[0]?cats[0][0]:'')+' share',w/2,y+56);return}
 
@@ -803,6 +931,22 @@ function gaugeChart(el,d){
    if(des==='Sector'){ctx.beginPath();ctx.moveTo(cx,cy);
     ctx.arc(cx,cy,rr*.72,-Math.PI/2,-Math.PI/2+Math.PI*2*share*p);
     ctx.closePath();ctx.fillStyle=col+'33';ctx.fill()}}
+  else if(des==='Polygon'){
+   /* Faceted polygon gauge: flat segments along the arc and a
+      pentagon marker at the value, no needle to the centre. */
+   const segN=18;
+   for(let i=0;i<segN;i++){const sa=a0+(a1-a0)*i/segN,sb=a0+(a1-a0)*(i+1)/segN;
+    const on=(i+.5)/segN<=share*p;
+    ctx.beginPath();
+    [[R*.80,sa],[R,sb],[R*.80,sb]].forEach(([rr,aa],k)=>{
+     const x=cx+Math.cos(aa)*rr,y=cy+Math.sin(aa)*rr;
+     k?ctx.lineTo(x,y):ctx.moveTo(x,y)});
+    ctx.closePath();ctx.fillStyle=on?col:gridC();ctx.fill()}
+   const tx=cx+Math.cos(ang)*R*.90,ty=cy+Math.sin(ang)*R*.90;
+   ctx.beginPath();for(let k=0;k<5;k++){const aa=ang+k*Math.PI*2/5;
+    const x=tx+Math.cos(aa)*13,y=ty+Math.sin(aa)*13;
+    k?ctx.lineTo(x,y):ctx.moveTo(x,y)}
+   ctx.closePath();ctx.fillStyle=ink(d);ctx.fill()}
   else{
    ctx.lineCap=des==='Solid Arc'?'butt':'round';ctx.lineWidth=R*.18;
    ctx.beginPath();ctx.arc(cx,cy,R,a0,a1);ctx.strokeStyle=gridC();ctx.stroke();
@@ -816,18 +960,13 @@ function gaugeChart(el,d){
    ctx.fillStyle=ink(d);ctx.strokeStyle=ink(d);
    if(des==='Needle'){ctx.lineWidth=4;ctx.lineCap='round';ctx.beginPath();
     ctx.moveTo(cx,cy);ctx.lineTo(cx+Math.cos(ang)*R*.78,cy+Math.sin(ang)*R*.78);ctx.stroke()}
-   else if(des==='Polygon'){const tx=cx+Math.cos(ang)*R*.80,ty=cy+Math.sin(ang)*R*.80;
-    ctx.beginPath();for(let k=0;k<5;k++){const a=ang+k*Math.PI*2/5;
-     const x=tx+Math.cos(a)*13,y=ty+Math.sin(a)*13;k?ctx.lineTo(x,y):ctx.moveTo(x,y)}
-    ctx.closePath();ctx.fill();
-    ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(cx,cy);ctx.lineTo(tx,ty);ctx.stroke()}
    else{const tx=cx+Math.cos(ang)*R*.80,ty=cy+Math.sin(ang)*R*.80;
     const px=Math.cos(ang+Math.PI/2)*9,py=Math.sin(ang+Math.PI/2)*9;
     ctx.beginPath();ctx.moveTo(tx,ty);ctx.lineTo(cx+px,cy+py);ctx.lineTo(cx-px,cy-py);
     ctx.closePath();ctx.fill()}
    /* No pivot hub dot: it sat on top of the centre value. */}
   ctx.fillStyle=ink(d);ctx.textAlign='center';ctx.font='800 30px "Segoe UI"';
-  ctx.fillText((share*100*p).toFixed(1)+'%',cx,hasNeedle?cy+40:cy-6);
+  ctx.fillText((share*100).toFixed(1)+'%',cx,hasNeedle?cy+40:cy-6);
   ctx.fillStyle=mut(d);ctx.font='12px "Segoe UI"';
   ctx.fillText((cats[0]?cats[0][0]:'')+' share',cx,hasNeedle?cy+60:cy+16)});
 }
@@ -886,12 +1025,12 @@ function sankeyChart(el,d){
    ctx.fillStyle=ct.derived?(d.pal||PAL)[i%10]:'#64748b';
    ctx.fillRect(node.x,node.y,nw,node.h);
    ctx.fillStyle=ink(d);ctx.textAlign='right';
-   ctx.fillText(ct.rows[i].replace(/^Category/,'Cat '),lx-6,labelY[i])});
+   ctx.fillText(ct.rows[i].replace(/^Category/,'Cat ').replace('Other categories','Other cats'),lx-6,labelY[i])});
   right.forEach((node,j)=>{
    ctx.fillStyle=ct.derived?'#64748b':(d.pal||PAL)[j%10];
    ctx.fillRect(node.x,node.y,nw,node.h);
    ctx.fillStyle=ink(d);ctx.textAlign='left';
-   ctx.fillText(ct.cols[j].replace(/^Category/,'Cat ')+' '+compact(colT[j]),
+   ctx.fillText(ct.cols[j].replace(/^Category/,'Cat ').replace('Other destinations','Other dest.')+' '+compact(colT[j]),
     rx+nw+6,node.y+node.h/2+3)});
   ctx.fillStyle=ink(d);ctx.font='600 11px "Segoe UI"';ctx.textAlign='left';
   ctx.fillText((ct.derived?'Category → destination · ':'Month → category · ')+
@@ -1052,7 +1191,7 @@ function kpiChart(el,d){
   ctx.font='700 11px "Segoe UI"';
   ctx.fillText('REVENUE · LAST 12 MONTHS',6,18);
   ctx.fillStyle=ink(d);ctx.font='800 38px "Segoe UI"';
-  ctx.fillText(compact(total*p),6,58);
+  ctx.fillText(compact(total),6,58);
   const vw=ctx.measureText(compact(total)).width;
   ctx.fillStyle=delta>=0?'#12b5a5':'#e5488c';ctx.font='700 15px "Segoe UI"';
   ctx.fillText(`${delta>=0?'▲':'▼'} ${Math.abs(delta).toFixed(1)}%`,14+vw,58);
@@ -1082,7 +1221,8 @@ function kpiChart(el,d){
   /* target progress */
   const ty=h-34;
   ctx.fillStyle=mut(d);ctx.font='12px "Segoe UI"';
-  ctx.fillText(`Target ${compact(target)}`,6,ty-6);
+  const tlab='Target '+compact(target)+' (illustrative)';
+  ctx.fillText(ctx.measureText(tlab).width>w-70?'Target '+compact(target):tlab,6,ty-6);
   ctx.textAlign='right';ctx.fillStyle=ink(d);ctx.font='700 12px "Segoe UI"';
   ctx.fillText(pct+'%',w-6,ty-6);ctx.textAlign='left';
   ctx.fillStyle=gridC();ctx.beginPath();ctx.roundRect(6,ty,w-12,10,5);ctx.fill();
@@ -1099,19 +1239,20 @@ function choropleth(el,d){
  const max=Math.max(...Object.values(vals),1);let feats=[];
  const hatchCv=document.createElement('canvas');hatchCv.width=hatchCv.height=7;
  const hctx=hatchCv.getContext('2d');
- hctx.strokeStyle=dark()?'rgba(161,161,170,.4)':'rgba(100,116,139,.38)';
+ hctx.strokeStyle=dark()?'rgba(212,212,216,.75)':'rgba(71,85,105,.75)';
+ hctx.lineWidth=1.4;
  hctx.beginPath();hctx.moveTo(-1,8);hctx.lineTo(8,-1);
  hctx.moveTo(-1,1);hctx.lineTo(1,-1);hctx.moveTo(6,8);hctx.lineTo(8,6);hctx.stroke();
  const hatchPat=ctx.createPattern(hatchCv,'repeat');
  const draw=p=>{const[w,h]=size();ctx.clearRect(0,0,w,h);
   /* Crop polar latitudes: full -90..90 left the map a small band in a
      tall card with no scale legend at all. */
-  const mw=w,mh=Math.min(h-34,mw*0.52),ox=0,oy=Math.max(0,(h-30-mh)/2);
+  const mw=w,mh=h-36,ox=0,oy=2;
   const proj=([lon,lat])=>[ox+(lon+180)/360*mw,oy+(84-Math.max(-58,Math.min(84,lat)))/142*mh];
   feats.forEach(f=>{const v=vals[f.code];
    const rgb=d.design==='Teal'?'13,148,136':d.design==='Mono'?'82,82,91':'17,141,255';
-   ctx.fillStyle=v?`rgba(${rgb},${0.25+0.75*Math.pow(v/max,.3)*p})`
-    :(dark()?'#2e2e33':'#cfdde8');
+   ctx.fillStyle=v?`rgba(${rgb},${0.10+0.90*Math.pow(v/max,.35)*p})`
+    :(dark()?'#2e2e33':'#e8edf2');
    ctx.strokeStyle=dark()?'#101014':'#fff';ctx.lineWidth=.5;
    f.polys.forEach(poly=>poly.forEach(ring=>{ctx.beginPath();
     ring.forEach((c,i)=>{const[x,y]=proj(c);i?ctx.lineTo(x,y):ctx.moveTo(x,y)});
@@ -1119,16 +1260,24 @@ function choropleth(el,d){
     if(d.design==='Hatch'&&!v){ctx.fillStyle=hatchPat;ctx.fill()}
     ctx.stroke()}))});
   const rgb=d.design==='Teal'?'13,148,136':d.design==='Mono'?'82,82,91':'17,141,255';
-  const lx=14,ly=h-34,lw=Math.min(190,w-120);
-  for(let i=0;i<5;i++){ctx.fillStyle=`rgba(${rgb},${0.25+0.75*Math.pow((i+1)/5,.3)})`;
-   ctx.fillRect(lx+i*lw/5,ly,lw/5-2,9)}
+  const lx=14,ly=h-30,lw=Math.min(220,Math.max(120,w-190));
+  for(let i=0;i<24;i++){const f=i/23;
+   ctx.fillStyle=`rgba(${rgb},${0.10+0.90*Math.pow(f,.35)})`;
+   ctx.fillRect(lx+lw*i/24,ly,lw/24+1,9)}
   ctx.fillStyle=mut(d);ctx.font='10px "Segoe UI"';ctx.textAlign='left';
-  ctx.fillText('0',lx,ly+20);ctx.textAlign='right';
-  ctx.fillText(compact(max)+' revenue',lx+lw,ly+20);
-  ctx.textAlign='left';ctx.fillText('No data = grey',lx+lw+12,ly+8)};
+  ctx.fillText('0',lx,ly+20);ctx.textAlign='center';
+  ctx.fillText(compact(max/2),lx+lw/2,ly+20);ctx.textAlign='right';
+  ctx.fillText(compact(max)+' \u00b7 darker = more',lx+lw,ly+20);
+  ctx.textAlign='left';
+  ctx.fillStyle=dark()?'#2e2e33':'#e8edf2';ctx.fillRect(lx+lw+12,ly,14,9);
+  if(d.design==='Hatch'){ctx.fillStyle=hatchPat;ctx.fillRect(lx+lw+12,ly,14,9)}
+  ctx.strokeStyle=mut(d);ctx.strokeRect(lx+lw+12,ly,14,9);
+  ctx.fillStyle=mut(d);ctx.fillText('No data',lx+lw+30,ly+8);
+  ctx.fillText('compressed scale',lx+lw+82,ly+20)};
  world().then(f=>{feats=f;animate(el,draw)});
  cv.onmousemove=e=>{const r=cv.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;
-  const lon=x/r.width*360-180,lat=90-y/r.height*180;
+  const mh=r.height-36;
+  const lon=x/r.width*360-180,lat=84-(y-2)/mh*142;
   const hit=feats.filter(f=>vals[f.code])
    .sort((a,b)=>Math.hypot(a.c[0]-lon,a.c[1]-lat)-Math.hypot(b.c[0]-lon,b.c[1]-lat))[0];
   if(hit&&Math.hypot(hit.c[0]-lon,hit.c[1]-lat)<22)
@@ -1210,40 +1359,57 @@ function globeResetBtn(el,onReset){
 }
 /* Facing-data table: rows swap as the globe rotates, the destination
    closest to the viewer center sits on top and is highlighted. */
-function globeFacingPanel(el,d,vals){
- const total=Object.values(vals).reduce((a,b)=>a+b,0)||1;
+function globeFacingPanel(el,d,vals,onPick,onHover){
  const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const panel=document.createElement('div');panel.className='pba-facing';
- panel.setAttribute('aria-live','polite');
- panel.style.cssText='position:absolute;right:8px;bottom:8px;z-index:6;width:198px;max-width:62%;'+
-  'background:'+(dark()?'rgba(24,24,27,.92)':'rgba(255,255,255,.94)')+
+ panel.style.cssText='position:absolute;right:8px;bottom:8px;z-index:6;width:176px;max-width:58%;'+
+  'background:'+(dark()?'rgba(24,24,27,.94)':'rgba(255,255,255,.95)')+
   ';border:1px solid '+(dark()?'#3f3f46':'#d7e1ea')+';border-radius:10px;padding:7px 8px;'+
-  'box-shadow:0 8px 22px rgba(16,24,40,.16);font-family:"Segoe UI",system-ui;pointer-events:none';
- panel.innerHTML='<div style="font:700 10px \'Segoe UI\';letter-spacing:.04em;text-transform:uppercase;color:'+
+  'box-shadow:0 8px 22px rgba(16,24,40,.16);font-family:"Segoe UI",system-ui';
+ panel.innerHTML='<div class="gf-title" style="font:700 10px \'Segoe UI\';letter-spacing:.04em;text-transform:uppercase;color:'+
   (dark()?'#a1a1aa':'#64748b')+';margin-bottom:4px">Facing viewer</div><div class="gf-rows"></div>';
  el.appendChild(panel);
- const rowsEl=panel.querySelector('.gf-rows');
+ if(onHover){panel.addEventListener('pointerenter',()=>onHover(true));
+  panel.addEventListener('pointerleave',()=>onHover(false))}
+ const rowsEl=panel.querySelector('.gf-rows'),titleEl=panel.querySelector('.gf-title');
  let lastKey='',lastAt=0,topCode=null;
  return {
   update(feats,tb,flat,now){
-   if(now-lastAt<140)return topCode;
+   if(now-lastAt<160)return topCode;
    lastAt=now;
-   const facing=feats.filter(f=>vals[f.code]!==undefined)
-    .map(f=>({f,z:tb.view(f.c[0],f.c[1])[2]}))
-    .filter(x=>flat>.5||x.z>0.02)
-    .sort((a,b)=>flat>.5?vals[b.f.code]-vals[a.f.code]:b.z-a.z)
-    .slice(0,4);
-   topCode=facing.length?facing[0].f.code:null;
-   const key=facing.map(x=>x.f.code).join(',');
+   const all=feats.filter(f=>vals[f.code]!==undefined)
+    .map(f=>({f,z:tb.view(f.c[0],f.c[1])[2]}));
+   let facing,nearest=false;
+   if(flat>.5){facing=all.sort((a,b)=>vals[b.f.code]-vals[a.f.code]).slice(0,6)}
+   else{
+    facing=all.filter(x=>x.z>0.30).sort((a,b)=>b.z-a.z).slice(0,6);
+    if(!facing.length){nearest=true;
+     facing=all.sort((a,b)=>b.z-a.z).slice(0,3)}
+   }
+   topCode=!nearest&&facing.length?facing[0].f.code:null;
+   const title=flat>.5?'Destinations \u00b7 tap to fly'
+    :nearest?'Nearest destinations \u00b7 tap to fly':'Facing viewer \u00b7 tap to fly';
+   const key=title+'|'+facing.map(x=>x.f.code).join(',');
    if(key===lastKey)return topCode;
-   lastKey=key;
-   rowsEl.innerHTML=facing.map((x,i)=>{
+   lastKey=key;titleEl.textContent=title;
+   rowsEl.innerHTML='';
+   facing.forEach((x,i)=>{
     const v=vals[x.f.code],name=(d.destNames||{})[x.f.code]||x.f.label;
-    return '<div title="'+esc(name)+'" style="display:flex;align-items:baseline;gap:6px;padding:3px 5px;border-radius:6px;'+
-     'transition:background .3s,opacity .3s;opacity:'+(i?0.85:1)+';'+
-     (i?'':'background:'+(dark()?'rgba(17,141,255,.22)':'rgba(17,141,255,.12)')+';')+'">'+
-     '<span style="font:'+(i?'600':'700')+' 11px \'Segoe UI\';color:'+(dark()?'#fafafa':'#173f5f')+';white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+esc(x.f.code)+' \u00b7 '+esc(name)+'</span> '+
-     '<span style="margin-left:auto;font:700 11px \'Segoe UI\';color:'+(dark()?'#fafafa':'#173f5f')+'">'+compact(v)+'</span></div>'}).join('');
+    const b=document.createElement('button');b.type='button';
+    b.className='pba-facing-row';b.dataset.code=x.f.code;
+    b.dataset.lon=x.f.c[0];b.dataset.lat=x.f.c[1];
+    b.title='Fly to '+name;
+    b.style.cssText='display:flex;align-items:baseline;gap:6px;width:100%;text-align:left;'+
+     'padding:3px 5px;border:0;border-radius:6px;cursor:pointer;background:'+
+     (!nearest&&!i?(dark()?'rgba(17,141,255,.22)':'rgba(17,141,255,.12)'):'transparent')+
+     ';opacity:'+(nearest?.75:i?0.88:1);
+    b.innerHTML='<span style="font:'+(!nearest&&!i?'700':'600')+' 11px \'Segoe UI\';color:'+
+     (dark()?'#fafafa':'#173f5f')+';white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+
+     esc(x.f.code)+' \u00b7 '+esc(name)+'</span>'+
+     '<span style="margin-left:auto;font:700 11px \'Segoe UI\';color:'+
+     (dark()?'#fafafa':'#173f5f')+'">'+compact(v)+'</span>';
+    b.onclick=()=>{if(onPick)onPick(x.f)};
+    rowsEl.appendChild(b)});
    return topCode;
   }
  };
@@ -1274,6 +1440,17 @@ function globeLabel(ctx,code,x,y){
  ctx.strokeText(code,x,y);
  ctx.fillStyle=dark()?'#fafafa':'#173f5f';ctx.fillText(code,x,y);
 }
+/* Middle-East destinations sit within a few px of each other; label
+   by value priority and skip labels that would overlap a placed one. */
+function globeLabels(ctx,marks,w,h){
+ const placed=[];
+ [...marks].sort((a,b)=>b.v-a.v).forEach(m=>{
+  const tw=ctx.measureText(m.code).width+8;
+  const lx=Math.max(2,Math.min(w-tw-2,m.x+8)),ly=Math.max(12,Math.min(h-4,m.y+3));
+  const box={x:lx-2,y:ly-11,w:tw+4,h:14};
+  if(placed.some(q=>box.x<q.x+q.w&&box.x+box.w>q.x&&box.y<q.y+q.h&&box.y+box.h>q.y))return;
+  placed.push(box);globeLabel(ctx,m.code,lx,ly)});
+}
 function globe(el,d){
  const {ctx,size,cv,showTip,hideTip}=setup(el),vals=destMap(d);
  const max=Math.max(...Object.values(vals),1);
@@ -1301,7 +1478,18 @@ function globe(el,d){
   segBtns.Map.setAttribute('aria-pressed',f?'true':'false')}
  el.appendChild(bar);setView(0);
  globeResetBtn(el,()=>{tb.reset();setView(0);prog=0;hideTip()});
- const facing=d.showData===false?null:globeFacingPanel(el,d,vals);let faceCode=null;
+ const facing=d.showData===false?null:globeFacingPanel(el,d,vals,
+  f=>{setView(0);tb.flyTo(f.c[0],f.c[1])},h2=>{hover=h2});
+ let faceCode=null;
+ const legend=document.createElement('div');legend.className='pba-globe-legend';
+ legend.style.cssText='position:absolute;left:10px;bottom:8px;z-index:6;display:flex;flex-wrap:wrap;align-items:center;gap:6px;max-width:58%;'+
+  'font:600 10px "Segoe UI";color:'+(dark()?'#d4d4d8':'#40566b')+
+  ';background:'+(dark()?'rgba(24,24,27,.88)':'rgba(255,255,255,.88)')+
+  ';border-radius:8px;padding:5px 8px';
+ legend.innerHTML='<span>0</span><span style="width:72px;height:8px;border-radius:2px;'+
+  'background:linear-gradient(90deg,rgba(17,141,255,.12),rgba(17,141,255,1))"></span>'+
+  '<span>'+compact(max)+' revenue \u00b7 darker = more</span>';
+ el.appendChild(legend);
  function project(lon,lat,w,h){
   const R=Math.min(w,h)/2-16,cx=w/2,cy=h/2;
   const[vx,vy,cosc]=tb.view(lon,lat);
@@ -1329,7 +1517,7 @@ function globe(el,d){
     ctx.stroke()}}
   if(flat<1){ctx.save();ctx.beginPath();ctx.arc(cx,cy,R,0,7);ctx.clip()}
   feats.forEach(f=>{const v=vals[f.code];
-   ctx.fillStyle=v?`rgba(17,141,255,${0.35+0.65*Math.pow(v/max,.3)})`
+   ctx.fillStyle=v?`rgba(17,141,255,${0.12+0.88*Math.pow(v/max,.35)})`
     :(dark()?'rgba(63,63,70,.85)':'rgba(226,232,240,.95)');
    ctx.strokeStyle=dark()?'rgba(16,16,20,.7)':'rgba(255,255,255,.85)';ctx.lineWidth=.5;
    f.polys.forEach(poly=>poly.forEach(ring=>{
@@ -1339,22 +1527,26 @@ function globe(el,d){
      path.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));
      ctx.closePath();ctx.globalAlpha=prog;ctx.fill();ctx.stroke();ctx.globalAlpha=1})}))});
   if(flat<1)ctx.restore();
-  /* destination bars + markers */
+  /* Markers anchored on the country centroid; the bar is a short
+     tick outward from it. Putting the dot at the bar end dropped
+     coastal markers (KWT/DJI/ROU) into the sea as the globe spun. */
+  const marks=[];
   feats.filter(f=>vals[f.code]).forEach(f=>{
    const[x,y,z]=project(f.c[0],f.c[1],w,h);
    if(flat<.5&&z<=0.05)return;
-   const len=(10+Math.pow(vals[f.code]/max,.4)*46)*prog*(1-flat*.55);
+   const len=(6+Math.pow(vals[f.code]/max,.4)*22)*prog*(1-flat*.55);
    const dx=x-cx,dy=y-cy,dist=Math.hypot(dx,dy)||1;
    const ex=flat>.5?x:x+dx/dist*len,ey=flat>.5?y-len:y+dy/dist*len;
    ctx.strokeStyle=(d.pal||PAL)[2];ctx.lineWidth=2.4;ctx.lineCap='round';
    ctx.shadowColor=(d.pal||PAL)[2]+'88';ctx.shadowBlur=7;
    ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(ex,ey);ctx.stroke();ctx.shadowBlur=0;
    ctx.fillStyle=(d.pal||PAL)[2];ctx.beginPath();
-   ctx.arc(ex,ey,3+Math.pow(vals[f.code]/max,.5)*4,0,7);ctx.fill();
+   ctx.arc(x,y,3+Math.pow(vals[f.code]/max,.5)*4,0,7);ctx.fill();
    if(f.code===faceCode){ctx.strokeStyle=(d.pal||PAL)[2];ctx.lineWidth=2;
-    ctx.beginPath();ctx.arc(ex,ey,9+Math.pow(vals[f.code]/max,.5)*4,0,7);ctx.stroke()}
+    ctx.beginPath();ctx.arc(x,y,9+Math.pow(vals[f.code]/max,.5)*4,0,7);ctx.stroke()}
    ctx.strokeStyle=dark()?'#101014':'#fff';ctx.lineWidth=1.6;ctx.stroke();
-   if(flat>.5||z>0.3)globeLabel(ctx,f.code,ex+8,ey+3)});
+   if(flat>.5||z>0.3)marks.push({code:f.code,x,y,v:vals[f.code]})});
+  globeLabels(ctx,marks,w,h);
  }
  let last=performance.now();
  const loop=t=>{const dt=Math.min(50,t-last);last=t;
@@ -1391,7 +1583,7 @@ function globeBklit(el,d){
  const sorted=Object.values(vals).sort((a,b)=>a-b);
  const q=p=>sorted.length?sorted[Math.min(sorted.length-1,Math.floor(p*sorted.length))]:0;
  const thresholds=[q(.2),q(.4),q(.6),q(.8)];
- const BUCKETS=['#bfdbfe','#93c5fd','#60a5fa','#2563eb','#1e40af'];
+ const BUCKETS=['#93c5fd','#60a5fa','#3b82f6','#1d4ed8','#172554'];
  const bucketOf=v=>{let i=0;while(i<4&&v>thresholds[i])i++;return i};
  let feats=[],flat=0,flatTarget=0,drag=null,hover=false,prog=0;
  let zoom=1,zoomTarget=1,projMode='natural',downAt=null;
@@ -1427,34 +1619,40 @@ function globeBklit(el,d){
   b.style.cssText='border:1px solid '+(dark()?'#3f3f46':'#c8d6e2')+';background:'+
    (dark()?'#18181b':'#fff')+';color:'+(dark()?'#fafafa':'#173f5f')+
    ';border-radius:999px;padding:5px 10px;font:600 11px "Segoe UI";cursor:pointer';
+  b.setAttribute('aria-pressed',mode==='natural'?'true':'false');
   b.onclick=()=>{projMode=mode;markProj()};
   projBar.appendChild(b);projBtns[mode]=b});
  function markProj(){Object.entries(projBtns).forEach(([m,b])=>{
+  b.setAttribute('aria-pressed',String(m===projMode));
   b.style.background=m===projMode?(dark()?'#3f3f46':'#e8eef4'):(dark()?'#18181b':'#fff')})}
  el.appendChild(projBar);markProj();setView(0);
  globeResetBtn(el,()=>{tb.reset();zoomTarget=1;setView(0);prog=0;hideTip()});
  /* quantile legend + no-data hatch swatch */
  const legend=document.createElement('div');legend.className='pba-globe-legend';
  legend.style.cssText='position:absolute;left:10px;bottom:8px;z-index:6;display:flex;'+
-  'flex-direction:column;gap:2px;font:600 10px "Segoe UI";color:'+(dark()?'#d4d4d8':'#40566b')+
-  ';background:'+(dark()?'rgba(24,24,27,.82)':'rgba(255,255,255,.82)')+
-  ';border-radius:8px;padding:6px 8px';
+  'flex-wrap:wrap;align-items:center;gap:4px 8px;max-width:min(340px,62%);'+
+  'font:600 10px "Segoe UI";color:'+(dark()?'#d4d4d8':'#40566b')+
+  ';background:'+(dark()?'rgba(24,24,27,.9)':'rgba(255,255,255,.9)')+
+  ';border-radius:8px;padding:5px 8px';
  const fmt=v=>compact(v);
- legend.innerHTML=BUCKETS.map((c,i)=>{
+ legend.innerHTML='<span style="width:100%">Destination revenue \u00b7 quantile buckets, darker = more</span>'+
+  BUCKETS.map((c,i)=>{
   const lo=i?thresholds[i-1]:0,hi=i<4?thresholds[i]:null;
-  return `<span style="display:flex;align-items:center;gap:6px">`+
+  return `<span style="display:flex;align-items:center;gap:4px">`+
    `<i style="width:12px;height:9px;border-radius:2px;background:${c};display:inline-block"></i>`+
-   `${i===0?'\u2264 '+fmt(hi):hi!==null?fmt(lo)+' \u2013 '+fmt(hi):fmt(lo)+'+'}</span>`}).join('')+
-  `<span style="display:flex;align-items:center;gap:6px">`+
-  `<i style="width:12px;height:9px;border-radius:2px;display:inline-block;`+
-  `background:repeating-linear-gradient(45deg,${dark()?'#52525b':'#94a3b8'} 0 1px,transparent 1px 4px)"></i>No data</span>`;
+   `${i===0?'\u2264'+fmt(hi):hi!==null?fmt(lo)+'\u2013'+fmt(hi):fmt(lo)+'+'}</span>`}).join('')+
+  `<span style="display:flex;align-items:center;gap:4px">`+
+  `<i style="width:12px;height:9px;border-radius:2px;display:inline-block;border:1px solid ${dark()?'#71717a':'#64748b'};`+
+  `background:repeating-linear-gradient(45deg,${dark()?'#d4d4d8':'#475569'} 0 1.5px,${dark()?'#27272a':'#f1f5f9'} 1.5px 5px)"></i>No data (hatched)</span>`;
  el.appendChild(legend);
- const facing=d.showData===false?null:globeFacingPanel(el,d,vals);let faceCode=null;
+ const facing=d.showData===false?null:globeFacingPanel(el,d,vals,
+  f=>{setView(0);tb.flyTo(f.c[0],f.c[1]);zoomTarget=2.1},h2=>{hover=h2});
+ let faceCode=null;
  /* hatch pattern for countries without data */
  const hatchCv=document.createElement('canvas');hatchCv.width=hatchCv.height=7;
  const hctx=hatchCv.getContext('2d');
- hctx.strokeStyle=dark()?'rgba(161,161,170,.4)':'rgba(100,116,139,.38)';
- hctx.lineWidth=1;hctx.beginPath();hctx.moveTo(-1,8);hctx.lineTo(8,-1);
+ hctx.strokeStyle=dark()?'rgba(212,212,216,.8)':'rgba(71,85,105,.8)';
+ hctx.lineWidth=1.5;hctx.beginPath();hctx.moveTo(-1,8);hctx.lineTo(8,-1);
  hctx.moveTo(-1,1);hctx.lineTo(1,-1);hctx.moveTo(6,8);hctx.lineTo(8,6);hctx.stroke();
  const hatch=ctx.createPattern(hatchCv,'repeat');
  const D2R=Math.PI/180;
@@ -1516,13 +1714,14 @@ function globeBklit(el,d){
    if(!path)return;
    ctx.globalAlpha=prog;
    ctx.fillStyle=v!==undefined?BUCKETS[bucketOf(v)]
-    :(dark()?'rgba(63,63,70,.55)':'rgba(226,232,240,.9)');
+    :(dark()?'rgba(39,39,42,.95)':'rgba(241,245,249,.98)');
    ctx.fill(path);
    if(v===undefined){ctx.fillStyle=hatch;ctx.fill(path)}
    ctx.strokeStyle=dark()?'rgba(16,16,20,.65)':'rgba(255,255,255,.9)';
    ctx.lineWidth=.5;ctx.stroke(path);ctx.globalAlpha=1});
   if(flat<1)ctx.restore();
   /* destination markers with ripple pulse */
+  const marks=[];
   feats.filter(f=>vals[f.code]!==undefined).forEach((f,i)=>{
    const[x,y,z]=project(f.c[0],f.c[1],w,h);
    if(flat<.5&&z<=0.05)return;
@@ -1535,7 +1734,8 @@ function globeBklit(el,d){
    if(f.code===faceCode){ctx.strokeStyle=(d.pal||PAL)[0];ctx.lineWidth=2;
     ctx.beginPath();ctx.arc(x,y,10,0,7);ctx.stroke()}
    ctx.strokeStyle=dark()?'#101014':'#fff';ctx.lineWidth=1.6;ctx.stroke();
-   if(flat>.5||z>0.3)globeLabel(ctx,f.code,x+8,y+3)});
+   if(flat>.5||z>0.3)marks.push({code:f.code,x,y,v:vals[f.code]})});
+  globeLabels(ctx,marks,w,h);
  }
  let last=performance.now();
  const loop=t=>{const dt=Math.min(50,t-last);last=t;
@@ -1736,39 +1936,58 @@ function flowsOf(d){
  return out;
 }
 function chordChart(el,d){
- const {ctx,size}=setup(el),flows=flowsOf(d);
+ const {ctx,size,cv,showTip,hideTip}=setup(el),flows=flowsOf(d);
  const allNames=[...new Set(flows.flatMap(f=>[f[0],f[1]]))];
  const totAll={};allNames.forEach(n=>totAll[n]=0);
  flows.forEach(f=>{totAll[f[0]]+=f[2];totAll[f[1]]+=f[2]});
  const names=allNames.sort((a,b)=>totAll[b]-totAll[a]).slice(0,8);
  const tot={};names.forEach(n=>tot[n]=totAll[n]);
- const grand=names.reduce((a,n)=>a+tot[n],0)||1;
+ const grand=names.reduce((a,n)=>a+tot[n],0)||1;let ribbons=[];
  animate(el,p=>{const[w,h]=size();ctx.clearRect(0,0,w,h);
   const cx=w/2,cy=h/2,R=Math.min(w,h)/2-(w<340?44:54);
-  const seg={};let a=-Math.PI/2;
-  names.forEach((n,i)=>{const sweep=Math.max(.03,tot[n]/grand*Math.PI*2);
-   seg[n]=[a,a+sweep];a+=sweep+.012});
-  flows.forEach(f=>{if(!seg[f[0]]||!seg[f[1]])return;
+  /* True chord: arc span per node proportional to its total, each
+     ribbon occupies a sub-span at both ends proportional to flow. */
+  const seg={},cursor={};let a=-Math.PI/2;
+  names.forEach(n=>{const sweep=Math.max(.03,tot[n]/grand*Math.PI*2);
+   seg[n]=[a,a+sweep];cursor[n]=a;a+=sweep+.012});
+  const pt=(ang,r)=>[cx+Math.cos(ang)*r,cy+Math.sin(ang)*r];
+  ribbons=[];
+  flows.forEach(f=>{if(!seg[f[0]]||!seg[f[1]]||f[0]===f[1])return;
    const i=names.indexOf(f[0]);
-   const a0=(seg[f[0]][0]+seg[f[0]][1])/2,a1=(seg[f[1]][0]+seg[f[1]][1])/2;
-   ctx.strokeStyle=(d.pal||PAL)[i%10]+'55';
-   ctx.lineWidth=Math.max(1,Math.min(16,Math.sqrt(f[2])/900*p));
-   ctx.beginPath();ctx.moveTo(cx+Math.cos(a0)*R,cy+Math.sin(a0)*R);
-   ctx.quadraticCurveTo(cx,cy,cx+Math.cos(a1)*R,cy+Math.sin(a1)*R);ctx.stroke()});
+   const w0=(seg[f[0]][1]-seg[f[0]][0])*(tot[f[0]]?f[2]/tot[f[0]]:0);
+   const w1=(seg[f[1]][1]-seg[f[1]][0])*(tot[f[1]]?f[2]/tot[f[1]]:0);
+   const a0=cursor[f[0]],a1=cursor[f[1]];
+   cursor[f[0]]+=w0;cursor[f[1]]+=w1;
+   const[x0,y0]=pt(a0,R),[x1,y1]=pt(a0+w0,R),
+    [x2,y2]=pt(a1,R),[x3,y3]=pt(a1+w1,R);
+   ctx.beginPath();ctx.moveTo(x0,y0);
+   ctx.quadraticCurveTo(cx,cy,x3,y3);
+   ctx.arc(cx,cy,R,a1+w1,a1,true);
+   ctx.quadraticCurveTo(cx,cy,x1,y1);
+   ctx.arc(cx,cy,R,a0+w0,a0,true);ctx.closePath();
+   ctx.fillStyle=(d.pal||PAL)[i%10]+'55';ctx.globalAlpha=p;ctx.fill();
+   ctx.globalAlpha=1;
+   ribbons.push({mx:(x0+x3)/2*.55+cx*.45,my:(y0+y3)/2*.55+cy*.45,f})});
   const labels=names.map((n,i)=>{const[a0,a1]=seg[n];
    ctx.beginPath();ctx.arc(cx,cy,R,a0,a0+(a1-a0)*p);
    ctx.strokeStyle=(d.pal||PAL)[i%10];ctx.lineWidth=11;ctx.stroke();
    const mid=(a0+a1)/2;
    return{n,lx:cx+Math.cos(mid)*(R+22),ly:cy+Math.sin(mid)*(R+22)+4,
     align:Math.cos(mid)>.35?'left':Math.cos(mid)<-.35?'right':'center'}});
-  labels.sort((a,b)=>a.ly-b.ly);
+  labels.sort((x,y)=>x.ly-y.ly);
   for(let i=1;i<labels.length;i++)
    if(labels[i].ly-labels[i-1].ly<14)labels[i].ly=labels[i-1].ly+14;
   labels.forEach(L=>{ctx.fillStyle=ink(d);
    ctx.font='600 '+(w<340?'9px':'11px')+' "Segoe UI"';ctx.textAlign=L.align;
    ctx.fillText((d.destNames||{})[L.n]||L.n,Math.max(4,Math.min(w-4,L.lx)),L.ly)});
   ctx.fillStyle=mut(d);ctx.font='10px "Segoe UI"';ctx.textAlign='center';
-  ctx.fillText('Category → destination QTY',cx,h-8)});
+  ctx.fillText('Ribbon width = flow \u00b7 arc = node total',cx,h-8)});
+ cv.onmousemove=e=>{const r=cv.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;
+  let best=null,bd=1e9;ribbons.forEach(q=>{const dd=Math.hypot(q.mx-x,q.my-y);
+   if(dd<bd){bd=dd;best=q}});
+  if(!best||bd>36){hideTip();return}
+  showTip(x,y,best.f[0]+' \u2192 '+best.f[1]+' \u00b7 <b>'+compact(best.f[2])+'</b>')};
+ cv.onmouseleave=hideTip;
 }
 function networkChart(el,d){
  const {ctx,size}=setup(el),flows=flowsOf(d);
@@ -1849,12 +2068,17 @@ function streamChart(el,d){
   const a=axes(ctx,w,h,maxT,ms.map(m=>xLab(m[0])),false,d);
   const X=i=>a.L+a.pw*i/(ms.length-1);
   let base=ms.map(()=>0);
+  const Yv=v=>a.T+a.ph-a.ph*(v/maxT)*p;
   series.forEach((vals,si)=>{const top=vals.map((v,i)=>base[i]+v);
+   const topPts=top.map((v,i)=>[X(i),Yv(v)]);
+   const botPts=base.map((v,i)=>[X(i),Yv(v)]).reverse();
    ctx.beginPath();
-   top.forEach((v,i)=>{const x=X(i),y=a.T+a.ph-a.ph*(v/maxT)*p;
-    i?ctx.lineTo(x,y):ctx.moveTo(x,y)});
-   for(let i=ms.length-1;i>=0;i--)
-    ctx.lineTo(X(i),a.T+a.ph-a.ph*(base[i]/maxT)*p);
+   topPts.forEach((q,i)=>{if(!i)ctx.moveTo(q[0],q[1]);
+    else{const pr=topPts[i-1],mx=(pr[0]+q[0])/2;
+     ctx.bezierCurveTo(mx,pr[1],mx,q[1],q[0],q[1])}});
+   botPts.forEach((q,i)=>{if(!i)ctx.lineTo(q[0],q[1]);
+    else{const pr=botPts[i-1],mx=(pr[0]+q[0])/2;
+     ctx.bezierCurveTo(mx,pr[1],mx,q[1],q[0],q[1])}});
    ctx.closePath();ctx.fillStyle=(d.pal||PAL)[si]+'b8';ctx.fill();
    base=top});
   ctx.font='600 11px "Segoe UI"';ctx.textAlign='left';
@@ -1927,7 +2151,8 @@ function roseChart(el,d){
    ctx.fillStyle=c[0]==='Other'?'#94a3b8':(d.pal||PAL)[i%10];
    ctx.beginPath();ctx.arc(lx-11,y-4,5,0,7);ctx.fill();
    ctx.fillStyle=ink(d);ctx.font='600 '+(narrow?'10px':'11px')+' "Segoe UI"';
-   ctx.fillText(`${c[0].replace(/^Category\s*/i,'Cat ')} ${(c[1]/total*100).toFixed(0)}%`,lx,y)})});
+   const rlab=c[0].replace(/^Category\s*/i,'Cat ')+' '+(c[1]/total*100).toFixed(1)+'%';
+   ctx.fillText(rlab,Math.min(lx,w-ctx.measureText(rlab).width-4),y)})});
 }
 function lollipopChart(el,d){
  const {ctx,size}=setup(el);
@@ -1982,7 +2207,8 @@ const RENDER={
 const CANVAS_FIRST=new Set(['gauge','ring','gantt','choropleth',
  'globebklit','treemap','kpi','sparkline','funnel','waterfall','radial','radar',
  'live','particle','chord','network','parallel','stream','horizon','ridge',
- 'rose','lollipop','scatter','sankey','sunburst','heatmap']);
+ 'rose','lollipop','scatter','sankey','sunburst','heatmap',
+ 'candlestick','profitloss','pie']);
 /* Lazy rendering: a catalog page holds 40+ charts; rendering all of
    them up front (React trees, SVG maps, rAF loops) made first paint
    carry ~5,000 DOM nodes. Defer each chart until it is within 800px
@@ -1990,6 +2216,31 @@ const CANVAS_FIRST=new Set(['gauge','ring','gantt','choropleth',
 const pending=new Map();
 const rendered=new Map(); /* el -> last render args, for theme flips */
 let lazyIO=null;
+/* Scroll replay: charts rendered below the fold finish their entrance
+   unseen. Re-entering the viewport rerenders once (entrance replay);
+   leaving re-arms, staying visible never loops. */
+const replayArmed=new WeakMap();
+const replayTokens=new WeakMap();
+let replayIO=null;
+function observeReplay(el){
+ if(!('IntersectionObserver' in window)||replayArmed.has(el))return;
+ replayArmed.set(el,false);
+ if(!replayIO)replayIO=new IntersectionObserver(entries=>{
+  entries.forEach(en=>{
+   if(en.isIntersecting&&en.intersectionRatio>=0.15){
+    if(replayArmed.get(en.target)){
+     replayArmed.set(en.target,false);
+     const job=rendered.get(en.target);
+     if(job&&en.target.isConnected){
+      const token=(replayTokens.get(en.target)||0)+1;
+      replayTokens.set(en.target,token);
+      renderNow(en.target,...job,token);
+     }
+    }
+   }else if(!en.isIntersecting)replayArmed.set(en.target,true);
+  })},{threshold:[0,0.15]});
+ replayIO.observe(el);
+}
 /* Canvas charts bake theme colours at draw time; a light->dark toggle
    without reload left e.g. a white choropleth on a dark card. Re-render
    visible charts on theme change, re-queue the rest as lazy. */
@@ -2005,8 +2256,14 @@ new MutationObserver(()=>{
   });
  },60);
 }).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
-function renderNow(el,type,data,variant,design){
+function renderNow(el,type,data,variant,design,replayToken){
   const fn=RENDER[type];if(!fn||!el)return;
+  /* Replay/theme/lazy rerenders bypass PowerBACatalog.render, so the
+     hover overlay in powerba-ui.js never learned the globe reset to
+     home and its mirror desynced after search/filter. Announce every
+     actual render. */
+  try{el.dispatchEvent(new CustomEvent('powerba:rendered',
+   {bubbles:true,detail:{el,type,data,variant,design}}))}catch(e){}
   const v=VARIANTS.find(x=>x[0]===variant);
   /* Real bklit components (registry source in bklit-src/) take over
      catalog charts except the PowerBA globe, the effects, and the
@@ -2024,7 +2281,7 @@ function renderNow(el,type,data,variant,design){
     el.style.setProperty('--chart-grid','rgba(255,255,255,.14)')}
    else{el.style.removeProperty('--chart-foreground');
     el.style.removeProperty('--chart-label');el.style.removeProperty('--chart-grid')}
-   if(PowerBABklit.renderCatalog(el,type,data,design||designsFor(type)[0]))return;
+   if(PowerBABklit.renderCatalog(el,type,data,design||designsFor(type)[0],replayToken))return;
   }
   let pal=v?v[1]:(data&&data.pal);
   if(design==='Mono')pal=['#18181b','#3f3f46','#52525b','#71717a','#a1a1aa','#27272a','#404040','#737373','#d4d4d8','#171717'];
@@ -2046,11 +2303,12 @@ window.PowerBACatalog={TYPES,EFFECTS,VARIANTS:VARIANTS.map(v=>v[0]),DESIGNS,desi
      entries.forEach(en=>{if(!en.isIntersecting)return;
       const job=pending.get(en.target);if(!job)return;
       pending.delete(en.target);lazyIO.unobserve(en.target);
-      renderNow(en.target,...job)})},{rootMargin:'2400px 0px'});
+      renderNow(en.target,...job);observeReplay(en.target)})},{rootMargin:'2400px 0px'});
     lazyIO.observe(el);return;
    }
   }
   pending.delete(el);
-  renderNow(el,type,data,variant,design)},
+  renderNow(el,type,data,variant,design);
+  observeReplay(el)},
  has:type=>!!RENDER[type]};
 })();
