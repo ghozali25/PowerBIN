@@ -146,13 +146,20 @@
     relativeDraft[v.name] ?? { anchor: 'last', duration: 3, period: 'months', includeToday: true, time: false }
   let hydrateSeq = 0
   let dirtyDraft = $state<Record<string, boolean>>({})
-  /** List slicers whose options arrived (else "Loading…", not "No values"). */
+  /** List slicers whose options arrived (else still loading, not "No values"). */
   let optionsLoaded = $state<Record<string, boolean>>({})
   let optionsError = $state<Record<string, string>>({})
   /** Slicers changed locally; a hydrate started before the change must not
    *  overwrite them when its (stale) response lands. */
   const locallyChanged = new Set<string>()
   let hydrating = $state(true)
+  /** The header carries the board's single Loading indicator: it stays
+   * up while the page hydrates or any list slicer's options are still
+   * in flight, so slicer cards themselves show no duplicate text. */
+  const slicerOptionsPending = $derived(
+    visuals.some((v) => isSlicer(v) && v.slicerMode !== 'Between' && v.slicerMode !== 'Relative' && !optionsLoaded[v.name]),
+  )
+  const boardLoading = $derived(hydrating || slicerOptionsPending)
   /** Serializes engine mutations: two slicers / a cross-filter clicked in
    *  quick succession used to race and clear each other's busy state. */
   let mutationChain: Promise<unknown> = Promise.resolve()
@@ -405,7 +412,7 @@
         Clear cross-filter ✕
       </button>
     {/if}
-    {#if hydrating}<span class="page-name" role="status">Loading…</span>{/if}
+    {#if boardLoading}<span class="page-name" role="status">Loading…</span>{/if}
     {#if slicerError}<span class="slicer-error" role="alert">{slicerError}</span>{/if}
   </header>
   <div
@@ -423,7 +430,13 @@
           ? `animation-delay:${Math.min(i * 70, 560)}ms`
           : isHeaderText(v)
             ? `left:0;top:${pct(v.position.y, page.height)};width:100%;height:${pct(v.position.height, page.height)};animation-delay:${Math.min(i * 70, 560)}ms`
-            : `left:${pct(v.position.x, page.width)};top:${pct(v.position.y, page.height)};width:${pct(v.position.width, page.width)};height:${pct(v.position.height, page.height)};animation-delay:${Math.min(i * 70, 560)}ms`}
+            : isSlicer(v)
+              ? /* min-height, not height: the card grows past the visual's
+                   rectangle so every chip row is readable instead of
+                   clipped behind a scrollbar (options cap their own
+                   height when there are genuinely many values). */
+                `left:${pct(v.position.x, page.width)};top:${pct(v.position.y, page.height)};width:${pct(v.position.width, page.width)};min-height:${pct(v.position.height, page.height)};animation-delay:${Math.min(i * 70, 560)}ms`
+              : `left:${pct(v.position.x, page.width)};top:${pct(v.position.y, page.height)};width:${pct(v.position.width, page.width)};height:${pct(v.position.height, page.height)};animation-delay:${Math.min(i * 70, 560)}ms`}
       >
         {#if v.title && !isText(v) && !isSlicer(v) && !isCardLike(v)}<h2 style="font-size:{textFont}px">{v.title}</h2>{/if}
         <div class="card-body" style={stacked && !isSlicer(v) && !isText(v) ? `height:${stackedHeight(v)}px` : ''}>
@@ -482,7 +495,7 @@
             {:else}
               <div class="slicer">
                 <div class="slicer-head">
-                  <span>{v.title ?? v.fields[0]?.displayName ?? 'Filter'}{(slicerValue[v.name]?.length ?? 0) > 0 ? ` (${slicerValue[v.name].length} selected)` : ''}</span>
+                  <span class="slicer-title" title={`${v.title ?? v.fields[0]?.displayName ?? 'Filter'}${(slicerValue[v.name]?.length ?? 0) > 0 ? ` (${slicerValue[v.name].length} selected)` : ''}`}>{v.title ?? v.fields[0]?.displayName ?? 'Filter'}{(slicerValue[v.name]?.length ?? 0) > 0 ? ` (${slicerValue[v.name].length} selected)` : ''}</span>
                   <button type="button" class="slicer-clear" disabled={(slicerValue[v.name]?.length ?? 0) === 0} title="Remove every selection in this slicer" onclick={() => void clearSlicer(v)}>Clear all</button>
                 </div>
                 <div class="slicer-options" role="group" aria-label={v.title ?? v.fields[0]?.displayName ?? 'Filter'}>
@@ -496,7 +509,11 @@
                       <span>{opt}</span>
                     </label>
                   {:else}
-                    <span class="slicer-empty">{optionsError[v.name] ? `Values could not load: ${optionsError[v.name]}` : optionsLoaded[v.name] ? 'No values' : 'Loading…'}</span>
+                    <!-- No per-slicer "Loading…": the header indicator covers
+                         it, and "No values" must not flash before data lands. -->
+                    {#if !boardLoading && (optionsError[v.name] || optionsLoaded[v.name])}
+                      <span class="slicer-empty">{optionsError[v.name] ? `Values could not load: ${optionsError[v.name]}` : 'No values'}</span>
+                    {/if}
                   {/each}
                 </div>
               </div>
@@ -567,7 +584,7 @@
      fidelity; render the band dark with white text, not white-on-white. */
   .card.header-card { background: #0f3556; box-shadow: none; }
   .card.header-card .text-visual { color: #fff; display: flex; align-items: center; height: 100%; }
-  .card.slicer-card .card-body { flex: 1; min-height: 0; display: flex; overflow-y: auto; }
+  .card.slicer-card .card-body { flex: 1; min-height: 0; display: flex; overflow: visible; }
   .card.slicer-card.stacked-card .card-body { flex: none; }
   .card.stacked-card .card-body { flex: none; }
   .card.stacked-card .slicer-options { max-height: 180px; flex: none; }
@@ -575,15 +592,23 @@
   .card h2 { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: #173a5e; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .card-body { position: relative; flex: 1; min-height: 0; }
   .slicer { display: flex; flex-direction: column; gap: 2px; flex: 1; min-height: 0; min-width: 0; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #5b7186; }
-  .slicer-options { display: flex; flex-direction: row; flex-wrap: wrap; align-content: flex-start; gap: 3px; flex: 1; min-height: 0; overflow-y: auto; text-transform: none; letter-spacing: 0; }
+  /* Chips wrap fully inside the (grown) card; only a genuinely long
+     value list scrolls, capped at two chip rows so the grown card
+     stays in the gap above the next row, with a visible track/thumb
+     and right padding so no chip hides under it. */
+  .slicer-options { display: flex; flex-direction: row; flex-wrap: wrap; align-content: flex-start; gap: 3px; flex: none; max-height: 46px; overflow-y: auto; padding: 1px 6px 3px 1px; text-transform: none; letter-spacing: 0; scrollbar-width: thin; scrollbar-color: #8fa9c2 #eef3f9; }
+  .slicer-options::-webkit-scrollbar { width: 8px; }
+  .slicer-options::-webkit-scrollbar-track { background: #eef3f9; border-radius: 4px; }
+  .slicer-options::-webkit-scrollbar-thumb { background: #8fa9c2; border-radius: 4px; }
   .slicer-option { position: relative; display: inline-flex; align-items: center; font-size: 11.5px; line-height: 1.25; font-weight: 500; color: #173a5e; padding: 1px 8px; border: 1px solid #d7e2ee; border-radius: 999px; background: #f7fafc; cursor: pointer; max-width: 100%; }
   .slicer-option:hover { background: #eef3f9; }
   .slicer-option:has(input:checked) { background: #fff1e6; border-color: #f0b27a; }
   .slicer-option input { position: absolute; opacity: 0; width: 1px; height: 1px; }
   .slicer-option:has(input:focus-visible) { outline: 2px solid #f97316; outline-offset: 1px; }
   .slicer-option span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .slicer-head { line-height: 1.1; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  .slicer-clear { border: none; background: #eef3f9; color: #173a5e; border-radius: 999px; padding: 2px 10px; font-size: 11px; font-weight: 600; cursor: pointer; flex: none; }
+  .slicer-head { line-height: 1.15; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: none; flex-wrap: nowrap; }
+  .slicer-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 9.5px; letter-spacing: 0; }
+  .slicer-clear { border: none; background: #eef3f9; color: #173a5e; border-radius: 999px; padding: 2px 8px; font-size: 11px; font-weight: 600; cursor: pointer; flex: none; }
   .slicer-clear:disabled { opacity: .55; cursor: default; }
   /* Data-point buttons: available to keyboard/AT, visible on focus. */
   .point-buttons { position: absolute; left: 4px; bottom: 4px; display: flex; flex-wrap: wrap; gap: 4px; max-width: calc(100% - 8px); }
@@ -591,7 +616,7 @@
   .point-btn:focus-visible { position: static; width: auto; height: auto; clip-path: none; }
   .slicer-empty { font-size: 12px; font-weight: 500; text-transform: none; letter-spacing: 0; }
   .slicer select, .range-row input, .range-row select { padding: 4px 7px; border: 1px solid #cbd8e6; border-radius: 8px; background: #fff; font-size: 12px; color: #173a5e; min-width: 0; }
-  .range-row { display: flex; align-items: center; gap: 6px; }
+  .range-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
   .range-row input, .range-row select { flex: 1; width: 100%; }
   .relative-slicer { gap: 5px; }
   .relative-slicer .slicer-label { white-space: nowrap; font-size: 10px; letter-spacing: .03em; }
