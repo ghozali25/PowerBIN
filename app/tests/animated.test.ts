@@ -28,6 +28,7 @@ import {
   convertPage,
   onStyleChange,
   FIDELITY,
+  AUTO_ANIMATED,
 } from '../src/lib/animated.ts'
 
 const data = chartData('Month,Sales,Qty\nJan,100,10\nFeb,160,14\nMar,90,8\nApr,220,20\n')
@@ -732,6 +733,13 @@ test('Back to Fidelity beats the page Animated default; re-pick notifies; styles
     getItem: (k: string) => store.get(k) ?? null,
     setItem: (k: string, v: string) => { store.set(k, v) },
   }
+  // No stored style at all: bklit Animated is the automatic default,
+  // no Convert Style click needed (editor, viewer, fresh report).
+  assert.equal(getStyle('R-fresh', 'P', 'V1').mode, 'animated', 'fresh visual auto-animates')
+  assert.equal(AUTO_ANIMATED.chart, null, 'counterpart chart of the visual type')
+  setStyle('R-fresh', 'P', 'V1', FIDELITY)
+  assert.equal(getStyle('R-fresh', 'P', 'V1').mode, 'fidelity', 'explicit Fidelity opt-out sticks')
+  assert.equal(getStyle('R-fresh', 'P', 'V2').mode, 'animated', 'sibling still auto-animates')
   convertPage('R-back', 'P', 'animated')
   assert.equal(getStyle('R-back', 'P', 'V1').mode, 'animated', 'page default applies')
   setStyle('R-back', 'P', 'V1', FIDELITY)
