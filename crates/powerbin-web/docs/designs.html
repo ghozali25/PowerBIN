@@ -413,10 +413,11 @@ function variantCard(type,label){
  card.innerHTML=`<h3>${label}</h3> ${notes[type]?`<small class="card-sub">${notes[type]}</small> `:''}
   <div class="sel var-sel" role="group" aria-label="${label} design"></div>
   <div class="sel theme-sel" role="group" aria-label="${label} theme"></div>
+  <div class="sel util-sel" role="group" aria-label="${label} utility"></div>
   <div class="cat-chart"></div>`;
- const dsel=card.querySelector('.var-sel'),tsel=card.querySelector('.theme-sel'),
+ const dsel=card.querySelector('.var-sel'),tsel=card.querySelector('.theme-sel'),usel=card.querySelector('.util-sel'),
   host=card.querySelector('.cat-chart');
- let design=type==='gauge'?'Semicircle':PowerBACatalog.designsFor(type)[0],theme='Default';
+ let design=type==='gauge'?'Semicircle':PowerBACatalog.designsFor(type)[0],theme='Default',utilities=[];
  const draw=()=>{card.classList.toggle('cat-neon',theme==='Neon');card.style.background=theme==='Neon'?'#09090b':'';
   card.querySelector('h3').style.color=theme==='Neon'?'#fafafa':'';
   host.style.background=VAR_BG[theme]||'';host.style.borderRadius='10px';
@@ -429,7 +430,7 @@ function variantCard(type,label){
    :type==='radial'?{...catData,centreLabel:'Top-10 destinations',
      months:named(catData.dests.slice(0,10)).map(([n,v])=>[n,v,0,0])}
    :catData;
-  PowerBACatalog.render(host,type,data,theme,design)};
+  PowerBACatalog.render(host,type,data,theme,design,utilities)};
  PowerBACatalog.designsFor(type).forEach(name=>{
   const b=document.createElement('button');b.type='button';b.textContent=name;
   if(name===design)b.className='on';
@@ -446,6 +447,14 @@ function variantCard(type,label){
    b.classList.add('on');b.setAttribute('aria-pressed','true');theme=name;draw()};
   if(tsel.children.length)tsel.appendChild(document.createTextNode(' '));
   tsel.appendChild(b)});
+ PowerBACatalog.UTILITIES.forEach(([id,label,isNew])=>{
+  const b=document.createElement('button');b.type='button';b.textContent=label+(isNew?' · New':'');
+  b.setAttribute('aria-pressed','false');b.title=label+' utility layer';
+  b.onclick=()=>{const on=utilities.includes(id);
+   utilities=on?utilities.filter(x=>x!==id):[...utilities,id];
+   b.classList.toggle('on',!on);b.setAttribute('aria-pressed',String(!on));draw()};
+  if(usel.children.length)usel.appendChild(document.createTextNode(' '));
+  usel.appendChild(b)});
  draw();
  return card;
 }

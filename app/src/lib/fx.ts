@@ -42,6 +42,7 @@ interface Frame {
   max: number
   pal: string[]
   top: number
+  pointer?: { x: number; y: number } | null
 }
 
 function axes(f: Frame) {
@@ -73,7 +74,19 @@ function particle(f: Frame, t: number) {
   f.ctx.stroke()
   for (let i = 0; i < 46; i++) {
     const fr = (t * 0.0016 + i / 46) % 1
-    const [x, y] = at(pts, fr)
+    let [x, y] = at(pts, fr)
+    // Drag across the line (bklit Fig. 01): particles near the pointer
+    // scatter away from it, then settle back onto the line.
+    if (f.pointer) {
+      const dx = x - f.pointer.x
+      const dy = y - f.pointer.y
+      const d = Math.hypot(dx, dy)
+      if (d < 80 && d > 0.01) {
+        const push = ((80 - d) / 80) * 46
+        x += (dx / d) * push + Math.sin(t * 0.01 + i * 2.7) * 6
+        y += (dy / d) * push + Math.cos(t * 0.013 + i * 1.9) * 6
+      }
+    }
     f.ctx.fillStyle = f.pal[i % 4]
     f.ctx.globalAlpha = 0.35 + 0.65 * Math.sin(fr * Math.PI)
     f.ctx.beginPath()
@@ -302,7 +315,7 @@ export function startEffect(
   canvas: HTMLCanvasElement,
   effectId: string,
   data: ChartData,
-  opts: { width: number; height: number; title?: string | null; pal?: string[] },
+  opts: { width: number; height: number; title?: string | null; pal?: string[]; pointer?: () => { x: number; y: number } | null },
 ): () => void {
   const draw = DRAW[effectId]
   const ctx = canvas.getContext('2d')
@@ -325,6 +338,7 @@ export function startEffect(
   const render = (t: number) => {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
     ctx.clearRect(0, 0, frame.w, frame.h)
+    frame.pointer = opts.pointer ? opts.pointer() : null
     draw(frame, t)
   }
   const reduced =

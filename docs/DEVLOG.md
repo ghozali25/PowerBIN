@@ -7,6 +7,20 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 
 ## 2026-12-23
 
+### Bklit Utility (18) + Effects (Fig. 01-07) in Format visual and catalog
+- **What**: ANIMATED_UTILITIES registry + utilityOverlaySvg in
+  animated.ts (least-squares trend/projection, mean±σ band, weekend
+  shading from date labels, max callout, brush range totals);
+  VisualizationsPane Format visual (paintbrush) Effect + Utility
+  chip sections, no new menu; AnimatedVisual island overlay +
+  interactive Brush strip + Particle drag-scatter pointer in fx.ts;
+  bklit-catalog.js utility overlay port, Visuals global Utility bar,
+  Designs per-card Utility chips.
+- **Why**: king compared bklit.com Utility menu and
+  bklit.com/effects and ordered all of them in the editor
+  Visualization paintbrush menu plus catalog, local PC only, no push.
+- **Numbers**: animated tests 63/63 (6 new Utility/Effects tests).
+
 ### Re-audit fix: editor replay, tooltips, matrix/KPI, slicer, landing cards
 - **What**: ReportCanvas canvas-root observer remounts animated
   visuals on scroll entry; AnimatedVisual tooltips portal to body

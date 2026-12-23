@@ -557,9 +557,9 @@
   if(d.el&&d.type)noteRender(d.el,d.type,d.data,d.variant,d.design);
  });
  var origRender=window.PowerBACatalog.render;
- window.PowerBACatalog.render=function(el,type,data,variant,design){
+ window.PowerBACatalog.render=function(el,type,data,variant,design,utilities){
   noteRender(el,type,data,variant,design);
-  return origRender.call(window.PowerBACatalog,el,type,data,variant,design);
+  return origRender.call(window.PowerBACatalog,el,type,data,variant,design,utilities);
  };
 
  /* Charts rendered before this script loaded are unknown to the

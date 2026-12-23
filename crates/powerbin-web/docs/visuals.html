@@ -132,6 +132,7 @@ new MutationObserver((_,o)=>{const e=document.getElementById('footStatus');
 
 <nav class="docs-anchor-nav" id="docsAnchorNav" aria-label="Visuals on this page"></nav>
 <div class="docs-noresults" id="docsNoResults" role="status">No matches — try another search, or clear it to see everything.</div>
+<div class="utility-bar"><h2>Utility</h2><p>Bklit utility layers for every catalog chart below. Pick as many as you want; they stack. The same choices live in the editor under Format visual (paintbrush).</p><div class="sel util-sel" role="group" aria-label="Utility layers"></div></div>
 <div class="grid" id="grid"></div>
 <script src="/docs-assets/js/powerba-ui.js"></script>
 <script>(function(){
@@ -508,6 +509,16 @@ const renderCards=()=>cards.map(c=>c[2]).forEach(t=>{
  PowerBACatalog.render(el,alias[t]||t,data,'Default',design)});
 /* Defer one tick so the footer (and its server status) parses and
    paints before 40+ chart mounts block the main thread. */
+(()=>{const bar=document.querySelector('.utility-bar .util-sel');let utils=[];
+ PowerBACatalog.UTILITIES.forEach(([id,label,isNew])=>{
+  const b=document.createElement('button');b.type='button';b.textContent=label+(isNew?' · New':'');
+  b.setAttribute('aria-pressed','false');b.title=label+' utility layer';
+  b.onclick=()=>{const on=utils.includes(id);
+   utils=on?utils.filter(x=>x!==id):[...utils,id];
+   b.classList.toggle('on',!on);b.setAttribute('aria-pressed',String(!on));
+   PowerBACatalog.setUtilities(utils);PowerBACatalog.rerenderUtilities()};
+  if(bar.children.length)bar.appendChild(document.createTextNode(' '));
+  bar.appendChild(b)});})();
 setTimeout(renderCards,0);
 addEventListener('powerba:replay',renderCards);
 

@@ -5,6 +5,10 @@ import {
   ANIMATED_DESIGNS,
   ANIMATED_EFFECTS,
   ANIMATED_THEMES,
+  ANIMATED_UTILITIES,
+  cleanUtilities,
+  linearTrend,
+  brushSummary,
   GAUGE_VARIANTS,
   designsFor,
   animatedFor,
@@ -1187,4 +1191,79 @@ test('audit24 5: tooltip flips above near bottom and clamps to viewport box', ()
   const small = tooltipPlacement(300, 220, 320, 240, 280, 160)
   assert.ok(small.left >= 4 && small.left + 280 <= 316, JSON.stringify(small))
   assert.ok(small.top >= 4 && small.top + 160 <= 236, JSON.stringify(small))
+})
+
+test('bklit Utility registry: all 18 layers in menu order, New flags', () => {
+  assert.deepEqual(ANIMATED_UTILITIES.map((u) => u.id), [
+    'legend', 'grid', 'background', 'patterns', 'dither', 'shader-reveal',
+    'reference-area', 'projection-line', 'band', 'weekends', 'deadline',
+    'trend-line', 'markers', 'callout', 'tooltip', 'brush', 'x-axis', 'y-axis',
+  ])
+  assert.deepEqual(ANIMATED_UTILITIES.map((u) => u.label), [
+    'Legend', 'Grid', 'Background', 'Patterns', 'Dither', 'Shader Reveal',
+    'Reference Area', 'Projection Line', 'Band', 'Weekends', 'Deadline',
+    'Trend Line', 'Markers', 'Callout', 'Tooltip', 'Brush', 'X Axis', 'Y Axis',
+  ])
+  assert.deepEqual(
+    ANIMATED_UTILITIES.filter((u) => 'isNew' in u && u.isNew).map((u) => u.id),
+    ['shader-reveal', 'callout'],
+  )
+})
+
+test('bklit Effects registry: Fig. 01-07 in bklit.com/effects order', () => {
+  assert.deepEqual(ANIMATED_EFFECTS.map((e) => [e.fig, e.id, e.label]), [
+    ['Fig. 01', 'particle', 'Particle Line'],
+    ['Fig. 02', 'fx-lightband', 'Light Band'],
+    ['Fig. 03', 'fx-aurora', 'Aurora Strands'],
+    ['Fig. 04', 'fx-glitch', 'Glitch Bars'],
+    ['Fig. 05', 'fx-glyph', 'Glyph Rain'],
+    ['Fig. 06', 'fx-sparks', 'Slice Sparks'],
+    ['Fig. 07', 'fx-glow', 'Warm Glow'],
+  ])
+})
+
+test('utility layers all draw from real data in one stacked render', () => {
+  const dated = chartData('Day,Sales,Qty\n2026-12-19,100,10\n2026-12-20,160,14\n2026-12-21,90,8\n2026-12-22,220,20\n2026-12-23,260,24\n')
+  const svg = renderAnimated('bar', dated, {
+    width: 640, height: 360, title: 'Sales',
+    utilities: ANIMATED_UTILITIES.map((u) => u.id),
+    brushRange: { start: 1, end: 3 },
+  })
+  for (const u of ANIMATED_UTILITIES)
+    assert.ok(svg.includes(`data-utility="${u.id}"`), u.id)
+  assert.ok(svg.includes('260'), 'callout/legend carry the max value')
+})
+
+test('cleanUtilities keeps registry order, dedupes, drops unknown', () => {
+  assert.deepEqual(cleanUtilities(['brush', 'legend', 'brush', 'nope', 'grid']),
+    ['legend', 'grid', 'brush'])
+  assert.deepEqual(cleanUtilities(null), [])
+  assert.deepEqual(cleanUtilities(undefined), [])
+})
+
+test('linearTrend and brushSummary exact maths', () => {
+  const t = linearTrend([100, 160, 90, 220, 260])
+  assert.equal(t.slope, 38)
+  assert.equal(t.intercept, 90)
+  const dated = chartData('Day,Sales,Qty\n2026-12-19,100,10\n2026-12-20,160,14\n2026-12-21,90,8\n2026-12-22,220,20\n2026-12-23,260,24\n')
+  const b = brushSummary(dated, 1, 3)
+  assert.deepEqual([b.start, b.end], [1, 3])
+  assert.deepEqual(b.totals.map((x) => [x.name, x.value]), [['Sales', 470], ['Qty', 42]])
+  const clamped = brushSummary(dated, -5, 99)
+  assert.deepEqual([clamped.start, clamped.end], [0, 4])
+})
+
+test('utility selection persists in visual style and render key', () => {
+  setStyle('util-test', 'Page 1', 'Visual 1', {
+    mode: 'animated', chart: 'bar', effect: 'particle', gaugeVariant: null,
+    design: null, theme: null, utilities: ['trend-line', 'brush'],
+  })
+  const st = getStyle('util-test', 'Page 1', 'Visual 1')
+  assert.deepEqual(st.utilities, ['trend-line', 'brush'])
+  assert.equal(st.effect, 'particle')
+  const base = { generation: 1, styleVersion: 1, retrySeq: 0, viewportSeq: 0, chart: 'bar', effect: null, gaugeVariant: null, design: null, theme: null, visualName: 'Visual 1' }
+  assert.notEqual(
+    animatedRenderKey({ ...base, utilities: ['brush'] }),
+    animatedRenderKey({ ...base, utilities: [] }),
+  )
 })

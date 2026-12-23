@@ -2187,6 +2187,163 @@ const RENDER={
  chord:chordChart,network:networkChart,parallel:parallelChart,
  stream:streamChart,horizon:horizonChart,ridge:ridgeChart,
  rose:roseChart,lollipop:lollipopChart};
+/* ---- Bklit Utility layers (bklit.com Utility menu) ----
+   Composable overlays over any catalog chart, computed from the same
+   real months/cats/rows data the chart draws. Editor parity: same ids
+   and maths as app/src/lib/animated.ts ANIMATED_UTILITIES. */
+const UTILITIES=[
+ ['legend','Legend'],['grid','Grid'],['background','Background'],['patterns','Patterns'],
+ ['dither','Dither'],['shader-reveal','Shader Reveal','New'],['reference-area','Reference Area'],
+ ['projection-line','Projection Line'],['band','Band'],['weekends','Weekends'],
+ ['deadline','Deadline'],['trend-line','Trend Line'],['markers','Markers'],
+ ['callout','Callout','New'],['tooltip','Tooltip'],['brush','Brush'],
+ ['x-axis','X Axis'],['y-axis','Y Axis']];
+let globalUtilities=[];
+const cleanUtils=list=>UTILITIES.map(u=>u[0]).filter(id=>(list||[]).includes(id));
+const escU=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+function utilData(d){
+ if(d&&Array.isArray(d.rows)&&d.rows.length)
+  return{labels:d.rows.map(r=>String(r.label)),
+   series:(d.series&&d.series.length?d.series:['Value']).map((name,j)=>({name,
+    values:d.rows.map(r=>Number((r.values||[])[j])||0)}))};
+ if(d&&Array.isArray(d.months)&&d.months.length)
+  return{labels:d.months.map(m=>String(m[0])),
+   series:[{name:'Revenue',values:d.months.map(m=>Number(m[1])||0)},
+           {name:'Invoice',values:d.months.map(m=>Number(m[2])||0)}].filter(s=>s.values.some(v=>v))};
+ const cats=(d&&(d.cats||d.dests))||[];
+ return{labels:cats.map(c=>String(c[0])),series:[{name:'Value',values:cats.map(c=>Number(c[1])||0)}]};
+}
+function utilitySvg(type,d,utils,w,h,pal,brushRange){
+ const{labels,series}=utilData(d);if(!labels.length||!series.length||!utils.length)return'';
+ const on=id=>utils.includes(id),vals=series[0].values,n=labels.length;
+ const L=52,R=16,T=on('legend')?40:10,B=on('brush')?52:32,pw=Math.max(10,w-L-R),ph=Math.max(10,h-T-B);
+ let lo=Math.min(0,...vals),hi=Math.max(0,...vals);if(hi===lo)hi=lo+1;
+ const pad=(hi-lo)*.08;lo-=pad;hi+=pad;
+ const y=v=>T+ph-ph*(v-lo)/(hi-lo),slot=pw/n;
+ const endpoint=['line','area','composed','live','particle','profitloss','sparkline','stream','candlestick'].includes(type);
+ const x=i=>endpoint?L+(n===1?pw/2:pw*i/(n-1)):L+pw*(i+.5)/n;
+ const mean=vals.reduce((a,v)=>a+v,0)/n;
+ const sd=Math.sqrt(vals.reduce((a,v)=>a+(v-mean)**2,0)/n);
+ const mx=(n-1)/2;let num=0,den=0;vals.forEach((v,i)=>{num+=(i-mx)*(v-mean);den+=(i-mx)**2});
+ const slope=den?num/den:0,trendAt=i=>mean+slope*(i-mx);
+ const maxI=vals.indexOf(Math.max(...vals));
+ const inkC=dark()?'#e4e4e7':'#173f5f',mutC=dark()?'#a1a1aa':'#64748b';
+ const txt=(tx,ty,s,anchor='start',fill=mutC,weight=400,size=10)=>
+  `<text x="${tx.toFixed(1)}" y="${ty.toFixed(1)}" text-anchor="${anchor}" font-family="system-ui" font-size="${size}" font-weight="${weight}" fill="${fill}">${escU(s)}</text>`;
+ const uid='cu'+Math.floor(w)+'x'+Math.floor(h)+type.replace(/[^a-z]/g,'');
+ const P=[];
+ if(on('background')){let dots='';
+  for(let gx=L+6;gx<L+pw;gx+=18)for(let gy=T+6;gy<T+ph;gy+=18)
+   dots+=`<circle cx="${gx}" cy="${gy}" r="1" fill="${pal[0]}" opacity=".18"/>`;
+  P.push(`<g data-utility="background"><defs><linearGradient id="${uid}bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${pal[0]}" stop-opacity=".14"/><stop offset="1" stop-color="${pal[3]}" stop-opacity=".05"/></linearGradient></defs><rect x="${L}" y="${T}" width="${pw}" height="${ph}" rx="8" fill="url(#${uid}bg)"/>${dots}</g>`)}
+ if(on('patterns'))
+  P.push(`<g data-utility="patterns"><defs><pattern id="${uid}pat" width="9" height="9" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="9" stroke="${pal[1]}" stroke-width="2" opacity=".35"/></pattern></defs><rect x="${L}" y="${T}" width="${pw}" height="${ph}" fill="url(#${uid}pat)"/></g>`);
+ if(on('dither')){let dots='';const cols=Math.max(8,Math.floor(pw/9)),rows=Math.max(6,Math.floor(ph/9));
+  for(let c=0;c<cols;c++)for(let r=0;r<rows;r++){
+   if(((c*31+r*17)%10)/10<(c/cols)*.75+(1-r/rows)*.25)
+    dots+=`<circle cx="${(L+(c+.5)*pw/cols).toFixed(1)}" cy="${(T+(r+.5)*ph/rows).toFixed(1)}" r="1.3" fill="${pal[2]}" opacity=".4"/>`}
+  P.push(`<g data-utility="dither">${dots}</g>`)}
+ if(on('weekends')){let bands='';
+  labels.forEach((lab,i)=>{const m=/^(\d{4})[-/](\d{1,2})(?:[-/](\d{1,2}))?/.exec(lab);if(!m)return;
+   const day=new Date(Date.UTC(+m[1],+m[2]-1,+(m[3]||1))).getUTCDay();
+   if(day===0||day===6)bands+=`<rect x="${(L+slot*i).toFixed(1)}" y="${T}" width="${slot.toFixed(1)}" height="${ph}" fill="${pal[4]}" opacity=".13"/>`});
+  P.push(`<g data-utility="weekends">${bands}${txt(L+4,T+12,'Weekends')}</g>`)}
+ if(on('reference-area')){const a=Math.floor(n*.25),b=Math.max(a,Math.ceil(n*.75)-1);
+  P.push(`<g data-utility="reference-area"><rect x="${(L+slot*a).toFixed(1)}" y="${T}" width="${(slot*(b-a+1)).toFixed(1)}" height="${ph}" fill="${pal[1]}" opacity=".12"/><line x1="${(L+slot*a).toFixed(1)}" y1="${T}" x2="${(L+slot*a).toFixed(1)}" y2="${T+ph}" stroke="${pal[1]}" stroke-dasharray="4 3"/><line x1="${(L+slot*(b+1)).toFixed(1)}" y1="${T}" x2="${(L+slot*(b+1)).toFixed(1)}" y2="${T+ph}" stroke="${pal[1]}" stroke-dasharray="4 3"/>${txt(L+slot*a+4,T+ph-6,`Reference ${labels[a]} – ${labels[b]}`)}</g>`)}
+ if(on('band')){const yTop=Math.max(T,y(mean+sd)),yBot=Math.min(T+ph,y(mean-sd));
+  P.push(`<g data-utility="band"><rect x="${L}" y="${yTop.toFixed(1)}" width="${pw}" height="${Math.max(0,yBot-yTop).toFixed(1)}" fill="${pal[3]}" opacity=".13"/><line x1="${L}" y1="${y(mean).toFixed(1)}" x2="${L+pw}" y2="${y(mean).toFixed(1)}" stroke="${pal[3]}" stroke-dasharray="5 4"/>${txt(L+pw-4,yTop+12,`Band ±σ ${compact(sd)}`,'end')}</g>`)}
+ if(on('grid')){let lines='';
+  for(let i=0;i<=4;i++){const gy=T+ph*i/4;lines+=`<line x1="${L}" y1="${gy}" x2="${L+pw}" y2="${gy}" stroke="${mutC}" opacity=".28"/>`}
+  const step=Math.max(1,Math.ceil(n/8));
+  for(let i=0;i<n;i+=step)lines+=`<line x1="${x(i).toFixed(1)}" y1="${T}" x2="${x(i).toFixed(1)}" y2="${T+ph}" stroke="${mutC}" opacity=".16"/>`;
+  P.push(`<g data-utility="grid">${lines}</g>`)}
+ if(on('trend-line'))
+  P.push(`<g data-utility="trend-line"><line x1="${x(0).toFixed(1)}" y1="${y(trendAt(0)).toFixed(1)}" x2="${x(n-1).toFixed(1)}" y2="${y(trendAt(n-1)).toFixed(1)}" stroke="#e5484d" stroke-width="2"/>${txt(x(n-1)-4,Math.max(T+11,y(trendAt(n-1))-6),`Trend ${slope>=0?'+':''}${compact(slope)}/period`,'end','#e5484d',700)}</g>`);
+ if(on('projection-line')){const fx=L+pw,fy=Math.max(T+4,Math.min(T+ph-4,y(trendAt(n+2))));
+  P.push(`<g data-utility="projection-line"><line x1="${x(n-1).toFixed(1)}" y1="${y(vals[n-1]).toFixed(1)}" x2="${fx}" y2="${fy.toFixed(1)}" stroke="${pal[3]}" stroke-width="2" stroke-dasharray="6 4"/><circle cx="${fx}" cy="${fy.toFixed(1)}" r="4" fill="${pal[3]}"/>${txt(fx-4,Math.max(T+11,fy-8),`Projection ${compact(trendAt(n+2))}`,'end',pal[3],700)}</g>`)}
+ if(on('deadline')){const dx=x(n-1);
+  P.push(`<g data-utility="deadline"><line x1="${dx.toFixed(1)}" y1="${T}" x2="${dx.toFixed(1)}" y2="${T+ph}" stroke="#e5484d" stroke-width="2"/><rect x="${Math.min(dx+4,w-118).toFixed(1)}" y="${T+4}" width="104" height="18" rx="4" fill="#e5484d"/>${txt(Math.min(dx+10,w-112),T+17,`Deadline ${labels[n-1]}`,'start','#ffffff',700)}</g>`)}
+ if(on('markers')){const step=Math.max(1,Math.ceil(n/48));let dots='';
+  vals.forEach((v,i)=>{if(i%step&&i!==n-1)return;
+   dots+=`<circle cx="${x(i).toFixed(1)}" cy="${y(v).toFixed(1)}" r="4" fill="#ffffff" stroke="${pal[0]}" stroke-width="2.5"><title>${escU(labels[i])}: ${escU(compact(v))}</title></circle>`});
+  P.push(`<g data-utility="markers">${dots}</g>`)}
+ if(on('shader-reveal'))
+  P.push(`<g data-utility="shader-reveal"><defs><linearGradient id="${uid}shader" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="${pal[0]}" stop-opacity="0"/><stop offset=".5" stop-color="${pal[4]}" stop-opacity=".45"/><stop offset="1" stop-color="${pal[2]}" stop-opacity="0"/></linearGradient></defs><style>@keyframes cu-shader{from{transform:translateX(${-pw}px)}to{transform:translateX(${pw}px)}}.cu-shader-band{animation:cu-shader 2.6s ease-in-out infinite alternate}@media (prefers-reduced-motion: reduce){.cu-shader-band{animation:none}}</style><clipPath id="${uid}clip"><rect x="${L}" y="${T}" width="${pw}" height="${ph}"/></clipPath><g clip-path="url(#${uid}clip)"><rect class="cu-shader-band" x="${L}" y="${T}" width="${Math.max(60,pw*.45)}" height="${ph}" fill="url(#${uid}shader)"/></g>${txt(L+4,T+ph-6,'Shader Reveal')}</g>`);
+ if(on('legend')){const share=['pie','ring','funnel','treemap','sunburst','rose','pictogram'].includes(type);
+  const items=share?labels.slice(0,6).map((lab,i)=>({name:lab,value:vals[i]||0,color:pal[i%pal.length]}))
+   :series.map((sr,i)=>({name:sr.name,value:sr.values.reduce((a,v)=>a+v,0),color:pal[i%pal.length]}));
+  let lx=L,ly=6,chips='';
+  for(const it of items){const label=`${it.name} ${compact(it.value)}`,cw=Math.min(190,22+label.length*6);
+   if(lx+cw>w-8&&lx>L){lx=L;ly+=18}
+   chips+=`<circle cx="${lx+5}" cy="${ly+5}" r="5" fill="${it.color}"/>${txt(lx+14,ly+9,label.slice(0,30),'start',inkC,600)}`;lx+=cw+8}
+  P.push(`<g data-utility="legend">${chips}</g>`)}
+ if(on('tooltip')){const rows=series.slice(0,4).map((sr,i)=>({name:sr.name,color:pal[i%pal.length],
+   total:sr.values.reduce((a,v)=>a+v,0),avg:sr.values.reduce((a,v)=>a+v,0)/Math.max(1,sr.values.length)}));
+  const bw=176,bh=24+rows.length*17,bx=Math.max(L,w-R-bw),by=T+6;
+  let inner=txt(bx+10,by+16,'Tooltip summary','start','#ffffff',700,11);
+  rows.forEach((r,i)=>{inner+=`<circle cx="${bx+14}" cy="${by+30+i*17}" r="4" fill="${r.color}"/>${txt(bx+24,by+34+i*17,`${r.name} ${compact(r.total)} · avg ${compact(r.avg)}`.slice(0,34),'start','#e4e4e7')}`});
+  P.push(`<g data-utility="tooltip"><rect x="${bx}" y="${by}" width="${bw}" height="${bh}" rx="8" fill="#101828" opacity=".92"/>${inner}</g>`)}
+ if(on('callout')){const cx=x(maxI),cy=y(vals[maxI]),label=`${labels[maxI]} · ${compact(vals[maxI])}`;
+  const bw=Math.min(210,24+label.length*6.2),bh=26;
+  const bx=Math.max(6,Math.min(cx-bw/2,w-bw-6)),by=cy>T+bh+22?cy-bh-18:cy+18;
+  P.push(`<g data-utility="callout"><line x1="${cx.toFixed(1)}" y1="${cy.toFixed(1)}" x2="${(bx+bw/2).toFixed(1)}" y2="${(by+(cy>by?bh:0)).toFixed(1)}" stroke="${inkC}" stroke-width="1.5"/><circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="5" fill="${pal[2]}" stroke="#ffffff" stroke-width="2"/><rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${bw.toFixed(1)}" height="${bh}" rx="7" fill="${inkC}"/>${txt(bx+bw/2,by+17,label.slice(0,32),'middle','#ffffff',700,11)}</g>`)}
+ if(on('y-axis')){let ticks='';
+  for(let i=0;i<=4;i++){const v=lo+(hi-lo)*i/4,ty=y(v);
+   ticks+=`<line x1="${L-5}" y1="${ty.toFixed(1)}" x2="${L}" y2="${ty.toFixed(1)}" stroke="${mutC}"/>${txt(L-8,ty+3,compact(v),'end')}`}
+  P.push(`<g data-utility="y-axis"><line x1="${L}" y1="${T}" x2="${L}" y2="${T+ph}" stroke="${mutC}" stroke-width="1.5"/>${ticks}<text x="14" y="${(T+ph/2).toFixed(1)}" text-anchor="middle" transform="rotate(-90 14 ${(T+ph/2).toFixed(1)})" font-family="system-ui" font-size="10" font-weight="600" fill="${inkC}">${escU(series[0].name)}</text></g>`)}
+ if(on('x-axis')){const ay=T+ph,step=Math.max(1,Math.ceil(n/8));let ticks='';
+  labels.forEach((lab,i)=>{if(i%step&&i!==n-1)return;
+   ticks+=`<line x1="${x(i).toFixed(1)}" y1="${ay}" x2="${x(i).toFixed(1)}" y2="${ay+5}" stroke="${mutC}"/>${txt(Math.max(20,Math.min(w-20,x(i))),ay+17,String(lab).slice(0,14),'middle')}`});
+  P.push(`<g data-utility="x-axis"><line x1="${L}" y1="${ay}" x2="${L+pw}" y2="${ay}" stroke="${mutC}" stroke-width="1.5"/>${ticks}</g>`)}
+ if(on('brush')){const range=brushRange||{start:Math.floor(n*.25),end:Math.max(Math.floor(n*.25),Math.ceil(n*.75)-1)};
+  const a=Math.max(0,Math.min(n-1,Math.min(range.start,range.end)));
+  const b=Math.max(0,Math.min(n-1,Math.max(range.start,range.end)));
+  const sy=h-40,sh=24,vmax=Math.max(...vals.map(Math.abs),1);let bars='';
+  vals.forEach((v,i)=>{const bh=Math.max(2,Math.abs(v)/vmax*(sh-6));
+   bars+=`<rect x="${(L+slot*i+1).toFixed(1)}" y="${(sy+sh-bh).toFixed(1)}" width="${Math.max(1,slot-2).toFixed(1)}" height="${bh.toFixed(1)}" fill="${pal[0]}" opacity="${i>=a&&i<=b?.95:.25}"/>`});
+  const wx=L+slot*a,ww=slot*(b-a+1);
+  const totals=series.map(sr=>`${sr.name} ${compact(sr.values.slice(a,b+1).reduce((s,v)=>s+v,0))}`).join(' · ');
+  P.push(`<g data-utility="brush"><rect x="${L}" y="${sy}" width="${pw}" height="${sh}" rx="5" fill="${dark()?'#1c1c1f':'#eef3f8'}"/>${bars}<rect x="${wx.toFixed(1)}" y="${sy}" width="${ww.toFixed(1)}" height="${sh}" rx="5" fill="none" stroke="${pal[0]}" stroke-width="2"/><rect x="${(wx-3).toFixed(1)}" y="${sy+4}" width="6" height="${sh-8}" rx="3" fill="${pal[0]}"/><rect x="${(wx+ww-3).toFixed(1)}" y="${sy+4}" width="6" height="${sh-8}" rx="3" fill="${pal[0]}"/>${txt(L,sy-5,`Brush ${labels[a]} – ${labels[b]} · ${totals}`,'start',inkC,700)}</g>`)}
+ return`<svg viewBox="0 0 ${w} ${h}" width="100%" height="100%" aria-hidden="true"><g pointer-events="none">${P.join('')}</g></svg>`;
+}
+function applyUtilityOverlay(el,type,data,utils,pal){
+ const list=cleanUtils(utils&&utils.length?utils:globalUtilities);
+ let wrap=el.parentElement&&el.parentElement.classList.contains('utility-wrap')?el.parentElement:null;
+ if(!list.length){if(wrap){const ov=wrap.querySelector('.utility-overlay');if(ov)ov.remove()}return}
+ if(!wrap){wrap=document.createElement('div');wrap.className='utility-wrap';
+  wrap.style.cssText='position:relative';
+  el.parentNode.insertBefore(wrap,el);wrap.appendChild(el)}
+ let ov=wrap.querySelector('.utility-overlay');
+ if(!ov){ov=document.createElement('div');ov.className='utility-overlay';wrap.appendChild(ov)}
+ ov.style.cssText='position:absolute;inset:0;pointer-events:none;z-index:6';
+ /* The brush hit strip must survive redraws: recreating it inside
+    ov.innerHTML on every pointermove dropped pointer capture and
+    the drag collapsed to a single datum. SVG lives in its own div. */
+ let svgHost=ov.querySelector('.utility-svg');
+ if(!svgHost){ov.innerHTML='';svgHost=document.createElement('div');svgHost.className='utility-svg';
+  svgHost.style.cssText='position:absolute;inset:0';ov.appendChild(svgHost)}
+ const draw=range=>{const w=el.clientWidth||wrap.clientWidth||640,h=el.clientHeight||wrap.clientHeight||320;
+  svgHost.innerHTML=utilitySvg(type,data,list,w,h,pal||PAL,range)};
+ if(list.includes('brush')){
+   let hit=ov.querySelector('.utility-brush-hit');
+   if(!hit){hit=document.createElement('div');
+   hit.className='utility-brush-hit';hit.setAttribute('role','slider');
+   hit.setAttribute('aria-label','Brush range');hit.tabIndex=0;
+   hit.style.cssText='position:absolute;left:52px;right:16px;bottom:16px;height:24px;cursor:ew-resize;pointer-events:auto;touch-action:none';
+   ov.appendChild(hit);
+   const n=utilData(data).labels.length;let drag=null;
+   const idx=e=>{const r=hit.getBoundingClientRect();
+    return Math.max(0,Math.min(n-1,Math.floor((e.clientX-r.left)/Math.max(1,r.width)*n)))};
+   hit.addEventListener('pointerdown',e=>{e.stopPropagation();hit.setPointerCapture(e.pointerId);
+    drag=idx(e);draw({start:drag,end:drag})});
+   hit.addEventListener('pointermove',e=>{if(drag===null)return;e.stopPropagation();
+    draw({start:drag,end:idx(e)})});
+   hit.addEventListener('pointerup',e=>{e.stopPropagation();drag=null});
+   }
+ }else{const hit=ov.querySelector('.utility-brush-hit');if(hit)hit.remove()}
+ draw(null);
+}
+
 /* Types rendered by the canvas implementations above instead of the
    bklit bundle: gauge (centre label counted up from 0% while the arc
    was already filled), ring (legend % of max, summing to ~250%),
@@ -2256,7 +2413,7 @@ new MutationObserver(()=>{
   });
  },60);
 }).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
-function renderNow(el,type,data,variant,design,replayToken){
+function renderNow(el,type,data,variant,design,utilities,replayToken){
   const fn=RENDER[type];if(!fn||!el)return;
   /* Replay/theme/lazy rerenders bypass PowerBACatalog.render, so the
      hover overlay in powerba-ui.js never learned the globe reset to
@@ -2281,24 +2438,29 @@ function renderNow(el,type,data,variant,design,replayToken){
     el.style.setProperty('--chart-grid','rgba(255,255,255,.14)')}
    else{el.style.removeProperty('--chart-foreground');
     el.style.removeProperty('--chart-label');el.style.removeProperty('--chart-grid')}
-   if(PowerBABklit.renderCatalog(el,type,data,design||designsFor(type)[0],replayToken))return;
+   if(PowerBABklit.renderCatalog(el,type,data,design||designsFor(type)[0],replayToken)){
+    applyUtilityOverlay(el,type,data,utilities,pal);return;}
   }
   let pal=v?v[1]:(data&&data.pal);
   if(design==='Mono')pal=['#18181b','#3f3f46','#52525b','#71717a','#a1a1aa','#27272a','#404040','#737373','#d4d4d8','#171717'];
   if(design==='Teal')pal=['#0d9488','#14b8a6','#2dd4bf','#0f766e','#5eead4','#115e59','#99f6e4','#0d9488','#14b8a6','#2dd4bf'];
   fn(el,{...(data||{}),pal,variant:v?v[0]:(data&&data.variant),
    design:design||designsFor(type)[0]});
+  applyUtilityOverlay(el,type,data,utilities,pal);
 }
-window.PowerBACatalog={TYPES,EFFECTS,VARIANTS:VARIANTS.map(v=>v[0]),DESIGNS,designsFor,
- render(el,type,data,variant,design){
+window.PowerBACatalog={TYPES,EFFECTS,UTILITIES,VARIANTS:VARIANTS.map(v=>v[0]),DESIGNS,designsFor,
+ setUtilities(list){globalUtilities=cleanUtils(list)},
+ get utilities(){return globalUtilities.slice()},
+ rerenderUtilities(){rendered.forEach((job,el)=>{if(el.isConnected)renderNow(el,...job)})},
+ render(el,type,data,variant,design,utilities){
   if(!RENDER[type]||!el)return;
-  rendered.set(el,[type,data,variant,design]);
+  rendered.set(el,[type,data,variant,design,utilities]);
   const eager=data&&data.eager;
   if(!eager&&'IntersectionObserver' in window){
    const r=el.getBoundingClientRect();
    const near=el.isConnected&&r.height>0&&r.bottom>-2400&&r.top<innerHeight+2400;
    if(!near){
-    pending.set(el,[type,data,variant,design]);
+    pending.set(el,[type,data,variant,design,utilities]);
     if(!lazyIO)lazyIO=new IntersectionObserver(entries=>{
      entries.forEach(en=>{if(!en.isIntersecting)return;
       const job=pending.get(en.target);if(!job)return;
@@ -2308,7 +2470,7 @@ window.PowerBACatalog={TYPES,EFFECTS,VARIANTS:VARIANTS.map(v=>v[0]),DESIGNS,desi
    }
   }
   pending.delete(el);
-  renderNow(el,type,data,variant,design);
+  renderNow(el,type,data,variant,design,utilities);
   observeReplay(el)},
  has:type=>!!RENDER[type]};
 })();

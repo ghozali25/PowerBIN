@@ -137,14 +137,77 @@ export const ANIMATED_THEMES: Record<string, { pal: string[]; bg: string }> = {
 
 /** All 7 PowerBA effects (bklit-catalog EFFECTS). Particle Line is also a chart above. */
 export const ANIMATED_EFFECTS = [
-  { id: 'particle', label: 'Particle Line' },
-  { id: 'fx-lightband', label: 'Light Band' },
-  { id: 'fx-aurora', label: 'Aurora Strands' },
-  { id: 'fx-glitch', label: 'Glitch Bars' },
-  { id: 'fx-glyph', label: 'Glyph Rain' },
-  { id: 'fx-sparks', label: 'Slice Sparks' },
-  { id: 'fx-glow', label: 'Warm Glow' },
+  { id: 'particle', label: 'Particle Line', fig: 'Fig. 01', note: 'Drag across the line to scatter a segment into particles' },
+  { id: 'fx-lightband', label: 'Light Band', fig: 'Fig. 02', note: 'A band of light follows the curve and spills into the fill · Siri palette' },
+  { id: 'fx-aurora', label: 'Aurora Strands', fig: 'Fig. 03', note: 'Strands of light wave around each line · Aurora palette' },
+  { id: 'fx-glitch', label: 'Glitch Bars', fig: 'Fig. 04', note: 'Rows tear and colour channels split as bars rise · Siri palette' },
+  { id: 'fx-glyph', label: 'Glyph Rain', fig: 'Fig. 05', note: 'Glyph rain falls through each slice · Aurora palette' },
+  { id: 'fx-sparks', label: 'Slice Sparks', fig: 'Fig. 06', note: 'Sparks trace the edge of each slice · Ember palette' },
+  { id: 'fx-glow', label: 'Warm Glow', fig: 'Fig. 07', note: 'A warm glow spreads from the centre to each point · Ember palette' },
 ] as const
+
+/** Bklit Utility set (bklit.com Utility menu): composable chart layers the
+ * editor toggles per visual (Format visual, paintbrush tab). Every entry
+ * draws from the visual's real data — trend/projection are least-squares
+ * on the first series, weekends/deadline read the date labels, callout
+ * marks the maximum datum, brush selects a real datum range. */
+export const ANIMATED_UTILITIES = [
+  { id: 'legend', label: 'Legend', note: 'Series/category legend with values' },
+  { id: 'grid', label: 'Grid', note: 'Horizontal and vertical grid lines' },
+  { id: 'background', label: 'Background', note: 'Gradient wash and dot field behind the plot' },
+  { id: 'patterns', label: 'Patterns', note: 'Diagonal hatch pattern over the plot' },
+  { id: 'dither', label: 'Dither', note: 'Pixel dither fading across the plot' },
+  { id: 'shader-reveal', label: 'Shader Reveal', note: 'Animated shader sweep reveal', isNew: true },
+  { id: 'reference-area', label: 'Reference Area', note: 'Shaded middle range of the categories' },
+  { id: 'projection-line', label: 'Projection Line', note: 'Dashed forecast past the last point' },
+  { id: 'band', label: 'Band', note: 'Mean ± one standard deviation band' },
+  { id: 'weekends', label: 'Weekends', note: 'Saturday/Sunday columns shaded' },
+  { id: 'deadline', label: 'Deadline', note: 'Deadline marker at the last period' },
+  { id: 'trend-line', label: 'Trend Line', note: 'Least-squares trend across the series' },
+  { id: 'markers', label: 'Markers', note: 'A marker on every data point' },
+  { id: 'callout', label: 'Callout', note: 'Annotation on the maximum point', isNew: true },
+  { id: 'tooltip', label: 'Tooltip', note: 'Pinned summary panel (hover tooltip stays on)' },
+  { id: 'brush', label: 'Brush', note: 'Drag to select a datum range and its total' },
+  { id: 'x-axis', label: 'X Axis', note: 'Category axis line, ticks and labels' },
+  { id: 'y-axis', label: 'Y Axis', note: 'Value axis line, ticks and labels' },
+] as const
+export type AnimatedUtilityId = (typeof ANIMATED_UTILITIES)[number]['id']
+export const UTILITY_IDS = ANIMATED_UTILITIES.map((u) => u.id) as string[]
+/** Keep only known utility ids, in registry order, de-duplicated. */
+export function cleanUtilities(list: readonly string[] | null | undefined): string[] {
+  const want = new Set(list ?? [])
+  return UTILITY_IDS.filter((id) => want.has(id))
+}
+
+/** Least-squares line over the series index, plus the next-step forecast. */
+export function linearTrend(values: number[]): { slope: number; intercept: number; at: (i: number) => number } {
+  const n = values.length
+  if (!n) return { slope: 0, intercept: 0, at: () => 0 }
+  const mx = (n - 1) / 2
+  const my = values.reduce((a, v) => a + v, 0) / n
+  let num = 0, den = 0
+  values.forEach((v, i) => { num += (i - mx) * (v - my); den += (i - mx) ** 2 })
+  const slope = den ? num / den : 0
+  const intercept = my - slope * mx
+  return { slope, intercept, at: (i) => intercept + slope * i }
+}
+
+/** Brush selection over datum indices: labels spanned and series totals. */
+export function brushSummary(
+  data: ChartData, start: number, end: number,
+): { start: number; end: number; label: string; totals: { name: string; value: number }[] } {
+  const n = data.labels.length
+  const a = Math.max(0, Math.min(n - 1, Math.min(start, end)))
+  const b = Math.max(0, Math.min(n - 1, Math.max(start, end)))
+  return {
+    start: a, end: b,
+    label: a === b ? String(data.labels[a] ?? '') : `${data.labels[a]} – ${data.labels[b]}`,
+    totals: data.series.map((sr) => ({
+      name: sr.name,
+      value: sr.values.slice(a, b + 1).reduce((s, v) => s + (Number.isFinite(v) ? v : 0), 0),
+    })),
+  }
+}
 
 /** The 13 gauge design variants from PowerBA. */
 export const GAUGE_VARIANTS = [
@@ -198,9 +261,11 @@ export interface VisualStyle {
   design?: string | null
   /** Colour theme (bklit VARIANTS). */
   theme?: string | null
+  /** Bklit Utility layers enabled for this visual (Format visual tab). */
+  utilities?: string[]
 }
 
-export const FIDELITY: VisualStyle = { mode: 'fidelity', chart: null, effect: null, gaugeVariant: null, design: null, theme: null }
+export const FIDELITY: VisualStyle = { mode: 'fidelity', chart: null, effect: null, gaugeVariant: null, design: null, theme: null, utilities: [] }
 
 // Style persistence: PowerBIN metadata in localStorage, keyed by
 // report/page/visual name. The PBIX/PBIP file is never touched, so it stays
@@ -235,7 +300,7 @@ export function getStyle(report: string, page: string, visual: string): VisualSt
 
 export function setStyle(report: string, page: string, visual: string, style: VisualStyle): void {
   const map = load()
-  if (style.mode === 'fidelity' && !style.chart && !style.effect) {
+  if (style.mode === 'fidelity' && !style.chart && !style.effect && !(style.utilities?.length)) {
     // Back to Fidelity on one visual of an Animated page: deleting the
     // per-visual key fell back to the page-level animated default, so
     // the visual stayed animated and Back appeared to do nothing.
@@ -285,10 +350,12 @@ export function animatedRenderKey(parts: {
   gaugeVariant: string | null
   design: string | null
   theme: string | null
+  utilities?: string[]
   visualName: string
 }): string {
   return [parts.generation, parts.styleVersion, parts.retrySeq ?? 0, parts.viewportSeq ?? 0, parts.chart,
-    parts.effect, parts.gaugeVariant, parts.design, parts.theme, parts.visualName].join('|')
+    parts.effect, parts.gaugeVariant, parts.design, parts.theme, cleanUtilities(parts.utilities).join(','),
+    parts.visualName].join('|')
 }
 
 /** Tooltip panel placement inside a box (the card, or the viewport for
@@ -658,10 +725,245 @@ const fmtStringFor = (name: string | undefined, v: number): string => {
   return FORMATS[name ?? ''] ?? ''
 }
 
+
+/** Bklit Utility overlay: every enabled layer as one SVG group over the
+ * chart body, computed from the visual's real labels/series. Shared by
+ * the SVG renderer (embedded) and the bklit island host (full overlay
+ * document), so editor, viewer and catalog draw the same utilities. */
+export function utilityOverlayGroup(
+  chartId: string,
+  data: ChartData,
+  opts: {
+    width: number; height: number; title?: string | null
+    utilities?: string[] | null; palette?: string[]; ink?: string; dark?: boolean
+    brushRange?: { start: number; end: number } | null; uid?: string
+  },
+): string {
+  const utils = cleanUtilities(opts.utilities)
+  if (!utils.length || !data.labels.length || !data.series.length) return ''
+  const on = (id: string) => utils.includes(id)
+  const w = opts.width, h = opts.height
+  const pal = opts.palette ?? PAL
+  const ink = opts.ink ?? '#173f5f'
+  const mut = opts.dark ? '#a1a1aa' : '#64748b'
+  const uid = (opts.uid ?? GRAD).replace(/[^a-zA-Z0-9-]/g, '')
+  const titleBand = opts.title && chartId !== 'kpi' && chartId !== 'card' ? 30 : 10
+  const L = 52, R = 16
+  const T = titleBand + (on('legend') ? 30 : 10)
+  const B = on('brush') ? 52 : 32
+  const pw = Math.max(10, w - L - R), ph = Math.max(10, h - T - B)
+  const vals = data.series[0].values
+  const n = data.labels.length
+  let lo = Math.min(0, ...vals), hi = Math.max(0, ...vals)
+  if (hi === lo) hi = lo + 1
+  const pad = (hi - lo) * 0.08
+  lo -= pad; hi += pad
+  const y = (v: number) => T + ph - (ph * (v - lo)) / (hi - lo)
+  const endpoint = ['line', 'area', 'composed', 'live', 'particle', 'profitloss', 'sparkline', 'stream', 'candlestick'].includes(chartId)
+  const x = (i: number) => endpoint
+    ? L + (n === 1 ? pw / 2 : (pw * i) / (n - 1))
+    : L + (pw * (i + 0.5)) / n
+  const slot = pw / n
+  const mean = vals.reduce((a, v) => a + v, 0) / n
+  const sd = Math.sqrt(vals.reduce((a, v) => a + (v - mean) ** 2, 0) / n)
+  const trend = linearTrend(vals)
+  const maxI = vals.indexOf(Math.max(...vals))
+  const txt = (tx: number, ty: number, s: string, anchor = 'start', fill = mut, weight = 400, size = 10) =>
+    `<text x="${tx.toFixed(1)}" y="${ty.toFixed(1)}" text-anchor="${anchor}" font-family="system-ui" font-size="${size}" font-weight="${weight}" fill="${fill}">${esc(s)}</text>`
+  const parts: string[] = []
+
+  if (on('background')) {
+    let dots = ''
+    for (let gx = L + 6; gx < L + pw; gx += 18)
+      for (let gy = T + 6; gy < T + ph; gy += 18)
+        dots += `<circle cx="${gx}" cy="${gy}" r="1" fill="${pal[0]}" opacity=".18"/>`
+    parts.push(`<g data-utility="background"><defs><linearGradient id="${uid}ubg" x1="0" y1="0" x2="1" y2="1">` +
+      `<stop offset="0" stop-color="${pal[0]}" stop-opacity=".14"/><stop offset="1" stop-color="${pal[3] ?? pal[1]}" stop-opacity=".05"/></linearGradient></defs>` +
+      `<rect x="${L}" y="${T}" width="${pw}" height="${ph}" rx="8" fill="url(#${uid}ubg)"/>${dots}</g>`)
+  }
+  if (on('patterns')) {
+    parts.push(`<g data-utility="patterns"><defs><pattern id="${uid}upat" width="9" height="9" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">` +
+      `<rect width="9" height="9" fill="transparent"/><line x1="0" y1="0" x2="0" y2="9" stroke="${pal[1]}" stroke-width="2" opacity=".35"/></pattern></defs>` +
+      `<rect x="${L}" y="${T}" width="${pw}" height="${ph}" fill="url(#${uid}upat)"/></g>`)
+  }
+  if (on('dither')) {
+    let dots = ''
+    const cols = Math.max(8, Math.floor(pw / 9)), rows = Math.max(6, Math.floor(ph / 9))
+    for (let c = 0; c < cols; c++) for (let r = 0; r < rows; r++) {
+      const density = (c / cols) * 0.75 + (1 - r / rows) * 0.25
+      if (((c * 31 + r * 17) % 10) / 10 < density)
+        dots += `<circle cx="${(L + (c + 0.5) * pw / cols).toFixed(1)}" cy="${(T + (r + 0.5) * ph / rows).toFixed(1)}" r="1.3" fill="${pal[2] ?? pal[0]}" opacity=".4"/>`
+    }
+    parts.push(`<g data-utility="dither">${dots}</g>`)
+  }
+  if (on('weekends')) {
+    let bands = ''
+    data.labels.forEach((lab, i) => {
+      const p = parseDateLabel(String(lab))
+      if (!p || !p.y) return
+      const day = new Date(Date.UTC(p.y, p.m - 1, p.d)).getUTCDay()
+      if (day === 0 || day === 6)
+        bands += `<rect x="${(L + slot * i).toFixed(1)}" y="${T}" width="${slot.toFixed(1)}" height="${ph}" fill="${pal[4] ?? pal[0]}" opacity=".13"/>`
+    })
+    parts.push(`<g data-utility="weekends">${bands}${txt(L + 4, T + 12, 'Weekends')}</g>`)
+  }
+  if (on('reference-area')) {
+    const a = Math.floor(n * 0.25), b = Math.max(a, Math.ceil(n * 0.75) - 1)
+    parts.push(`<g data-utility="reference-area"><rect x="${(L + slot * a).toFixed(1)}" y="${T}" width="${(slot * (b - a + 1)).toFixed(1)}" height="${ph}" fill="${pal[1]}" opacity=".12"/>` +
+      `<line x1="${(L + slot * a).toFixed(1)}" y1="${T}" x2="${(L + slot * a).toFixed(1)}" y2="${T + ph}" stroke="${pal[1]}" stroke-dasharray="4 3"/>` +
+      `<line x1="${(L + slot * (b + 1)).toFixed(1)}" y1="${T}" x2="${(L + slot * (b + 1)).toFixed(1)}" y2="${T + ph}" stroke="${pal[1]}" stroke-dasharray="4 3"/>` +
+      txt(L + slot * a + 4, T + ph - 6, `Reference ${data.labels[a]} – ${data.labels[b]}`) + `</g>`)
+  }
+  if (on('band')) {
+    const yTop = Math.max(T, y(mean + sd)), yBot = Math.min(T + ph, y(mean - sd))
+    parts.push(`<g data-utility="band"><rect x="${L}" y="${yTop.toFixed(1)}" width="${pw}" height="${Math.max(0, yBot - yTop).toFixed(1)}" fill="${pal[3] ?? pal[0]}" opacity=".13"/>` +
+      `<line x1="${L}" y1="${y(mean).toFixed(1)}" x2="${L + pw}" y2="${y(mean).toFixed(1)}" stroke="${pal[3] ?? pal[0]}" stroke-dasharray="5 4"/>` +
+      txt(L + pw - 4, yTop + 12, `Band ±σ ${compact(sd)}`, 'end') + `</g>`)
+  }
+  if (on('grid')) {
+    let lines = ''
+    for (let i = 0; i <= 4; i++) {
+      const gy = T + (ph * i) / 4
+      lines += `<line x1="${L}" y1="${gy}" x2="${L + pw}" y2="${gy}" stroke="${mut}" opacity=".28"/>`
+    }
+    const step = Math.max(1, Math.ceil(n / 8))
+    for (let i = 0; i < n; i += step)
+      lines += `<line x1="${x(i).toFixed(1)}" y1="${T}" x2="${x(i).toFixed(1)}" y2="${T + ph}" stroke="${mut}" opacity=".16"/>`
+    parts.push(`<g data-utility="grid">${lines}</g>`)
+  }
+  if (on('trend-line')) {
+    parts.push(`<g data-utility="trend-line"><line x1="${x(0).toFixed(1)}" y1="${y(trend.at(0)).toFixed(1)}" x2="${x(n - 1).toFixed(1)}" y2="${y(trend.at(n - 1)).toFixed(1)}" stroke="#e5484d" stroke-width="2"/>` +
+      txt(x(n - 1) - 4, Math.max(T + 11, y(trend.at(n - 1)) - 6), `Trend ${trend.slope >= 0 ? '+' : ''}${compact(trend.slope)}/period`, 'end', '#e5484d', 700) + `</g>`)
+  }
+  if (on('projection-line')) {
+    const fx = L + pw, fy = Math.max(T + 4, Math.min(T + ph - 4, y(trend.at(n + 2))))
+    parts.push(`<g data-utility="projection-line"><line x1="${x(n - 1).toFixed(1)}" y1="${y(vals[n - 1]).toFixed(1)}" x2="${fx}" y2="${fy.toFixed(1)}" stroke="${pal[3] ?? pal[0]}" stroke-width="2" stroke-dasharray="6 4"/>` +
+      `<circle cx="${fx}" cy="${fy.toFixed(1)}" r="4" fill="${pal[3] ?? pal[0]}"/>` +
+      txt(fx - 4, Math.max(T + 11, fy - 8), `Projection ${compact(trend.at(n + 2))}`, 'end', pal[3] ?? pal[0], 700) + `</g>`)
+  }
+  if (on('deadline')) {
+    const dx = x(n - 1)
+    parts.push(`<g data-utility="deadline"><line x1="${dx.toFixed(1)}" y1="${T}" x2="${dx.toFixed(1)}" y2="${T + ph}" stroke="#e5484d" stroke-width="2"/>` +
+      `<rect x="${Math.min(dx + 4, w - 118).toFixed(1)}" y="${T + 4}" width="104" height="18" rx="4" fill="#e5484d"/>` +
+      txt(Math.min(dx + 10, w - 112), T + 17, `Deadline ${data.labels[n - 1]}`, 'start', '#ffffff', 700) + `</g>`)
+  }
+  if (on('markers')) {
+    const step = Math.max(1, Math.ceil(n / 48))
+    let dots = ''
+    vals.forEach((v, i) => {
+      if (i % step && i !== n - 1) return
+      dots += `<circle cx="${x(i).toFixed(1)}" cy="${y(v).toFixed(1)}" r="4" fill="#ffffff" stroke="${pal[0]}" stroke-width="2.5"><title>${esc(String(data.labels[i]))}: ${esc(compact(v))}</title></circle>`
+    })
+    parts.push(`<g data-utility="markers">${dots}</g>`)
+  }
+  if (on('shader-reveal')) {
+    parts.push(`<g data-utility="shader-reveal"><defs><linearGradient id="${uid}ushader" x1="0" y1="0" x2="1" y2="0">` +
+      `<stop offset="0" stop-color="${pal[0]}" stop-opacity="0"/><stop offset=".5" stop-color="${pal[4] ?? pal[1]}" stop-opacity=".45"/>` +
+      `<stop offset="1" stop-color="${pal[2] ?? pal[0]}" stop-opacity="0"/></linearGradient></defs>` +
+      `<style>@keyframes util-shader{from{transform:translateX(${-pw}px)}to{transform:translateX(${pw}px)}}` +
+      `.util-shader-band{animation:util-shader 2.6s ease-in-out infinite alternate}` +
+      `@media (prefers-reduced-motion: reduce){.util-shader-band{animation:none}}</style>` +
+      `<clipPath id="${uid}uclip"><rect x="${L}" y="${T}" width="${pw}" height="${ph}"/></clipPath>` +
+      `<g clip-path="url(#${uid}uclip)"><rect class="util-shader-band" x="${L}" y="${T}" width="${Math.max(60, pw * 0.45)}" height="${ph}" fill="url(#${uid}ushader)"/></g>` +
+      txt(L + 4, T + ph - 6, 'Shader Reveal') + `</g>`)
+  }
+  if (on('legend')) {
+    const share = ['pie', 'ring', 'funnel', 'treemap', 'sunburst', 'rose', 'pictogram'].includes(chartId)
+    const items = share
+      ? data.labels.slice(0, 6).map((lab, i) => ({ name: String(lab), value: vals[i] ?? 0, color: pal[i % pal.length] }))
+      : data.series.map((sr, i) => ({ name: sr.name, value: sr.values.reduce((a, v) => a + v, 0), color: pal[i % pal.length] }))
+    let lx = L, ly = titleBand + 6, chips = ''
+    for (const it of items) {
+      const label = `${it.name} ${compact(it.value)}`
+      const cw = Math.min(190, 22 + label.length * 6)
+      if (lx + cw > w - 8 && lx > L) { lx = L; ly += 18 }
+      chips += `<circle cx="${lx + 5}" cy="${ly + 5}" r="5" fill="${it.color}"/>` + txt(lx + 14, ly + 9, fitText(label, cw - 16, 10), 'start', ink, 600)
+      lx += cw + 8
+    }
+    parts.push(`<g data-utility="legend">${chips}</g>`)
+  }
+  if (on('tooltip')) {
+    const rows = data.series.slice(0, 4).map((sr, i) => ({
+      name: sr.name, color: pal[i % pal.length],
+      total: sr.values.reduce((a, v) => a + v, 0),
+      avg: sr.values.reduce((a, v) => a + v, 0) / Math.max(1, sr.values.length),
+    }))
+    const bw = 176, bh = 24 + rows.length * 17
+    const bx = Math.max(L, w - R - bw), by = T + 6
+    let inner = txt(bx + 10, by + 16, 'Tooltip summary', 'start', '#ffffff', 700, 11)
+    rows.forEach((r, i) => {
+      inner += `<circle cx="${bx + 14}" cy="${by + 30 + i * 17}" r="4" fill="${r.color}"/>` +
+        txt(bx + 24, by + 34 + i * 17, fitText(`${r.name} ${compact(r.total)} · avg ${compact(r.avg)}`, bw - 34, 10), 'start', '#e4e4e7')
+    })
+    parts.push(`<g data-utility="tooltip"><rect x="${bx}" y="${by}" width="${bw}" height="${bh}" rx="8" fill="#101828" opacity=".92"/>${inner}</g>`)
+  }
+  if (on('callout')) {
+    const cx = x(maxI), cy = y(vals[maxI])
+    const label = `${data.labels[maxI]} · ${compact(vals[maxI])}`
+    const bw = Math.min(210, 24 + label.length * 6.2), bh = 26
+    const bx = Math.max(6, Math.min(cx - bw / 2, w - bw - 6))
+    const by = cy > T + bh + 22 ? cy - bh - 18 : cy + 18
+    parts.push(`<g data-utility="callout"><line x1="${cx.toFixed(1)}" y1="${cy.toFixed(1)}" x2="${(bx + bw / 2).toFixed(1)}" y2="${(by + (cy > by ? bh : 0)).toFixed(1)}" stroke="${ink}" stroke-width="1.5"/>` +
+      `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="5" fill="${pal[2] ?? pal[0]}" stroke="#ffffff" stroke-width="2"/>` +
+      `<rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${bw.toFixed(1)}" height="${bh}" rx="7" fill="${ink}"/>` +
+      txt(bx + bw / 2, by + 17, fitText(label, bw - 14, 11), 'middle', '#ffffff', 700, 11) + `</g>`)
+  }
+  if (on('y-axis')) {
+    let ticks = ''
+    for (let i = 0; i <= 4; i++) {
+      const v = lo + ((hi - lo) * i) / 4, ty = y(v)
+      ticks += `<line x1="${L - 5}" y1="${ty.toFixed(1)}" x2="${L}" y2="${ty.toFixed(1)}" stroke="${mut}"/>` +
+        txt(L - 8, ty + 3, compact(v), 'end')
+    }
+    parts.push(`<g data-utility="y-axis"><line x1="${L}" y1="${T}" x2="${L}" y2="${T + ph}" stroke="${mut}" stroke-width="1.5"/>${ticks}` +
+      `<text x="14" y="${(T + ph / 2).toFixed(1)}" text-anchor="middle" transform="rotate(-90 14 ${(T + ph / 2).toFixed(1)})" font-family="system-ui" font-size="10" font-weight="600" fill="${ink}">${esc(fitText(data.series[0].name, ph, 10))}</text></g>`)
+  }
+  if (on('x-axis')) {
+    const ay = T + ph
+    const step = Math.max(1, Math.ceil(n / 8))
+    let ticks = ''
+    data.labels.forEach((lab, i) => {
+      if (i % step && i !== n - 1) return
+      ticks += `<line x1="${x(i).toFixed(1)}" y1="${ay}" x2="${x(i).toFixed(1)}" y2="${ay + 5}" stroke="${mut}"/>` +
+        txt(Math.max(20, Math.min(w - 20, x(i))), ay + 17, fitText(String(lab), Math.max(34, slot * step), 10), 'middle')
+    })
+    parts.push(`<g data-utility="x-axis"><line x1="${L}" y1="${ay}" x2="${L + pw}" y2="${ay}" stroke="${mut}" stroke-width="1.5"/>${ticks}</g>`)
+  }
+  if (on('brush')) {
+    const range = opts.brushRange ?? { start: Math.floor(n * 0.25), end: Math.max(Math.floor(n * 0.25), Math.ceil(n * 0.75) - 1) }
+    const sum = brushSummary(data, range.start, range.end)
+    const sy = h - 40, sh = 24
+    const vmax = Math.max(...vals.map(Math.abs), 1)
+    let bars = ''
+    vals.forEach((v, i) => {
+      const bh = Math.max(2, (Math.abs(v) / vmax) * (sh - 6))
+      const inside = i >= sum.start && i <= sum.end
+      bars += `<rect x="${(L + slot * i + 1).toFixed(1)}" y="${(sy + sh - bh).toFixed(1)}" width="${Math.max(1, slot - 2).toFixed(1)}" height="${bh.toFixed(1)}" fill="${pal[0]}" opacity="${inside ? 0.95 : 0.25}"/>`
+    })
+    const wx = L + slot * sum.start, ww = slot * (sum.end - sum.start + 1)
+    parts.push(`<g data-utility="brush"><rect x="${L}" y="${sy}" width="${pw}" height="${sh}" rx="5" fill="${opts.dark ? '#1c1c1f' : '#eef3f8'}"/>${bars}` +
+      `<rect x="${wx.toFixed(1)}" y="${sy}" width="${ww.toFixed(1)}" height="${sh}" rx="5" fill="none" stroke="${pal[0]}" stroke-width="2"/>` +
+      `<rect x="${(wx - 3).toFixed(1)}" y="${sy + 4}" width="6" height="${sh - 8}" rx="3" fill="${pal[0]}"/>` +
+      `<rect x="${(wx + ww - 3).toFixed(1)}" y="${sy + 4}" width="6" height="${sh - 8}" rx="3" fill="${pal[0]}"/>` +
+      txt(L, sy - 5, `Brush ${sum.label} · ${sum.totals.map((t) => `${t.name} ${compact(t.value)}`).join(' · ')}`, 'start', ink, 700) + `</g>`)
+  }
+  return `<g class="utility-overlay" pointer-events="none">${parts.join('')}</g>`
+}
+
+/** Standalone utility overlay document for the bklit island host. */
+export function utilityOverlaySvg(
+  chartId: string, data: ChartData,
+  opts: Parameters<typeof utilityOverlayGroup>[2],
+): string {
+  const group = utilityOverlayGroup(chartId, data, opts)
+  if (!group) return ''
+  return `<svg viewBox="0 0 ${opts.width} ${opts.height}" width="100%" height="100%" aria-hidden="true">${group}</svg>`
+}
+
 export function renderAnimated(
   chartId: string,
   data: ChartData,
-  opts: { width: number; height: number; title?: string | null; effect?: string | null; gaugeVariant?: string | null; design?: string | null; theme?: string | null; formats?: Record<string, string | null> },
+  opts: { width: number; height: number; title?: string | null; effect?: string | null; gaugeVariant?: string | null; design?: string | null; theme?: string | null; formats?: Record<string, string | null>; utilities?: string[] | null; brushRange?: { start: number; end: number } | null },
 ): string {
   const { width: w, height: h } = opts
   const theme = ANIMATED_THEMES[opts.theme ?? 'Default'] ?? ANIMATED_THEMES.Default
@@ -708,6 +1010,10 @@ export function renderAnimated(
   const top = opts.title && !titleAsLabel ? 30 : 10
   const grads = PAL.slice(0, 10).map((c, i) => `<linearGradient id="${GRAD}${i}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${c}"/><stop offset="1" stop-color="${c}" stop-opacity=".55"/></linearGradient>`).join('')
   const body = renderBody(chartId, data, w, h, top, opts.gaugeVariant ?? null)
+  const utility = utilityOverlayGroup(chartId, data, {
+    width: w, height: h, title: opts.title, utilities: opts.utilities,
+    palette: PAL, ink, dark, brushRange: opts.brushRange, uid: GRAD,
+  })
   // Effects are live canvas loops (lib/fx.ts, ported from PowerBA), drawn
   // over this SVG by AnimatedVisual — no static SVG overlay dots.
   const fx = (DESIGN && !(chartId === 'bar' && DESIGN?.includes('Horizontal')) ? `<text x="${w - 10}" y="${h - 8}" text-anchor="end" class="l">${esc(DESIGN)}</text>` : '')
@@ -730,7 +1036,7 @@ export function renderAnimated(
 .line{stroke-dasharray:1200;animation:draw 1.1s ease both}
 @media (prefers-reduced-motion: reduce){*{animation:none!important}}
 </style><defs>${grads}</defs>
-<rect width="${w}" height="${h}" fill="${bg}"/>${title}${body}${fx}</svg>`
+<rect width="${w}" height="${h}" fill="${bg}"/>${title}${body}${utility}${fx}</svg>`
   void vals; void labels
 }
 
