@@ -2368,11 +2368,39 @@ const CANVAS_FIRST=new Set(['gauge','ring','gantt','choropleth',
  'candlestick','profitloss','pie']);
 /* Lazy rendering: a catalog page holds 40+ charts; rendering all of
    them up front (React trees, SVG maps, rAF loops) made first paint
-   carry ~5,000 DOM nodes. Defer each chart until it is within 800px
-   of the viewport; the card box already reserves its height. */
+   carry ~5,000 DOM nodes. Defer each chart until it is just about to
+   enter the viewport (40px): the old 2400px margin started every
+   entrance far below the fold, so by the time the user scrolled to a
+   chart its bklit animation had already finished unseen. Filter,
+   search, theme and Utility rerenders queue off-screen charts the
+   same way, so they animate when scrolled to, not before. */
 const pending=new Map();
 const rendered=new Map(); /* el -> last render args, for theme flips */
 let lazyIO=null;
+const NEAR_PX=40;
+function entranceNear(el){
+ if(!el.isConnected)return false;
+ const r=el.getBoundingClientRect();
+ return r.height>0&&r.bottom>-NEAR_PX&&r.top<innerHeight+NEAR_PX;
+}
+function queueLazy(el,job){
+ pending.set(el,job);
+ if(!lazyIO)lazyIO=new IntersectionObserver(entries=>{
+  entries.forEach(en=>{if(!en.isIntersecting)return;
+   const job=pending.get(en.target);if(!job)return;
+   pending.delete(en.target);lazyIO.unobserve(en.target);
+   renderNow(en.target,...job);observeReplay(en.target)})},{rootMargin:NEAR_PX+'px 0px'});
+ lazyIO.observe(el);
+}
+/* Rerender now only when the entrance will be seen; off-screen charts
+   keep the newest job queued and animate on scroll entry. */
+function renderWhenSeen(el,job){
+ rendered.set(el,job);
+ if('IntersectionObserver' in window&&!entranceNear(el)){queueLazy(el,job);return}
+ pending.delete(el);
+ renderNow(el,...job);
+ observeReplay(el);
+}
 /* Scroll replay: charts rendered below the fold finish their entrance
    unseen. Re-entering the viewport rerenders once (entrance replay);
    leaving re-arms, staying visible never loops. */
@@ -2407,9 +2435,7 @@ new MutationObserver(()=>{
  themeTimer=setTimeout(()=>{
   rendered.forEach((job,el)=>{
    if(!el.isConnected){rendered.delete(el);return}
-   const r=el.getBoundingClientRect();
-   if(r.height>0&&r.bottom>-800&&r.top<innerHeight+800)renderNow(el,...job);
-   else{pending.set(el,job);if(lazyIO)lazyIO.observe(el)}
+   renderWhenSeen(el,job);
   });
  },60);
 }).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
@@ -2451,26 +2477,14 @@ function renderNow(el,type,data,variant,design,utilities,replayToken){
 window.PowerBACatalog={TYPES,EFFECTS,UTILITIES,VARIANTS:VARIANTS.map(v=>v[0]),DESIGNS,designsFor,
  setUtilities(list){globalUtilities=cleanUtils(list)},
  get utilities(){return globalUtilities.slice()},
- rerenderUtilities(){rendered.forEach((job,el)=>{if(el.isConnected)renderNow(el,...job)})},
+ rerenderUtilities(){rendered.forEach((job,el)=>{if(el.isConnected)renderWhenSeen(el,job)})},
  render(el,type,data,variant,design,utilities){
   if(!RENDER[type]||!el)return;
-  rendered.set(el,[type,data,variant,design,utilities]);
-  const eager=data&&data.eager;
-  if(!eager&&'IntersectionObserver' in window){
-   const r=el.getBoundingClientRect();
-   const near=el.isConnected&&r.height>0&&r.bottom>-2400&&r.top<innerHeight+2400;
-   if(!near){
-    pending.set(el,[type,data,variant,design,utilities]);
-    if(!lazyIO)lazyIO=new IntersectionObserver(entries=>{
-     entries.forEach(en=>{if(!en.isIntersecting)return;
-      const job=pending.get(en.target);if(!job)return;
-      pending.delete(en.target);lazyIO.unobserve(en.target);
-      renderNow(en.target,...job);observeReplay(en.target)})},{rootMargin:'2400px 0px'});
-    lazyIO.observe(el);return;
-   }
+  const job=[type,data,variant,design,utilities];
+  if(data&&data.eager){
+   rendered.set(el,job);pending.delete(el);
+   renderNow(el,...job);observeReplay(el);return;
   }
-  pending.delete(el);
-  renderNow(el,type,data,variant,design,utilities);
-  observeReplay(el)},
+  renderWhenSeen(el,job)},
  has:type=>!!RENDER[type]};
 })();
