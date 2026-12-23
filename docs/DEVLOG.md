@@ -7,6 +7,30 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 
 ## 2026-12-23
 
+### Live-audit sweep: landing/viewer/editor, catalog, chart renderer
+- **What**: three parallel fix passes over the 23 Dec audit list
+  (landing/viewer/editor, Visuals/Designs catalog, animated.ts
+  renderer) plus matrix header dedupe/scroll affordance. See
+  CHANGELOG Fixed for the item list.
+- **Why**: king re-audited the deployed site and ordered every old
+  and new bug fixed locally, PC screenshots, local commit, no push.
+- **Numbers**: animated tests 52/52; app check and build below.
+
+### Scroll-replay entrances, tooltip flip/clamp (PC + mobile)
+- **What**: AnimatedVisual IntersectionObserver (threshold 0.15,
+  armed on leave, first pre-render entry ignored, reduced-motion
+  respected) bumps viewportSeq into animatedRenderKey, so edit/view
+  charts rerender + replay entrance once per viewport entry;
+  landing reveal/hero/footer tweens and catalog charts
+  (bklit-catalog renderNow + replay token) do the same.
+  Tooltip placement measured + flipped + clamped inside the card
+  (tooltipPlacement helper, island TooltipBox/CursorTooltipBox,
+  FloatTip, catalog tips), max-width capped to viewport, rows wrap.
+- **Why**: king: animate did not rerender on scroll in edit/view or
+  landing; Margin % tooltip clipped right / stuck left on PC+mobile.
+- **Numbers**: see commit; tooltipPlacement unit test covers PC
+  600px and mobile 360px cards.
+
 ### Donut size, bar category labels (PC)
 - **What**: SquareLegend side legend 210/46% -> 156/38% with two-line
   rows, pie hoverOffset 12 -> 9, hover geometry in animated.ts synced;
