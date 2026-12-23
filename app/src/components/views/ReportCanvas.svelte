@@ -68,6 +68,7 @@
     onaction,
     onerror,
     canEdit = false,
+    readOnly = false,
     onmovevisual,
     onresizevisual,
     ondeletevisual,
@@ -89,6 +90,8 @@
     onaction?: (action: CanvasAction) => void
     onerror?: (message: string) => void
     canEdit?: boolean
+    /** Read-only sample: slicer/range/relative interactions are disabled. */
+    readOnly?: boolean
     onmovevisual?: (visualId: number, x: number, y: number) => void
     onresizevisual?: (visualId: number, x: number, y: number, width: number, height: number) => void
     ondeletevisual?: (visualId: number) => void
@@ -133,6 +136,7 @@
   const RESIZE_HANDLES: ResizeHandle[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']
   const MOVE_EDGES = ['top', 'bottom', 'left', 'right'] as const
   let dragState = $state<DragState | null>(null)
+  let suppressClickUntil = 0
 
   function scaleToPage(): number {
     if (!pageEl) return 1 / zoom
@@ -175,6 +179,7 @@
 
   function endDrag(e: PointerEvent) {
     if (!dragState) return
+    suppressClickUntil = Date.now() + 350
     const d = dragState
     dragState = null
     const el = e.currentTarget as HTMLElement
@@ -334,6 +339,7 @@
 
   async function click(hitId: string | null, mods: { ctrl: boolean; shift: boolean }) {
     if (!rendered) return
+    if (readOnly && hitId && parseHit(hitId)?.kind === 'slicerItem') return
     const { id: reportId } = report
     const { id: pageId } = page
     const result = await run(() => backend.canvasClick(reportId, pageId, hitId, mods))
@@ -343,10 +349,11 @@
   }
 
   function onclick(event: MouseEvent) {
+    if (Date.now() < suppressClickUntil) return
     if (!rendered || wireframe) return
     const point = toPage(event)
     const search = rendered.interactions.find((i) => contains(i.search, point.x, point.y))
-    if (search) {
+    if (search && !readOnly) {
       void openSearch(search)
       return
     }
@@ -822,14 +829,14 @@
   )
 
   async function applySlicer(visual: string) {
-    if (!rendered) return
+    if (!rendered || readOnly) return
     const { id: reportId } = report
     const { id: pageId } = page
     accept(await run(() => backend.applySlicers(reportId, pageId, visual)))
   }
 
   async function clearSlicer(visual: string) {
-    if (!rendered) return
+    if (!rendered || readOnly) return
     const { id: reportId } = report
     const { id: pageId } = page
     accept(await run(() => backend.clearSelections(reportId, pageId, visual)))
@@ -848,7 +855,7 @@
   const handleValue = (visual: string, r: RangeOut, which: 'low' | 'high') => (drag?.visual === visual && drag.which === which ? drag.value : bound(r, which))
 
   async function setRange(visual: string, low: RangeBound | null, high: RangeBound | null) {
-    if (!rendered) return
+    if (!rendered || readOnly) return
     const { id: reportId } = report
     const { id: pageId } = page
     accept(await run(() => backend.setRange(reportId, pageId, visual, low, high)))
@@ -874,6 +881,7 @@
   }
 
   function handleDown(event: PointerEvent, visual: string, which: 'low' | 'high', r: RangeOut) {
+    if (readOnly) return
     event.stopPropagation()
     const value = bound(r, which)
     if (value == null) return
@@ -929,7 +937,7 @@
   }
 
   async function setRelative(visual: string, rel: RelativeOut, change: { anchor?: RelativeAnchorArg; duration?: number; period?: RelativePeriodArg }) {
-    if (!rendered) return
+    if (!rendered || readOnly) return
     const anchor = change.anchor ?? rel.anchor
     const duration = Math.max(1, Math.min(100_000, Math.round(change.duration ?? rel.duration ?? 1)))
     const period = periodFor(anchor, rel.time, change.period ?? rel.period)
@@ -1078,6 +1086,11 @@
     <div class="overlay-layer" bind:this={overlayHost}></div>
 
     <div class="chrome-layer">
+      {#each page.visuals.filter((v) => !v.hidden && !v.isGroup && v.fields.length === 0 && !['textbox', 'image', 'shape', 'basicShape', 'actionButton', 'pageNavigator', 'bookmarkNavigator'].includes(v.visualType)) as v (v.id)}
+        <div class="empty-visual" style:left={px(v.position.x)} style:top={px(v.position.y)} style:width={px(v.position.width)} style:height={px(v.position.height)}>
+          <span>{visualKind(v.visualType).label}: add fields in the Visualizations pane</span>
+        </div>
+      {/each}
       {#if selectedRect}
         <div
           class="selected-outline"
@@ -1253,7 +1266,7 @@
           {#if box}
             {@const v = handleValue(visual, r, which)}
             <input
-              class="chrome-control range-box"
+              class="chrome-control range-box" disabled={readOnly}
               type="text"
               aria-label={r.single ? 'Value' : which === 'low' ? 'Start of the range' : 'End of the range'}
               style:left={px(box.x)}
@@ -1270,7 +1283,7 @@
             {@const t = r.track}
             {#if t && v != null && r.min != null && r.max != null}
               <div
-                class="chrome-control range-handle"
+                class="chrome-control range-handle" aria-disabled={readOnly}
                 class:dragging={drag?.visual === visual && drag.which === which}
                 role="slider"
                 tabindex="0"
@@ -1294,7 +1307,7 @@
       {/each}
       {#each relativeSlicers as { visual, rel } (visual)}
         <select
-          class="chrome-control relative-box"
+          class="chrome-control relative-box" disabled={readOnly}
           aria-label="Relative date anchor"
           style:left={px(rel.anchorBox.x)}
           style:top={px(rel.anchorBox.y)}
@@ -1310,7 +1323,7 @@
         </select>
         {#if rel.durationBox}
           <input
-            class="chrome-control relative-box"
+            class="chrome-control relative-box" disabled={readOnly}
             type="number"
             min="1"
             max="100000"
@@ -1328,7 +1341,7 @@
           />
         {/if}
         <select
-          class="chrome-control relative-box"
+          class="chrome-control relative-box" disabled={readOnly}
           aria-label="Relative date period"
           style:left={px(rel.periodBox.x)}
           style:top={px(rel.periodBox.y)}
@@ -1440,6 +1453,20 @@
 
   .chrome-layer {
     z-index: 3;
+    pointer-events: none;
+  }
+
+  .empty-visual {
+    position: absolute;
+    display: grid;
+    place-items: center;
+    padding: 8px;
+    border: 1.5px dashed var(--color-brand);
+    border-radius: 4px;
+    background: rgb(255 255 255 / 0.72);
+    color: var(--color-text-muted);
+    font-size: 12px;
+    text-align: center;
     pointer-events: none;
   }
 

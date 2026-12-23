@@ -33,6 +33,7 @@
     oncanvasaction,
     oncanvaserror,
     canEdit = false,
+    readOnly = false,
     onmovevisual,
     onresizevisual,
     ondeletevisual,
@@ -69,6 +70,7 @@
     oncanvasaction?: (action: CanvasAction) => void
     oncanvaserror?: (message: string) => void
     canEdit?: boolean
+    readOnly?: boolean
     onmovevisual?: (visualId: number, x: number, y: number) => void
     onresizevisual?: (visualId: number, x: number, y: number, width: number, height: number) => void
     ondeletevisual?: (visualId: number) => void
@@ -147,6 +149,7 @@
           onaction={oncanvasaction}
           onerror={oncanvaserror}
           {canEdit}
+          {readOnly}
           {onmovevisual}
           {onresizevisual}
           {ondeletevisual}

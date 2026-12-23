@@ -96,7 +96,7 @@
   let filterInput = $state('')
   let appliedFilter = $state('')
   let helpOpen = $state(false)
-  let info = $state.raw<GridInfo>({ columns: [], totalRows: 0, filter: '', loading: false, error: null })
+  let info = $state.raw<GridInfo>({ columns: [], totalRows: 0, filter: '', loading: true, error: null })
   let selectedColumn = $state<string | null>(null)
   let distinct = $state<number | null>(null)
   let menu = $state<{ column: GridColumn; x: number; y: number } | null>(null)
@@ -469,8 +469,8 @@
           <Icon name="info" size={14} />
         </button>
         <span class="count muted" aria-live="polite">
-          {#if info.loading}<span class="spinner" aria-hidden="true"></span><span class="sr-only">Updating, previous count: </span>{/if}
-          {info.totalRows.toLocaleString()} {info.filter ? 'matching rows' : 'rows'}{filterInput.trim() !== appliedFilter ? ' (filter not applied yet)' : ''}
+          {#if info.loading && info.columns.length === 0}Loading rows…{:else}{#if info.loading}<span class="spinner" aria-hidden="true"></span><span class="sr-only">Updating, previous count: </span>{/if}
+          {info.totalRows.toLocaleString()} {info.filter ? 'matching rows' : 'rows'}{/if}{filterInput.trim() !== appliedFilter ? ' (filter not applied yet)' : ''}
         </span>
       </div>
       <p id="filter-help" class="help" class:open={helpOpen}>
@@ -822,6 +822,8 @@
   .grid-scroll {
     flex: 1;
     min-height: 0;
+    overflow-x: scroll;
+    scrollbar-gutter: stable;
     overflow: auto;
   }
 

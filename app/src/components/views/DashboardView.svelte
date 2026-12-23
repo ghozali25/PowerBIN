@@ -59,13 +59,13 @@
   const stacked = $derived(mobile || (surfaceW > 0 && surfaceW < 640))
   const scale = $derived.by(() => {
     if (stacked || surfaceW <= 0 || page.width <= 0) return 1
-    const availW = Math.max(200, surfaceW - 44)
+    const availW = Math.max(200, surfaceW - 52)
     const availH = Math.max(80, surfaceH - 118)
     switch (zoomMode) {
       case 'fitPage':
-        return Math.min(availW / page.width, availH / page.height)
+        return Math.min(1, availW / page.width, availH / page.height)
       case 'fitWidth':
-        return availW / page.width
+        return Math.min(1, availW / page.width)
       case 'actual':
         return 1
       case 'custom':
@@ -90,6 +90,11 @@
     }
   })
 
+  const clickableEarly = (v: VisualDto) =>
+    ['clusteredColumnChart', 'columnChart', 'clusteredBarChart', 'barChart', 'stackedBarChart', 'stackedColumnChart',
+     'pieChart', 'donutChart', 'treemap', 'funnel', 'lineChart', 'areaChart', 'stackedAreaChart',
+     'lineClusteredColumnComboChart', 'lineStackedColumnComboChart', 'waterfallChart', 'scatterChart', 'ribbonChart',
+    ].includes(v.visualType)
   const isCardLike = (v: VisualDto) => ['kpi', 'scorecard', 'cardVisual', 'card'].includes(v.visualType)
   const isHeaderText = (v: VisualDto) => isText(v) && v.position.y < 20 && v.position.width > 300
   // Pie/donut/funnel/bar run as bklit islands on the full data (catalog
@@ -124,6 +129,9 @@
   // generation-guarded (a slow older response never overwrites a newer
   // page) and every result checks r.ok: failures surface, state rolls back.
   let slicerOptions = $state<Record<string, string[]>>({})
+  /** Category labels of clickable charts, for data-point buttons. */
+  let pointOptions = $state<Record<string, string[]>>({})
+  const pointFetched = new Set<string>()
   let slicerValue = $state<Record<string, string[]>>({})
   let busySlicer = $state<string | null>(null)
   let slicerError = $state<string | null>(null)
@@ -160,6 +168,16 @@
     const changedAtStart = new Set(locallyChanged)
     const reportId = report.id
     const pageId = page.id
+    for (const v of visuals.filter((x) => !isSlicer(x) && !isText(x) && clickableEarly(x))) {
+      const key = `${reportId}|${pageId}|${v.name}`
+      if (pointFetched.has(key)) continue
+      pointFetched.add(key)
+      void backend.visualDataCsv(reportId, pageId, v.name).then((r) => {
+        if (mine !== hydrateSeq) return
+        if (!r.ok) { pointFetched.delete(key); return }
+        pointOptions = { ...pointOptions, [v.name]: slicerOptionsFromRows(parseCsv(r.value).slice(1)) }
+      })
+    }
     for (const v of visuals.filter(isSlicer)) {
       if (v.slicerMode === 'Between' || v.slicerMode === 'Relative') continue
       void backend.visualDataCsv(reportId, pageId, v.name).then((r) => {
@@ -259,7 +277,6 @@
   }
   async function clearSlicer(v: VisualDto) {
     const before = slicerValue[v.name] ?? []
-    if (!before.length) return
     slicerValue = { ...slicerValue, [v.name]: [] }
     const ok = await runSlicer(v, () => backend.clearSelections(report.id, page.id, v.name))
     if (!ok) slicerValue = { ...slicerValue, [v.name]: before }
@@ -343,11 +360,17 @@
     // No renderPage prefetch: the hit id is deterministic, so the click
     // reaches the engine at once (the prefetch delayed every cross-filter
     // by a full page render, generation after generation).
+    const wantCross = (selected[v.name]?.length ?? 0) > 0
     const candidates = hitIdCandidates(v.name, index, hitIdForPattern(v.name, index, hitPatterns.get(v.name) ?? null))
     let lastError: string | null = null
     for (const hitId of candidates) {
       const r = await enqueue(() => backend.canvasClick(report.id, page.id, hitId, mods))
       if (r.ok) {
+        const engineCross = (r.value.page?.selections ?? []).some((sel) => sel.kind !== 'slicer' && sel.visual === v.name)
+        if (engineCross !== wantCross) {
+          lastError = 'The cross-filter could not be applied to that data point.'
+          continue
+        }
         const pattern = hitPatternOf(hitId, v.name, index)
         if (pattern) hitPatterns.set(v.name, pattern)
         oninteract?.()
@@ -398,7 +421,9 @@
         class:stacked-card={stacked}
         style={stacked
           ? `animation-delay:${Math.min(i * 70, 560)}ms`
-          : `left:${pct(v.position.x, page.width)};top:${pct(v.position.y, page.height)};width:${pct(v.position.width, page.width)};height:${pct(v.position.height, page.height)};animation-delay:${Math.min(i * 70, 560)}ms`}
+          : isHeaderText(v)
+            ? `left:0;top:${pct(v.position.y, page.height)};width:100%;height:${pct(v.position.height, page.height)};animation-delay:${Math.min(i * 70, 560)}ms`
+            : `left:${pct(v.position.x, page.width)};top:${pct(v.position.y, page.height)};width:${pct(v.position.width, page.width)};height:${pct(v.position.height, page.height)};animation-delay:${Math.min(i * 70, 560)}ms`}
       >
         {#if v.title && !isText(v) && !isSlicer(v) && !isCardLike(v)}<h2 style="font-size:{textFont}px">{v.title}</h2>{/if}
         <div class="card-body" style={stacked && !isSlicer(v) && !isText(v) ? `height:${stackedHeight(v)}px` : ''}>
@@ -416,8 +441,8 @@
                     oninput={(e) => { dirtyDraft = { ...dirtyDraft, [v.name]: true }; rangeDraft = { ...rangeDraft, [v.name]: { low: rangeDraft[v.name]?.low ?? '', high: (e.target as HTMLInputElement).value } } }} />
                 </div>
                 <div class="slicer-actions">
-                  <button type="button" disabled={busySlicer === v.name} onclick={() => void applyRange(v)}>Apply</button>
-                  <button type="button" class="ghost" disabled={busySlicer === v.name || (!appliedSlicer[v.name] && !(rangeDraft[v.name]?.low || rangeDraft[v.name]?.high))} onclick={() => void clearRange(v)}>Clear</button>
+                  <button type="button" onclick={() => void applyRange(v)}>Apply</button>
+                  <button type="button" class="ghost" disabled={(!appliedSlicer[v.name] && !(rangeDraft[v.name]?.low || rangeDraft[v.name]?.high))} onclick={() => void clearRange(v)}>Clear</button>
                 </div>
               </div>
             {:else if v.slicerMode === 'Relative'}
@@ -449,8 +474,8 @@
                     Include today
                   </label>
                   <div class="slicer-actions">
-                    <button type="button" disabled={busySlicer === v.name} onclick={() => void applyRelative(v)}>Apply</button>
-                    <button type="button" class="ghost" disabled={busySlicer === v.name || !appliedSlicer[v.name]} onclick={() => void clearRelative(v)}>Clear</button>
+                    <button type="button" onclick={() => void applyRelative(v)}>Apply</button>
+                    <button type="button" class="ghost" disabled={!appliedSlicer[v.name]} onclick={() => void clearRelative(v)}>Clear</button>
                   </div>
                 </div>
               </div>
@@ -458,9 +483,7 @@
               <div class="slicer">
                 <div class="slicer-head">
                   <span>{v.title ?? v.fields[0]?.displayName ?? 'Filter'}{(slicerValue[v.name]?.length ?? 0) > 0 ? ` (${slicerValue[v.name].length} selected)` : ''}</span>
-                  {#if (slicerValue[v.name]?.length ?? 0) > 0}
-                    <button type="button" class="slicer-clear" disabled={busySlicer === v.name} onclick={() => void clearSlicer(v)}>Clear</button>
-                  {/if}
+                  <button type="button" class="slicer-clear" disabled={(slicerValue[v.name]?.length ?? 0) === 0} title="Remove every selection in this slicer" onclick={() => void clearSlicer(v)}>Clear all</button>
                 </div>
                 <div class="slicer-options" role="group" aria-label={v.title ?? v.fields[0]?.displayName ?? 'Filter'}>
                   {#each slicerChoices(v) as opt (opt)}
@@ -468,7 +491,6 @@
                       <input
                         type="checkbox"
                         checked={slicerChecked(v, opt)}
-                        disabled={busySlicer === v.name}
                         onchange={(e) => void toggleSlicer(v, opt, (e.target as HTMLInputElement).checked)}
                       />
                       <span>{opt}</span>
@@ -499,6 +521,16 @@
               onpointclick={clickable(v) ? (index, mods) => void pointClick(v, index, mods) : undefined}
               selectedPoints={selected[v.name] ?? []}
             />
+            {#if clickable(v) && (pointOptions[v.name]?.length ?? 0) > 0}
+              <div class="point-buttons" role="group" aria-label={`Data points of ${v.title ?? 'chart'}`}>
+                {#each pointOptions[v.name] as label, pi (label)}
+                  <button type="button" class="point-btn" aria-pressed={(selected[v.name] ?? []).includes(pi)}
+                    onclick={(e) => void pointClick(v, pi, { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey })}>
+                    Filter by {label}
+                  </button>
+                {/each}
+              </div>
+            {/if}
           {/if}
         </div>
       </section>
@@ -553,6 +585,10 @@
   .slicer-head { line-height: 1.1; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .slicer-clear { border: none; background: #eef3f9; color: #173a5e; border-radius: 999px; padding: 2px 10px; font-size: 11px; font-weight: 600; cursor: pointer; flex: none; }
   .slicer-clear:disabled { opacity: .55; cursor: default; }
+  /* Data-point buttons: available to keyboard/AT, visible on focus. */
+  .point-buttons { position: absolute; left: 4px; bottom: 4px; display: flex; flex-wrap: wrap; gap: 4px; max-width: calc(100% - 8px); }
+  .point-btn { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 1px solid #f0b27a; background: #fff4e8; color: #9a4a00; border-radius: 999px; padding: 2px 10px; font-size: 11px; cursor: pointer; }
+  .point-btn:focus-visible { position: static; width: auto; height: auto; clip-path: none; }
   .slicer-empty { font-size: 12px; font-weight: 500; text-transform: none; letter-spacing: 0; }
   .slicer select, .range-row input, .range-row select { padding: 4px 7px; border: 1px solid #cbd8e6; border-radius: 8px; background: #fff; font-size: 12px; color: #173a5e; min-width: 0; }
   .range-row { display: flex; align-items: center; gap: 6px; }
