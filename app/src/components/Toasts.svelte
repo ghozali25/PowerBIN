@@ -26,7 +26,9 @@
   .toasts {
     position: fixed;
     right: 16px;
-    top: 84px;
+    /* Above the page tabs + status bar (zoom slider lives there):
+       toasts stack upward from here and never cover those controls. */
+    bottom: calc(var(--statusbar-height, 26px) + var(--pagetabs-height, 36px) + 12px);
     z-index: 200;
     display: flex;
     flex-direction: column;

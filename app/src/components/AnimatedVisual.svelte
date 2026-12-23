@@ -124,7 +124,11 @@
   let retrySeq = $state(0)
   let viewportSeq = $state(0)
   let hoverPoint = $state<number | null>(null)
+  /** Cursor in viewport (client) coords: the tooltip is portalled to
+   * <body> and fixed-positioned, so no card/editor-canvas overflow or
+   * zoom transform can clip it; placement flips/clamps to viewport. */
   let tipPos = $state<{ x: number; y: number } | null>(null)
+  let viewport = $state({ w: 1280, h: 800 })
   let tipEl = $state<HTMLDivElement | null>(null)
   let tipSize = $state({ w: 220, h: 84 })
   $effect(() => {
@@ -224,8 +228,14 @@
   const renderW = $derived(measured?.w ?? width)
   const renderH = $derived(measured?.h ?? height)
   const tipPlace = $derived(tipPos
-    ? tooltipPlacement(tipPos.x, tipPos.y, renderW, renderH, tipSize.w, tipSize.h)
+    ? tooltipPlacement(tipPos.x, tipPos.y, viewport.w, viewport.h, tipSize.w, tipSize.h)
     : null)
+  /** Move the tooltip node to <body>: inside the card it was clipped
+   * by overflow:hidden (editor treemap at 59% zoom, small cards). */
+  function portal(node: HTMLElement) {
+    document.body.appendChild(node)
+    return { destroy: () => node.remove() }
+  }
 
   // Scroll replay: a chart rendered off-screen (below the fold in the
   // viewer, or outside the editor canvas viewport) finishes its
@@ -336,19 +346,22 @@
         { duration: 1100, easing: ease, fill: 'backwards' },
       )
     })
+    // Fade/pop end at the element's own opacity attribute: animating
+    // to 1 flashed translucent table row bars / heat datums saturated.
+    const ownOpacity = (el: SVGElement) => el.getAttribute('opacity') ?? '1'
     root.querySelectorAll<SVGElement>('.pop').forEach((el, i) => {
       el.style.transformBox = 'fill-box'
       el.style.transformOrigin = 'center'
       el.animate(
         [
           { transform: 'scale(.6)', opacity: '0' },
-          { transform: 'scale(1)', opacity: '1' },
+          { transform: 'scale(1)', opacity: ownOpacity(el) },
         ],
         { duration: 600, delay: Math.min(i * 70, 560), easing: ease, fill: 'backwards' },
       )
     })
     root.querySelectorAll<SVGElement>('.fade').forEach((el, i) => {
-      el.animate([{ opacity: '0' }, { opacity: '1' }], {
+      el.animate([{ opacity: '0' }, { opacity: ownOpacity(el) }], {
         duration: 800,
         delay: Math.min(i * 50, 500),
         easing: ease,
@@ -357,29 +370,56 @@
     })
   }
 
-  /** KPI numbers settle immediately: a count-up reads as a wrong value
-   * (and a screenshot/audit catches the transient). Entrance motion is
-   * opacity/transform only, never the value. */
-  function playCountUp(root: HTMLElement, mine: number) {
+  /** Visible text of an SVG <text> without its <title> child.
+   * textContent includes the title, so restoring it duplicated every
+   * table value ("$25.6K$25.6K", "20242024"). */
+  function visibleText(el: Element): string {
+    const clone = el.cloneNode(true) as Element
+    clone.querySelector('title')?.remove()
+    return clone.textContent ?? ''
+  }
+  /** Set an SVG <text>'s visible text, keeping its <title> tooltip. */
+  function setSvgText(el: Element, text: string) {
+    const title = el.querySelector(':scope > title')
+    if (!title) { el.textContent = text; return }
+    for (const node of [...el.childNodes]) if (node !== title) node.remove()
+    el.appendChild(document.createTextNode(text))
+  }
+
+  /** KPI count-up that always lands on the true value. The old tick
+   * was tied to the render seq: a resize/scroll-replay/filter rerun
+   * bumped seq mid-count and froze the card at $0/blank until the
+   * refetch landed (and forever if rAF stalled in a background tab).
+   * Now the token is per element, a replaced SVG disconnects the old
+   * node, and a safety timer forces the final text. */
+  function playCountUp(root: HTMLElement, _mine: number) {
+    void _mine
     root.querySelectorAll('.countup').forEach((el) => {
       const target = Number(el.getAttribute('data-value') ?? 0)
       const fmt = el.getAttribute('data-format') || null
+      const token = ((el as unknown as { __cu?: number }).__cu ?? 0) + 1
+      ;(el as unknown as { __cu?: number }).__cu = token
+      const current = () => (el as unknown as { __cu?: number }).__cu === token && el.isConnected
+      const finalText = countUpText(target, target, fmt)
       if (reduced() || !Number.isFinite(target)) {
-        el.textContent = formatWithString(target, fmt)
+        setSvgText(el, Number.isFinite(target) ? finalText : formatWithString(target, fmt))
         return
       }
       // Start from the count-up's first frame, not the final text the
       // SVG carries: no flash of the end value, then a jump to ~0.
-      el.textContent = countUpText(0, target, fmt)
+      setSvgText(el, countUpText(0, target, fmt))
       const t0 = performance.now()
       const tick = (t: number) => {
-        if (mine !== seq || !el.isConnected) return
+        if (!current()) return
         const f = Math.min(1, Math.max(0, (t - t0) / 950))
         const v = target * (1 - Math.pow(1 - f, 3))
-        el.textContent = countUpText(f < 1 ? (Number.isInteger(target) ? Math.round(v) : v) : target, target, fmt)
+        setSvgText(el, f < 1
+          ? countUpText(Number.isInteger(target) ? Math.round(v) : v, target, fmt)
+          : finalText)
         if (f < 1) requestAnimationFrame(tick)
       }
       requestAnimationFrame(tick)
+      setTimeout(() => { if (current()) setSvgText(el, finalText) }, 1200)
     })
   }
 
@@ -401,7 +441,11 @@
       const mine = active.includes(idx)
       const isSelected = selected.includes(idx)
       el.style.transition = 'opacity .18s ease, filter .18s ease, transform .18s cubic-bezier(.22,1,.36,1)'
-      el.style.opacity = !active.length || mine ? '' : '0.28'
+      // Translucent datums (table data-bar .16, matrix hit-rect 0) keep
+      // their own opacity: dimming siblings to .28 made them MORE
+      // opaque than the active row and revealed the matrix rect.
+      const ownOpacity = Number(el.getAttribute('opacity') ?? 1)
+      el.style.opacity = ownOpacity <= 0.2 || !active.length || mine ? '' : '0.28'
       el.style.filter = active.length && mine ? 'brightness(1.13) saturate(1.18)' : ''
       // Outline on the shape itself for a cross-filter selection.
       el.style.stroke = isSelected ? '#f97316' : ''
@@ -441,8 +485,9 @@
     if (!host || reactMode) return
     const mine = ++countToken
     const animateText = (el: Element, target: number, fmt: string | null) => {
+      const finalText = countUpText(target, target, fmt)
       if (reduced()) {
-        el.textContent = countUpText(target, target, fmt)
+        setSvgText(el, finalText)
         return
       }
       const t0 = performance.now()
@@ -450,17 +495,21 @@
         if (mine !== countToken || !el.isConnected) return
         const f = Math.min(1, Math.max(0, (t - t0) / 450))
         const v = target * (1 - Math.pow(1 - f, 3))
-        el.textContent = countUpText(f < 1 ? v : target, target, fmt)
+        setSvgText(el, f < 1 ? countUpText(v, target, fmt) : finalText)
         if (f < 1) requestAnimationFrame(tick)
       }
       requestAnimationFrame(tick)
+      // rAF can stall (background tab): never leave a transient value.
+      setTimeout(() => {
+        if (mine === countToken && el.isConnected) setSvgText(el, finalText)
+      }, 700)
     }
     host.querySelectorAll<SVGElement>('svg .bar-label').forEach((el) => {
       const target = Number(el.dataset.value ?? 0)
-      el.dataset.text ??= el.textContent ?? ''
+      el.dataset.text ??= visibleText(el)
       if (hp !== null && Number(el.dataset.index) === hp)
         animateText(el, target, el.dataset.format || null)
-      else el.textContent = el.dataset.text
+      else setSvgText(el, el.dataset.text)
     })
     const center = host.querySelector<SVGElement>('svg .pie-center')
     const centerLabel = host.querySelector<SVGElement>('svg .pie-center-label')
@@ -474,8 +523,8 @@
       const solid = center.getAttribute('opacity') === '0'
       if (solid && hp === null) {
         center.style.opacity = '0'
-        center.textContent = ''
-        if (centerLabel) { centerLabel.style.opacity = '0'; centerLabel.textContent = '' }
+        setSvgText(center, '')
+        if (centerLabel) { centerLabel.style.opacity = '0'; setSvgText(centerLabel, '') }
         return
       }
       animateText(center, target, center.dataset.format || null)
@@ -484,9 +533,9 @@
         if (centerLabel) centerLabel.style.opacity = '1'
       }
       if (centerLabel)
-        centerLabel.textContent = hp !== null && points[hp]
+        setSvgText(centerLabel, hp !== null && points[hp]
           ? points[hp].label
-          : center.dataset.label ?? ''
+          : center.dataset.label ?? '')
     }
     return () => { countToken++ }
   })
@@ -500,7 +549,8 @@
     hoverPoint = hoverIndexAt(pointsChart || chartId, points, xFrac, yFrac, {
       design: pointsDesign, width: r.width, height: r.height, title, island: reactMode,
     })
-    tipPos = { x: e.clientX - r.left, y: e.clientY - r.top }
+    viewport = { w: window.innerWidth, h: window.innerHeight }
+    tipPos = { x: e.clientX, y: e.clientY }
   }
 
   function clearHover() {
@@ -889,11 +939,11 @@
             onfocus={() => {
               hoverPoint = i
               if (host) {
-                const w = host.clientWidth
-                const h = host.clientHeight
+                const r = host.getBoundingClientRect()
+                viewport = { w: window.innerWidth, h: window.innerHeight }
                 tipPos = layout === 'y'
-                  ? { x: w * 0.55, y: ((i + 0.5) / points.length) * h }
-                  : { x: ((i + 0.5) / points.length) * w, y: h * 0.3 }
+                  ? { x: r.left + r.width * 0.55, y: r.top + ((i + 0.5) / points.length) * r.height }
+                  : { x: r.left + ((i + 0.5) / points.length) * r.width, y: r.top + r.height * 0.3 }
               }
             }}
             onblur={clearHover}
@@ -920,6 +970,7 @@
       <div
         class="point-tip"
         role="tooltip"
+        use:portal
         bind:this={tipEl}
         style="transform:translate({tipPlace?.left ?? 4}px,{tipPlace?.top ?? 4}px)"
       >
@@ -1054,10 +1105,14 @@
     border-top: 1px dashed rgb(23 63 95 / 0.45);
   }
   .point-tip {
-    position: absolute;
+    /* Portalled to <body>, fixed to the viewport: flips/clamps in
+       tooltipPlacement, never clipped by the card or editor canvas. */
+    position: fixed;
     left: 0;
     top: 0;
-    max-width: min(280px, calc(100% - 8px), calc(100vw - 16px));
+    max-width: min(280px, calc(100vw - 16px));
+    max-height: calc(100vh - 16px);
+    overflow: hidden;
     overflow-wrap: anywhere;
     padding: 8px 11px;
     border-radius: 10px;
@@ -1068,7 +1123,7 @@
     box-shadow: 0 12px 32px rgb(15 23 42 / 0.3);
     backdrop-filter: blur(6px);
     pointer-events: none;
-    z-index: 4;
+    z-index: 90;
     /* Spring-follow: the panel chases the cursor like bklit's
        motion spring instead of jumping slot to slot. */
     transition: transform 0.16s cubic-bezier(.22,1,.36,1);
