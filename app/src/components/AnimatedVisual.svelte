@@ -20,6 +20,9 @@
     plotSlotGeometry,
     formatWithString,
     renderAnimated,
+    brushSummary,
+    cleanUtilities,
+    utilityOverlaySvg,
   tooltipPlacement,
     type ChartData,
     type HoverPoint,
@@ -110,6 +113,25 @@
             : null,
   )
   const themeDef = $derived(ANIMATED_THEMES[style.theme ?? 'Default'] ?? ANIMATED_THEMES.Default)
+  /** Bklit Utility layers enabled in Format visual (paintbrush tab). */
+  const utilities = $derived(cleanUtilities(style.utilities))
+  let lastData = $state.raw<ChartData | null>(null)
+  let brushRange = $state<{ start: number; end: number } | null>(null)
+  let brushDrag = $state<number | null>(null)
+  let brushedAt = 0
+  // Particle Line drag-scatter (bklit Fig. 01): pointer pos in chart px.
+  let fxPointer: { x: number; y: number } | null = null
+  const brushInfo = $derived(
+    utilities.includes('brush') && lastData && brushRange
+      ? brushSummary(lastData, brushRange.start, brushRange.end)
+      : null,
+  )
+  function brushIndex(event: PointerEvent): number {
+    const el = event.currentTarget as HTMLElement
+    const r = el.getBoundingClientRect()
+    const n = Math.max(1, lastData?.labels.length ?? 1)
+    return Math.max(0, Math.min(n - 1, Math.floor(((event.clientX - r.left) / Math.max(1, r.width)) * n)))
+  }
 
   let svg = $state<string | null>(null)
   let reactHost = $state<HTMLDivElement | null>(null)
@@ -541,7 +563,10 @@
   })
 
   function updateHover(e: PointerEvent) {
-    if (!host || !points.length) return
+    if (!host) return
+    const r0 = host.getBoundingClientRect()
+    if (r0.width && r0.height) fxPointer = { x: e.clientX - r0.left, y: e.clientY - r0.top }
+    if (!points.length) return
     const r = host.getBoundingClientRect()
     if (!r.width || !r.height) return
     const xFrac = (e.clientX - r.left) / r.width
@@ -554,6 +579,7 @@
   }
 
   function clearHover() {
+    fxPointer = null
     hoverPoint = null
     tipPos = null
   }
@@ -641,6 +667,7 @@
       clearHover()
     }
     const effect = style.effect
+    const utils = cleanUtilities(style.utilities)
     const variant = style.gaugeVariant
     const design = effDesign
     const theme = style.theme ?? null
@@ -648,7 +675,7 @@
     const fmtMap = formats
     // A pure resize (dragging a visual, rotating the phone) debounces the
     // refetch instead of firing one per pixel; data changes fetch at once.
-    const fetchKey = animatedRenderKey({ generation, styleVersion, retrySeq, viewportSeq, chart, effect, gaugeVariant: variant, design, theme, visualName })
+    const fetchKey = animatedRenderKey({ generation, styleVersion, retrySeq, viewportSeq, chart, effect, gaugeVariant: variant, design, theme, utilities: utils, visualName })
     const resizeOnly = fetchKey === lastFetchKey
     lastFetchKey = fetchKey
     // Every style choice/change and every filter generation is a fresh
@@ -687,6 +714,7 @@
         return
       }
       const pal = (ANIMATED_THEMES[theme ?? 'Default'] ?? ANIMATED_THEMES.Default).pal
+      lastData = data
       points = hoverPoints(chart, data, { design, height, width, title, formats: fmtMap, palette: pal })
       clearHover()
       pointsChart = chart
@@ -695,7 +723,7 @@
       const sameChart = lastRenderedChart === chart
       let svgStr: string
       try {
-        svgStr = renderAnimated(chart, data, { width, height, title, effect, gaugeVariant: variant, design, theme, formats: fmtMap })
+        svgStr = renderAnimated(chart, data, { width, height, title, effect, gaugeVariant: variant, design, theme, formats: fmtMap, utilities: utils, brushRange: untrack(() => brushRange) })
       } catch {
         unmountIsland()
         clearFx()
@@ -734,7 +762,7 @@
                 : design === 'Glow'
                   ? 'fx-glow'
                   : null
-          if (fxId && fxCanvas) stopFx = startEffect(fxCanvas, fxId, data, { width, height, title, pal })
+          if (fxId && fxCanvas) stopFx = startEffect(fxCanvas, fxId, data, { width, height, title, pal, pointer: () => fxPointer })
         })
       }
       if (!svgForced && !fxChart && !effect && bklitFits(chart, data)) {
@@ -886,6 +914,7 @@
     onpointerdown={updateHover}
     onpointerleave={clearHover}
     onclick={(e) => {
+      if (Date.now() - brushedAt < 250) return
       if (!onpointclick || !points.length || !host) return
       const r = host.getBoundingClientRect()
       const idx = hoverIndexAt(pointsChart || chartId, points,
@@ -909,6 +938,64 @@
       {/key}
     {/if}
     <canvas class="fx-layer" bind:this={fxCanvas}></canvas>
+
+    {#if reactMode && utilities.length && lastData}
+      <!-- Bklit Utility layers over the island (SVG mode embeds them). -->
+      <div class="utility-layer" aria-hidden="true">
+        {@html utilityOverlaySvg(chartId, lastData, {
+          width: renderW, height: renderH, title, utilities,
+          palette: themeDef.pal, ink: themeDef.bg === '#09090b' ? '#e4e4e7' : '#173f5f',
+          dark: themeDef.bg === '#09090b', brushRange,
+        })}
+      </div>
+    {/if}
+
+    {#if utilities.includes('brush') && lastData && (svg || reactMode)}
+      <!-- Brush strip drag: select a datum range, totals update live. -->
+      <div
+        class="brush-hit"
+        role="slider"
+        aria-label="Brush range"
+        aria-valuemin="0"
+        aria-valuemax={Math.max(0, lastData.labels.length - 1)}
+        aria-valuenow={brushInfo?.end ?? 0}
+        tabindex="0"
+        onpointerdown={(e) => {
+          e.stopPropagation()
+          ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+          brushDrag = brushIndex(e)
+          brushRange = { start: brushDrag, end: brushDrag }
+        }}
+        onpointermove={(e) => {
+          if (brushDrag === null) return
+          e.stopPropagation()
+          brushRange = { start: brushDrag, end: brushIndex(e) }
+        }}
+        onpointerup={(e) => {
+          if (brushDrag === null) return
+          e.stopPropagation()
+          brushDrag = null
+          brushedAt = Date.now()
+        }}
+        onkeydown={(e) => {
+          const n = lastData?.labels.length ?? 0
+          if (!n) return
+          const cur = brushRange ?? { start: 0, end: n - 1 }
+          if (e.key === 'ArrowLeft') brushRange = { start: cur.start, end: Math.max(cur.start, cur.end - 1) }
+          else if (e.key === 'ArrowRight') brushRange = { start: cur.start, end: Math.min(n - 1, cur.end + 1) }
+          else if (e.key === 'Escape') brushRange = null
+          else return
+          e.preventDefault()
+          e.stopPropagation()
+        }}
+      ></div>
+      {#if brushInfo}
+        <div class="brush-summary" role="status">
+          <span>Brush {brushInfo.label} · {brushInfo.totals.map((t) => `${t.name} ${formatWithString(t.value, null)}`).join(' · ')}</span>
+          <button type="button" aria-label="Clear brush" onclick={(e) => { e.stopPropagation(); brushRange = null }}>×</button>
+        </div>
+      {/if}
+    {/if}
 
     <!-- No selection box: the datum itself is highlighted (SVG datum
          effect / island selectedIndices), siblings dimmed. -->
@@ -1036,6 +1123,51 @@
     width: 100%;
     height: 100%;
     pointer-events: none;
+  }
+  .utility-layer {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+  .brush-hit {
+    position: absolute;
+    left: 52px;
+    right: 16px;
+    bottom: 16px;
+    height: 24px;
+    cursor: ew-resize;
+    touch-action: none;
+  }
+  .brush-hit:focus-visible {
+    outline: 2px solid #118dff;
+    outline-offset: 2px;
+  }
+  .brush-summary {
+    position: absolute;
+    left: 52px;
+    bottom: 44px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: calc(100% - 68px);
+    padding: 3px 8px;
+    border-radius: 6px;
+    background: #101828;
+    color: #fff;
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .brush-summary button {
+    border: none;
+    background: transparent;
+    color: #fff;
+    cursor: pointer;
+    font-size: 14px;
+    line-height: 1;
+    padding: 0;
   }
   .skeleton {
     position: absolute;
