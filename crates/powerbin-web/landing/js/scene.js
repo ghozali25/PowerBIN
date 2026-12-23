@@ -434,7 +434,7 @@ function frame() {
   const intro = ease(clamp01(S.intro));
 
   // hero: right of the headline; statement: drifts left & recedes; morph: right column; cta: rises center
-  let tx = mob ? 0 : 2.35, ty = mob ? 1.55 : 0.05, ts = mob ? 0.78 : 1;
+  let tx = mob ? 0 : 3.15, ty = mob ? 1.95 : 0.05, ts = mob ? 0.62 : 0.82;
   tx = lerp(tx, mob ? 0 : 3.35, h); ty = lerp(ty, mob ? 2.5 : -0.35, h); ts = lerp(ts, mob ? 0.5 : 0.66, h);
   tx = lerp(tx, mob ? 0 : 2.4, mi); ty = lerp(ty, mob ? 1.85 : 0, mi); ts = lerp(ts, mob ? 0.5 : 0.95, mi);
   // the fabric is wide: pull it in and lift it a little

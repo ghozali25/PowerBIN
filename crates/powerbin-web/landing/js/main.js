@@ -10,7 +10,10 @@
   const hasGsap = typeof gsap !== 'undefined';
   const swalBase = { confirmButtonColor: '#f97316', cancelButtonColor: '#64748b', background: '#16213a', color: '#f4f7fc' };
   const toast = (icon, title) => window.Swal && Swal.fire({ ...swalBase, toast: true, position: 'bottom-end', icon, title, showConfirmButton: false, timer: 3000, timerProgressBar: true });
-  if (hasGsap) gsap.registerPlugin(ScrollTrigger, SplitText);
+  const hasST = typeof ScrollTrigger !== 'undefined';
+  const hasSplit = typeof SplitText !== 'undefined';
+  if (hasGsap && hasST) gsap.registerPlugin(ScrollTrigger);
+  if (hasGsap && hasSplit) gsap.registerPlugin(SplitText);
 
   /* ---------- Dashboard management table (live from this server) ---------- */
   const rowsEl = $('#dashRows'), countEl = $('#dashCount'), searchEl = $('#dashSearch'), pagerEl = $('#dashPager');
@@ -32,7 +35,7 @@
       return `<tr>
         <td><a href="/d/${esc(d.slug)}"><strong>${esc(d.title)}</strong></a></td>
         <td>${esc(d.source || '—')}</td>
-        <td><a class="dash-url" href="/d/${esc(d.slug)}">${esc(url)}</a> <button type="button" class="dash-act" data-copy="${esc(url)}" title="Copy URL" aria-label="Copy URL for ${esc(d.title)}">Copy</button> <span class="copy-status" role="status" aria-live="polite"></span></td>
+        <td class="dash-url-cell"><a class="dash-url" href="/d/${esc(d.slug)}">${esc(url)}</a> <button type="button" class="dash-act" data-copy="${esc(url)}" title="Copy URL" aria-label="Copy URL for ${esc(d.title)}">Copy</button> <span class="copy-status" role="status" aria-live="polite"></span></td>
         <td>${esc((d.updated || '').slice(0, 10) || '—')}</td>
         <td class="dash-actions">
           <a class="dash-act" href="/d/${esc(d.slug)}" title="Open" aria-label="Open ${esc(d.title)}">↗</a>
@@ -54,7 +57,7 @@
         await navigator.clipboard.writeText(b.dataset.copy);
         b.textContent = 'Copied';
         const note = b.parentElement.querySelector('.copy-status');
-        if (note) note.textContent = 'Copied';
+        if (note) note.textContent = 'URL copied to clipboard';
         setTimeout(() => { b.textContent = 'Copy'; if (note) note.textContent = ''; }, 2000);
       }
       catch { Swal.fire({ ...swalBase, title: 'Copy this URL', input: 'text', inputValue: b.dataset.copy }); }
@@ -167,7 +170,11 @@
     }
   });
 
-  if (!hasGsap) return;
+  if (!hasGsap || !hasST) {
+    // No animation library: never leave hero copy hidden.
+    $$('[data-hero-fade]').forEach((e) => { e.style.opacity = 1; });
+    return;
+  }
 
   /* ---------- Smooth scroll ---------- */
   let lenis = null;
@@ -253,15 +260,31 @@
       showStage(0);
       return;
     }
+    // Scroll replay: entrance animations play once per viewport entry.
+    // Leaving re-arms the element; staying visible never loops. The
+    // first entry plays the (paused) tween, later entries restart it.
+    const replayOnEnter = (el, tween, startArmed = true) => {
+      if (!el || !tween) return;
+      let armed = startArmed;
+      new IntersectionObserver((entries) => {
+        entries.forEach((en) => {
+          if (en.isIntersecting && en.intersectionRatio >= 0.15) {
+            if (armed) tween.restart();
+            armed = false;
+          } else if (!en.isIntersecting) armed = true;
+        });
+      }, { threshold: [0, 0.15] }).observe(el);
+    };
     const h1 = $('.hero h1');
-    SplitText.create(h1, {
+    if (hasSplit) SplitText.create(h1, {
       type: 'words,lines', mask: 'lines', autoSplit: true,
       onSplit(self) {
         return gsap.from(self.words, { yPercent: 115, rotate: 4, opacity: 0, duration: 1.25, ease: 'expo.out', stagger: 0.075, delay: 0.25 });
       },
     });
-    gsap.fromTo('[data-hero-fade]', { y: 26, opacity: 0, filter: 'blur(6px)' },
+    const heroFade = gsap.fromTo('[data-hero-fade]', { y: 26, opacity: 0, filter: 'blur(6px)' },
       { y: 0, opacity: 1, filter: 'blur(0px)', duration: 1.1, ease: 'power3.out', stagger: 0.09, delay: 0.55, clearProps: 'filter' });
+    replayOnEnter($('.hero'), heroFade, false);
     gsap.from('.nav', { y: -30, opacity: 0, duration: 1, ease: 'power3.out', delay: 0.2 });
     const startIntro = () => window.LUMEN && window.LUMEN.intro && window.LUMEN.intro();
     window.LUMEN ? startIntro() : addEventListener('lumen:ready', startIntro, { once: true });
@@ -302,14 +325,19 @@
     $$('[data-split]').forEach((el) => SplitText.create(el, {
       type: 'lines', mask: 'lines', autoSplit: true,
       onSplit(self) {
-        return gsap.from(self.lines, { yPercent: 105, duration: 1.15, ease: 'expo.out', stagger: 0.1, scrollTrigger: { trigger: el, start: 'top 86%' } });
+        const tween = gsap.from(self.lines, { yPercent: 105, duration: 1.15, ease: 'expo.out', stagger: 0.1, paused: true });
+        replayOnEnter(el, tween);
+        return tween;
       },
     }));
-    $$('[data-reveal-one]').forEach((el) => gsap.from(el, { y: 24, opacity: 0, duration: 1, ease: 'power3.out', delay: 0.15, scrollTrigger: { trigger: el, start: 'top 88%' } }));
-    $$('[data-reveal]').forEach((g) => gsap.fromTo(g.children, { y: 50, opacity: 0 }, { y: 0, opacity: 1, duration: 1, ease: 'power3.out', stagger: 0.08, clearProps: 'transform,opacity', scrollTrigger: { trigger: g, start: 'top 84%' } }));
+    $$('[data-reveal-one]').forEach((el) => replayOnEnter(el,
+      gsap.from(el, { y: 24, opacity: 0, duration: 1, ease: 'power3.out', delay: 0.15, paused: true })));
+    $$('[data-reveal]').forEach((g) => replayOnEnter(g,
+      gsap.fromTo(g.children, { y: 50, opacity: 0 }, { y: 0, opacity: 1, duration: 1, ease: 'power3.out', stagger: 0.08, paused: true })));
 
     gsap.fromTo('.cta h2', { scale: 0.92 }, { scale: 1, ease: 'none', scrollTrigger: { trigger: '.cta', start: 'top bottom', end: 'top 20%', scrub: true } });
-    gsap.from('.wordmark', { yPercent: 40, opacity: 0, ease: 'none', scrollTrigger: { trigger: '.footer', start: 'top bottom', end: 'bottom bottom', scrub: true } });
+    replayOnEnter($('.footer'),
+      gsap.from('.wordmark', { yPercent: 40, opacity: 0, duration: 1, ease: 'power3.out', paused: true }));
 
     addEventListener('load', () => ScrollTrigger.refresh());
   };
