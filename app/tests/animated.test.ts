@@ -30,7 +30,7 @@ import {
   FIDELITY,
   AUTO_ANIMATED,
 } from '../src/lib/animated.ts'
-import { slicerOptionLabel, slicerWireValue, visualDataKey, visualDataLatestKey } from '../src/lib/dashboard.ts'
+import { shouldRetryVisualData, slicerOptionLabel, slicerWireValue, visualDataKey, visualDataLatestKey } from '../src/lib/dashboard.ts'
 
 const data = chartData('Month,Sales,Qty\nJan,100,10\nFeb,160,14\nMar,90,8\nApr,220,20\n')
 
@@ -1333,6 +1333,14 @@ test('visual-data fetch identity: generation separates stale fetches, lane cance
   // filter mutation) cancels the stale one for the same visual only.
   assert.equal(visualDataLatestKey(1, 2, 'fedfc'), visualDataLatestKey(1, 2, 'fedfc'))
   assert.notEqual(visualDataLatestKey(1, 2, 'fedfc'), visualDataLatestKey(1, 2, '51517'))
+  // A lane-loser cancelled during initial load retries while it is
+  // still the latest fetch; a fetch a slicer mutation cancelled on
+  // purpose (or one superseded by a newer generation) never does.
+  assert.equal(shouldRetryVisualData('Cancelled: the operation was cancelled', 1, true, false), true)
+  assert.equal(shouldRetryVisualData('Cancelled: the operation was cancelled', 1, true, true), false)
+  assert.equal(shouldRetryVisualData('Cancelled: the operation was cancelled', 1, false, false), false)
+  assert.equal(shouldRetryVisualData('Cancelled: the operation was cancelled', 3, true, false), false)
+  assert.equal(shouldRetryVisualData('query failed', 1, true, false), false)
 })
 
 test('other PBIX charts: decomposition branches by last dimension, short single KPI fits', () => {
