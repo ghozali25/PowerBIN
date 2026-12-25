@@ -22,13 +22,13 @@ export const ANIMATED_CHARTS: AnimatedChart[] = [
   { id: 'bar', label: 'Bar Chart', fidelity: ['barChart', 'columnChart', 'clusteredBarChart', 'clusteredColumnChart', 'stackedBarChart', 'stackedColumnChart', 'hundredPercentStackedBarChart', 'hundredPercentStackedColumnChart'], isNew: false },
   { id: 'boxplot', label: 'Box Plot Chart', fidelity: [], isNew: true, note: 'Quartiles computed from the visual rows.' },
   { id: 'candlestick', label: 'Candlestick Chart', fidelity: [], isNew: true, note: 'Uses first four numeric columns as O/H/L/C when present, else derives from the value series.' },
-  { id: 'choropleth', label: 'Choropleth Chart', fidelity: ['filledMap', 'shapeMap'], isNew: false, note: 'Tile-grid choropleth from category values; no world geometry shipped, so regions are tiles, not map shapes.' },
+  { id: 'choropleth', label: 'Choropleth Chart', fidelity: ['filledMap', 'shapeMap'], isNew: false, note: 'Flat world map: countries coloured by value, quantile legend, zoom.' },
   { id: 'composed', label: 'Composed Chart', fidelity: ['lineStackedColumnComboChart', 'lineClusteredColumnComboChart'], isNew: false },
   { id: 'funnel', label: 'Funnel Chart', fidelity: ['funnel'], isNew: false },
   { id: 'gantt', label: 'Gantt Chart', fidelity: [], isNew: true, note: 'Bars span start..end numeric columns when two exist, else value-length bars.' },
   { id: 'gauge', label: 'Gauge', fidelity: ['gauge'], isNew: false, note: '13 design variants from PowerBA.' },
-  { id: 'globe', label: 'Globe Chart', fidelity: [], isNew: false, note: 'Bklit globe: rotating sphere, country buckets, markers, Globe/Map morph.' },
-  { id: 'globebklit', label: 'Globe Chart Bklit', fidelity: ['map', 'azureMap'], isNew: false, note: 'Bklit globe: rotating sphere, country buckets, markers, Globe/Map morph.' },
+  { id: 'globe', label: 'Globe Chart PowerBA', fidelity: [], isNew: false, note: 'PowerBA globe: grey land on blue ocean, orange pins, facing-viewer panel, Globe/Map morph.' },
+  { id: 'globebklit', label: 'Globe Chart Bklit', fidelity: ['map', 'azureMap'], isNew: false, note: 'Bklit globe: quantile buckets, hatch on no-data countries, dark markers, Globe/Map morph.' },
   { id: 'heatmap', label: 'Heatmap Chart', fidelity: [], isNew: true },
   { id: 'line', label: 'Line Chart', fidelity: ['lineChart'], isNew: false },
   { id: 'live', label: 'Live Line Chart', fidelity: [], isNew: true, note: 'Animated sweep over the value series (live pulse), data itself is the visual data.' },
@@ -92,7 +92,7 @@ export const ANIMATED_DESIGNS: Record<string, string[]> = {
   sankey: ['Curved', 'Straight', 'Glow', 'Mono'],
   sunburst: ['Two Ring', 'One Ring', 'Exploded', 'Glow'],
   choropleth: ['Blue', 'Teal', 'Mono', 'Hatch'],
-  globe: ['Bklit', 'Mono', 'Glow'],
+  globe: ['PowerBA', 'Mono', 'Glow'],
   globebklit: ['Bklit', 'Mono', 'Glow'],
   live: ['Area', 'Line', 'Glow'],
   particle: ['Particles', 'Trail', 'Glow'],
@@ -2038,14 +2038,17 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       }).join('')
     }
     case 'globe': case 'globebklit': {
-      // Bklit globe fallback (labels are not countries, so the island
-      // cannot place them): same pale sphere, thin graticule, quantile
-      // blue buckets and ink markers with a pulse ring as GlobeChart.
-      const legendRows = Math.ceil(Math.min(labels.length, 6) / (w < 340 ? 2 : 3))
-      const legendH = legendRows * 15 + 10
-      const R = Math.max(12, Math.min(w, h - top - legendH) / 2 - 10)
-      const cy = top + (h - top - legendH) / 2
-      const shown = Math.min(12, vals.length)
+      // Globe fallback (island unavailable). The two globes stay
+      // distinct even here: PowerBA = blue ocean sphere + orange
+      // pins with stems; Bklit = pale sphere + quantile bucket
+      // bubbles + ink markers. Every category gets a mark: the old
+      // 12-bubble cap dropped the 13th alphabetical city, which on
+      // the unfiltered Store map was Seattle, the largest store.
+      const powerba = id === 'globe' && DESIGN !== 'Mono' && DESIGN !== 'Glow'
+      const lay = globeLegendLayout(labels, vals, w, h)
+      const R = Math.max(12, Math.min(w, h - top - lay.legendH) / 2 - 10)
+      const cy = top + (h - top - lay.legendH) / 2
+      const shown = vals.length
       const ramp = DESIGN === 'Mono'
         ? ['#a1a1aa', '#71717a', '#52525b', '#3f3f46', '#09090b']
         : DESIGN === 'Glow'
@@ -2058,22 +2061,42 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         return ramp[i]
       }
       let s = `<defs><radialGradient id="globe-sphere" cx="35%" cy="35%" r="80%">` +
-        `<stop offset="0%" stop-color="#eef4fb"/><stop offset="100%" stop-color="#d7e6f5"/></radialGradient></defs>` +
+        (powerba
+          ? `<stop offset="0%" stop-color="#dbeafe"/><stop offset="100%" stop-color="#93c5fd"/>`
+          : `<stop offset="0%" stop-color="#eef4fb"/><stop offset="100%" stop-color="#d7e6f5"/>`) +
+        `</radialGradient></defs>` +
         `<circle class="fade" cx="${cx}" cy="${cy}" r="${R}" fill="url(#globe-sphere)" stroke="#c8d6e2"/>`
       for (let i = -2; i <= 2; i++) {
         s += `<ellipse cx="${cx}" cy="${cy}" rx="${R * Math.abs(Math.cos((i * Math.PI) / 6))}" ry="${R}" fill="none" stroke="rgba(14,116,144,.16)"/>`
         s += `<ellipse cx="${cx}" cy="${cy + (R * i) / 3}" rx="${R * Math.sqrt(Math.max(0, 1 - (i / 3) ** 2))}" ry="${R * 0.18}" fill="none" stroke="rgba(14,116,144,.16)"/>`
       }
+      const bubbleBase = shown > 20 ? 4 : shown > 8 ? 5 : 7
+      const bubbleSpan = shown > 8 ? 6 : 8
       s += vals.slice(0, shown).map((v, i) => {
         const ang = (i / Math.max(shown, 1)) * Math.PI * 2 - Math.PI / 2
         const rr = R * (0.35 + ((i * 37) % 55) / 100)
         const x = cx + rr * Math.cos(ang), y = cy + rr * Math.sin(ang) * 0.8
         const title = `<title>${esc(labels[i] ?? '')}: ${fmtSeries(d.series[0]?.name, v)}</title>`
-        return `<circle class="fade" cx="${x}" cy="${y}" r="${7 + (8 * Math.abs(v)) / max}" fill="${bucket(v)}" opacity=".85">${title}</circle>` +
+        if (powerba) {
+          // Orange pin: stem outward from the sphere centre, head
+          // sized by value (catalog globe() geometry).
+          const dist = Math.hypot(x - cx, y - cy) || 1
+          const len = 6 + 22 * Math.pow(Math.abs(v) / max, 0.4)
+          const ex = Math.max(2, Math.min(w - 2, x + ((x - cx) / dist) * len))
+          const ey = Math.max(2, Math.min(h - 2, y + ((y - cy) / dist) * len))
+          return `<line x1="${x}" y1="${y}" x2="${ex}" y2="${ey}" stroke="#f97316" stroke-width="2.4" stroke-linecap="round"/>` +
+            `<circle class="pop datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" style="animation-delay:${i * 70}ms" cx="${x}" cy="${y}" r="${3 + 4 * Math.pow(Math.abs(v) / max, 0.5)}" fill="#f97316" stroke="#fff" stroke-width="1.6">${title}</circle>`
+        }
+        return `<circle class="fade" cx="${x}" cy="${y}" r="${bubbleBase + (bubbleSpan * Math.abs(v)) / max}" fill="${bucket(v)}" opacity=".85">${title}</circle>` +
           `<circle class="pop datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" style="animation-delay:${i * 70}ms" cx="${x}" cy="${y}" r="3.6" fill="#173f5f" stroke="#fff" stroke-width="1.6">${title}</circle>`
       }).join('')
-      return s + legend(labels, vals, w, h, d.series[0]?.name, false,
-        labels.map((_, i) => bucket(vals[i] ?? 0)))
+      // Legend ranks by value, not alphabet: the largest store leads
+      // and only the smallest fall into "+N more".
+      return s + legend(
+        lay.order.map((i) => labels[i]), lay.order.map((i) => vals[i] ?? 0),
+        w, h, d.series[0]?.name, false,
+        lay.order.map((i) => powerba ? '#f97316' : bucket(vals[i] ?? 0)),
+        { shownCount: lay.shownCount, perRow: lay.perRow })
     }
     case 'kpi': case 'card': {
       // PowerBA KPI Card: 12 themes (designs.html kpiThemes), each with its
@@ -2692,26 +2715,48 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
   }
 }
 
-function legend(labels: string[], vals: number[], w: number, h: number, seriesName?: string, share: boolean | 'max' = false, colors?: string[]): string {
-  const perRow = w < 340 ? 2 : 3, cw = (w - 24) / perRow
+/** Globe legend layout, shared by the SVG globe and its hover centres
+ * so the reserved band and the drawn band agree. Entries rank by
+ * value (largest first): alphabetical order hid Seattle, the largest
+ * store, behind "+7 more" on the unfiltered Store map. Two columns
+ * under 480px so "Salt Lake City $26.5K" keeps its value. */
+function globeLegendLayout(labels: string[], vals: number[], w: number, h: number) {
+  const order = labels.map((_, i) => i)
+    .sort((a, b) => Math.abs(vals[b] ?? 0) - Math.abs(vals[a] ?? 0) || a - b)
+  const perRow = w >= 480 ? 3 : w >= 220 ? 2 : 1
+  const maxRows = Math.max(1, Math.floor((h - 70) / 15))
+  const shownCount = Math.min(labels.length, 8, perRow * maxRows)
+  const rows = Math.ceil(shownCount / perRow)
+  return { order, perRow, shownCount, rows, legendH: rows * 15 + 10 }
+}
+
+function legend(labels: string[], vals: number[], w: number, h: number, seriesName?: string, share: boolean | 'max' = false, colors?: string[], opts?: { shownCount?: number; perRow?: number }): string {
+  const perRow = opts?.perRow ?? (w < 340 ? 2 : 3), cw = (w - 24) / perRow
   // Short cards: fewer legend rows (the rest is "+N more"), never a band
   // that starts above the plot or off the card.
   const maxRows = Math.max(1, Math.floor((h - 70) / 15))
-  const shownCount = Math.min(labels.length, 6, perRow * maxRows)
+  const shownCount = Math.min(labels.length, opts?.shownCount ?? 6, perRow * maxRows)
   const items = labels.slice(0, shownCount)
   const magTotal = vals.reduce((a, v) => a + Math.abs(v), 0)
   const magMax = Math.max(...vals.map(Math.abs), 1e-9)
   const rows = Math.ceil(items.length / perRow)
   const bandY = Math.max(24, h - 8 - rows * 15)
   const hidden = labels.length - items.length
+  const texts = items.map((lab, i) => {
+    const pct = share === 'max' ? ` · ${((Math.abs(vals[i]) / magMax) * 100).toFixed(0)}% of max`
+      : share && magTotal > 0 ? ` · ${((Math.abs(vals[i]) / magTotal) * 100).toFixed(1)}%` : ''
+    return `${String(lab)} ${fmtSeries(seriesName, vals[i])}${pct}`
+  })
+  // Shrink the font before truncating: a cut value ("Burlington
+  // $14.…", "Salt Lake City …") is worse than 8.5px text.
+  const longest = Math.max(...texts.map((t) => t.length), 1)
+  const fs = Math.max(8, Math.min(10, (cw - 20) / (longest * 0.58)))
   // Opaque band so legend text never sits on top of the chart itself.
   return `<rect x="6" y="${bandY - 3}" width="${w - 12}" height="${rows * 15 + 8}" rx="6" fill="${BG}" opacity=".92"/>`
-    + items.map((lab, i) => {
+    + items.map((_lab, i) => {
       const x = 12 + (i % perRow) * cw, y = bandY + Math.floor(i / perRow) * 15
-      const pct = share === 'max' ? ` · ${((Math.abs(vals[i]) / magMax) * 100).toFixed(0)}% of max`
-        : share && magTotal > 0 ? ` · ${((Math.abs(vals[i]) / magTotal) * 100).toFixed(1)}%` : ''
-      const text = `${String(lab)} ${fmtSeries(seriesName, vals[i])}${pct}`
-      return `<rect x="${x}" y="${y}" width="9" height="9" rx="2" fill="${colors?.[i] ?? colorFor(i)}"/><text x="${x + 13}" y="${y + 8}" class="l"><title>${esc(text)}</title>${esc(fitText(text, cw - 20, 10))}</text>`
+      const text = texts[i]
+      return `<rect x="${x}" y="${y}" width="9" height="9" rx="2" fill="${colors?.[i] ?? colorFor(i)}"/><text x="${x + 13}" y="${y + 8}" class="l" style="font-size:${fs.toFixed(1)}px"><title>${esc(text)}</title>${esc(fitText(text, cw - 20, fs))}</text>`
     }).join('')
     // "+N more" is its own untruncated note, not a suffix fitText eats.
     + (hidden > 0 ? `<text x="${w - 10}" y="${bandY - 6}" text-anchor="end" class="l">+${hidden} more</text>` : '')
@@ -3505,7 +3550,11 @@ export function hoverPoints(
   const caps: Record<string, number> = {
     funnel: fitRows(18), gantt: fitRows(16), bullet: fitRows(16), lollipop: fitRows(16),
     multirow: fitRows(18), chord: 10, network: 10, decomposition: 10,
-    globe: 12, globebklit: 12, radial: 8, activity: 6, radar: 12,
+    // No globe cap: the island and the SVG fallback draw every
+    // category, so every datum keeps its data-point button. The old
+    // cap of 12 dropped Seattle (13th alphabetical, largest store)
+    // from keyboard access and cross-filter on the Store map.
+    radial: 8, activity: 6, radar: 12,
   }
   if (chart === 'bar' && opts.design === 'Horizontal') caps.bar = Math.max(1, Math.floor((height - top - 34) / Math.max(16, data.series.length * 11 + 6)))
   if (chart === 'linear') caps.linear = (opts.design ?? '').includes('Vertical')
@@ -3567,8 +3616,8 @@ export function hoverPoints(
   const centreFor = (pos: number, count: number): { x: number; y: number } | undefined => {
     const cx = width / 2
     if (chart === 'globe' || chart === 'globebklit') {
-      const legendRows = Math.ceil(Math.min(data.labels.length, 6) / (width < 340 ? 2 : 3))
-      const legendH = legendRows * 15 + 10
+      const { legendH } = globeLegendLayout(
+        data.labels.map(String), data.series[0]?.values ?? [], width, height)
       const R = Math.max(12, Math.min(width, height - top - legendH) / 2 - 10)
       const cy = top + (height - top - legendH) / 2
       const ang = (pos / Math.max(count, 1)) * Math.PI * 2 - Math.PI / 2
@@ -3686,6 +3735,14 @@ export function hoverIndexAt(
 ): number | null {
   const n = points.length
   if (!n) return null
+  // Geo islands place markers by real coordinates (and rotate), so
+  // the SVG fallback's invented datum centres must never pick the
+  // cross-filter category: clicking Seattle's marker filtered
+  // whichever city owned the nearest invented centre. The island
+  // owns its tooltip; exact filtering stays on the data-point
+  // buttons (keyboard) until marker clicks report their category.
+  if (opts.island && (chart === 'globe' || chart === 'globebklit' || chart === 'choropleth'))
+    return null
   const width = opts.width ?? 420
   const height = opts.height ?? 300
   const top = opts.title && chart !== 'kpi' && chart !== 'card' && chart !== 'multirow' ? 30 : 10
