@@ -57,7 +57,11 @@ import {
   GlobeViewToggle,
   GlobeZoomControls,
 } from "./bklit-src/charts/globe";
-import { useGlobeInteraction } from "./bklit-src/charts/globe/globe-context";
+import {
+  useGlobe,
+  useGlobeInteraction,
+  useGlobeStable,
+} from "./bklit-src/charts/globe/globe-context";
 import { useChoroplethInteraction } from "./bklit-src/charts/choropleth/choropleth-context";
 import { ChartStatFlow } from "./bklit-src/charts/chart-stat-flow";
 import { TooltipContent } from "./bklit-src/charts/tooltip";
@@ -116,18 +120,22 @@ const Empty = () => <div style={centerNote}>No data</div>;
 /** Measure the card so fixed-geometry charts (mercator scale, square
     heatmap cells, gantt rows) can be sized to fill it exactly. */
 function useBox<T extends HTMLElement>() {
-  const ref = useRef<T>(null);
   const [box, setBox] = useState<[number, number]>([0, 0]);
-  useEffect(() => {
-    const el = ref.current;
+  const roRef = useRef<ResizeObserver | null>(null);
+  // Callback ref: geo renderers first return a loading note with no
+  // measured div, so a mount-only effect saw ref=null and never
+  // observed (box stayed 0x0, small-card layout never engaged).
+  const ref = React.useCallback((el: T | null) => {
+    roRef.current?.disconnect();
+    roRef.current = null;
     if (!el) return;
     const apply = () => setBox((prev) =>
       prev[0] === el.clientWidth && prev[1] === el.clientHeight
         ? prev : [el.clientWidth, el.clientHeight]);
     const ro = new ResizeObserver(apply);
+    roRef.current = ro;
     ro.observe(el);
     apply();
-    return () => ro.disconnect();
   }, []);
   return { ref, w: box[0], h: box[1] };
 }
@@ -163,13 +171,14 @@ const selSet = (d: Data) => new Set(d.selectedIndices ?? []);
 
 /** Counting header: NumberFlow counts the total at rest and counts to the
  * hovered / selected datum (same centre behaviour as pie/ring/sparkline). */
-function CountHeader({ d, j = 0, value, label }: {
-  d: Data; j?: number; value: number; label: string;
+function CountHeader({ d, j = 0, value, label, compact }: {
+  d: Data; j?: number; value: number; label: string; compact?: boolean;
 }) {
   return (
     <div style={{
-      flex: "none", height: 38, display: "flex", flexDirection: "column",
-      alignItems: "center", justifyContent: "center", lineHeight: 1.15,
+      flex: "none", height: compact ? 22 : 38, display: "flex",
+      flexDirection: compact ? "row" : "column", gap: compact ? 6 : 0,
+      alignItems: compact ? "baseline" : "center", justifyContent: "center", lineHeight: 1.15,
       overflow: "hidden", padding: "0 8px",
     }}>
       <ChartStatFlow
@@ -177,8 +186,8 @@ function CountHeader({ d, j = 0, value, label }: {
         label={trunc(label, 64)}
         prefix={countPrefix(d, j)}
         formatOptions={{ notation: "compact", maximumFractionDigits: 2 } as any}
-        valueClassName="text-xl font-bold"
-        labelClassName="text-[11px]"
+        valueClassName={compact ? "text-base font-bold leading-none" : "text-xl font-bold"}
+        labelClassName={compact ? "text-[10px] leading-none" : "text-[11px]"}
       />
     </div>
   );
@@ -1496,7 +1505,7 @@ function QuantileLegend({ ramp, thresholds, hatch, inline, format = compact }: {
       position: "absolute", left: 10, bottom: 8, zIndex: 6, pointerEvents: "none",
       // Row-wrap, not a 6-row column: in a dashboard-height card the
       // column legend covered the sphere's lower-left quadrant.
-      display: "flex", flexWrap: "wrap", gap: "2px 10px", maxWidth: "min(320px, 64%)",
+      display: "flex", flexWrap: "wrap", gap: "2px 10px", maxWidth: "min(320px, 52%)",
       fontSize: 10, fontWeight: 600, color: "var(--chart-label)",
       background: "color-mix(in oklch, var(--background) 82%, transparent)",
       borderRadius: 8, padding: "6px 8px",
@@ -1646,6 +1655,117 @@ function GlobeHoverReporter({ geo, onHover }: {
   return null;
 }
 
+interface FacingEntry {
+  key: string; label: string; coordinates: [number, number]; value: number;
+}
+/** Facing-viewer panel (PowerBA/catalog parity): destinations on the
+ * visible hemisphere, nearest centre first; flat view lists the top
+ * destinations by value. Rows fly to the destination. Updates are
+ * throttled and only re-render when the facing set changes, so the
+ * auto-spin does not churn React every frame. */
+function GlobeFacingPanel({ entries, format, compact }: {
+  entries: FacingEntry[]; format: (v: number) => string; compact?: boolean;
+}) {
+  const { registerDrawer, height } = useGlobeStable();
+  const api = useGlobe();
+  // Small dashboard cards (Store map ~305x190 globe area) cannot
+  // carry the tall catalog panel: fewer rows, short title, so the
+  // panel never covers the toggle/zoom or the whole sphere.
+  const maxRows = height >= 420 ? 6 : height >= 300 ? 4 : 3;
+  const small = height < 300;
+  const [panel, setPanel] = useState<{ title: string; rows: FacingEntry[] } | null>(null);
+  const [open, setOpen] = useState(false);
+  const last = useRef({ key: "", at: 0 });
+  useEffect(() => registerDrawer(({ centre, clipAngle }) => {
+    const now = performance.now();
+    if (now - last.current.at < 160) return;
+    last.current.at = now;
+    let title: string;
+    let rows: FacingEntry[];
+    if (clipAngle === null) {
+      title = "Destinations · tap to fly";
+      rows = [...entries].sort((a, b) => Math.abs(b.value) - Math.abs(a.value)).slice(0, maxRows);
+    } else {
+      const rad = Math.PI / 180;
+      const zOf = (e: FacingEntry) => {
+        const dLat = (e.coordinates[1] - centre[1]) * rad;
+        const dLon = (e.coordinates[0] - centre[0]) * rad;
+        const a = Math.sin(dLat / 2) ** 2
+          + Math.cos(centre[1] * rad) * Math.cos(e.coordinates[1] * rad)
+          * Math.sin(dLon / 2) ** 2;
+        return Math.cos(2 * Math.asin(Math.min(1, Math.sqrt(a))));
+      };
+      const scored = entries.map((e) => ({ e, z: zOf(e) })).sort((a, b) => b.z - a.z);
+      const facing = scored.filter((x) => x.z > 0.3).slice(0, maxRows);
+      if (facing.length) {
+        title = "Facing viewer · tap to fly";
+        rows = facing.map((x) => x.e);
+      } else {
+        title = "Nearest destinations · tap to fly";
+        rows = scored.slice(0, Math.min(3, maxRows)).map((x) => x.e);
+      }
+    }
+    const key = `${title}|${rows.map((r) => r.key).join(",")}`;
+    if (key === last.current.key) return;
+    last.current.key = key;
+    setPanel(rows.length ? { title, rows } : null);
+  }), [registerDrawer, entries, maxRows]);
+  if (!panel) return null;
+  if (small && !open) {
+    return (
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        style={{
+          position: "absolute", right: compact ? 4 : 8, bottom: compact ? 4 : 8, zIndex: 6,
+          background: "color-mix(in oklch, var(--background) 94%, transparent)",
+          border: "1px solid var(--border, #d7e1ea)", borderRadius: 999,
+          padding: compact ? "2px 7px" : "4px 10px", cursor: "pointer",
+          fontSize: compact ? 9 : 10, fontWeight: 700, letterSpacing: ".04em",
+          textTransform: "uppercase", color: "var(--chart-label)",
+        }}
+      >Facing viewer</button>
+    );
+  }
+  return (
+    <div style={{
+      position: "absolute", right: 8, bottom: 8, zIndex: 6,
+      width: small ? 140 : 176, maxWidth: "46%",
+      background: "color-mix(in oklch, var(--background) 94%, transparent)",
+      border: "1px solid var(--border, #d7e1ea)", borderRadius: 10,
+      padding: "7px 8px", boxShadow: "0 8px 22px rgba(16,24,40,.16)",
+      fontSize: small ? 10 : 11, color: "var(--foreground, #173f5f)",
+    }}>
+      <div style={{
+        fontSize: 10, fontWeight: 700, letterSpacing: ".04em",
+        textTransform: "uppercase", color: "var(--chart-label)",
+        marginBottom: 4, whiteSpace: "nowrap", overflow: "hidden",
+        textOverflow: "ellipsis",
+      }} onClick={small ? () => setOpen(false) : undefined}>{small ? panel.title.replace(" · tap to fly", "") : panel.title}</div>
+      {panel.rows.map((r, i) => (
+        <button
+          key={r.key}
+          type="button"
+          title={`Fly to ${r.label}`}
+          onClick={() => { api.setView("globe"); api.focusPoint(r.coordinates, r.key); }}
+          style={{
+            display: "flex", alignItems: "baseline", gap: 6, width: "100%",
+            textAlign: "left", padding: "3px 5px", border: 0, borderRadius: 6,
+            cursor: "pointer", color: "inherit",
+            background: i === 0 ? "rgba(17,141,255,.14)" : "transparent",
+            fontWeight: i === 0 ? 700 : 600, fontSize: 11,
+          }}
+        >
+          <span style={{
+            whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
+          }}>{r.label}</span>
+          <span style={{ marginLeft: "auto", fontWeight: 700 }}>{format(r.value)}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 /* --------------------------------------------------------------- choropleth */
 /** Real choropleth: every matched country coloured by its real value,
  * selected countries hatched in ink over their own shape + pinned,
@@ -1686,7 +1806,7 @@ function ChoroplethReal({ d, design }: { d: Data; design: string }) {
   const headValue = hoverAgg ? hoverAgg.values[0] : selAgg ? selAgg.values[0] : total;
   const headLabel = hoverAgg ? hoverAgg.name : selAgg ? selAgg.name : seriesName(d, 0);
   const width = w || 430;
-  const mapH = Math.max(80, (h || 250) - 38 - 30 - (matched.unmatched.length ? 18 : 0));
+  const mapH = Math.max(80, (h || 250) - (((h || 999) < 340 || (w || 999) < 450) ? 29 : 38) - 30 - (matched.unmatched.length ? 18 : 0));
   const scale = Math.max(width / (2 * Math.PI), mapH / 2.54) * 1.02;
   let lon = 15;
   if (markers.length) {
@@ -1698,7 +1818,7 @@ function ChoroplethReal({ d, design }: { d: Data; design: string }) {
   const nodataPatternId = `choropleth-nodata-${d.__uid ?? 0}`;
   return (
     <div ref={ref} style={{ ...fillBox, display: "flex", flexDirection: "column" }}>
-      <CountHeader d={d} value={headValue} label={headLabel} />
+      <CountHeader d={d} value={headValue} label={headLabel} compact={(h || 999) < 340 || (w || 999) < 450} />
       <div style={{ flex: 1, minHeight: 0, position: "relative" }}>
         <ChoroplethChart
           data={geo}
@@ -1858,8 +1978,22 @@ function ChoroplethView({ d, design }: { d: Data; design: string }) {
 /** Real globe: every matched country coloured by its real value,
  * selected countries patterned over their own shape + pinned, hover
  * dims the rest, counting header follows hover/selection. */
-function GlobeReal({ d, design }: { d: Data; design: string }) {
+function GlobeReal({ d, design, variant = "bklit" }: {
+  d: Data; design: string; variant?: "powerba" | "bklit";
+}) {
+  // The two globes are different charts, not one render with two
+  // names: PowerBA = grey land on blue ocean, data countries in
+  // compressed blue, orange pins with stems; Bklit = quantile
+  // buckets, hatch on no-data, dark markers. Mono/Glow keep their
+  // ramps on either.
+  const powerba = variant === "powerba" && design !== "Mono" && design !== "Glow";
   const { geo, error } = useWorld();
+  const { ref, w, h } = useBox<HTMLDivElement>();
+  // Small viewer/editor cards (Store map ~305x255): overlay chrome
+  // (toggle, zoom, legend, facing chip) covered the sphere. Compact
+  // mode shrinks the header/controls and moves the legend into a
+  // scroll strip under the globe; catalog cards keep full chrome.
+  const small = h > 0 && (h < 340 || w < 450);
   const [hoverCode, setHoverCode] = useState<string | null>(null);
   const onHover = React.useCallback((c: string | null) => setHoverCode(c), []);
   const ramp = design === "Mono" ? RAMPS.mono : design === "Glow" ? RAMPS.glow : RAMPS.blue;
@@ -1899,7 +2033,8 @@ function GlobeReal({ d, design }: { d: Data; design: string }) {
     Object.fromEntries(placeRows.map((r) => [r.index, r.value])), ramp).colorOf,
   [placeRows, ramp]);
   const countryMarkers = useMemo(
-    () => (geo ? topMarkers(geo, d, vals, 5) : []), [geo, d, vals]);
+    () => (geo ? topMarkers(geo, d, vals, Number.MAX_SAFE_INTEGER) : []),
+    [geo, d, vals]);
   const markers = placeRows.length ? [] : countryMarkers;
   const rotate = useMemo<[number, number]>(() => {
     const pts = placeRows.length
@@ -1954,9 +2089,11 @@ function GlobeReal({ d, design }: { d: Data; design: string }) {
       tipAgg.set(code, cur);
     }
   }
+  const placeLegend = [...placeRows]
+    .sort((a, b) => Math.abs(b.value) - Math.abs(a.value) || a.index - b.index);
   return (
-    <div style={{ ...fillBox, display: "flex", flexDirection: "column" }}>
-      <CountHeader d={d} value={headValue} label={headLabel} />
+    <div ref={ref} style={{ ...fillBox, display: "flex", flexDirection: "column" }}>
+      <CountHeader d={d} value={headValue} label={headLabel} compact={small} />
       <div style={{
         flex: 1, minHeight: 0, position: "relative",
         ...(glow ? { filter: "drop-shadow(0 0 10px rgba(56,189,248,0.35))" } : {}),
@@ -1970,15 +2107,16 @@ function GlobeReal({ d, design }: { d: Data; design: string }) {
           morph="unroll"
           rotate={rotate}
           autoRotate={placeRows.length ? 0.8 : glow ? 4 : 3}
-          globeSize={0.92}
+          globeSize={small ? 1.06 : 0.92}
           clickToZoom
           zoomEnabled
           focusMaxZoom={6}
           ariaLabel={`${seriesName(d, 0)} by ${placeRows.length ? "place" : "country"}`}
         >
           <GlobeSphere
-            fill={glow ? "color-mix(in oklch, #0ea5e9 16%, transparent)" : "var(--muted, var(--chart-grid))"}
-            fillOpacity={0.55}
+            fill={glow ? "color-mix(in oklch, #0ea5e9 16%, transparent)"
+              : powerba ? "#93c5fd" : "var(--muted, var(--chart-grid))"}
+            fillOpacity={powerba ? 0.75 : 0.55}
             stroke={glow ? "#38bdf8" : undefined}
             strokeWidth={1}
           />
@@ -1989,11 +2127,16 @@ function GlobeReal({ d, design }: { d: Data; design: string }) {
             fadedOpacity={0.3}
             getFeatureColor={(f: any) => {
               const v = vals[featureCode(f)];
+              if (powerba) {
+                if (v === undefined) return "#e2e8f0";
+                const max = Math.max(...Object.values(vals).map(Math.abs), 1);
+                return `rgba(17,141,255,${0.25 + 0.75 * Math.pow(Math.abs(v) / max, 0.35)})`;
+              }
               return v === undefined ? NO_DATA : colorOf(v);
             }}
             getFeaturePattern={(f: any) => selCodes.size
               ? selCodes.has(featureCode(f))
-              : vals[featureCode(f)] === undefined}
+              : !powerba && vals[featureCode(f)] === undefined}
             pattern="diagonal"
             patternSpacing={selCodes.size ? 1.1 : 1.6}
             patternColor={selCodes.size ? "var(--foreground,#09090b)" : "var(--muted-foreground)"}
@@ -2007,8 +2150,9 @@ function GlobeReal({ d, design }: { d: Data; design: string }) {
               label={matched.agg.get(m.code)?.name ?? m.label}
               value={m.value}
               formatValue={(v: number) => fmtShort(d, 0, v)}
-              size={i === 0 ? 9 : 7}
-              color={glow ? "#38bdf8" : INK}
+              size={powerba ? 7 + 5 * Math.sqrt(Math.abs(m.value) / Math.max(...markers.map((x) => Math.abs(x.value)), 1)) : i === 0 ? 9 : 7}
+              color={glow ? "#38bdf8" : powerba ? "#f97316" : INK}
+              stem={powerba ? 6 + 22 * Math.pow(Math.abs(m.value) / Math.max(...markers.map((x) => Math.abs(x.value)), 1), 0.4) : 0}
               pulse={i === 0 ? "always" : "hover"}
             />
           ))}
@@ -2022,8 +2166,9 @@ function GlobeReal({ d, design }: { d: Data; design: string }) {
                 label={r.label}
                 value={r.value}
                 formatValue={(v: number) => fmtShort(d, 0, v)}
-                size={9 + 7 * Math.sqrt(Math.abs(r.value) / max)}
-                color={placeColorOf(r.value)}
+                size={small ? 4.5 + 3.5 * Math.sqrt(Math.abs(r.value) / max) : powerba ? 7 + 5 * Math.sqrt(Math.abs(r.value) / max) : 6 + 5 * Math.sqrt(Math.abs(r.value) / max)}
+                color={powerba ? "#f97316" : placeColorOf(r.value)}
+                stem={powerba ? 6 + 22 * Math.pow(Math.abs(r.value) / max, 0.4) : 0}
                 pulse={sel.has(r.index) ? "always" : "hover"}
               />
             );
@@ -2047,42 +2192,126 @@ function GlobeReal({ d, design }: { d: Data; design: string }) {
             markerValueLabel={seriesName(d, 0)}
             formatValue={(v: number) => fmtFull(d, 0, v)}
           />
-          <GlobeViewToggle position="top-left" />
-          <GlobeZoomControls position="bottom-right" />
+          <GlobeViewToggle position="top-left"
+            className={small ? "top-1 left-1 origin-top-left scale-[.78]" : undefined} />
+          <GlobeZoomControls position="top-right"
+            className={small ? "top-1 right-1 origin-top-right scale-[.78]" : undefined} />
+          <GlobeFacingPanel
+            compact={small}
+            entries={placeRows.length
+              ? placeRows.map((r) => ({
+                  key: `place-${r.index}`, label: r.label,
+                  coordinates: r.place.coordinates, value: r.value,
+                }))
+              : markers.map((m) => ({
+                  key: m.code,
+                  label: `${m.code} · ${matched.agg.get(m.code)?.name ?? m.label}`,
+                  coordinates: m.coordinates, value: m.value,
+                }))}
+            format={(v: number) => fmtShort(d, 0, v)}
+          />
         </GlobeChart>
-        {placeRows.length ? (
+        {placeRows.length && !powerba && !small ? (
+          // Every place, ranked by value: the old alphabetical
+          // slice(0, 8) hid the largest stores behind no note at
+          // all. The list scrolls inside its band instead, and it
+          // takes pointer events so hovering the legend cannot
+          // trigger a marker tooltip underneath it.
           <div style={{
-            position: "absolute", left: 10, bottom: 8, zIndex: 6, pointerEvents: "none",
-            display: "flex", flexWrap: "wrap", gap: "2px 12px", maxWidth: "min(340px, 78%)",
+            position: "absolute", left: 10, bottom: 8, zIndex: 6,
+            maxWidth: "min(340px, 54%)", maxHeight: "44%", overflowY: "auto", overflowX: "hidden",
+            overscrollBehavior: "contain",
             fontSize: 10, fontWeight: 600, color: "var(--chart-label)",
             background: "color-mix(in oklch, var(--background) 82%, transparent)",
             borderRadius: 8, padding: "6px 8px",
           }}>
-            {placeRows.slice(0, 8).map((r) => (
-              <span key={r.index} style={{ display: "flex", alignItems: "center", gap: 6, whiteSpace: "nowrap" }}>
-                <i style={{ width: 10, height: 10, borderRadius: "50%", background: placeColorOf(r.value), display: "inline-block", flex: "none" }} />
-                {r.label} {fmtShort(d, 0, r.value)}
-              </span>
-            ))}
+            <div style={{ fontWeight: 700, marginBottom: 2 }}>{seriesName(d, 0)}</div>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "2px 12px" }}>
+              {[...placeRows]
+                .sort((a, b) => Math.abs(b.value) - Math.abs(a.value) || a.index - b.index)
+                .map((r) => (
+                  <span key={r.index} style={{ display: "flex", alignItems: "center", gap: 6, whiteSpace: "nowrap" }}>
+                    <i style={{ width: 10, height: 10, borderRadius: "50%", background: placeColorOf(r.value), display: "inline-block", flex: "none" }} />
+                    {r.label} {fmtShort(d, 0, r.value)}
+                  </span>
+                ))}
+            </div>
           </div>
-        ) : (
+        ) : placeRows.length ? null : powerba && small ? null : powerba ? (
+          <div style={{
+            position: "absolute", left: 10, bottom: 8, zIndex: 6, pointerEvents: "none",
+            display: "flex", alignItems: "center", gap: 6, maxWidth: "52%",
+            fontSize: 10, fontWeight: 600, color: "var(--chart-label)",
+            background: "color-mix(in oklch, var(--background) 82%, transparent)",
+            borderRadius: 8, padding: "6px 8px", whiteSpace: "nowrap",
+          }}>
+            <span>0</span>
+            <span style={{
+              width: 56, height: 8, borderRadius: 2, flex: "none",
+              background: "linear-gradient(90deg,rgba(17,141,255,.25),rgba(17,141,255,1))",
+            }} />
+            <span>{fmtShort(d, 0, Math.max(...Object.values(vals), 0))} {seriesName(d, 0)} · darker = more</span>
+          </div>
+        ) : small ? null : (
           <QuantileLegend ramp={ramp} thresholds={thresholds} hatch format={(v: number) => fmtShort(d, 0, v)} />
         )}
       </div>
+      {small && placeRows.length && !powerba ? (
+        // Compact legend strip: every place ranked, whole values,
+        // scrolls in its own band under the globe instead of
+        // covering the sphere and the facing chip.
+        <div style={{
+          flex: "none", maxHeight: placeRows.length > 6 ? 50 : 38,
+          overflowY: "auto", overflowX: "hidden", overscrollBehavior: "contain",
+          padding: "3px 8px 4px", fontSize: 9.5, fontWeight: 600,
+          color: "var(--chart-label)", lineHeight: 1.5,
+        }}>
+          <span style={{ fontWeight: 700, marginRight: 8 }}>{seriesName(d, 0)}</span>
+          {placeLegend.map((r) => (
+            <span key={r.index} style={{
+              display: "inline-flex", alignItems: "center", gap: 4,
+              whiteSpace: "nowrap", marginRight: 10,
+            }}>
+              <i style={{ width: 8, height: 8, borderRadius: "50%", background: placeColorOf(r.value), display: "inline-block", flex: "none" }} />
+              {r.label} {fmtShort(d, 0, r.value)}
+            </span>
+          ))}
+        </div>
+      ) : small && !placeRows.length && powerba ? (
+        <div style={{
+          flex: "none", display: "flex", alignItems: "center", gap: 6,
+          padding: "3px 8px 4px", fontSize: 9.5, fontWeight: 600,
+          color: "var(--chart-label)", whiteSpace: "nowrap", overflow: "hidden",
+        }}>
+          <span>0</span>
+          <span style={{
+            width: 44, height: 7, borderRadius: 2, flex: "none",
+            background: "linear-gradient(90deg,rgba(17,141,255,.25),rgba(17,141,255,1))",
+          }} />
+          <span>{fmtShort(d, 0, Math.max(...Object.values(vals), 0))} {seriesName(d, 0)} · darker = more</span>
+        </div>
+      ) : small && !placeRows.length ? (
+        <QuantileLegend ramp={ramp} thresholds={thresholds} hatch inline
+          format={(v: number) => fmtShort(d, 0, v)} />
+      ) : null}
       <UnmatchedNote d={d} unmatched={matched.unmatched.filter(
         (u) => !placeRows.some((r) => r.index === u.index))} />
     </div>
   );
 }
 
-function GlobeView({ d, design }: { d: Data; design: string }) {
+function GlobeView({ d, design, variant = "bklit" }: {
+  d: Data; design: string; variant?: "powerba" | "bklit";
+}) {
+  const powerba = variant === "powerba" && design !== "Mono" && design !== "Glow";
   const { geo, error } = useWorld();
   const vals = useMemo(() => destValues(d), [d]);
   const ramp = design === "Mono" ? RAMPS.mono : design === "Glow" ? RAMPS.glow : RAMPS.blue;
   const glow = design === "Glow";
   const { thresholds, colorOf } = useMemo(() => quantileScale(vals, ramp), [vals, ramp]);
   const markers = useMemo(
-    () => (geo ? topMarkers(geo, d, vals, 5) : []), [geo, vals]);
+    () => (geo ? topMarkers(geo, d, vals, Number.MAX_SAFE_INTEGER) : []),
+    [geo, vals]);
   const rotate = useMemo<[number, number]>(() => {
     if (!markers.length) return [-18, -24];
     let lon = 0, lat = 0, w = 0;
@@ -2113,8 +2342,9 @@ function GlobeView({ d, design }: { d: Data; design: string }) {
         ariaLabel="Destination revenue globe"
       >
         <GlobeSphere
-          fill={glow ? "color-mix(in oklch, #0ea5e9 16%, transparent)" : "var(--muted, var(--chart-grid))"}
-          fillOpacity={0.55}
+          fill={glow ? "color-mix(in oklch, #0ea5e9 16%, transparent)"
+            : powerba ? "#93c5fd" : "var(--muted, var(--chart-grid))"}
+          fillOpacity={powerba ? 0.75 : 0.55}
           stroke={glow ? "#38bdf8" : undefined}
           strokeWidth={1}
         />
@@ -2125,9 +2355,14 @@ function GlobeView({ d, design }: { d: Data; design: string }) {
           fadedOpacity={0.45}
           getFeatureColor={(f: any) => {
             const v = vals[featureCode(f)];
+            if (powerba) {
+              if (v === undefined) return "#e2e8f0";
+              const max = Math.max(...Object.values(vals).map(Math.abs), 1);
+              return `rgba(17,141,255,${0.25 + 0.75 * Math.pow(Math.abs(v) / max, 0.35)})`;
+            }
             return v === undefined ? NO_DATA : colorOf(v);
           }}
-          getFeaturePattern={(f: any) => vals[featureCode(f)] === undefined}
+          getFeaturePattern={(f: any) => !powerba && vals[featureCode(f)] === undefined}
           pattern="diagonal"
           patternSpacing={1.6}
           patternColor="var(--muted-foreground)"
@@ -2141,8 +2376,9 @@ function GlobeView({ d, design }: { d: Data; design: string }) {
             label={m.label}
             value={m.value}
             formatValue={compact}
-            size={i === 0 ? 9 : 7}
-            color={glow ? "#38bdf8" : INK}
+            size={powerba ? 7 + 5 * Math.sqrt(Math.abs(m.value) / Math.max(...markers.map((x) => Math.abs(x.value)), 1)) : i === 0 ? 9 : 7}
+            color={glow ? "#38bdf8" : powerba ? "#f97316" : INK}
+            stem={powerba ? 6 + 22 * Math.pow(Math.abs(m.value) / Math.max(...markers.map((x) => Math.abs(x.value)), 1), 0.4) : 0}
             pulse={i === 0 ? "always" : "hover"}
           />
         ))}
@@ -2154,9 +2390,33 @@ function GlobeView({ d, design }: { d: Data; design: string }) {
           getFeatureValue={(f: any) => vals[featureCode(f)]}
         />
         <GlobeViewToggle position="top-left" />
-        <GlobeZoomControls position="bottom-right" />
+        <GlobeZoomControls position="top-right" />
+        <GlobeFacingPanel
+          entries={markers.map((m) => ({
+            key: m.code, label: `${m.code} · ${m.label}`,
+            coordinates: m.coordinates, value: m.value,
+          }))}
+          format={compact}
+        />
       </GlobeChart>
-      <QuantileLegend ramp={ramp} thresholds={thresholds} hatch />
+      {powerba ? (
+        <div style={{
+          position: "absolute", left: 10, bottom: 8, zIndex: 6, pointerEvents: "none",
+          display: "flex", alignItems: "center", gap: 6, maxWidth: "52%",
+          fontSize: 10, fontWeight: 600, color: "var(--chart-label)",
+          background: "color-mix(in oklch, var(--background) 82%, transparent)",
+          borderRadius: 8, padding: "6px 8px", whiteSpace: "nowrap",
+        }}>
+          <span>0</span>
+          <span style={{
+            width: 56, height: 8, borderRadius: 2, flex: "none",
+            background: "linear-gradient(90deg,rgba(17,141,255,.25),rgba(17,141,255,1))",
+          }} />
+          <span>{compact(Math.max(...Object.values(vals), 0))} revenue · darker = more</span>
+        </div>
+      ) : (
+        <QuantileLegend ramp={ramp} thresholds={thresholds} hatch />
+      )}
     </div>
   );
 }
@@ -2171,8 +2431,12 @@ export const GROUP_C: Record<string, (d: Data, design: string) => React.ReactNod
   choropleth: (d, design) => isReal(d)
     ? <ChoroplethReal d={d} design={design} /> : <ChoroplethView d={d} design={design} />,
   globebklit: (d, design) => isReal(d)
-    ? <GlobeReal d={d} design={design} /> : <GlobeView d={d} design={design} />,
-  // Saved styles may carry the old 'globe' id: same Bklit globe.
+    ? <GlobeReal d={d} design={design} variant="bklit" />
+    : <GlobeView d={d} design={design} variant="bklit" />,
+  // 'globe' is the PowerBA globe (orange pins, facing panel), not a
+  // second copy of the Bklit globe: Designs showed two identical
+  // tall cards while both ids rendered the same component.
   globe: (d, design) => isReal(d)
-    ? <GlobeReal d={d} design={design} /> : <GlobeView d={d} design={design} />,
+    ? <GlobeReal d={d} design={design} variant="powerba" />
+    : <GlobeView d={d} design={design} variant="powerba" />,
 };
