@@ -7,6 +7,28 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 
 ## 2026-12-25
 
+### Store map globe: city labels geocoded, land restored
+- **What**: `bklitFits` no longer gates globe/globebklit on country
+  labels (choropleth keeps the gate); `GlobeReal` fetches
+  `/assets/places.tsv` (new powerbin-web route serving the
+  pbi-render Natural Earth places file), matches unmatched labels
+  to places, draws sized bucket-coloured city markers + city
+  legend, colours the parent country by the summed city values,
+  aggregates place rows into the country tooltip, rotates to the
+  markers (slow 0.8 auto-rotate), and lists only truly unplaced
+  labels under the map.
+- **Why**: king's screenshot of Acme Store Performance: the Store
+  map (City + Total Sales) fell back to the SVG pale sphere with
+  invented dot positions, no countries, and a stray tooltip,
+  because Boise/Seattle/Portland/Salt Lake City are not countries.
+- **Proof**: local PC 1600x1000, Acme Stores > Store Performance:
+  North America land visible, USA coloured, 4 city markers +
+  legend (Boise $22.1K, Portland $27.0K, Salt Lake City $26.5K,
+  Seattle $36.4K), Globe/Map toggle present, 0 page errors;
+  screenshots powerbin-fix-shots/store-map/. App tests 325/325,
+  `npm run check` + `npm run build` pass, `cargo build
+  -p powerbin-web` + `cargo fmt --check` pass, places route 200.
+
 ### Geo Utility overlap (legend/brush vs globe chrome)
 - **What**: utility overlay geometry is geo-aware in both
   `app/src/lib/animated.ts` (`utilityOverlayGroup`, new

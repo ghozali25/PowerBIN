@@ -2955,11 +2955,20 @@ export function bklitFits(chart: string, data: ChartData): boolean {
   if (chart === 'boxplot' || chart === 'waterfall') return s === 1
   if (chart === 'heatmap') return crossTab(data) ? s === 1 : true
   if (chart === 'gantt') return s <= 2
-  if (chart === 'choropleth' || chart === 'globe' || chart === 'globebklit') {
+  if (chart === 'choropleth') {
     // Colour buckets use the first measure; the island tooltip lists
     // every measure, so extra measures are shown, never dropped.
     const matched = data.labels.filter((l) => isCountryLabel(String(l))).length
     return matched > 0 && matched * 2 >= data.labels.length
+  }
+  if (chart === 'globe' || chart === 'globebklit') {
+    // City/place labels (Acme Store map: Boise, Seattle, …) are not
+    // countries, so the country gate sent them to the SVG fallback: a
+    // pale empty sphere with invented dot positions and no land. The
+    // island geocodes places offline (places.tsv), colours the parent
+    // country, and lists anything it cannot place under the map —
+    // never an empty globe. Tooltip lists every measure.
+    return true
   }
   if (chart === 'scatter') return s >= 2 && s <= 3
   if (s > 2) return false

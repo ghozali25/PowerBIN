@@ -1367,6 +1367,53 @@ function useWorld() {
   return state;
 }
 
+/* Offline place geocoding (Natural Earth populated places, same
+   places.tsv pbi-render bundles): city labels like Boise/Seattle are
+   not countries, so country matching alone left the Store map globe
+   with no land and no markers. Columns: name, ascii, admin, country,
+   ISO2, lon*100, lat*100; rows ordered by prominence, first hit wins. */
+interface Place { name: string; country: string; iso2: string; coordinates: [number, number] }
+let placesPromise: Promise<Map<string, Place>> | null = null;
+function loadPlaces(): Promise<Map<string, Place>> {
+  if (!placesPromise) {
+    placesPromise = fetch("/assets/places.tsv")
+      .then((r) => {
+        if (!r.ok) throw new Error(`places.tsv ${r.status}`);
+        return r.text();
+      })
+      .then((text) => {
+        const map = new Map<string, Place>();
+        for (const line of text.split("\n")) {
+          const c = line.split("\t");
+          if (c.length < 7) continue;
+          const place: Place = {
+            name: c[0], country: c[3], iso2: c[4],
+            coordinates: [Number(c[5]) / 100, Number(c[6]) / 100],
+          };
+          for (const key of [c[0], c[1]]) {
+            const k = key.trim().toLowerCase();
+            if (k && !map.has(k)) map.set(k, place);
+          }
+        }
+        return map;
+      })
+      .catch((err) => { placesPromise = null; throw err; });
+  }
+  return placesPromise;
+}
+function usePlaces(enabled: boolean) {
+  const [places, setPlaces] = useState<Map<string, Place> | null>(null);
+  useEffect(() => {
+    if (!enabled) return;
+    let live = true;
+    // A failed places fetch must not blank the globe: land + country
+    // colours still render, city rows list as not-on-map.
+    loadPlaces().then((m) => live && setPlaces(m)).catch(() => live && setPlaces(new Map()));
+    return () => { live = false; };
+  }, [enabled]);
+  return places;
+}
+
 const RAMPS: Record<string, string[]> = {
   blue: ["#93c5fd", "#60a5fa", "#3b82f6", "#1d4ed8", "#172554"],
   teal: ["#5eead4", "#2dd4bf", "#14b8a6", "#0f766e", "#042f2e"],
@@ -1523,14 +1570,14 @@ function matchCountries(geo: any, d: Data) {
   }
   const nSeries = seriesCount(d);
   const agg = new Map<string, CountryAgg>();
-  const unmatched: { label: string; value: number; index: number }[] = [];
+  const unmatched: { label: string; value: number; values: number[]; index: number }[] = [];
   (d.rows ?? []).forEach((r, i) => {
     const key = r.label.trim().toLowerCase();
     const f = byCode.get(r.label.trim().toUpperCase())
       || byLabel.get(key)
       || byCode.get(COUNTRY_ALIASES[key] ?? "");
     if (!f) {
-      unmatched.push({ label: r.label, value: r.values[0] ?? 0, index: i });
+      unmatched.push({ label: r.label, value: r.values[0] ?? 0, values: r.values, index: i });
       return;
     }
     const code = featureCode(f);
@@ -1818,24 +1865,55 @@ function GlobeReal({ d, design }: { d: Data; design: string }) {
   const ramp = design === "Mono" ? RAMPS.mono : design === "Glow" ? RAMPS.glow : RAMPS.blue;
   const glow = design === "Glow";
   const matched = useMemo(() => (geo ? matchCountries(geo, d) : null), [geo, d]);
+  const places = usePlaces(!!matched?.unmatched.length);
+  // City rows geocoded to markers; their parent country joins the
+  // coloured aggregate so the land under the markers is not hatch.
+  const placeRows = useMemo(() => {
+    if (!matched || !places) return [];
+    return matched.unmatched.flatMap((u) => {
+      const place = places.get(u.label.trim().toLowerCase());
+      return place ? [{ ...u, place }] : [];
+    });
+  }, [matched, places]);
   const vals = useMemo(() => {
     const out: Record<string, number> = {};
     matched?.agg.forEach((a, code) => { out[code] = a.values[0] ?? 0; });
+    if (geo) {
+      const byIso2 = new Map<string, string>();
+      for (const f of geo.features || []) {
+        // world.geo.json properties: name=ISO3, label=country name.
+        const label = String(f?.properties?.label || "").toLowerCase();
+        if (label) byIso2.set(label, featureCode(f));
+      }
+      for (const r of placeRows) {
+        const code = byIso2.get(r.place.country.toLowerCase());
+        if (code) out[code] = (out[code] ?? 0) + r.value;
+      }
+    }
     return out;
-  }, [matched]);
+  }, [matched, placeRows, geo]);
   const { thresholds, colorOf } = useMemo(() => quantileScale(vals, ramp), [vals, ramp]);
-  const markers = useMemo(
+  // Marker/legend buckets scale over the city values themselves: the
+  // country aggregate (one summed USA) would paint every city lightest.
+  const placeColorOf = useMemo(() => quantileScale(
+    Object.fromEntries(placeRows.map((r) => [r.index, r.value])), ramp).colorOf,
+  [placeRows, ramp]);
+  const countryMarkers = useMemo(
     () => (geo ? topMarkers(geo, d, vals, 5) : []), [geo, d, vals]);
+  const markers = placeRows.length ? [] : countryMarkers;
   const rotate = useMemo<[number, number]>(() => {
-    if (!markers.length) return [-18, -24];
+    const pts = placeRows.length
+      ? placeRows.map((r) => ({ coordinates: r.place.coordinates, value: r.value }))
+      : markers;
+    if (!pts.length) return [-18, -24];
     let lon = 0, lat = 0, wgt = 0;
-    for (const m of markers) {
+    for (const m of pts) {
       lon += m.coordinates[0] * Math.abs(m.value);
       lat += m.coordinates[1] * Math.abs(m.value);
       wgt += Math.abs(m.value);
     }
     return [-(lon / (wgt || 1)), -Math.max(-35, Math.min(35, lat / (wgt || 1)))];
-  }, [markers]);
+  }, [markers, placeRows]);
   if (error) return <div style={centerNote}>Map data failed to load ({error})</div>;
   if (!geo || !matched) return <div style={centerNote}>Loading map…</div>;
   const sel = selSet(d);
@@ -1856,6 +1934,26 @@ function GlobeReal({ d, design }: { d: Data; design: string }) {
   const selAgg = selCodes.size ? matched.agg.get([...selCodes][0]) : undefined;
   const headValue = hoverAgg ? hoverAgg.values[0] : selAgg ? selAgg.values[0] : total;
   const headLabel = hoverAgg ? hoverAgg.name : selAgg ? selAgg.name : seriesName(d, 0);
+  // Country tooltip must agree with the coloured land: place rows
+  // aggregate into their parent country (cities listed as categories).
+  const tipAgg = new Map(matched.agg);
+  if (geo && placeRows.length) {
+    const codeByCountry = new Map<string, string>();
+    for (const f of geo.features || [])
+      codeByCountry.set(String(f?.properties?.label || "").toLowerCase(), featureCode(f));
+    for (const r of placeRows) {
+      const code = codeByCountry.get(r.place.country.toLowerCase());
+      if (!code) continue;
+      const cur: CountryAgg = tipAgg.get(code) ?? {
+        code, name: r.place.country,
+        values: Array(seriesCount(d)).fill(0), labels: [], indices: [],
+      };
+      r.values.forEach((v, j) => { cur.values[j] = (cur.values[j] ?? 0) + v; });
+      cur.labels.push(r.label);
+      cur.indices.push(r.index);
+      tipAgg.set(code, cur);
+    }
+  }
   return (
     <div style={{ ...fillBox, display: "flex", flexDirection: "column" }}>
       <CountHeader d={d} value={headValue} label={headLabel} />
@@ -1871,12 +1969,12 @@ function GlobeReal({ d, design }: { d: Data; design: string }) {
           flatProjection="naturalEarth"
           morph="unroll"
           rotate={rotate}
-          autoRotate={glow ? 4 : 3}
+          autoRotate={placeRows.length ? 0.8 : glow ? 4 : 3}
           globeSize={0.92}
           clickToZoom
           zoomEnabled
           focusMaxZoom={6}
-          ariaLabel={`${seriesName(d, 0)} by country`}
+          ariaLabel={`${seriesName(d, 0)} by ${placeRows.length ? "place" : "country"}`}
         >
           <GlobeSphere
             fill={glow ? "color-mix(in oklch, #0ea5e9 16%, transparent)" : "var(--muted, var(--chart-grid))"}
@@ -1914,6 +2012,22 @@ function GlobeReal({ d, design }: { d: Data; design: string }) {
               pulse={i === 0 ? "always" : "hover"}
             />
           ))}
+          {placeRows.map((r) => {
+            const max = Math.max(...placeRows.map((x) => Math.abs(x.value)), 1);
+            return (
+              <GlobeMarker
+                key={`place-${r.index}`}
+                id={`place-${r.index}`}
+                coordinates={r.place.coordinates}
+                label={r.label}
+                value={r.value}
+                formatValue={(v: number) => fmtShort(d, 0, v)}
+                size={9 + 7 * Math.sqrt(Math.abs(r.value) / max)}
+                color={placeColorOf(r.value)}
+                pulse={sel.has(r.index) ? "always" : "hover"}
+              />
+            );
+          })}
           {selMarkers.filter((m) => !markers.some((t) => t.code === m.code)).map((m) => (
             <GlobeMarker
               key={`sel-${m.code}`}
@@ -1929,16 +2043,34 @@ function GlobeReal({ d, design }: { d: Data; design: string }) {
           ))}
           <GlobeHoverReporter geo={geo} onHover={onHover} />
           <GlobeTooltip
-            content={geoTipContent(d, matched.agg)}
+            content={geoTipContent(d, tipAgg)}
             markerValueLabel={seriesName(d, 0)}
             formatValue={(v: number) => fmtFull(d, 0, v)}
           />
           <GlobeViewToggle position="top-left" />
           <GlobeZoomControls position="bottom-right" />
         </GlobeChart>
-        <QuantileLegend ramp={ramp} thresholds={thresholds} hatch format={(v: number) => fmtShort(d, 0, v)} />
+        {placeRows.length ? (
+          <div style={{
+            position: "absolute", left: 10, bottom: 8, zIndex: 6, pointerEvents: "none",
+            display: "flex", flexWrap: "wrap", gap: "2px 12px", maxWidth: "min(340px, 78%)",
+            fontSize: 10, fontWeight: 600, color: "var(--chart-label)",
+            background: "color-mix(in oklch, var(--background) 82%, transparent)",
+            borderRadius: 8, padding: "6px 8px",
+          }}>
+            {placeRows.slice(0, 8).map((r) => (
+              <span key={r.index} style={{ display: "flex", alignItems: "center", gap: 6, whiteSpace: "nowrap" }}>
+                <i style={{ width: 10, height: 10, borderRadius: "50%", background: placeColorOf(r.value), display: "inline-block", flex: "none" }} />
+                {r.label} {fmtShort(d, 0, r.value)}
+              </span>
+            ))}
+          </div>
+        ) : (
+          <QuantileLegend ramp={ramp} thresholds={thresholds} hatch format={(v: number) => fmtShort(d, 0, v)} />
+        )}
       </div>
-      <UnmatchedNote d={d} unmatched={matched.unmatched} />
+      <UnmatchedNote d={d} unmatched={matched.unmatched.filter(
+        (u) => !placeRows.some((r) => r.index === u.index))} />
     </div>
   );
 }
