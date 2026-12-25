@@ -2251,7 +2251,18 @@ function utilData(d){
 function utilitySvg(type,d,utils,w,h,pal,brushRange){
  const{labels,series}=utilData(d);if(!labels.length||!series.length||!utils.length)return'';
  const on=id=>utils.includes(id),vals=series[0].values,n=labels.length;
- const L=52,R=16,T=on('legend')?40:10,B=on('brush')?52:32,pw=Math.max(10,w-L-R),ph=Math.max(10,h-T-B);
+ /* Geo chrome bands (mirror app animated.ts): Globe/Map toggle +
+    reset top, quantile legend + facing panel bottom (choropleth:
+    legend strip). Utility legend sits right of the toggle, axes end
+    above the bottom chrome, brush strip sits in the gap above it —
+    cartesian placement drew legend over the toggle and brush over
+    the quantile legend/facing rows. */
+ const geo=['globe','globebklit','choropleth'].includes(type);
+ const chromeB=geo?(type==='choropleth'?44:158):0,chromeTopY=h-chromeB;
+ const brushSy=geo?chromeTopY-36:h-40,brushLabelY=brushSy-5;
+ const xAxisY=geo?(on('brush')?brushLabelY-24:chromeTopY-24):0;
+ const L=52,R=16,T=geo?52:(on('legend')?40:10),B=geo?h-xAxisY:(on('brush')?52:32),
+  pw=Math.max(10,w-L-R),ph=Math.max(10,h-T-B);
  let lo=Math.min(0,...vals),hi=Math.max(0,...vals);if(hi===lo)hi=lo+1;
  const pad=(hi-lo)*.08;lo-=pad;hi+=pad;
  const y=v=>T+ph-ph*(v-lo)/(hi-lo),slot=pw/n;
@@ -2266,7 +2277,7 @@ function utilitySvg(type,d,utils,w,h,pal,brushRange){
  const txt=(tx,ty,s,anchor='start',fill=mutC,weight=400,size=10)=>
   `<text x="${tx.toFixed(1)}" y="${ty.toFixed(1)}" text-anchor="${anchor}" font-family="system-ui" font-size="${size}" font-weight="${weight}" fill="${fill}">${escU(s)}</text>`;
  const uid='cu'+Math.floor(w)+'x'+Math.floor(h)+type.replace(/[^a-z]/g,'');
- const P=[];
+ const P=[];let tipRect=null;
  if(on('background')){let dots='';
   for(let gx=L+6;gx<L+pw;gx+=18)for(let gy=T+6;gy<T+ph;gy+=18)
    dots+=`<circle cx="${gx}" cy="${gy}" r="1" fill="${pal[0]}" opacity=".18"/>`;
@@ -2296,8 +2307,8 @@ function utilitySvg(type,d,utils,w,h,pal,brushRange){
   P.push(`<g data-utility="trend-line"><line x1="${x(0).toFixed(1)}" y1="${y(trendAt(0)).toFixed(1)}" x2="${x(n-1).toFixed(1)}" y2="${y(trendAt(n-1)).toFixed(1)}" stroke="#e5484d" stroke-width="2"/>${txt(x(n-1)-4,Math.max(T+11,y(trendAt(n-1))-6),`Trend ${slope>=0?'+':''}${compact(slope)}/period`,'end','#e5484d',700)}</g>`);
  if(on('projection-line')){const fx=L+pw,fy=Math.max(T+4,Math.min(T+ph-4,y(trendAt(n+2))));
   P.push(`<g data-utility="projection-line"><line x1="${x(n-1).toFixed(1)}" y1="${y(vals[n-1]).toFixed(1)}" x2="${fx}" y2="${fy.toFixed(1)}" stroke="${pal[3]}" stroke-width="2" stroke-dasharray="6 4"/><circle cx="${fx}" cy="${fy.toFixed(1)}" r="4" fill="${pal[3]}"/>${txt(fx-4,Math.max(T+11,fy-8),`Projection ${compact(trendAt(n+2))}`,'end',pal[3],700)}</g>`)}
- if(on('deadline')){const dx=x(n-1);
-  P.push(`<g data-utility="deadline"><line x1="${dx.toFixed(1)}" y1="${T}" x2="${dx.toFixed(1)}" y2="${T+ph}" stroke="#e5484d" stroke-width="2"/><rect x="${Math.min(dx+4,w-118).toFixed(1)}" y="${T+4}" width="104" height="18" rx="4" fill="#e5484d"/>${txt(Math.min(dx+10,w-112),T+17,`Deadline ${labels[n-1]}`,'start','#ffffff',700)}</g>`)}
+ if(on('deadline')){const dx=x(n-1),dy=geo&&on('tooltip')?T+68:T+4;
+  P.push(`<g data-utility="deadline"><line x1="${dx.toFixed(1)}" y1="${T}" x2="${dx.toFixed(1)}" y2="${T+ph}" stroke="#e5484d" stroke-width="2"/><rect x="${Math.min(dx+4,w-118).toFixed(1)}" y="${dy}" width="104" height="18" rx="4" fill="#e5484d"/>${txt(Math.min(dx+10,w-112),dy+13,`Deadline ${labels[n-1]}`,'start','#ffffff',700)}</g>`)}
  if(on('markers')){const step=Math.max(1,Math.ceil(n/48));let dots='';
   vals.forEach((v,i)=>{if(i%step&&i!==n-1)return;
    dots+=`<circle cx="${x(i).toFixed(1)}" cy="${y(v).toFixed(1)}" r="4" fill="#ffffff" stroke="${pal[0]}" stroke-width="2.5"><title>${escU(labels[i])}: ${escU(compact(v))}</title></circle>`});
@@ -2307,38 +2318,46 @@ function utilitySvg(type,d,utils,w,h,pal,brushRange){
  if(on('legend')){const share=['pie','ring','funnel','treemap','sunburst','rose','pictogram'].includes(type);
   const items=share?labels.slice(0,6).map((lab,i)=>({name:lab,value:vals[i]||0,color:pal[i%pal.length]}))
    :series.map((sr,i)=>({name:sr.name,value:sr.values.reduce((a,v)=>a+v,0),color:pal[i%pal.length]}));
-  let lx=L,ly=6,chips='';
+  const startX=geo?148:L,maxX=geo?w-48:w-8;
+  let lx=startX,ly=geo?14:6,chips='',rows=1,rowW=0;
   for(const it of items){const label=`${it.name} ${compact(it.value)}`,cw=Math.min(190,22+label.length*6);
-   if(lx+cw>w-8&&lx>L){lx=L;ly+=18}
-   chips+=`<circle cx="${lx+5}" cy="${ly+5}" r="5" fill="${it.color}"/>${txt(lx+14,ly+9,label.slice(0,30),'start',inkC,600)}`;lx+=cw+8}
-  P.push(`<g data-utility="legend">${chips}</g>`)}
+   if(lx+cw>maxX&&lx>startX){lx=startX;ly+=18;rows++}
+   chips+=`<circle cx="${lx+5}" cy="${ly+5}" r="5" fill="${it.color}"/>${txt(lx+14,ly+9,label.slice(0,30),'start',inkC,600)}`;lx+=cw+8;rowW=Math.max(rowW,lx-startX-8)}
+  const pill=geo?`<rect x="${startX-8}" y="8" width="${Math.min(rowW+16,w-startX-40)}" height="${rows*18+6}" rx="9" fill="${dark()?'#18181b':'#ffffff'}" opacity=".92" stroke="${mutC}" stroke-opacity=".35"/>`:'';
+  P.push(`<g data-utility="legend">${pill}${chips}</g>`)}
  if(on('tooltip')){const rows=series.slice(0,4).map((sr,i)=>({name:sr.name,color:pal[i%pal.length],
    total:sr.values.reduce((a,v)=>a+v,0),avg:sr.values.reduce((a,v)=>a+v,0)/Math.max(1,sr.values.length)}));
-  const bw=176,bh=24+rows.length*17,bx=Math.max(L,w-R-bw),by=T+6;
+  const bw=176,bh=24+rows.length*17,bx=Math.max(L,w-R-bw),by=geo?T+4:T+6;
+  tipRect={x:bx,y:by,w:bw,h:bh};
   let inner=txt(bx+10,by+16,'Tooltip summary','start','#ffffff',700,11);
   rows.forEach((r,i)=>{inner+=`<circle cx="${bx+14}" cy="${by+30+i*17}" r="4" fill="${r.color}"/>${txt(bx+24,by+34+i*17,`${r.name} ${compact(r.total)} · avg ${compact(r.avg)}`.slice(0,34),'start','#e4e4e7')}`});
   P.push(`<g data-utility="tooltip"><rect x="${bx}" y="${by}" width="${bw}" height="${bh}" rx="8" fill="#101828" opacity=".92"/>${inner}</g>`)}
  if(on('callout')){const cx=x(maxI),cy=y(vals[maxI]),label=`${labels[maxI]} · ${compact(vals[maxI])}`;
   const bw=Math.min(210,24+label.length*6.2),bh=26;
-  const bx=Math.max(6,Math.min(cx-bw/2,w-bw-6)),by=cy>T+bh+22?cy-bh-18:cy+18;
+  let bx=Math.max(6,Math.min(cx-bw/2,w-bw-6)),by=cy>T+bh+22?cy-bh-18:cy+18;
+  if(geo){const ceil=(on('brush')?brushLabelY:chromeTopY)-bh-8;
+   by=Math.max(T+4,Math.min(by,ceil));
+   if(tipRect&&bx<tipRect.x+tipRect.w&&bx+bw>tipRect.x&&by<tipRect.y+tipRect.h&&by+bh>tipRect.y){
+    bx=Math.max(6,tipRect.x-bw-8);
+    if(bx+bw>tipRect.x)by=Math.max(T+4,Math.min(tipRect.y+tipRect.h+8,ceil))}}
   P.push(`<g data-utility="callout"><line x1="${cx.toFixed(1)}" y1="${cy.toFixed(1)}" x2="${(bx+bw/2).toFixed(1)}" y2="${(by+(cy>by?bh:0)).toFixed(1)}" stroke="${inkC}" stroke-width="1.5"/><circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="5" fill="${pal[2]}" stroke="#ffffff" stroke-width="2"/><rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${bw.toFixed(1)}" height="${bh}" rx="7" fill="${inkC}"/>${txt(bx+bw/2,by+17,label.slice(0,32),'middle','#ffffff',700,11)}</g>`)}
  if(on('y-axis')){let ticks='';
   for(let i=0;i<=4;i++){const v=lo+(hi-lo)*i/4,ty=y(v);
    ticks+=`<line x1="${L-5}" y1="${ty.toFixed(1)}" x2="${L}" y2="${ty.toFixed(1)}" stroke="${mutC}"/>${txt(L-8,ty+3,compact(v),'end')}`}
   P.push(`<g data-utility="y-axis"><line x1="${L}" y1="${T}" x2="${L}" y2="${T+ph}" stroke="${mutC}" stroke-width="1.5"/>${ticks}<text x="14" y="${(T+ph/2).toFixed(1)}" text-anchor="middle" transform="rotate(-90 14 ${(T+ph/2).toFixed(1)})" font-family="system-ui" font-size="10" font-weight="600" fill="${inkC}">${escU(series[0].name)}</text></g>`)}
- if(on('x-axis')){const ay=T+ph,step=Math.max(1,Math.ceil(n/8));let ticks='';
+ if(on('x-axis')){const ay=geo?xAxisY:T+ph,step=Math.max(1,Math.ceil(n/8));let ticks='';
   labels.forEach((lab,i)=>{if(i%step&&i!==n-1)return;
    ticks+=`<line x1="${x(i).toFixed(1)}" y1="${ay}" x2="${x(i).toFixed(1)}" y2="${ay+5}" stroke="${mutC}"/>${txt(Math.max(20,Math.min(w-20,x(i))),ay+17,String(lab).slice(0,14),'middle')}`});
   P.push(`<g data-utility="x-axis"><line x1="${L}" y1="${ay}" x2="${L+pw}" y2="${ay}" stroke="${mutC}" stroke-width="1.5"/>${ticks}</g>`)}
  if(on('brush')){const range=brushRange||{start:Math.floor(n*.25),end:Math.max(Math.floor(n*.25),Math.ceil(n*.75)-1)};
   const a=Math.max(0,Math.min(n-1,Math.min(range.start,range.end)));
   const b=Math.max(0,Math.min(n-1,Math.max(range.start,range.end)));
-  const sy=h-40,sh=24,vmax=Math.max(...vals.map(Math.abs),1);let bars='';
+  const sy=brushSy,sh=24,vmax=Math.max(...vals.map(Math.abs),1);let bars='';
   vals.forEach((v,i)=>{const bh=Math.max(2,Math.abs(v)/vmax*(sh-6));
    bars+=`<rect x="${(L+slot*i+1).toFixed(1)}" y="${(sy+sh-bh).toFixed(1)}" width="${Math.max(1,slot-2).toFixed(1)}" height="${bh.toFixed(1)}" fill="${pal[0]}" opacity="${i>=a&&i<=b?.95:.25}"/>`});
   const wx=L+slot*a,ww=slot*(b-a+1);
   const totals=series.map(sr=>`${sr.name} ${compact(sr.values.slice(a,b+1).reduce((s,v)=>s+v,0))}`).join(' · ');
-  P.push(`<g data-utility="brush"><rect x="${L}" y="${sy}" width="${pw}" height="${sh}" rx="5" fill="${dark()?'#1c1c1f':'#eef3f8'}"/>${bars}<rect x="${wx.toFixed(1)}" y="${sy}" width="${ww.toFixed(1)}" height="${sh}" rx="5" fill="none" stroke="${pal[0]}" stroke-width="2"/><rect x="${(wx-3).toFixed(1)}" y="${sy+4}" width="6" height="${sh-8}" rx="3" fill="${pal[0]}"/><rect x="${(wx+ww-3).toFixed(1)}" y="${sy+4}" width="6" height="${sh-8}" rx="3" fill="${pal[0]}"/>${txt(L,sy-5,`Brush ${labels[a]} – ${labels[b]} · ${totals}`,'start',inkC,700)}</g>`)}
+  P.push(`<g data-utility="brush"><rect x="${L}" y="${sy}" width="${pw}" height="${sh}" rx="5" fill="${dark()?'#1c1c1f':'#eef3f8'}"/>${bars}<rect x="${wx.toFixed(1)}" y="${sy}" width="${ww.toFixed(1)}" height="${sh}" rx="5" fill="none" stroke="${pal[0]}" stroke-width="2"/><rect x="${(wx-3).toFixed(1)}" y="${sy+4}" width="6" height="${sh-8}" rx="3" fill="${pal[0]}"/><rect x="${(wx+ww-3).toFixed(1)}" y="${sy+4}" width="6" height="${sh-8}" rx="3" fill="${pal[0]}"/>${geo?`<rect x="${L-6}" y="${sy-17}" width="${Math.min(pw+12,30+`Brush ${labels[a]} – ${labels[b]} · ${totals}`.length*6.2)}" height="15" rx="4" fill="${dark()?'#18181b':'#ffffff'}" opacity=".92"/>`:''}${txt(L,sy-5,`Brush ${labels[a]} – ${labels[b]} · ${totals}`,'start',inkC,700)}</g>`)}
  return`<svg viewBox="0 0 ${w} ${h}" width="100%" height="100%" aria-hidden="true"><g pointer-events="none">${P.join('')}</g></svg>`;
 }
 function applyUtilityOverlay(el,type,data,utils,pal){
@@ -2364,7 +2383,9 @@ function applyUtilityOverlay(el,type,data,utils,pal){
    if(!hit){hit=document.createElement('div');
    hit.className='utility-brush-hit';hit.setAttribute('role','slider');
    hit.setAttribute('aria-label','Brush range');hit.tabIndex=0;
-   hit.style.cssText='position:absolute;left:52px;right:16px;bottom:16px;height:24px;cursor:ew-resize;pointer-events:auto;touch-action:none';
+   const geoHit=['globe','globebklit','choropleth'].includes(type);
+   hit.style.cssText='position:absolute;left:52px;right:16px;bottom:'+
+    (geoHit?(type==='choropleth'?56:170):16)+'px;height:24px;cursor:ew-resize;pointer-events:auto;touch-action:none';
    ov.appendChild(hit);
    const n=utilData(data).labels.length;let drag=null;
    const idx=e=>{const r=hit.getBoundingClientRect();
