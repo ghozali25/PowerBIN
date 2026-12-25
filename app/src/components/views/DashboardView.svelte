@@ -44,7 +44,10 @@
     page.visuals
       .filter((v) => !v.hidden && !v.isGroup)
       // Decorative shapes/buttons with no text are not empty white cards.
-      .filter((v) => !(DECORATIVE.includes(v.visualType) && !v.title?.trim()))
+      // A shape's default name ("Horizontal Shape") is not content
+      // either: Regional Sales drew it as a labelled white card over
+      // the header band, four times.
+      .filter((v) => !(DECORATIVE.includes(v.visualType) && (!v.title?.trim() || /^(horizontal|vertical|rectangle|rounded rectangle|oval|circle|triangle|line|arrow|shape)\b/i.test(v.title.trim()))))
       .filter((v) => !(isText(v) && !v.title?.trim()))
       .slice()
       .sort((a, b) => a.position.z - b.position.z),
@@ -585,7 +588,12 @@
      the visual's page rectangle: the card grows past it instead, but the
      controls themselves are compact so growth stays within the gap to
      the next row instead of covering the KPI cards below. */
-  .card.slicer-card { z-index: 2; padding: 6px 8px; }
+  /* Dropdown slicers carry a narrow page rectangle (Corporate Spend
+     Sales Region ~150px): at that width the title truncates and chips
+     scroll clipped over the header band. Grow to a readable width;
+     the board is centred with surface margin, so the card stays on
+     screen, and z-index keeps it above the band it overlaps. */
+  .card.slicer-card { z-index: 3; padding: 6px 8px; min-width: min(280px, 92vw); }
   .card.slicer-card.stacked-card { height: auto; }
   /* Page header textbox sits on the report's dark header shape in
      fidelity; render the band dark with white text, not white-on-white. */
@@ -603,7 +611,7 @@
      value list scrolls, capped at two chip rows so the grown card
      stays in the gap above the next row, with a visible track/thumb
      and right padding so no chip hides under it. */
-  .slicer-options { display: flex; flex-direction: row; flex-wrap: wrap; align-content: flex-start; gap: 3px; flex: none; max-height: 46px; overflow-y: auto; padding: 1px 6px 3px 1px; text-transform: none; letter-spacing: 0; scrollbar-width: thin; scrollbar-color: #8fa9c2 #eef3f9; }
+  .slicer-options { display: flex; flex-direction: row; flex-wrap: wrap; align-content: flex-start; gap: 3px; flex: none; max-height: 72px; overflow-y: auto; padding: 1px 6px 3px 1px; text-transform: none; letter-spacing: 0; scrollbar-width: thin; scrollbar-color: #8fa9c2 #eef3f9; }
   .slicer-options::-webkit-scrollbar { width: 8px; }
   .slicer-options::-webkit-scrollbar-track { background: #eef3f9; border-radius: 4px; }
   .slicer-options::-webkit-scrollbar-thumb { background: #8fa9c2; border-radius: 4px; }
