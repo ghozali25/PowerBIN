@@ -7,6 +7,30 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 
 ## 2026-12-25
 
+### Geo Utility overlap (legend/brush vs globe chrome)
+- **What**: utility overlay geometry is geo-aware in both
+  `app/src/lib/animated.ts` (`utilityOverlayGroup`, new
+  `geoChromeBottom` opt) and the catalog mirror
+  `crates/powerbin-web/docs/js/bklit-catalog.js`: utility legend pill
+  right of the Globe/Map toggle, plot/axes end above the quantile
+  legend + facing panel, brush strip + label in the gap above the
+  bottom chrome (brush drag hit strip moved with it in catalog +
+  `AnimatedVisual.svelte`), tooltip below reset, callout avoids the
+  tooltip box, deadline below the tooltip. Visuals `.utility-bar`
+  gets card styling inside the container (it had no CSS, flush to
+  the page edge). Catalog cache-bust refreshed.
+- **Why**: with Legend/Brush/Tooltip/Callout on, the cartesian
+  utility placement drew the utility legend over the Globe/Map
+  toggle and the brush strip over the quantile legend and facing
+  rows on both globe cards and the choropleth legend strip.
+- **Proof**: local PC 1600×1000 screenshots
+  powerbin-fix-shots/audit25c-after (before: legend over toggle,
+  brush over legend/facing; after: legend pill clear of toggle by
+  13px, brush bottom 12px above facing panel; all-18-utility shot
+  keeps chrome text readable). App tests 325/325 (new geo geometry
+  test), `npm run check` + build, `cargo build -p powerbin-web`.
+
+
 ### Visuals geo legend + blank first render
 - **What**: catalog world geometry fetch starts at script load from
   the absolute `/assets/world.geo.json` (relative path 404'd on

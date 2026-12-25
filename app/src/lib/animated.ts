@@ -765,6 +765,9 @@ export function utilityOverlayGroup(
     width: number; height: number; title?: string | null
     utilities?: string[] | null; palette?: string[]; ink?: string; dark?: boolean
     brushRange?: { start: number; end: number } | null; uid?: string
+    /** Height of the geo chart's own bottom chrome (quantile legend /
+     * facing panel / zoom) the utility layers must stay clear of. */
+    geoChromeBottom?: number
   },
 ): string {
   const utils = cleanUtilities(opts.utilities)
@@ -777,8 +780,22 @@ export function utilityOverlayGroup(
   const uid = (opts.uid ?? GRAD).replace(/[^a-zA-Z0-9-]/g, '')
   const titleBand = opts.title && chartId !== 'kpi' && chartId !== 'card' ? 30 : 10
   const L = 52, R = 16
-  const T = titleBand + (on('legend') ? 30 : 10)
-  const B = on('brush') ? 52 : 32
+  /* Geo charts carry their own chrome: Globe/Map toggle + reset at
+     the top, quantile legend (+ facing panel in the catalog, zoom in
+     the island) at the bottom. Cartesian utility placement drew the
+     utility legend over the toggle and the brush strip over the
+     quantile legend/facing rows. Reserve those bands: utility legend
+     sits right of the toggle, plot/axes end above the bottom chrome,
+     brush strip + label sit in the gap above it. */
+  const geo = chartId === 'globe' || chartId === 'globebklit' || chartId === 'choropleth'
+  const chromeB = geo ? (opts.geoChromeBottom ?? (chartId === 'choropleth' ? 44 : 72)) : 0
+  const chromeTopY = h - chromeB
+  const brushSy = geo ? chromeTopY - 36 : h - 40
+  const brushLabelY = brushSy - 5
+  const xAxisY = geo ? (on('brush') ? brushLabelY - 24 : chromeTopY - 24) : 0
+  const T = geo ? Math.max(titleBand + (on('legend') ? 30 : 10), titleBand + 42)
+    : titleBand + (on('legend') ? 30 : 10)
+  const B = geo ? h - xAxisY : on('brush') ? 52 : 32
   const pw = Math.max(10, w - L - R), ph = Math.max(10, h - T - B)
   const vals = data.series[0].values
   const n = data.labels.length
@@ -799,6 +816,7 @@ export function utilityOverlayGroup(
   const txt = (tx: number, ty: number, s: string, anchor = 'start', fill = mut, weight = 400, size = 10) =>
     `<text x="${tx.toFixed(1)}" y="${ty.toFixed(1)}" text-anchor="${anchor}" font-family="system-ui" font-size="${size}" font-weight="${weight}" fill="${fill}">${esc(s)}</text>`
   const parts: string[] = []
+  let tipRect: { x: number; y: number; w: number; h: number } | null = null
 
   if (on('background')) {
     let dots = ''
@@ -871,9 +889,10 @@ export function utilityOverlayGroup(
   }
   if (on('deadline')) {
     const dx = x(n - 1)
+    const dy = geo && on('tooltip') ? T + 68 : T + 4
     parts.push(`<g data-utility="deadline"><line x1="${dx.toFixed(1)}" y1="${T}" x2="${dx.toFixed(1)}" y2="${T + ph}" stroke="#e5484d" stroke-width="2"/>` +
-      `<rect x="${Math.min(dx + 4, w - 118).toFixed(1)}" y="${T + 4}" width="104" height="18" rx="4" fill="#e5484d"/>` +
-      txt(Math.min(dx + 10, w - 112), T + 17, `Deadline ${data.labels[n - 1]}`, 'start', '#ffffff', 700) + `</g>`)
+      `<rect x="${Math.min(dx + 4, w - 118).toFixed(1)}" y="${dy}" width="104" height="18" rx="4" fill="#e5484d"/>` +
+      txt(Math.min(dx + 10, w - 112), dy + 13, `Deadline ${data.labels[n - 1]}`, 'start', '#ffffff', 700) + `</g>`)
   }
   if (on('markers')) {
     const step = Math.max(1, Math.ceil(n / 48))
@@ -900,15 +919,20 @@ export function utilityOverlayGroup(
     const items = share
       ? data.labels.slice(0, 6).map((lab, i) => ({ name: String(lab), value: vals[i] ?? 0, color: pal[i % pal.length] }))
       : data.series.map((sr, i) => ({ name: sr.name, value: sr.values.reduce((a, v) => a + v, 0), color: pal[i % pal.length] }))
-    let lx = L, ly = titleBand + 6, chips = ''
+    const startX = geo ? 148 : L
+    const maxX = geo ? w - 48 : w - 8
+    let lx = startX, ly = geo ? titleBand + 8 : titleBand + 6, chips = '', rows = 1, rowW = 0
     for (const it of items) {
       const label = `${it.name} ${compact(it.value)}`
       const cw = Math.min(190, 22 + label.length * 6)
-      if (lx + cw > w - 8 && lx > L) { lx = L; ly += 18 }
+      if (lx + cw > maxX && lx > startX) { lx = startX; ly += 18; rows++ }
       chips += `<circle cx="${lx + 5}" cy="${ly + 5}" r="5" fill="${it.color}"/>` + txt(lx + 14, ly + 9, fitText(label, cw - 16, 10), 'start', ink, 600)
-      lx += cw + 8
+      lx += cw + 8; rowW = Math.max(rowW, lx - startX - 8)
     }
-    parts.push(`<g data-utility="legend">${chips}</g>`)
+    const pill = geo
+      ? `<rect x="${startX - 8}" y="${titleBand + 2}" width="${Math.min(rowW + 16, w - startX - 40)}" height="${rows * 18 + 6}" rx="9" fill="${opts.dark ? '#18181b' : '#ffffff'}" opacity=".92" stroke="${mut}" stroke-opacity=".35"/>`
+      : ''
+    parts.push(`<g data-utility="legend">${pill}${chips}</g>`)
   }
   if (on('tooltip')) {
     const rows = data.series.slice(0, 4).map((sr, i) => ({
@@ -917,7 +941,8 @@ export function utilityOverlayGroup(
       avg: sr.values.reduce((a, v) => a + v, 0) / Math.max(1, sr.values.length),
     }))
     const bw = 176, bh = 24 + rows.length * 17
-    const bx = Math.max(L, w - R - bw), by = T + 6
+    const bx = Math.max(L, w - R - bw), by = geo ? T + 4 : T + 6
+    tipRect = { x: bx, y: by, w: bw, h: bh }
     let inner = txt(bx + 10, by + 16, 'Tooltip summary', 'start', '#ffffff', 700, 11)
     rows.forEach((r, i) => {
       inner += `<circle cx="${bx + 14}" cy="${by + 30 + i * 17}" r="4" fill="${r.color}"/>` +
@@ -929,8 +954,17 @@ export function utilityOverlayGroup(
     const cx = x(maxI), cy = y(vals[maxI])
     const label = `${data.labels[maxI]} · ${compact(vals[maxI])}`
     const bw = Math.min(210, 24 + label.length * 6.2), bh = 26
-    const bx = Math.max(6, Math.min(cx - bw / 2, w - bw - 6))
-    const by = cy > T + bh + 22 ? cy - bh - 18 : cy + 18
+    let bx = Math.max(6, Math.min(cx - bw / 2, w - bw - 6))
+    let by = cy > T + bh + 22 ? cy - bh - 18 : cy + 18
+    if (geo) {
+      const ceil = (on('brush') ? brushLabelY : chromeTopY) - bh - 8
+      by = Math.max(T + 4, Math.min(by, ceil))
+      if (tipRect && bx < tipRect.x + tipRect.w && bx + bw > tipRect.x &&
+          by < tipRect.y + tipRect.h && by + bh > tipRect.y) {
+        bx = Math.max(6, tipRect.x - bw - 8)
+        if (bx + bw > tipRect.x) by = Math.max(T + 4, Math.min(tipRect.y + tipRect.h + 8, ceil))
+      }
+    }
     parts.push(`<g data-utility="callout"><line x1="${cx.toFixed(1)}" y1="${cy.toFixed(1)}" x2="${(bx + bw / 2).toFixed(1)}" y2="${(by + (cy > by ? bh : 0)).toFixed(1)}" stroke="${ink}" stroke-width="1.5"/>` +
       `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="5" fill="${pal[2] ?? pal[0]}" stroke="#ffffff" stroke-width="2"/>` +
       `<rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${bw.toFixed(1)}" height="${bh}" rx="7" fill="${ink}"/>` +
@@ -947,7 +981,7 @@ export function utilityOverlayGroup(
       `<text x="14" y="${(T + ph / 2).toFixed(1)}" text-anchor="middle" transform="rotate(-90 14 ${(T + ph / 2).toFixed(1)})" font-family="system-ui" font-size="10" font-weight="600" fill="${ink}">${esc(fitText(data.series[0].name, ph, 10))}</text></g>`)
   }
   if (on('x-axis')) {
-    const ay = T + ph
+    const ay = geo ? xAxisY : T + ph
     const step = Math.max(1, Math.ceil(n / 8))
     let ticks = ''
     data.labels.forEach((lab, i) => {
@@ -960,7 +994,7 @@ export function utilityOverlayGroup(
   if (on('brush')) {
     const range = opts.brushRange ?? { start: Math.floor(n * 0.25), end: Math.max(Math.floor(n * 0.25), Math.ceil(n * 0.75) - 1) }
     const sum = brushSummary(data, range.start, range.end)
-    const sy = h - 40, sh = 24
+    const sy = brushSy, sh = 24
     const vmax = Math.max(...vals.map(Math.abs), 1)
     let bars = ''
     vals.forEach((v, i) => {
@@ -973,6 +1007,7 @@ export function utilityOverlayGroup(
       `<rect x="${wx.toFixed(1)}" y="${sy}" width="${ww.toFixed(1)}" height="${sh}" rx="5" fill="none" stroke="${pal[0]}" stroke-width="2"/>` +
       `<rect x="${(wx - 3).toFixed(1)}" y="${sy + 4}" width="6" height="${sh - 8}" rx="3" fill="${pal[0]}"/>` +
       `<rect x="${(wx + ww - 3).toFixed(1)}" y="${sy + 4}" width="6" height="${sh - 8}" rx="3" fill="${pal[0]}"/>` +
+      (geo ? `<rect x="${L - 6}" y="${sy - 17}" width="${Math.min(pw + 12, 30 + (`Brush ${sum.label} · ${sum.totals.map((t) => `${t.name} ${compact(t.value)}`).join(' · ')}`).length * 6.2)}" height="15" rx="4" fill="${opts.dark ? '#18181b' : '#ffffff'}" opacity=".92"/>` : '') +
       txt(L, sy - 5, `Brush ${sum.label} · ${sum.totals.map((t) => `${t.name} ${compact(t.value)}`).join(' · ')}`, 'start', ink, 700) + `</g>`)
   }
   return `<g class="utility-overlay" pointer-events="none">${parts.join('')}</g>`
@@ -1041,6 +1076,7 @@ export function renderAnimated(
   const utility = utilityOverlayGroup(chartId, data, {
     width: w, height: h, title: opts.title, utilities: opts.utilities,
     palette: PAL, ink, dark, brushRange: opts.brushRange, uid: GRAD,
+    geoChromeBottom: chartId === 'choropleth' ? 44 : 64,
   })
   // Effects are live canvas loops (lib/fx.ts, ported from PowerBA), drawn
   // over this SVG by AnimatedVisual — no static SVG overlay dots.
