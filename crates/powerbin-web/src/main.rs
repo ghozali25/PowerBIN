@@ -1673,6 +1673,9 @@ const LANDING_SWAL_JS: &str = include_str!("../landing/js/sweetalert2.min.js");
 const DOCS_VISUALS: &str = include_str!("../docs/visuals.html");
 const DOCS_DESIGNS: &str = include_str!("../docs/designs.html");
 const WORLD_GEOJSON: &str = include_str!("../docs/world.geo.json");
+/// Natural Earth populated places (same file pbi-render bundles):
+/// the globe island geocodes city labels (Boise, Seattle) offline.
+const PLACES_TSV: &str = include_str!("../../pbi-render/assets/geo/places.tsv");
 
 async fn docs_asset(UrlPath(path): UrlPath<String>) -> Response {
     let (content_type, body): (&str, &str) = match path.as_str() {
@@ -1885,6 +1888,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         ),
                     ],
                     WORLD_GEOJSON,
+                )
+            }),
+        )
+        .route(
+            "/assets/places.tsv",
+            get(|| async {
+                (
+                    [
+                        (
+                            axum::http::header::CONTENT_TYPE,
+                            "text/tab-separated-values; charset=utf-8",
+                        ),
+                        (
+                            axum::http::header::CACHE_CONTROL,
+                            "public, max-age=86400, stale-while-revalidate=604800",
+                        ),
+                    ],
+                    PLACES_TSV,
                 )
             }),
         )
