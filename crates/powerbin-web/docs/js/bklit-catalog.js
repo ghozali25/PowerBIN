@@ -40,7 +40,7 @@ const DESIGNS={
  sankey:['Curved','Straight','Glow','Mono'],
  sunburst:['Two Ring','One Ring','Exploded','Glow'],
  choropleth:['Blue','Teal','Mono','Hatch'],
- globe:['PowerBA','Mono','Glow'],globebklit:['Bklit','Mono','Glow'],
+ globe:['Bklit','Mono','Glow'],globebklit:['Bklit','Mono','Glow'],
  live:['Area','Line','Glow'],particle:['Particles','Trail','Glow'],
  profitloss:['Line','Bars','Glow'],
  treemap:['Squarified','Strip','Glow','Mono'],
@@ -54,7 +54,7 @@ const TYPES=[
  ['area','Area Chart'],['bar','Bar Chart'],['boxplot','Box Plot Chart'],
  ['candlestick','Candlestick Chart'],['choropleth','Choropleth Chart'],
  ['composed','Composed Chart'],['funnel','Funnel Chart'],['gantt','Gantt Chart'],
- ['gauge','Gauge'],['globe','Globe Chart PowerBA'],['globebklit','Globe Chart Bklit'],['heatmap','Heatmap Chart'],
+ ['gauge','Gauge'],['globe','Globe Chart'],['globebklit','Globe Chart Bklit'],['heatmap','Heatmap Chart'],
  ['line','Line Chart'],['live','Live Line Chart'],['particle','Particle Line'],
  ['pie','Pie Chart'],['profitloss','Profit/Loss Line'],['radar','Radar Chart'],
  ['radial','Radial Chart'],['ring','Ring Chart'],['sankey','Sankey Chart'],
@@ -1454,7 +1454,7 @@ function globeLabels(ctx,marks,w,h){
 function globe(el,d){
  const {ctx,size,cv,showTip,hideTip}=setup(el),vals=destMap(d);
  const max=Math.max(...Object.values(vals),1);
- let feats=[],flat=0,flatTarget=0,drag=null,hover=false,prog=0;
+ let feats=[],flat=0,flatTarget=0,drag=null,panelHover=false,prog=0;
  const tb=globeTrackball();
  /* segmented Globe | Map toggle, like bklit GlobeViewToggle */
  const bar=document.createElement('div');bar.className='pba-globe-bar';
@@ -1479,7 +1479,7 @@ function globe(el,d){
  el.appendChild(bar);setView(0);
  globeResetBtn(el,()=>{tb.reset();setView(0);prog=0;hideTip()});
  const facing=d.showData===false?null:globeFacingPanel(el,d,vals,
-  f=>{setView(0);tb.flyTo(f.c[0],f.c[1])},h2=>{hover=h2});
+  f=>{setView(0);tb.flyTo(f.c[0],f.c[1])},h2=>{panelHover=h2});
  let faceCode=null;
  const legend=document.createElement('div');legend.className='pba-globe-legend';
  legend.style.cssText='position:absolute;left:10px;bottom:8px;z-index:6;display:flex;flex-wrap:wrap;align-items:center;gap:6px;max-width:58%;'+
@@ -1553,7 +1553,11 @@ function globe(el,d){
   prog=Math.min(1,prog+dt/800);
   flat+=(flatTarget-flat)*Math.min(1,dt/260);
   tb.tick(t);
-  if(!drag&&!hover&&!tb.animating()&&flat<.1&&!reduced())tb.spin(dt*0.008);
+  /* Auto-spin pauses only for drag, fly-to, Map view, reduced
+     motion, or hovering the facing panel (rows must hold still to
+     tap). Hovering the canvas itself must not stop it: the Designs
+     globe read as static whenever the pointer rested on it. */
+  if(!drag&&!panelHover&&!tb.animating()&&flat<.1&&!reduced())tb.spin(dt*0.008);
   if(nearViewport(el)){faceCode=facing?facing.update(feats,tb,flat,t):null;draw()}
   track(el,requestAnimationFrame(loop))};
  world().then(f=>{feats=f;track(el,requestAnimationFrame(loop))});
@@ -1573,8 +1577,7 @@ function globe(el,d){
    :hideTip()};
  cv.onpointerup=cv.onpointercancel=()=>{drag=null;cv.style.cursor='grab'};
  cv.ondblclick=()=>{tb.reset();setView(0);prog=0;hideTip()};
- cv.onmouseenter=()=>hover=true;
- cv.onmouseleave=()=>{hover=false;hideTip()};
+ cv.onmouseleave=()=>hideTip();
 }
 
 function globeBklit(el,d){
@@ -1583,9 +1586,9 @@ function globeBklit(el,d){
  const sorted=Object.values(vals).sort((a,b)=>a-b);
  const q=p=>sorted.length?sorted[Math.min(sorted.length-1,Math.floor(p*sorted.length))]:0;
  const thresholds=[q(.2),q(.4),q(.6),q(.8)];
- const BUCKETS=['#93c5fd','#60a5fa','#3b82f6','#1d4ed8','#172554'];
+ const BUCKETS=d.design==='Mono'?['#a1a1aa','#71717a','#52525b','#3f3f46','#09090b']:d.design==='Glow'?['#7dd3fc','#38bdf8','#0ea5e9','#2563eb','#7c3aed']:['#93c5fd','#60a5fa','#3b82f6','#1d4ed8','#172554'];
  const bucketOf=v=>{let i=0;while(i<4&&v>thresholds[i])i++;return i};
- let feats=[],flat=0,flatTarget=0,drag=null,hover=false,prog=0;
+ let feats=[],flat=0,flatTarget=0,drag=null,panelHover=false,prog=0;
  let zoom=1,zoomTarget=1,projMode='natural',downAt=null;
  const tb=globeTrackball();
  /* segmented Globe | Map toggle, like bklit GlobeViewToggle */
@@ -1646,7 +1649,7 @@ function globeBklit(el,d){
   `background:repeating-linear-gradient(45deg,${dark()?'#d4d4d8':'#475569'} 0 1.5px,${dark()?'#27272a':'#f1f5f9'} 1.5px 5px)"></i>No data (hatched)</span>`;
  el.appendChild(legend);
  const facing=d.showData===false?null:globeFacingPanel(el,d,vals,
-  f=>{setView(0);tb.flyTo(f.c[0],f.c[1]);zoomTarget=2.1},h2=>{hover=h2});
+  f=>{setView(0);tb.flyTo(f.c[0],f.c[1]);zoomTarget=2.1},h2=>{panelHover=h2});
  let faceCode=null;
  /* hatch pattern for countries without data */
  const hatchCv=document.createElement('canvas');hatchCv.width=hatchCv.height=7;
@@ -1744,7 +1747,11 @@ function globeBklit(el,d){
   if(Math.abs(flatTarget-flat)<.002)flat=flatTarget;
   zoom+=(zoomTarget-zoom)*Math.min(1,dt/220);
   tb.tick(t);
-  if(!drag&&!hover&&!tb.animating()&&flat<.1&&!reduced())tb.spin(dt*0.008);
+  /* Auto-spin pauses only for drag, fly-to, Map view, reduced
+     motion, or hovering the facing panel (rows must hold still to
+     tap). Hovering the canvas itself must not stop it: the Designs
+     globe read as static whenever the pointer rested on it. */
+  if(!drag&&!panelHover&&!tb.animating()&&flat<.1&&!reduced())tb.spin(dt*0.008);
   if(nearViewport(el)){faceCode=facing?facing.update(feats,tb,flat,t):null;draw(t)}
   track(el,requestAnimationFrame(loop))};
  world().then(f=>{feats=f;track(el,requestAnimationFrame(loop))});
@@ -1785,8 +1792,7 @@ function globeBklit(el,d){
  cv.ondblclick=()=>{tb.reset();zoomTarget=1;setView(0);prog=0;hideTip()};
  cv.onwheel=e=>{e.preventDefault();
   zoomTarget=Math.max(1,Math.min(3.2,zoomTarget*(e.deltaY<0?1.12:0.89)))};
- cv.onmouseenter=()=>hover=true;
- cv.onmouseleave=()=>{hover=false;hideTip()};
+ cv.onmouseleave=()=>hideTip();
 }
 
 /* ---- bklit effects (bklit.com/effects), original implementations ---- */
@@ -2178,7 +2184,7 @@ const RENDER={
  line:(el,d)=>tsChart(el,d,'line'),composed:(el,d)=>tsChart(el,d,'composed'),
  sparkline:(el,d)=>tsChart(el,d,'sparkline'),
  boxplot:boxPlot,candlestick,choropleth,funnel:funnelChart,gantt:ganttChart,
- gauge:gaugeChart,globe,globebklit:globeBklit,heatmap:heatmapChart,live:liveLine,particle:particleLine,
+ gauge:gaugeChart,globe:globeBklit,globebklit:globeBklit,heatmap:heatmapChart,live:liveLine,particle:particleLine,
  pie:(el,d)=>d.design==='Rose'?roseChart(el,d):pieLike(el,d),profitloss:profitLoss,radar:radarChart,
  radial:radialChart,ring:ringChart,sankey:sankeyChart,scatter:scatterChart,
  sunburst:sunburstChart,waterfall:waterfallChart,treemap:treemapChart,kpi:kpiChart,
