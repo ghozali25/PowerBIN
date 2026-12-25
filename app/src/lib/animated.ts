@@ -1425,7 +1425,9 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         const lx = Math.min(118, Math.max(64, w * 0.3)), tw = Math.max(20, w - lx - 62)
         const x0 = lx + (tw * (0 - blo)) / (bhi - blo || 1)
         const bh = Math.max(3, (rh - 6) / d.series.length)
-        const tickN = tw < 300 ? 3 : 5
+        // Narrow card: 3 long tick labels ("$-614.6K $154.6K $923.8K")
+        // overlapped; two end ticks stay readable.
+        const tickN = tw < 220 ? 2 : tw < 340 ? 3 : 5
         const ticks = Array.from({ length: tickN }, (_, i) => {
           const v = blo + ((bhi - blo) * i) / (tickN - 1)
           const x = lx + (tw * (v - blo)) / (bhi - blo || 1)
