@@ -1671,7 +1671,6 @@ function GlobeFacingPanel({ entries, format, compact }: {
   // Small dashboard cards (Store map ~305x190 globe area) cannot
   // carry the tall catalog panel: fewer rows, short title, so the
   // panel never covers the toggle/zoom or the whole sphere.
-  const maxRows = height >= 420 ? 6 : height >= 300 ? 4 : 3;
   const small = height < 150;
   const [panel, setPanel] = useState<{ title: string; rows: FacingEntry[] } | null>(null);
   const [open, setOpen] = useState(false);
@@ -1680,11 +1679,12 @@ function GlobeFacingPanel({ entries, format, compact }: {
     const now = performance.now();
     if (now - last.current.at < 160) return;
     last.current.at = now;
-    let title: string;
+    // One panel title on every surface (king plan): FACING VIEWER,
+    // plain names, no destination/nearest variants.
+    const title = "Facing viewer";
     let rows: FacingEntry[];
     if (clipAngle === null) {
-      title = "Destinations · tap to fly";
-      rows = [...entries].sort((a, b) => Math.abs(b.value) - Math.abs(a.value)).slice(0, maxRows);
+      rows = [...entries].sort((a, b) => Math.abs(b.value) - Math.abs(a.value));
     } else {
       const rad = Math.PI / 180;
       const zOf = (e: FacingEntry) => {
@@ -1696,20 +1696,17 @@ function GlobeFacingPanel({ entries, format, compact }: {
         return Math.cos(2 * Math.asin(Math.min(1, Math.sqrt(a))));
       };
       const scored = entries.map((e) => ({ e, z: zOf(e) })).sort((a, b) => b.z - a.z);
-      const facing = scored.filter((x) => x.z > 0.3).slice(0, maxRows);
-      if (facing.length) {
-        title = "Facing viewer · tap to fly";
-        rows = facing.map((x) => x.e);
-      } else {
-        title = "Nearest destinations · tap to fly";
-        rows = scored.slice(0, Math.min(3, maxRows)).map((x) => x.e);
-      }
+      // Every facing entry stays in the panel (Salt Lake City was
+      // the 4th West city and the old 3-row cap dropped it); the
+      // panel scrolls instead of truncating the list.
+      const facing = scored.filter((x) => x.z > 0.3);
+      rows = facing.length ? facing.map((x) => x.e) : scored.slice(0, 3).map((x) => x.e);
     }
     const key = `${title}|${rows.map((r) => r.key).join(",")}`;
     if (key === last.current.key) return;
     last.current.key = key;
     setPanel(rows.length ? { title, rows } : null);
-  }), [registerDrawer, entries, maxRows]);
+  }), [registerDrawer, entries]);
   if (!panel) return null;
   if (small && !open) {
     return (
@@ -1730,7 +1727,9 @@ function GlobeFacingPanel({ entries, format, compact }: {
   return (
     <div style={{
       position: "absolute", right: 8, bottom: 8, zIndex: 6,
-      width: small ? 140 : 176, maxWidth: "46%",
+      width: small ? 150 : 196, maxWidth: "52%",
+      maxHeight: "calc(100% - 16px)", overflowY: "auto", overflowX: "hidden",
+      overscrollBehavior: "contain",
       background: "color-mix(in oklch, var(--background) 94%, transparent)",
       border: "1px solid var(--border, #d7e1ea)", borderRadius: 10,
       padding: "7px 8px", boxShadow: "0 8px 22px rgba(16,24,40,.16)",
@@ -1741,7 +1740,7 @@ function GlobeFacingPanel({ entries, format, compact }: {
         textTransform: "uppercase", color: "var(--chart-label)",
         marginBottom: 4, whiteSpace: "nowrap", overflow: "hidden",
         textOverflow: "ellipsis",
-      }} onClick={small ? () => setOpen(false) : undefined}>{small || compact ? panel.title.replace(" · tap to fly", "") : panel.title}</div>
+      }} onClick={small ? () => setOpen(false) : undefined}>{panel.title}</div>
       {panel.rows.map((r, i) => (
         <button
           key={r.key}
@@ -1758,8 +1757,9 @@ function GlobeFacingPanel({ entries, format, compact }: {
         >
           <span style={{
             whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
-          }}>{r.label} :</span>
-          <span style={{ marginLeft: "auto", fontWeight: 700 }}>{format(r.value)}</span>
+            minWidth: 0,
+          }}>{r.label}:</span>
+          <span style={{ marginLeft: "auto", fontWeight: 700, flex: "none" }}>{format(r.value)}</span>
         </button>
       ))}
     </div>
@@ -2107,8 +2107,8 @@ function GlobeReal({ d, design, variant = "bklit" }: {
           morph="unroll"
           rotate={rotate}
           autoRotate={glow ? 4 : 3}
-          globeSize={small ? 1.04 : 0.96}
-          globeOffset={placeRows.length ? [-0.07, -0.03] : [0, 0]}
+          globeSize={small ? 0.92 : 0.88}
+          globeOffset={[-0.15, -0.02]}
           clickToZoom
           zoomEnabled
           focusMaxZoom={6}
@@ -2206,7 +2206,7 @@ function GlobeReal({ d, design, variant = "bklit" }: {
                 }))
               : markers.map((m) => ({
                   key: m.code,
-                  label: `${m.code} · ${matched.agg.get(m.code)?.name ?? m.label}`,
+                  label: matched.agg.get(m.code)?.name ?? m.label,
                   coordinates: m.coordinates, value: m.value,
                 }))}
             format={(v: number) => fmtShort(d, 0, v)}
@@ -2336,7 +2336,8 @@ function GlobeView({ d, design, variant = "bklit" }: {
         morph="unroll"
         rotate={rotate}
         autoRotate={glow ? 4 : 3}
-        globeSize={0.92}
+        globeSize={0.86}
+        globeOffset={[-0.14, 0]}
         clickToZoom
         zoomEnabled
         focusMaxZoom={6}
@@ -2394,7 +2395,7 @@ function GlobeView({ d, design, variant = "bklit" }: {
         <GlobeZoomControls position="top-right" />
         <GlobeFacingPanel
           entries={markers.map((m) => ({
-            key: m.code, label: `${m.code} · ${m.label}`,
+            key: m.code, label: m.label,
             coordinates: m.coordinates, value: m.value,
           }))}
           format={compact}
