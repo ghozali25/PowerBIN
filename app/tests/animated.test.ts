@@ -19,6 +19,7 @@ import {
   countUpText,
   formatWithString,
   renderAnimated,
+  utilityOverlaySvg,
   crossTab,
   parseDateLabel,
   KPI_THEMES,
@@ -1244,6 +1245,32 @@ test('utility layers all draw from real data in one stacked render', () => {
   for (const u of ANIMATED_UTILITIES)
     assert.ok(svg.includes(`data-utility="${u.id}"`), u.id)
   assert.ok(svg.includes('260'), 'callout/legend carry the max value')
+})
+
+test('geo utility layers stay clear of globe chrome (toggle/legend/facing)', () => {
+  const dated = chartData('Day,Sales,Qty\n2026-12-19,100,10\n2026-12-20,160,14\n2026-12-21,90,8\n2026-12-22,220,20\n')
+  const svg = utilityOverlaySvg('globebklit', dated, {
+    width: 418, height: 320, utilities: ['legend', 'tooltip', 'callout', 'brush', 'x-axis'],
+    geoChromeBottom: 158,
+  })
+  const group = (id: string) => {
+    const m = new RegExp(`data-utility="${id}">([\\s\\S]*?)</g>`).exec(svg)
+    assert.ok(m, id)
+    return m[1]
+  }
+  const nums = (re: RegExp, g: string) => [...g.matchAll(re)].map((m) => Number(m[1]))
+  // Utility legend starts right of the Globe/Map toggle (~136px wide).
+  assert.ok(Math.min(...nums(/cx="([\d.]+)"/g, group('legend'))) >= 148, 'legend clear of toggle')
+  // Brush strip + label end above the facing panel (top at 320-158).
+  const strip = /<rect x="52" y="([\d.]+)" width="350" height="24"/.exec(group('brush'))!
+  assert.ok(Number(strip[1]) + 24 <= 320 - 158, 'brush clear of facing panel')
+  // Callout pill avoids the tooltip summary box.
+  const tip = /<rect x="([\d.]+)" y="([\d.]+)" width="176"/.exec(group('tooltip'))!
+  const call = /<rect x="([\d.]+)" y="([\d.]+)" width="[\d.]+" height="26"/.exec(group('callout'))!
+  const callW = /<rect x="[\d.]+" y="[\d.]+" width="([\d.]+)" height="26"/.exec(group('callout'))!
+  const overlap = Number(call[1]) < Number(tip[1]) + 176 && Number(call[1]) + Number(callW[1]) > Number(tip[1]) &&
+    Number(call[2]) < Number(tip[2]) + 58 && Number(call[2]) + 26 > Number(tip[2])
+  assert.equal(overlap, false, 'callout clear of tooltip')
 })
 
 test('cleanUtilities keeps registry order, dedupes, drops unknown', () => {
