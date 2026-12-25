@@ -509,7 +509,8 @@ test('bklit gate: islands only when every category and measure is drawn', () => 
   assert.ok(bklitFits('globebklit', countries), 'globe country labels')
   assert.ok(bklitFits('globe', countries), 'globe alias is the bklit globe')
   assert.ok(bklitFits('globebklit', chartData('Country,Sales\nNetherlands,-22\nItaly,-21\nIreland,-17\nFrance,-7\nUnited Kingdom,6\nBelgium,13\n')), 'globe signed country values')
-  assert.ok(!bklitFits('globebklit', chartData('Region,Sales\nWest,60\nEast,40\n')), 'regions are not countries')
+  assert.ok(bklitFits('globebklit', chartData('City,Total Sales\nBoise,22100\nSeattle,36400\nPortland,27000\nSalt Lake City,26500\n')), 'globe geocodes city labels, land included')
+  assert.ok(bklitFits('globebklit', chartData('Region,Sales\nWest,60\nEast,40\n')), 'globe island lists unplaced labels instead of an empty sphere')
   assert.ok(!bklitFits('choropleth', two), 'months are not countries')
   assert.ok(bklitFits('globebklit', chartData('Country,Sales,Qty\nIndonesia,100,5\n')), 'globe tooltip lists every measure')
   // Negative slices are filtered out of share islands.
