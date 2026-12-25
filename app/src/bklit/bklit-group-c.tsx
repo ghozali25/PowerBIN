@@ -1672,7 +1672,7 @@ function GlobeFacingPanel({ entries, format, compact }: {
   // carry the tall catalog panel: fewer rows, short title, so the
   // panel never covers the toggle/zoom or the whole sphere.
   const maxRows = height >= 420 ? 6 : height >= 300 ? 4 : 3;
-  const small = height < 300;
+  const small = height < 150;
   const [panel, setPanel] = useState<{ title: string; rows: FacingEntry[] } | null>(null);
   const [open, setOpen] = useState(false);
   const last = useRef({ key: "", at: 0 });
@@ -1741,7 +1741,7 @@ function GlobeFacingPanel({ entries, format, compact }: {
         textTransform: "uppercase", color: "var(--chart-label)",
         marginBottom: 4, whiteSpace: "nowrap", overflow: "hidden",
         textOverflow: "ellipsis",
-      }} onClick={small ? () => setOpen(false) : undefined}>{small ? panel.title.replace(" · tap to fly", "") : panel.title}</div>
+      }} onClick={small ? () => setOpen(false) : undefined}>{small || compact ? panel.title.replace(" · tap to fly", "") : panel.title}</div>
       {panel.rows.map((r, i) => (
         <button
           key={r.key}
@@ -1758,7 +1758,7 @@ function GlobeFacingPanel({ entries, format, compact }: {
         >
           <span style={{
             whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
-          }}>{r.label}</span>
+          }}>{r.label} :</span>
           <span style={{ marginLeft: "auto", fontWeight: 700 }}>{format(r.value)}</span>
         </button>
       ))}
@@ -1993,7 +1993,7 @@ function GlobeReal({ d, design, variant = "bklit" }: {
   // (toggle, zoom, legend, facing chip) covered the sphere. Compact
   // mode shrinks the header/controls and moves the legend into a
   // scroll strip under the globe; catalog cards keep full chrome.
-  const small = h > 0 && (h < 340 || w < 450);
+  const small = h > 0 && (h < 560 || w < 760);
   const [hoverCode, setHoverCode] = useState<string | null>(null);
   const onHover = React.useCallback((c: string | null) => setHoverCode(c), []);
   const ramp = design === "Mono" ? RAMPS.mono : design === "Glow" ? RAMPS.glow : RAMPS.blue;
@@ -2106,8 +2106,9 @@ function GlobeReal({ d, design, variant = "bklit" }: {
           flatProjection="naturalEarth"
           morph="unroll"
           rotate={rotate}
-          autoRotate={placeRows.length ? 0.8 : glow ? 4 : 3}
-          globeSize={small ? 1.06 : 0.92}
+          autoRotate={glow ? 4 : 3}
+          globeSize={small ? 1.04 : 0.96}
+          globeOffset={placeRows.length ? [-0.07, -0.03] : [0, 0]}
           clickToZoom
           zoomEnabled
           focusMaxZoom={6}
@@ -2150,9 +2151,9 @@ function GlobeReal({ d, design, variant = "bklit" }: {
               label={matched.agg.get(m.code)?.name ?? m.label}
               value={m.value}
               formatValue={(v: number) => fmtShort(d, 0, v)}
-              size={powerba ? 7 + 5 * Math.sqrt(Math.abs(m.value) / Math.max(...markers.map((x) => Math.abs(x.value)), 1)) : i === 0 ? 9 : 7}
+              size={powerba ? 5 + 3.5 * Math.sqrt(Math.abs(m.value) / Math.max(...markers.map((x) => Math.abs(x.value)), 1)) : i === 0 ? 7 : 5.5}
               color={glow ? "#38bdf8" : powerba ? "#f97316" : INK}
-              stem={powerba ? 6 + 22 * Math.pow(Math.abs(m.value) / Math.max(...markers.map((x) => Math.abs(x.value)), 1), 0.4) : 0}
+              stem={powerba ? 10 + 20 * Math.pow(Math.abs(m.value) / Math.max(...markers.map((x) => Math.abs(x.value)), 1), 0.4) : 0}
               pulse={i === 0 ? "always" : "hover"}
             />
           ))}
@@ -2166,9 +2167,9 @@ function GlobeReal({ d, design, variant = "bklit" }: {
                 label={r.label}
                 value={r.value}
                 formatValue={(v: number) => fmtShort(d, 0, v)}
-                size={small ? 4.5 + 3.5 * Math.sqrt(Math.abs(r.value) / max) : powerba ? 7 + 5 * Math.sqrt(Math.abs(r.value) / max) : 6 + 5 * Math.sqrt(Math.abs(r.value) / max)}
+                size={powerba ? 5 + 3.5 * Math.sqrt(Math.abs(r.value) / max) : 4.5 + 3 * Math.sqrt(Math.abs(r.value) / max)}
                 color={powerba ? "#f97316" : placeColorOf(r.value)}
-                stem={powerba ? 6 + 22 * Math.pow(Math.abs(r.value) / max, 0.4) : 0}
+                stem={powerba ? 10 + 20 * Math.pow(Math.abs(r.value) / max, 0.4) : 0}
                 pulse={sel.has(r.index) ? "always" : "hover"}
               />
             );
@@ -2231,13 +2232,13 @@ function GlobeReal({ d, design, variant = "bklit" }: {
                 .sort((a, b) => Math.abs(b.value) - Math.abs(a.value) || a.index - b.index)
                 .map((r) => (
                   <span key={r.index} style={{ display: "flex", alignItems: "center", gap: 6, whiteSpace: "nowrap" }}>
-                    <i style={{ width: 10, height: 10, borderRadius: "50%", background: placeColorOf(r.value), display: "inline-block", flex: "none" }} />
+                    <i style={{ width: 10, height: 10, borderRadius: "50%", background: powerba ? "#f97316" : placeColorOf(r.value), display: "inline-block", flex: "none" }} />
                     {r.label} {fmtShort(d, 0, r.value)}
                   </span>
                 ))}
             </div>
           </div>
-        ) : placeRows.length ? null : powerba && small ? null : powerba ? (
+        ) : powerba && small ? null : powerba ? (
           <div style={{
             position: "absolute", left: 10, bottom: 8, zIndex: 6, pointerEvents: "none",
             display: "flex", alignItems: "center", gap: 6, maxWidth: "52%",
@@ -2250,7 +2251,7 @@ function GlobeReal({ d, design, variant = "bklit" }: {
               width: 56, height: 8, borderRadius: 2, flex: "none",
               background: "linear-gradient(90deg,rgba(17,141,255,.25),rgba(17,141,255,1))",
             }} />
-            <span>{fmtShort(d, 0, Math.max(...Object.values(vals), 0))} {seriesName(d, 0)} · darker = more</span>
+            <span>{fmtShort(d, 0, placeRows.length ? Math.max(...placeRows.map((r) => Math.abs(r.value)), 0) : Math.max(...Object.values(vals), 0))} {seriesName(d, 0)} · darker = more</span>
           </div>
         ) : small ? null : (
           <QuantileLegend ramp={ramp} thresholds={thresholds} hatch format={(v: number) => fmtShort(d, 0, v)} />
@@ -2272,12 +2273,12 @@ function GlobeReal({ d, design, variant = "bklit" }: {
               display: "inline-flex", alignItems: "center", gap: 4,
               whiteSpace: "nowrap", marginRight: 10,
             }}>
-              <i style={{ width: 8, height: 8, borderRadius: "50%", background: placeColorOf(r.value), display: "inline-block", flex: "none" }} />
+              <i style={{ width: 8, height: 8, borderRadius: "50%", background: powerba ? "#f97316" : placeColorOf(r.value), display: "inline-block", flex: "none" }} />
               {r.label} {fmtShort(d, 0, r.value)}
             </span>
           ))}
         </div>
-      ) : small && !placeRows.length && powerba ? (
+      ) : small && powerba ? (
         <div style={{
           flex: "none", display: "flex", alignItems: "center", gap: 6,
           padding: "3px 8px 4px", fontSize: 9.5, fontWeight: 600,
@@ -2288,7 +2289,7 @@ function GlobeReal({ d, design, variant = "bklit" }: {
             width: 44, height: 7, borderRadius: 2, flex: "none",
             background: "linear-gradient(90deg,rgba(17,141,255,.25),rgba(17,141,255,1))",
           }} />
-          <span>{fmtShort(d, 0, Math.max(...Object.values(vals), 0))} {seriesName(d, 0)} · darker = more</span>
+          <span>{fmtShort(d, 0, placeRows.length ? Math.max(...placeRows.map((r) => Math.abs(r.value)), 0) : Math.max(...Object.values(vals), 0))} {seriesName(d, 0)} · darker = more</span>
         </div>
       ) : small && !placeRows.length ? (
         <QuantileLegend ramp={ramp} thresholds={thresholds} hatch inline
@@ -2376,7 +2377,7 @@ function GlobeView({ d, design, variant = "bklit" }: {
             label={m.label}
             value={m.value}
             formatValue={compact}
-            size={powerba ? 7 + 5 * Math.sqrt(Math.abs(m.value) / Math.max(...markers.map((x) => Math.abs(x.value)), 1)) : i === 0 ? 9 : 7}
+            size={powerba ? 5 + 3.5 * Math.sqrt(Math.abs(m.value) / Math.max(...markers.map((x) => Math.abs(x.value)), 1)) : i === 0 ? 7 : 5.5}
             color={glow ? "#38bdf8" : powerba ? "#f97316" : INK}
             stem={powerba ? 6 + 22 * Math.pow(Math.abs(m.value) / Math.max(...markers.map((x) => Math.abs(x.value)), 1), 0.4) : 0}
             pulse={i === 0 ? "always" : "hover"}
