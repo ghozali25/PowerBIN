@@ -173,10 +173,25 @@ const BarXAxisInner = memo(function BarXAxisInner({
   // Generate labels for each bar
   const labelsToShow = useMemo(() => {
     if (isHorizontal) {
-      return valueScale.ticks(numTicks).map((value) => ({
+      const ticks = valueScale.ticks(numTicks).map((value) => ({
         label: formatValueLabel(value, formatLargeNumbers, formatValue),
         x: valueScale(value) + margin.left,
       }));
+      // scale.ticks(5) can return 9 ticks; in a narrow card their
+      // labels ("200M400M600M…", "$-614.6K$154.6K$923.8K") overlapped
+      // into one garbled string. Thin evenly until neighbouring
+      // labels clear each other (~6.4px/char at 11px + gap).
+      if (ticks.length > 2) {
+        const labelW = Math.max(...ticks.map((t) => t.label.length)) * 7.2 + 16;
+        const spacing = (ticks[ticks.length - 1].x - ticks[0].x) / (ticks.length - 1);
+        const step = Math.max(1, Math.ceil(labelW / Math.max(spacing, 1)));
+        if (step > 1) {
+          // Evenly spaced only: forcing the last tick in put it one
+          // step from its neighbour and the pair overlapped again.
+          return ticks.filter((_, i) => i % step === 0);
+        }
+      }
+      return ticks;
     }
     if (!(barScale && bandWidth && barXAccessor)) {
       return [];

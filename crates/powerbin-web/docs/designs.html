@@ -1,6 +1,6 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 100 100%27%3E%3Ccircle cx=%2750%27 cy=%2750%27 r=%2746%27 fill=%27%230e7490%27/%3E%3Ctext x=%2750%27 y=%2766%27 font-size=%2752%27 text-anchor=%27middle%27 fill=%27white%27 font-family=%27sans-serif%27 font-weight=%27bold%27%3EP%3C/text%3E%3C/svg%3E"><title>Designs · PowerBIN</title>
-<script src="/docs-assets/js/powerba-anim.js"></script><script src="/docs-assets/js/bklit-catalog.js?v=b927d3e438"></script>
+<script src="/docs-assets/js/powerba-anim.js"></script><script src="/docs-assets/js/bklit-catalog.js?v=a49679e288"></script>
 <style>
 body{margin:0;font-family:"Segoe UI",system-ui,sans-serif;background:linear-gradient(135deg,#dbe7f3,#eef6f5);color:#173f5f}
 header{padding:28px 32px 6px}h1{margin:0;font-size:30px;letter-spacing:-.02em}header p{color:#4a6b7c;max-width:900px}
@@ -598,8 +598,24 @@ footer.footer h5{color:#f4f7fc}
     apply(input.value);
     if (location.hash.length > 1) {
       const t = document.getElementById((() => { try { return decodeURIComponent(location.hash.slice(1)); } catch { return ''; } })());
-      if (t && (t.classList.contains('card') || t.classList.contains('cat-card')))
+      if (t && (t.classList.contains('card') || t.classList.contains('cat-card'))) {
         requestAnimationFrame(() => jump(t));
+        /* Catalog sub-cards hydrate after this first jump and change
+           the heights above the target, leaving it cropped under the
+           sticky header/nav (globe card title hidden). Re-jump once
+           hydration settles, unless the reader scrolled meanwhile. */
+        if (!window.__pbHashRejump) {
+          window.__pbHashRejump = true;
+          let userScrolled = false;
+          addEventListener('wheel', () => { userScrolled = true; }, { passive: true, once: true });
+          addEventListener('touchmove', () => { userScrolled = true; }, { passive: true, once: true });
+          [700, 1800].forEach((ms) => setTimeout(() => {
+            if (userScrolled || location.hash !== '#' + t.id) return;
+            const el = document.getElementById(t.id);
+            if (el) jump(el);
+          }, ms));
+        }
+      }
     }
   };
   /* Card shells exist before this script runs; catalog sub-cards are

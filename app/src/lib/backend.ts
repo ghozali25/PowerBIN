@@ -85,7 +85,7 @@ import {
 import type { RefreshEvent } from './data'
 import type { DaxService } from './daxEditor'
 import { dashboardSlug, isWeb, pickAndUpload, webGet, webPost } from './web'
-import { visualDataKey, visualDataLatestKey } from './dashboard'
+import { shouldRetryVisualData, visualDataKey, visualDataLatestKey } from './dashboard'
 
 export type * from './bindings'
 export { hasBackend } from './ops'
@@ -1025,29 +1025,42 @@ export function exportVisualData(reportId: number, pageId: number, visual: strin
 // slicer mutation waited ~30s behind a decomposition query.
 const visualDataInFlight = new Map<string, Promise<Outcome<string>>>()
 const visualDataLanes = new Set<string>()
+const visualDataLaneLatest = new Map<string, string>()
+const visualDataExplicitlyCancelled = new Set<string>()
 export function visualDataCsv(reportId: number, pageId: number, visual: string, generation = 0): Promise<Outcome<string>> {
   const key = visualDataKey(reportId, pageId, visual, generation)
   const hit = visualDataInFlight.get(key)
   if (hit) return hit
   const lane = visualDataLatestKey(reportId, pageId, visual)
   visualDataLanes.add(lane)
+  visualDataLaneLatest.set(lane, key)
   const fetchOnce = () => onPage(reportId, pageId, async (t) =>
     map(await ops.exportVisualData({ ...t, visual, mode: 'summarized' }, { latest: lane }), (r) => r.csv ?? ''),
   )
   const promise = (async () => {
-    const first = await fetchOnce()
+    let result = await fetchOnce()
+    // Initial load races itself on the lane (mount, refresh-generation
+    // refetch, slicer hydration): a cancelled loser that is still the
+    // lane's latest fetch retries instead of leaving a permanent
+    // "No data — Cancelled" card. Fetches a filter mutation cancelled
+    // on purpose never retry (shouldRetryVisualData).
+    for (let attempt = 1; !result.ok && shouldRetryVisualData(result.error, attempt, visualDataLaneLatest.get(lane) === key, visualDataExplicitlyCancelled.has(key)); attempt++) {
+      await new Promise((r) => setTimeout(r, 400 * attempt))
+      result = await fetchOnce()
+    }
     // A fetch that lands before data.refresh finishes returns a
     // header-only CSV; sharing that through the dedup left Regional
     // Sales visuals on "No data" with no later generation to refetch.
     // One delayed retry: by then the refresh has landed. A genuinely
     // empty visual just pays the delay once.
-    if (first.ok && first.value.split(/\r?\n/).filter((l) => l.trim()).length <= 1) {
+    if (result.ok && result.value.split(/\r?\n/).filter((l) => l.trim()).length <= 1) {
       await new Promise((r) => setTimeout(r, 1200))
       return fetchOnce()
     }
-    return first
+    return result
   })().finally(() => {
     if (visualDataInFlight.get(key) === promise) visualDataInFlight.delete(key)
+    visualDataExplicitlyCancelled.delete(key)
   })
   visualDataInFlight.set(key, promise)
   return promise
@@ -1062,6 +1075,7 @@ export function visualDataCsv(reportId: number, pageId: number, visual: string, 
  * generation-guarded and refetch after the mutation lands.
  */
 export function cancelVisualDataFetches(): void {
+  for (const key of visualDataInFlight.keys()) visualDataExplicitlyCancelled.add(key)
   visualDataInFlight.clear()
   for (const lane of visualDataLanes) void cancelLatest(lane)
   visualDataLanes.clear()

@@ -150,6 +150,20 @@ export function visualDataLatestKey(reportId: number, pageId: number, visual: st
   return `visual-data:${reportId}\0${pageId}\0${visual}`
 }
 
+/**
+ * A cancelled visual-data fetch retries only when it is still the
+ * lane's latest fetch and no filter mutation cancelled it on purpose.
+ * Initial page load races itself (mount fetch, refresh-generation
+ * refetch, header-only retry, slicer-options hydration all share one
+ * lane per visual): the loser used to surface as a permanent
+ * "No data — Cancelled" card until a slicer was clicked. A fetch a
+ * slicer mutation cancelled stays cancelled — retrying it would
+ * re-queue stale work ahead of the mutation.
+ */
+export function shouldRetryVisualData(error: string, attempt: number, isLaneLatest: boolean, explicitlyCancelled: boolean): boolean {
+  return attempt < 3 && isLaneLatest && !explicitlyCancelled && /cancel/i.test(error)
+}
+
 /** Pages the reading view may list: hidden pages are drillthrough-only. */
 export function readingPages<T extends { hidden: boolean }>(pages: T[]): T[] {
   const visible = pages.filter((p) => !p.hidden)
