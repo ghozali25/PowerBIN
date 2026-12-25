@@ -5,6 +5,26 @@ every wave or merged change ([AGENTS.md §9](../AGENTS.md#9-dev-log)); details l
 the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by short hash
 (`git show <hash>`) once it is known; the entries below predate the current history and carry none.
 
+## 2026-12-25
+
+### Live audit fix: cancelled cards, slicer width, axis ticks, globe legend, anchor crop
+- **What**: visualDataCsv retries a lane-cancelled fetch while it is
+  still the lane's latest and no filter mutation cancelled it
+  (shouldRetryVisualData); slicer cards min-width 280px + taller chip
+  area; generic decorative shapes filtered from dashboard cards;
+  BarXAxis horizontal value ticks thin by label width; globe
+  QuantileLegend row-wraps (island + catalog, shorter title);
+  Designs/Visuals hash anchor re-jumps at 700/1800ms after hydration
+  unless the reader scrolled; catalog cache-bust refreshed.
+- **Why**: king updated the live site; local PC audit of Corporate
+  Spend / Regional Sales / Revenue Opportunities showed "No data —
+  Cancelled" cards until a slicer click, a clipped Sales Region
+  slicer over the header band, "Horizontal Shape" cards, overlapping
+  bar axis ticks, a column legend over the globe, and the Visuals
+  globe card cropped under the sticky header on hash load.
+- **Proof**: audit screenshots powerbin-fix-shots/audit25 (before) and
+  audit25-after (after); app tests + build below in commit message.
+
 ## 2026-12-24
 
 ### Globe = Bklit globe in editor, viewer and catalog
