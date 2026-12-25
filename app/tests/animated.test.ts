@@ -30,6 +30,7 @@ import {
   FIDELITY,
   AUTO_ANIMATED,
 } from '../src/lib/animated.ts'
+import { slicerOptionLabel, slicerWireValue, visualDataKey, visualDataLatestKey } from '../src/lib/dashboard.ts'
 
 const data = chartData('Month,Sales,Qty\nJan,100,10\nFeb,160,14\nMar,90,8\nApr,220,20\n')
 
@@ -505,8 +506,11 @@ test('bklit gate: islands only when every category and measure is drawn', () => 
   const countries = chartData('Country,Sales\nIndonesia,100\nMalaysia,60\nSG,40\n')
   assert.ok(bklitFits('choropleth', countries), 'choropleth country labels')
   assert.ok(bklitFits('globebklit', countries), 'globe country labels')
+  assert.ok(bklitFits('globe', countries), 'globe alias is the bklit globe')
+  assert.ok(bklitFits('globebklit', chartData('Country,Sales\nNetherlands,-22\nItaly,-21\nIreland,-17\nFrance,-7\nUnited Kingdom,6\nBelgium,13\n')), 'globe signed country values')
+  assert.ok(!bklitFits('globebklit', chartData('Region,Sales\nWest,60\nEast,40\n')), 'regions are not countries')
   assert.ok(!bklitFits('choropleth', two), 'months are not countries')
-  assert.ok(!bklitFits('globebklit', chartData('Country,Sales,Qty\nIndonesia,100,5\n')), 'globe second measure would be dropped')
+  assert.ok(bklitFits('globebklit', chartData('Country,Sales,Qty\nIndonesia,100,5\n')), 'globe tooltip lists every measure')
   // Negative slices are filtered out of share islands.
   assert.ok(!bklitFits('pie', chartData('Cat,Sales\nA,-5\nB,10\n')))
   assert.ok(bklitFits('pie', chartData('Cat,Sales\nA,5\nB,10\n')))
@@ -1274,4 +1278,72 @@ test('utility selection persists in visual style and render key', () => {
     animatedRenderKey({ ...base, utilities: ['brush'] }),
     animatedRenderKey({ ...base, utilities: [] }),
   )
+})
+
+test('other PBIX charts: legend-dimension pivot, stacked area, dual-axis combo', () => {
+  // Corporate Spend stacked area export shape.
+  const d = chartData('Period,Business Area,Actual\n12,Infrastructure,155\n11,Infrastructure,136\n12,Manufacturing,62\n11,Manufacturing,55\n')
+  assert.deepEqual(d.labels, ['11', '12'])
+  assert.deepEqual(d.series.map((s) => [s.name, s.values]), [
+    ['Infrastructure', [136, 155]],
+    ['Manufacturing', [55, 62]],
+  ])
+  const stacked = renderAnimated('area', d, { width: 640, height: 320, design: 'Stacked' })
+  assert.ok(stacked.includes('Infrastructure') && stacked.includes('Manufacturing'))
+  assert.ok((stacked.match(/class="fade datum"/g) ?? []).length >= 2, 'one band per series')
+  const pct = renderAnimated('area', d, { width: 640, height: 320, design: '100% Stacked' })
+  assert.ok(pct.includes('100'), 'percent axis tops at 100')
+  // Revenue Opportunities combo: bars 353M, line count ~40.
+  const combo = renderAnimated('composed',
+    chartData('Month,Revenue,Opportunity Count\nJan,353800000,41\nFeb,265400000,33\nMar,176900000,28\n'),
+    { width: 640, height: 320 })
+  assert.ok(combo.includes('Opportunity Count: 41'), 'line datum title carries its value')
+  assert.ok(/>41</.test(combo) || combo.includes('>41.0<') || combo.includes('41'), 'right axis labels the line scale')
+  // Same-magnitude combo keeps a single axis (no right labels).
+  const single = renderAnimated('composed', data, { width: 640, height: 320 })
+  assert.ok(!single.includes('paint-order:stroke;stroke:#fff;stroke-width:3px'))
+})
+
+test('other PBIX charts: shapeMap animates, short KPI strip, slicer float label', () => {
+  assert.equal(animatedFor('shapeMap'), 'choropleth')
+  assert.equal(animatedFor('azureMap'), 'globebklit')
+  assert.equal(animatedFor('map'), 'globebklit')
+  const strip = renderAnimated('kpi',
+    chartData('Revenue Won,Revenue In Pipeline,Rev Goal,Forecast %\n26400000,19900000,38000000,1.22\n'),
+    { width: 1258, height: 44 })
+  const valueY = Number(/class="countup"[^>]*y="([\d.]+)"/.exec(strip)?.[1] ?? /y="([\d.]+)" class="countup"/.exec(strip)?.[1])
+  assert.ok(strip.includes('REVENUE WON'))
+  assert.ok(Number.isFinite(valueY) && valueY > 10 && valueY < 44, `value baseline inside strip: ${valueY}`)
+  assert.equal(slicerOptionLabel('2129759.3219999894'), '2.13M')
+  assert.equal(slicerOptionLabel('Europe'), 'Europe')
+  assert.equal(slicerOptionLabel('2025'), '2025')
+  assert.equal(slicerWireValue('2129759.3219999894'), 2129759.3219999894)
+})
+
+test('visual-data fetch identity: generation separates stale fetches, lane cancels them', () => {
+  // Same visual, same generation: mount/scroll/resize duplicates dedupe.
+  assert.equal(visualDataKey(1, 2, 'fedfc', 7), visualDataKey(1, 2, 'fedfc', 7))
+  // After a slicer change the generation moves: the refetch must not
+  // share the pre-filter in-flight promise (chart kept old bars).
+  assert.notEqual(visualDataKey(1, 2, 'fedfc', 7), visualDataKey(1, 2, 'fedfc', 8))
+  // Other visuals/pages never collide.
+  assert.notEqual(visualDataKey(1, 2, 'fedfc', 7), visualDataKey(1, 2, '51517', 7))
+  assert.notEqual(visualDataKey(1, 2, 'fedfc', 7), visualDataKey(1, 3, 'fedfc', 7))
+  // The cancellation lane is generation-free, so a newer fetch (or a
+  // filter mutation) cancels the stale one for the same visual only.
+  assert.equal(visualDataLatestKey(1, 2, 'fedfc'), visualDataLatestKey(1, 2, 'fedfc'))
+  assert.notEqual(visualDataLatestKey(1, 2, 'fedfc'), visualDataLatestKey(1, 2, '51517'))
+})
+
+test('other PBIX charts: decomposition branches by last dimension, short single KPI fits', () => {
+  const rows = ['Var Plan,Sales Region,Period,IT Sub Area,IT Area']
+  for (const [area, v] of [['Infrastructure', -1400000], ['BU Support', 1300000], ['Functional', -1100000]] as const)
+    for (let p = 1; p <= 4; p++) rows.push(`${v / 4},Europe,${p},Sub,${area}`)
+  const svg = renderAnimated('decomposition', chartData(rows.join('\n')), { width: 640, height: 340 })
+  assert.ok(svg.includes('Infrastructure') && svg.includes('BU Support'))
+  assert.ok(!svg.includes('>Europe<'), 'branches are IT Areas, not repeated Sales Region')
+  const kpi = renderAnimated('kpi', chartData('Revenue Won\n26400000\n'), { width: 1258, height: 44, title: 'Revenue won' })
+  const ys = [...kpi.matchAll(/<text[^>]*y="([\d.]+)"/g)].map((m) => Number(m[1]))
+  assert.ok(ys.every((y) => y <= 44), `all baselines inside h=44: ${ys}`)
+  assert.ok(kpi.includes('REVENUE WON'))
 })

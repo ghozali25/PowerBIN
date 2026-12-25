@@ -411,7 +411,9 @@
    var job=jobs.get(el);
    if(!job||!HANDLED[job.type])return;
    var st=job.globe;
-   if(st)st.hover=e.target.tagName==='CANVAS'||!!(e.target.closest&&e.target.closest('.pba-facing'));
+   /* Mirror the catalog spin gate: canvas hover keeps spinning,
+      only the facing panel pauses it. */
+   if(st)st.hover=!!(e.target.closest&&e.target.closest('.pba-facing'));
    if(st){
     if(st.drag){
      if(job.type==='globebklit'){
@@ -495,7 +497,7 @@
   el.addEventListener('pointerenter',function(e){
    var job=jobs.get(el);
    if(job&&job.globe)job.globe.hover=
-    e.target.tagName==='CANVAS'||!!(e.target.closest&&e.target.closest('.pba-facing'));
+    !!(e.target.closest&&e.target.closest('.pba-facing'));
   });
   el.addEventListener('pointerleave',function(){
    var job=jobs.get(el);

@@ -85,6 +85,7 @@ import {
 import type { RefreshEvent } from './data'
 import type { DaxService } from './daxEditor'
 import { dashboardSlug, isWeb, pickAndUpload, webGet, webPost } from './web'
+import { visualDataKey, visualDataLatestKey } from './dashboard'
 
 export type * from './bindings'
 export { hasBackend } from './ops'
@@ -1010,10 +1011,60 @@ export function exportVisualData(reportId: number, pageId: number, visual: strin
 }
 
 /** Summarized data of `visual` as inline CSV (Animated style rendering; filters applied). */
-export function visualDataCsv(reportId: number, pageId: number, visual: string): Promise<Outcome<string>> {
-  return onPage(reportId, pageId, async (t) =>
-    map(await ops.exportVisualData({ ...t, visual, mode: 'summarized' }), (r) => r.csv ?? ''),
+// In-flight dedup: mount + scroll-replay + resize effects each ask for
+// the same visual within milliseconds, and the server runs ops
+// serially per workspace — Corporate Spend's decomposition visual
+// queued the same 290-row query twice and sat on its skeleton ~21s.
+// Concurrent identical calls share one request; the entry drops when
+// it settles, so a later filter generation always refetches. The
+// generation is part of the dedup key and each visual has a
+// cancellation lane: a fetch from before a slicer change is stale
+// (old filter context), so the refetch after the change cancels it
+// instead of sharing its promise or queueing behind it — that queue
+// is what left the column chart on its pre-filter bars while the
+// slicer mutation waited ~30s behind a decomposition query.
+const visualDataInFlight = new Map<string, Promise<Outcome<string>>>()
+const visualDataLanes = new Set<string>()
+export function visualDataCsv(reportId: number, pageId: number, visual: string, generation = 0): Promise<Outcome<string>> {
+  const key = visualDataKey(reportId, pageId, visual, generation)
+  const hit = visualDataInFlight.get(key)
+  if (hit) return hit
+  const lane = visualDataLatestKey(reportId, pageId, visual)
+  visualDataLanes.add(lane)
+  const fetchOnce = () => onPage(reportId, pageId, async (t) =>
+    map(await ops.exportVisualData({ ...t, visual, mode: 'summarized' }, { latest: lane }), (r) => r.csv ?? ''),
   )
+  const promise = (async () => {
+    const first = await fetchOnce()
+    // A fetch that lands before data.refresh finishes returns a
+    // header-only CSV; sharing that through the dedup left Regional
+    // Sales visuals on "No data" with no later generation to refetch.
+    // One delayed retry: by then the refresh has landed. A genuinely
+    // empty visual just pays the delay once.
+    if (first.ok && first.value.split(/\r?\n/).filter((l) => l.trim()).length <= 1) {
+      await new Promise((r) => setTimeout(r, 1200))
+      return fetchOnce()
+    }
+    return first
+  })().finally(() => {
+    if (visualDataInFlight.get(key) === promise) visualDataInFlight.delete(key)
+  })
+  visualDataInFlight.set(key, promise)
+  return promise
+}
+
+/**
+ * Cancels every in-flight visual-data fetch. A filter mutation
+ * (slicer, cross-filter) makes them all stale: left running, one slow
+ * visual query (Corporate Spend decomposition, ~20s) hogs the serial
+ * ops queue and the mutation plus every chart refetch wait behind it,
+ * so the page looks unfiltered. Callers of the cancelled fetches are
+ * generation-guarded and refetch after the mutation lands.
+ */
+export function cancelVisualDataFetches(): void {
+  visualDataInFlight.clear()
+  for (const lane of visualDataLanes) void cancelLatest(lane)
+  visualDataLanes.clear()
 }
 
 /** Id of the report named `name` in the open document. */

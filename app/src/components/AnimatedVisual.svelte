@@ -110,7 +110,11 @@
           ? 'Horizontal'
           : chartId === 'pie' && visualType === 'donutChart'
             ? 'Donut'
-            : null,
+            : chartId === 'area' && visualType === 'hundredPercentStackedAreaChart'
+              ? '100% Stacked'
+              : chartId === 'area' && visualType === 'stackedAreaChart'
+                ? 'Stacked'
+                : null,
   )
   const themeDef = $derived(ANIMATED_THEMES[style.theme ?? 'Default'] ?? ANIMATED_THEMES.Default)
   /** Bklit Utility layers enabled in Format visual (paintbrush tab). */
@@ -642,7 +646,10 @@
     const height = renderH
     // Slicers and decorative visuals keep their fidelity rendering in
     // Animated style: covering a slicer with a text panel broke filtering.
-    const keepFidelity = /slicer|textbox|shape|image|button|navigator/i.test(visualType)
+    // Exact types only: a substring test for "shape" also matched
+    // shapeMap, leaving every filled map a blank card (Revenue
+    // Opportunities / Regional Sales). Maps animate as choropleth/globe.
+    const keepFidelity = ['slicer', 'advancedSlicerVisual', 'listSlicer', 'textSlicer', 'textbox', 'shape', 'basicShape', 'image', 'actionButton', 'pageNavigator', 'bookmarkNavigator', 'group'].includes(visualType) || /slicer$/i.test(visualType)
     if (keepFidelity || (!forceAnimated && style.mode !== 'animated')) {
       svg = null
       unmountIsland()
@@ -691,7 +698,7 @@
     const replayToken = resizeOnly ? lastReplayToken : mine
     lastReplayToken = replayToken
     let timer: ReturnType<typeof setTimeout> | null = null
-    const start = () => { void backend.visualDataCsv(reportId, pageId, visualName).then((r) => {
+    const start = () => { void backend.visualDataCsv(reportId, pageId, visualName, generation).then((r) => {
       if (mine !== seq) return
       loading = false
       if (!r.ok) {

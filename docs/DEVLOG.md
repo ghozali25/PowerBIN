@@ -5,6 +5,42 @@ every wave or merged change ([AGENTS.md §9](../AGENTS.md#9-dev-log)); details l
 the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by short hash
 (`git show <hash>`) once it is known; the entries below predate the current history and carry none.
 
+## 2026-12-24
+
+### Globe = Bklit globe in editor, viewer and catalog
+- **What**: animatedFor map/azureMap now returns globebklit (was the
+  fake dark PowerBA ball); `globe` id aliases the same island in
+  GROUP_C and the same canvas renderer in the catalog; catalog
+  Mono/Glow ramps; geo bklitFits accepts country-majority labels and
+  any measure count (tooltip lists all); SVG fallback restyled to the
+  Bklit pale sphere/graticule/quantile buckets/ink markers.
+- **Why**: king: "golebenya ko beda" — Corporate azureMap globe did
+  not match bklit.com globe.
+- **Proof**: PC screenshots powerbin-fix-shots/globe/ — catalog both
+  globe cards identical, FMCG editor Destenation visual as Bklit
+  globe island, drag rotate, Map morph; app tests 323/323.
+
+### Other PBIX files: every chart reads + auto-animates
+- **What**: uploaded the three Microsoft sample PBIX files (Revenue
+  Opportunities, Corporate Spend, Regional Sales Sample) through the
+  local browser publish flow and audited every visible page in view +
+  edit at PC size. Fixes: keepFidelity exact-type set (shapeMap was
+  blank), composed dual axis >20x magnitude, chartData
+  legend-dimension pivot + Stacked/100% Stacked area designs,
+  decomposition branch aggregation by last dimension, short KPI
+  strip/card one-line layout, slicerOptionLabel compact float labels,
+  visualDataCsv in-flight dedup + header-only retry.
+- **Why**: king asked whether other PBIX files auto-read all charts;
+  audit found blank shapeMaps, a flattened combo line, a stacked
+  area drawn as Period-vs-Actual lines, decomposition branches all
+  reading "Europe", overlapping KPI strip text, a raw-float slicer
+  option, and visuals stuck on skeleton/"No data" from duplicate
+  serial ops and pre-refresh header-only CSV.
+- **Numbers**: app tests 323/323, build clean; re-audit 0 empty
+  cards, 0 load errors, 0 page errors across 5 visible pages;
+  screenshots in powerbin-fix-shots/pbix-lain. Corporate Spend
+  decomposition still takes ~20s to arrive (serial ops queue).
+
 ## 2026-12-23
 
 ### Auto-animate bklit by default (editor/view/catalog)

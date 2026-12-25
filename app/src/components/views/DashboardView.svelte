@@ -2,7 +2,7 @@
   import AnimatedVisual from '../AnimatedVisual.svelte'
   import { parseCsv } from '../../lib/animated'
   import { oaDateToIso, parseDate, periodFor, relativePeriods } from '../../lib/slicerRange'
-  import { hitIdCandidates, hitIdForPattern, hitPatternOf, mergeSlicerValues, slicerOptionsFromRows, slicerWireValue, svgOnlyForVisual } from '../../lib/dashboard'
+  import { hitIdCandidates, hitIdForPattern, hitPatternOf, mergeSlicerValues, slicerOptionLabel, slicerOptionsFromRows, slicerWireValue, svgOnlyForVisual } from '../../lib/dashboard'
   import * as backend from '../../lib/backend'
   import type { PageDto, ReportDto, VisualDto } from '../../lib/bindings'
   import type { ZoomMode } from '../../lib/shell'
@@ -170,7 +170,7 @@
   }
 
   $effect(() => {
-    void generation
+    const gen = generation
     const mine = ++hydrateSeq
     const changedAtStart = new Set(locallyChanged)
     const reportId = report.id
@@ -179,7 +179,7 @@
       const key = `${reportId}|${pageId}|${v.name}`
       if (pointFetched.has(key)) continue
       pointFetched.add(key)
-      void backend.visualDataCsv(reportId, pageId, v.name).then((r) => {
+      void backend.visualDataCsv(reportId, pageId, v.name, gen).then((r) => {
         if (mine !== hydrateSeq) return
         if (!r.ok) { pointFetched.delete(key); return }
         pointOptions = { ...pointOptions, [v.name]: slicerOptionsFromRows(parseCsv(r.value).slice(1)) }
@@ -187,7 +187,7 @@
     }
     for (const v of visuals.filter(isSlicer)) {
       if (v.slicerMode === 'Between' || v.slicerMode === 'Relative') continue
-      void backend.visualDataCsv(reportId, pageId, v.name).then((r) => {
+      void backend.visualDataCsv(reportId, pageId, v.name, gen).then((r) => {
         if (mine !== hydrateSeq) return
         optionsLoaded = { ...optionsLoaded, [v.name]: true }
         if (r.ok) {
@@ -245,6 +245,11 @@
   })
 
   async function runSlicer(v: VisualDto, run: () => Promise<{ ok: boolean; error?: string }>): Promise<boolean> {
+    // In-flight visual-data fetches carry the old filter context; left
+    // running, one slow visual query blocks the serial ops queue and
+    // this mutation (and every chart refetch) waits behind it, so the
+    // page looks unfiltered. Cancel them; generation refetches after.
+    backend.cancelVisualDataFetches()
     locallyChanged.add(v.name)
     busySlicer = v.name
     slicerError = null
@@ -354,6 +359,7 @@
     }
   })
   async function pointClick(v: VisualDto, index: number, mods = { ctrl: false, shift: false }) {
+    backend.cancelVisualDataFetches()
     const before = selected
     const mine = before[v.name] ?? []
     if (mods.ctrl || mods.shift) {
@@ -389,6 +395,7 @@
     selected = before
   }
   async function clearCross() {
+    backend.cancelVisualDataFetches()
     const r = await enqueue(() => backend.clearSelections(report.id, page.id, null))
     if (!r.ok) { slicerError = r.error; return }
     selected = {}
@@ -506,7 +513,7 @@
                         checked={slicerChecked(v, opt)}
                         onchange={(e) => void toggleSlicer(v, opt, (e.target as HTMLInputElement).checked)}
                       />
-                      <span>{opt}</span>
+                      <span title={opt}>{slicerOptionLabel(opt)}</span>
                     </label>
                   {:else}
                     <!-- No per-slicer "Loading…": the header indicator covers
