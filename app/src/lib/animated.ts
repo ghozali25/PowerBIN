@@ -27,8 +27,8 @@ export const ANIMATED_CHARTS: AnimatedChart[] = [
   { id: 'funnel', label: 'Funnel Chart', fidelity: ['funnel'], isNew: false },
   { id: 'gantt', label: 'Gantt Chart', fidelity: [], isNew: true, note: 'Bars span start..end numeric columns when two exist, else value-length bars.' },
   { id: 'gauge', label: 'Gauge', fidelity: ['gauge'], isNew: false, note: '13 design variants from PowerBA.' },
-  { id: 'globe', label: 'Globe Chart PowerBA', fidelity: [], isNew: false, note: 'PowerBA globe: grey land on blue ocean, orange pins, facing-viewer panel, Globe/Map morph.' },
-  { id: 'globebklit', label: 'Globe Chart Bklit', fidelity: ['map', 'azureMap'], isNew: false, note: 'Bklit globe: quantile buckets, hatch on no-data countries, dark markers, Globe/Map morph.' },
+  { id: 'globe', label: 'Globe Chart PowerBA', fidelity: ['map', 'azureMap'], isNew: false, note: 'PowerBA globe: grey land on blue ocean, orange pins, facing-viewer panel, Globe/Map morph.' },
+  { id: 'globebklit', label: 'Globe Chart Bklit', fidelity: [], isNew: false, note: 'Bklit globe: quantile buckets, hatch on no-data countries, dark markers, Globe/Map morph.' },
   { id: 'heatmap', label: 'Heatmap Chart', fidelity: [], isNew: true },
   { id: 'line', label: 'Line Chart', fidelity: ['lineChart'], isNew: false },
   { id: 'live', label: 'Live Line Chart', fidelity: [], isNew: true, note: 'Animated sweep over the value series (live pulse), data itself is the visual data.' },
@@ -227,7 +227,7 @@ export function animatedFor(visualType: string): string {
   if (t.includes('navigator') || t.includes('button')) return 'slicerpanel'
   if (t.includes('narrative') || t.includes('qna') || t.includes('paginated') || t.includes('python') || t.includes('script') || t.includes('powerapps') || t.includes('powerautomate')) return 'table'
   if (t.includes('decomposition') || t.includes('keydriver')) return 'decomposition'
-  if (t.includes('map') || t.includes('geo')) return 'globebklit'
+  if (t.includes('map') || t.includes('geo')) return 'globe'
   if (t.includes('card') || t.includes('kpi') || t.includes('score')) return 'kpi'
   if (t.includes('table') || t.includes('matrix') || t.includes('pivot')) return 'table'
   if (t.includes('pie') || t.includes('donut') || t.includes('ring')) return 'ring'
@@ -2078,25 +2078,40 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         const x = cx + rr * Math.cos(ang), y = cy + rr * Math.sin(ang) * 0.8
         const title = `<title>${esc(labels[i] ?? '')}: ${fmtSeries(d.series[0]?.name, v)}</title>`
         if (powerba) {
-          // Orange pin: stem outward from the sphere centre, head
-          // sized by value (catalog globe() geometry).
+          // Orange pin (PowerBA reference): small anchor dot at the
+          // place, stem outward from the sphere centre, bullet head
+          // sized by value at the outer stem end.
           const dist = Math.hypot(x - cx, y - cy) || 1
           const len = 6 + 22 * Math.pow(Math.abs(v) / max, 0.4)
           const ex = Math.max(2, Math.min(w - 2, x + ((x - cx) / dist) * len))
           const ey = Math.max(2, Math.min(h - 2, y + ((y - cy) / dist) * len))
           return `<line x1="${x}" y1="${y}" x2="${ex}" y2="${ey}" stroke="#f97316" stroke-width="2.4" stroke-linecap="round"/>` +
-            `<circle class="pop datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" style="animation-delay:${i * 70}ms" cx="${x}" cy="${y}" r="${3 + 4 * Math.pow(Math.abs(v) / max, 0.5)}" fill="#f97316" stroke="#fff" stroke-width="1.6">${title}</circle>`
+            `<circle class="pin-anchor" cx="${x}" cy="${y}" r="2" fill="#f97316" stroke="#fff" stroke-width="1"/>` +
+            `<circle class="pop datum pin-head" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" style="animation-delay:${i * 70}ms" cx="${ex}" cy="${ey}" r="${3 + 4 * Math.pow(Math.abs(v) / max, 0.5)}" fill="#f97316" stroke="#fff" stroke-width="1.6">${title}</circle>`
         }
         return `<circle class="fade" cx="${x}" cy="${y}" r="${bubbleBase + (bubbleSpan * Math.abs(v)) / max}" fill="${bucket(v)}" opacity=".85">${title}</circle>` +
           `<circle class="pop datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" style="animation-delay:${i * 70}ms" cx="${x}" cy="${y}" r="3.6" fill="#173f5f" stroke="#fff" stroke-width="1.6">${title}</circle>`
       }).join('')
-      // Legend ranks by value, not alphabet: the largest store leads
-      // and only the smallest fall into "+N more".
-      return s + legend(
-        lay.order.map((i) => labels[i]), lay.order.map((i) => vals[i] ?? 0),
-        w, h, d.series[0]?.name, false,
-        lay.order.map((i) => powerba ? '#f97316' : bucket(vals[i] ?? 0)),
-        { shownCount: lay.shownCount, perRow: lay.perRow })
+      // One geo chrome everywhere (plan): PowerBA = Facing Viewer
+      // panel (label : value, top row highlighted) + gradient
+      // measure legend; Bklit = quantile bucket legend. No dot-city
+      // legend list in any surface, fallback included.
+      const topRows = lay.order.slice(0, h < 140 ? 2 : 4)
+      const pw2 = Math.max(60, Math.min(176, w - 16, Math.max(140, w * 0.46)))
+      const px = Math.max(8, w - pw2 - 8), py = Math.max(4, h - 22 - topRows.length * 16)
+      const panel = `<rect x="${px}" y="${py}" width="${pw2}" height="${18 + topRows.length * 16}" rx="10" fill="${BG}" opacity=".94" stroke="#d7e1ea"/>`
+        + `<text x="${px + 8}" y="${py + 13}" class="l" style="font-size:9px;font-weight:700;letter-spacing:.04em">FACING VIEWER</text>` + (labels.length > topRows.length ? `<text x="${px + pw2 - 8}" y="${py + 13}" text-anchor="end" class="l" style="font-size:8.5px">+${labels.length - topRows.length} more</text>` : '')
+        + topRows.map((i, r) => (r === 0
+          ? `<rect x="${px + 4}" y="${py + 17}" width="${pw2 - 8}" height="15" rx="5" fill="rgba(17,141,255,.14)"/>` : '')
+          + `<text x="${px + 8}" y="${py + 28 + r * 16}" class="l" style="font-size:9.5px;${r === 0 ? 'font-weight:700' : ''}">${esc(fitText(`${labels[i]} :`, pw2 - 48, 9))}</text>`
+          + `<text x="${px + pw2 - 8}" y="${py + 28 + r * 16}" text-anchor="end" class="l" style="font-size:10px;font-weight:700">${esc(fmtSeries(d.series[0]?.name, vals[i] ?? 0))}</text>`).join('')
+      const legendSvg = powerba
+        ? `<defs><linearGradient id="globe-grad" x1="0" x2="1"><stop offset="0" stop-color="rgba(17,141,255,.25)"/><stop offset="1" stop-color="rgba(17,141,255,1)"/></linearGradient></defs>`
+          + `<text x="10" y="${h - 10}" class="l" style="font-size:9.5px">0</text>`
+          + `<rect x="24" y="${h - 17}" width="44" height="7" rx="2" fill="url(#globe-grad)"/>`
+          + (w >= 240 ? `<text x="74" y="${h - 10}" class="l" style="font-size:9.5px">${esc(fmtSeries(d.series[0]?.name, max))} ${esc(d.series[0]?.name ?? '')} · darker = more</text>` : '')
+        : ramp.map((c, i) => `<rect x="${10 + i * 52}" y="${h - 17}" width="10" height="10" rx="2" fill="${c}"/><text x="${23 + i * 52}" y="${h - 8}" class="l" style="font-size:8.5px">${esc(fmtSeries(d.series[0]?.name, sorted[Math.min(sorted.length - 1, Math.floor(((i + 1) / 5) * sorted.length))] ?? 0))}</text>`).join('')
+      return s + panel + legendSvg
     }
     case 'kpi': case 'card': {
       // PowerBA KPI Card: 12 themes (designs.html kpiThemes), each with its
