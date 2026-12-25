@@ -1447,7 +1447,9 @@ function QuantileLegend({ ramp, thresholds, hatch, inline, format = compact }: {
       fontSize: 10, fontWeight: 600, color: "var(--chart-label)",
     } : {
       position: "absolute", left: 10, bottom: 8, zIndex: 6, pointerEvents: "none",
-      display: "flex", flexDirection: "column", gap: 2, maxWidth: "46%",
+      // Row-wrap, not a 6-row column: in a dashboard-height card the
+      // column legend covered the sphere's lower-left quadrant.
+      display: "flex", flexWrap: "wrap", gap: "2px 10px", maxWidth: "min(320px, 64%)",
       fontSize: 10, fontWeight: 600, color: "var(--chart-label)",
       background: "color-mix(in oklch, var(--background) 82%, transparent)",
       borderRadius: 8, padding: "6px 8px",
