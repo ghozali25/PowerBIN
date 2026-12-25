@@ -510,6 +510,37 @@ test('bklit gate: islands only when every category and measure is drawn', () => 
   assert.ok(bklitFits('globe', countries), 'globe alias is the bklit globe')
   assert.ok(bklitFits('globebklit', chartData('Country,Sales\nNetherlands,-22\nItaly,-21\nIreland,-17\nFrance,-7\nUnited Kingdom,6\nBelgium,13\n')), 'globe signed country values')
   assert.ok(bklitFits('globebklit', chartData('City,Total Sales\nBoise,22100\nSeattle,36400\nPortland,27000\nSalt Lake City,26500\n')), 'globe geocodes city labels, land included')
+  // Unfiltered Store map: 13 cities alphabetical, Seattle last and
+  // largest. No cap may drop it: bubble, legend lead, data point.
+  const stores = chartData('City,Total Sales\nAsheville,12000\nAtlanta,20000\nAustin,21000\nBoise,22144\nBoston,19000\nBurlington,14500\nDenver,18000\nKansas City,23100\nNashville,17000\nPhoenix,16000\nPortland,27001\nSalt Lake City,26465\nSeattle,36369\n')
+  const storePts = hoverPoints('globebklit', stores, { width: 305, height: 255, title: 'Store map' })
+  assert.equal(storePts.length, 13, 'every store keeps its data point')
+  assert.equal(storePts[12].label, 'Seattle')
+  const storeSvg = renderAnimated('globebklit', stores, { width: 305, height: 255, title: 'Store map' })
+  assert.ok(storeSvg.includes('data-index="12"'), 'Seattle bubble drawn in the SVG fallback')
+  assert.ok(storeSvg.includes('>Seattle 36.4K</text>'), 'legend leads with the largest store, value whole')
+  assert.ok(storeSvg.includes('>Salt Lake City 26.5K</text>'), 'legend value not truncated in a narrow card')
+  assert.ok(storeSvg.includes('+5 more'), 'only the smallest stores fall into the note')
+  assert.ok(!storeSvg.includes('>Asheville 12.0K</text>'), 'smallest store is in the note, not the legend')
+  // Island geo clicks never resolve through invented SVG centres.
+  assert.equal(hoverIndexAt('globebklit', storePts, 0.5, 0.5, { width: 305, height: 255, island: true }), null)
+  assert.equal(hoverIndexAt('globebklit', storePts, storePts[12].at!.x, storePts[12].at!.y, { width: 305, height: 255 }), 12)
+  // Three geo charts, three identities (Designs showed two identical
+  // globe cards while both ids rendered the Bklit globe).
+  const geoLabels = Object.fromEntries(
+    ANIMATED_CHARTS.filter((c) => ['globe', 'globebklit', 'choropleth'].includes(c.id))
+      .map((c) => [c.id, c.label]))
+  assert.deepEqual(geoLabels, {
+    choropleth: 'Choropleth Chart',
+    globe: 'Globe Chart PowerBA',
+    globebklit: 'Globe Chart Bklit',
+  })
+  assert.equal(designsFor('globe')[0], 'PowerBA')
+  assert.equal(designsFor('globebklit')[0], 'Bklit')
+  const pbaSvg = renderAnimated('globe', stores, { width: 305, height: 255, title: 'Store map' })
+  assert.ok(pbaSvg.includes('#f97316'), 'PowerBA globe SVG: orange pins')
+  assert.ok(pbaSvg.includes('#93c5fd'), 'PowerBA globe SVG: blue ocean')
+  assert.ok(!storeSvg.includes('#f97316'), 'Bklit globe SVG: no orange pins')
   assert.ok(bklitFits('globebklit', chartData('Region,Sales\nWest,60\nEast,40\n')), 'globe island lists unplaced labels instead of an empty sphere')
   assert.ok(!bklitFits('choropleth', two), 'months are not countries')
   assert.ok(bklitFits('globebklit', chartData('Country,Sales,Qty\nIndonesia,100,5\n')), 'globe tooltip lists every measure')
