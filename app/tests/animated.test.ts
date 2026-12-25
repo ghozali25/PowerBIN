@@ -518,10 +518,10 @@ test('bklit gate: islands only when every category and measure is drawn', () => 
   assert.equal(storePts[12].label, 'Seattle')
   const storeSvg = renderAnimated('globebklit', stores, { width: 305, height: 255, title: 'Store map' })
   assert.ok(storeSvg.includes('data-index="12"'), 'Seattle bubble drawn in the SVG fallback')
-  assert.ok(storeSvg.includes('>Seattle 36.4K</text>'), 'legend leads with the largest store, value whole')
-  assert.ok(storeSvg.includes('>Salt Lake City 26.5K</text>'), 'legend value not truncated in a narrow card')
-  assert.ok(storeSvg.includes('+5 more'), 'only the smallest stores fall into the note')
-  assert.ok(!storeSvg.includes('>Asheville 12.0K</text>'), 'smallest store is in the note, not the legend')
+  assert.ok(storeSvg.includes('Seattle :') && storeSvg.includes('>36.4K</text>'), 'facing panel leads with the largest store, value whole')
+  assert.ok(storeSvg.includes('Salt Lake City :') && storeSvg.includes('>26.5K</text>'), 'facing value not truncated in a narrow card')
+  assert.ok(storeSvg.includes('+9 more'), 'facing panel labels the cap, no dot-city legend')
+  assert.ok(!storeSvg.includes('Asheville :'), 'smallest store not in facing top rows')
   // Island geo clicks never resolve through invented SVG centres.
   assert.equal(hoverIndexAt('globebklit', storePts, 0.5, 0.5, { width: 305, height: 255, island: true }), null)
   assert.equal(hoverIndexAt('globebklit', storePts, storePts[12].at!.x, storePts[12].at!.y, { width: 305, height: 255 }), 12)
@@ -539,7 +539,15 @@ test('bklit gate: islands only when every category and measure is drawn', () => 
   assert.equal(designsFor('globebklit')[0], 'Bklit')
   const pbaSvg = renderAnimated('globe', stores, { width: 305, height: 255, title: 'Store map' })
   assert.ok(pbaSvg.includes('#f97316'), 'PowerBA globe SVG: orange pins')
+  // Bullet at the outer stem end, small anchor at the place
+  // (PowerBA reference): head centre != anchor centre.
+  const head = pbaSvg.match(/pin-head"[^>]*cx="([\d.]+)" cy="([\d.]+)"/)
+  const anchor = pbaSvg.match(/pin-anchor" cx="([\d.]+)" cy="([\d.]+)"/)
+  assert.ok(head && anchor && (head[1] !== anchor[1] || head[2] !== anchor[2]),
+    'PowerBA pin bullet sits at the stem end, not on the place')
   assert.ok(pbaSvg.includes('#93c5fd'), 'PowerBA globe SVG: blue ocean')
+  assert.ok(pbaSvg.includes('Seattle :') && pbaSvg.includes('>36.4K</text>'),
+    'facing panel: city name, value whole')
   assert.ok(!storeSvg.includes('#f97316'), 'Bklit globe SVG: no orange pins')
   assert.ok(bklitFits('globebklit', chartData('Region,Sales\nWest,60\nEast,40\n')), 'globe island lists unplaced labels instead of an empty sphere')
   assert.ok(!bklitFits('choropleth', two), 'months are not countries')
@@ -1365,8 +1373,8 @@ test('other PBIX charts: legend-dimension pivot, stacked area, dual-axis combo',
 
 test('other PBIX charts: shapeMap animates, short KPI strip, slicer float label', () => {
   assert.equal(animatedFor('shapeMap'), 'choropleth')
-  assert.equal(animatedFor('azureMap'), 'globebklit')
-  assert.equal(animatedFor('map'), 'globebklit')
+  assert.equal(animatedFor('azureMap'), 'globe')
+  assert.equal(animatedFor('map'), 'globe')
   const strip = renderAnimated('kpi',
     chartData('Revenue Won,Revenue In Pipeline,Rev Goal,Forecast %\n26400000,19900000,38000000,1.22\n'),
     { width: 1258, height: 44 })
