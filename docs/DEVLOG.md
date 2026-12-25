@@ -5,7 +5,50 @@ every wave or merged change ([AGENTS.md §9](../AGENTS.md#9-dev-log)); details l
 the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by short hash
 (`git show <hash>`) once it is known; the entries below predate the current history and carry none.
 
+## 2026-12-26
+
+### Globe abbreviations removed
+- **What**: king dropped the `Name (ABBR)` labels. Facing
+  panel, legend, and marker tooltips show plain names again
+  (Salt Lake City, Boise, Portland) in the island, SVG
+  fallback, and catalog; US_STATES/CITY_ABBR maps deleted,
+  panel width back to normal. Bullet-at-stem-end pins,
+  auto-rotate, gradient legend, 3 geo renders unchanged.
+- **Proof**: app check + build (see commit), HP Store map
+  screenshot refreshed in globe-3jenis shots.
+
 ## 2026-12-25
+
+### PowerBA pin bullet at stem end + abbreviations
+- **What**: Globe PowerBA pin geometry flipped in island
+  (`GlobeMarker` head group at stem end, anchor dot at place),
+  SVG fallback (pin-head/pin-anchor), and catalog canvas:
+  bullet sized by value at the outer end, land uncovered.
+  Labels `Name (ABBR)`: city state from places.tsv admin
+  (US_STATES map; ISO2 fallback, Jakarta (ID)), country ISO
+  code in marker tooltips; facing panel format unchanged
+  (title, `label : value`, highlight, tap-to-fly), panel
+  widened so Salt Lake City (UT) fits whole.
+- **Proof**: app check 325/325, build ok, cargo build
+  powerbin-web ok; local HP + PC Store map and Designs Globe
+  PowerBA screenshots in globe-3jenis shots.
+
+### Store map default PowerBA globe, one geo plan
+- **What**: `map`/`azureMap` auto-convert to Globe Chart PowerBA;
+  Bklit hatch globe is convert-only. Viewer/editor city globe:
+  orange pins, FACING VIEWER panel (city : value, highlight,
+  tap-to-fly, updates while auto-rotating 3 deg/s idle), gradient
+  legend under the globe, compact header/toggle at viewer sizes.
+  SVG fallback legend unified to facing panel + gradient/bucket.
+- **Root**: default mapping sent maps to `globebklit`; compact
+  threshold never engaged at report-px card sizes; city auto-rotate
+  was 0.8 deg/s; portalled Svelte tooltip survived touch scroll
+  (Return Rate KPI tooltip over Store map), now cleared on scroll
+  and outside pointerdown.
+- **Proof**: app check 325/325, build ok; local PC + HP (390x844)
+  Store Performance unfiltered screenshots a/b 4s apart show the
+  globe rotated and facing rows reordered, 13 cities, Seattle in
+  panel/legend range, no Return Rate tooltip.
 
 ### Small geo card layout: globe out from under the chrome
 - **What**: Store map crop (260x180 island) showed the sphere
