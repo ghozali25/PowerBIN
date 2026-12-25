@@ -1265,9 +1265,10 @@ function choropleth(el,d){
    ctx.fillStyle=`rgba(${rgb},${0.10+0.90*Math.pow(f,.35)})`;
    ctx.fillRect(lx+lw*i/24,ly,lw/24+1,9)}
   ctx.fillStyle=mut(d);ctx.font='10px "Segoe UI"';ctx.textAlign='left';
-  ctx.fillText('0',lx,ly+20);ctx.textAlign='center';
-  ctx.fillText(compact(max/2),lx+lw/2,ly+20);ctx.textAlign='right';
-  ctx.fillText(compact(max)+' \u00b7 darker = more',lx+lw,ly+20);
+  ctx.fillText('0',lx,ly+20);ctx.textAlign='right';
+  /* Mid + max labels overlapped ("418.4B836.9B") at card width:
+     end labels only; the card subtitle carries "darker = more". */
+  ctx.fillText(compact(max),lx+lw,ly+20);
   ctx.textAlign='left';
   ctx.fillStyle=dark()?'#2e2e33':'#e8edf2';ctx.fillRect(lx+lw+12,ly,14,9);
   if(d.design==='Hatch'){ctx.fillStyle=hatchPat;ctx.fillRect(lx+lw+12,ly,14,9)}
@@ -1633,12 +1634,12 @@ function globeBklit(el,d){
  /* quantile legend + no-data hatch swatch */
  const legend=document.createElement('div');legend.className='pba-globe-legend';
  legend.style.cssText='position:absolute;left:10px;bottom:8px;z-index:6;display:flex;'+
-  'flex-wrap:wrap;align-items:center;gap:4px 8px;max-width:min(340px,62%);'+
+  'flex-wrap:wrap;align-items:center;gap:4px 8px;max-width:min(300px,54%);'+
   'font:600 10px "Segoe UI";color:'+(dark()?'#d4d4d8':'#40566b')+
   ';background:'+(dark()?'rgba(24,24,27,.9)':'rgba(255,255,255,.9)')+
   ';border-radius:8px;padding:5px 8px';
  const fmt=v=>compact(v);
- legend.innerHTML='<span style="width:100%">Destination revenue \u00b7 quantile buckets, darker = more</span>'+
+ legend.innerHTML='<span style="width:100%">Destination revenue \u00b7 darker = more</span>'+
   BUCKETS.map((c,i)=>{
   const lo=i?thresholds[i-1]:0,hi=i<4?thresholds[i]:null;
   return `<span style="display:flex;align-items:center;gap:4px">`+
