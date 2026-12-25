@@ -111,8 +111,43 @@ export function slicerOptionsFromRows(rows: string[][]): string[] {
  * decimal spelling becomes a number (Year 2025); leading-zero codes, dates
  * and `(Blank)` stay text so they match the column's real values.
  */
+/**
+ * Display label for a slicer option. A measure-valued option arrives as
+ * a raw float ("2129759.3219999894", Corporate Spend # / % slicer);
+ * show it compact. The option string itself is unchanged, so the wire
+ * value sent to the engine stays exact.
+ */
+export function slicerOptionLabel(label: string): string {
+  const t = label.trim()
+  if (!/^-?\d+\.\d{4,}$/.test(t)) return label
+  const v = Number(t)
+  if (!Number.isFinite(v)) return label
+  return new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 2 }).format(v)
+}
+
 export function slicerWireValue(label: string): string | number {
   return /^-?(0|[1-9]\d*)(\.\d+)?$/.test(label.trim()) ? Number(label) : label
+}
+
+/**
+ * Identity of one visual-data fetch. The generation is part of it: a
+ * fetch started before a slicer/cross-filter change carries the old
+ * filter context, so a refetch after the change must never dedupe
+ * onto it (Corporate Spend: the column chart kept its pre-Canada bars
+ * because the slow decomposition fetch was still in flight and every
+ * refetch shared stale promises while the mutation queued behind
+ * them). Same-generation duplicates (mount + scroll-replay + resize)
+ * still share one request.
+ */
+export function visualDataKey(reportId: number, pageId: number, visual: string, generation: number): string {
+  return `${reportId}\0${pageId}\0${visual}\0${generation}`
+}
+
+/** Cancellation lane of a visual's data fetches, across generations:
+ *  starting a newer fetch (or a filter mutation) cancels the stale
+ *  in-flight one instead of letting it hog the serial ops queue. */
+export function visualDataLatestKey(reportId: number, pageId: number, visual: string): string {
+  return `visual-data:${reportId}\0${pageId}\0${visual}`
 }
 
 /** Pages the reading view may list: hidden pages are drillthrough-only. */

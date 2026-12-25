@@ -27,8 +27,8 @@ export const ANIMATED_CHARTS: AnimatedChart[] = [
   { id: 'funnel', label: 'Funnel Chart', fidelity: ['funnel'], isNew: false },
   { id: 'gantt', label: 'Gantt Chart', fidelity: [], isNew: true, note: 'Bars span start..end numeric columns when two exist, else value-length bars.' },
   { id: 'gauge', label: 'Gauge', fidelity: ['gauge'], isNew: false, note: '13 design variants from PowerBA.' },
-  { id: 'globe', label: 'Globe Chart PowerBA', fidelity: ['map', 'azureMap'], isNew: false, note: 'Stylised globe with category markers; no world geometry shipped.' },
-  { id: 'globebklit', label: 'Globe Chart Bklit', fidelity: ['map', 'azureMap'], isNew: false, note: 'Wireframe globe variant; same data limits as Globe PowerBA.' },
+  { id: 'globe', label: 'Globe Chart', fidelity: [], isNew: false, note: 'Bklit globe: rotating sphere, country buckets, markers, Globe/Map morph.' },
+  { id: 'globebklit', label: 'Globe Chart Bklit', fidelity: ['map', 'azureMap'], isNew: false, note: 'Bklit globe: rotating sphere, country buckets, markers, Globe/Map morph.' },
   { id: 'heatmap', label: 'Heatmap Chart', fidelity: [], isNew: true },
   { id: 'line', label: 'Line Chart', fidelity: ['lineChart'], isNew: false },
   { id: 'live', label: 'Live Line Chart', fidelity: [], isNew: true, note: 'Animated sweep over the value series (live pulse), data itself is the visual data.' },
@@ -72,7 +72,7 @@ export const ANIMATED_CHARTS: AnimatedChart[] = [
 
 /** Design variants per chart — PowerBA bklit-catalog DESIGNS + designs.html selectors. */
 export const ANIMATED_DESIGNS: Record<string, string[]> = {
-  area: ['Gradient', 'Solid', 'Step', 'Dots', 'Glow', 'Minimal'],
+  area: ['Gradient', 'Solid', 'Step', 'Dots', 'Glow', 'Minimal', 'Stacked', '100% Stacked'],
   bar: ['Rounded', 'Sharp', 'Lollipop', 'Pattern', 'Horizontal', 'Stacked', 'Horizontal Stacked', 'Glow'],
   line: ['Smooth', 'Step', 'Dots', 'Dashed', 'Glow', 'Minimal'],
   composed: ['Bar + Line', 'Area + Line', 'Stacked Bar + Line', 'Dual Axis', 'Powerviz'],
@@ -92,7 +92,7 @@ export const ANIMATED_DESIGNS: Record<string, string[]> = {
   sankey: ['Curved', 'Straight', 'Glow', 'Mono'],
   sunburst: ['Two Ring', 'One Ring', 'Exploded', 'Glow'],
   choropleth: ['Blue', 'Teal', 'Mono', 'Hatch'],
-  globe: ['PowerBA', 'Mono', 'Glow'],
+  globe: ['Bklit', 'Mono', 'Glow'],
   globebklit: ['Bklit', 'Mono', 'Glow'],
   live: ['Area', 'Line', 'Glow'],
   particle: ['Particles', 'Trail', 'Glow'],
@@ -227,7 +227,7 @@ export function animatedFor(visualType: string): string {
   if (t.includes('navigator') || t.includes('button')) return 'slicerpanel'
   if (t.includes('narrative') || t.includes('qna') || t.includes('paginated') || t.includes('python') || t.includes('script') || t.includes('powerapps') || t.includes('powerautomate')) return 'table'
   if (t.includes('decomposition') || t.includes('keydriver')) return 'decomposition'
-  if (t.includes('map') || t.includes('geo')) return 'globe'
+  if (t.includes('map') || t.includes('geo')) return 'globebklit'
   if (t.includes('card') || t.includes('kpi') || t.includes('score')) return 'kpi'
   if (t.includes('table') || t.includes('matrix') || t.includes('pivot')) return 'table'
   if (t.includes('pie') || t.includes('donut') || t.includes('ring')) return 'ring'
@@ -444,6 +444,30 @@ export function chartData(csv: string): ChartData {
   if (header.length === 1 && body.length > 1)
     return { labels: body.map((r) => r[0] ?? ''), series: [], headers: header, rows: body }
   const numericCols = header.map((_, c) => body.some((r) => !Number.isNaN(num(r[c] ?? ''))))
+  // Legend-dimension pivot: (Period, Business Area, Actual) rows are a
+  // stacked area whose series are the Business Areas over sorted
+  // Periods. Without the pivot the chart labelled rows by Business
+  // Area and drew Period itself as a flat series (Corporate Spend
+  // "Stacked actual spend"). Strict shape only: 3 columns, numeric
+  // time-like first column repeating, text legend column, numeric value.
+  if (header.length === 3 && numericCols[0] && !numericCols[1] && numericCols[2]
+    && /period|month|year|date|day|week|quarter/i.test(header[0])
+    && body.every((r) => !Number.isNaN(num(r[0] ?? '')) && !Number.isNaN(num(r[2] ?? '')))) {
+    const cats = [...new Set(body.map((r) => num(r[0])))].sort((a, b) => a - b)
+    const legend = [...new Set(body.map((r) => r[1] ?? ''))]
+    if (cats.length > 1 && cats.length < body.length && legend.length > 1 && legend.length <= 12) {
+      const cell = new Map(body.map((r) => [`${num(r[0])}\0${r[1] ?? ''}`, num(r[2])]))
+      return {
+        labels: cats.map(String),
+        series: legend.map((name) => ({
+          name,
+          values: cats.map((c) => cell.get(`${c}\0${name}`) ?? 0),
+        })),
+        headers: header,
+        rows: body,
+      }
+    }
+  }
   // First column is the category in summarized export order. A numeric
   // first column is still the label when it looks like a year/date/id
   // (or when every other column is text); otherwise the first text
@@ -1020,7 +1044,9 @@ export function renderAnimated(
   })
   // Effects are live canvas loops (lib/fx.ts, ported from PowerBA), drawn
   // over this SVG by AnimatedVisual — no static SVG overlay dots.
-  const fx = (DESIGN && !(chartId === 'bar' && DESIGN?.includes('Horizontal')) ? `<text x="${w - 10}" y="${h - 8}" text-anchor="end" class="l">${esc(DESIGN)}</text>` : '')
+  // Stacked is data semantics from the visual type, not a picked
+  // design: labelling it sat on the x axis ("11 Stacked").
+  const fx = (DESIGN && DESIGN !== 'Stacked' && DESIGN !== '100% Stacked' && !(chartId === 'bar' && DESIGN?.includes('Horizontal')) ? `<text x="${w - 10}" y="${h - 8}" text-anchor="end" class="l">${esc(DESIGN)}</text>` : '')
   return `<svg viewBox="0 0 ${w} ${h}" width="100%" height="100%" role="img" aria-label="${esc(opts.title ?? chartId)}">
 <style>
 .t{font:600 13px system-ui;fill:${ink}}.l{font:10px system-ui;fill:${dark ? '#a1a1aa' : '#64748b'}}.v{font:700 12px system-ui;fill:${ink}}
@@ -1448,7 +1474,15 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
     }
     case 'line': case 'area': case 'sparkline': case 'composed': case 'live': case 'particle': case 'fx-lightband': case 'fx-aurora': {
       const allL = d.series.flatMap((sr) => sr.values)
-      const llo = Math.min(0, ...allL), lhi = Math.max(0, ...allL) || 1
+      // Stacked area: bands accumulate, so the axis tops at the largest
+      // per-category total (100 for the percent variant), not the
+      // largest single series.
+      const stackedArea = id === 'area' && (DESIGN === 'Stacked' || DESIGN === '100% Stacked') && d.series.length > 1
+      const cumTotals = labels.map((_, i) => d.series.reduce((sum, sr) => sum + Math.max(0, sr.values[i] ?? 0), 0))
+      const llo = stackedArea ? 0 : Math.min(0, ...allL)
+      const lhi = stackedArea
+        ? (DESIGN === '100% Stacked' ? 100 : Math.max(...cumTotals, 1))
+        : Math.max(0, ...allL) || 1
       const multi = (id === 'line' || id === 'area' || id === 'composed') && d.series.length > 1
       const a = axes(w, h, multi ? top + 16 : top, lhi, labels, llo)
       const p = pts(vals, a.L, a.pw, a.T, a.ph, lhi, llo)
@@ -1462,9 +1496,43 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
           return `<rect class="bar datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}"${minMark ? ' data-min="1"' : ''} x="${a.L + (a.pw * (i + 0.5)) / vals.length - bw / 2}" y="${v >= 0 ? a.y(0) - barH : a.y(0)}" width="${bw}" height="${barH}" rx="4" fill="${PAL[0]}" opacity=".8"${minMark ? ' stroke="#0b2a4a" stroke-width="1" stroke-dasharray="2 1.5"' : ''}/>`
         }).join('')
         if (vals2.length) {
-          const lp = pts(vals2, a.L, a.pw, a.T, a.ph, lhi, llo)
+          // Dual axis when magnitudes differ by >20x: Revenue bars at
+          // 353M flattened the Opportunity Count line (~40) onto the
+          // axis (Revenue Opportunities combo). The line then scales
+          // to its own range with right-hand tick labels.
+          const mag1 = Math.max(...vals.map(Math.abs), 0)
+          const mag2 = Math.max(...vals2.map(Math.abs), 0)
+          const dual = mag1 > 0 && mag2 > 0 && (mag1 / mag2 > 20 || mag2 / mag1 > 20)
+          const lo2 = dual ? Math.min(0, ...vals2) : llo
+          const hi2 = dual ? Math.max(0, ...vals2) || 1 : lhi
+          const lp = pts(vals2, a.L, a.pw, a.T, a.ph, hi2, lo2)
           s += `<path class="line" d="${pathOf(lp)}" fill="none" stroke="${PAL[2]}" stroke-width="2.5"><title>${esc(d.series[1]?.name ?? '')}</title></path>`
-            + lp.map((q, i) => `<circle class="pop datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${vals2[i] ?? 0}" cx="${q[0]}" cy="${q[1]}" r="3" fill="${PAL[2]}" stroke="#fff" stroke-width="1.5"/>`).join('')
+            + lp.map((q, i) => `<circle class="pop datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${vals2[i] ?? 0}" cx="${q[0]}" cy="${q[1]}" r="3" fill="${PAL[2]}" stroke="#fff" stroke-width="1.5"><title>${esc(labels[i] ?? '')} · ${esc(d.series[1]?.name ?? '')}: ${fmtSeries(d.series[1]?.name, vals2[i] ?? 0)}</title></circle>`).join('')
+          if (dual) {
+            for (let i = 0; i <= 4; i++) {
+              const yy = a.T + a.ph - (a.ph * i) / 4
+              const tick = fmtSeries(d.series[1]?.name, lo2 + ((hi2 - lo2) * i) / 4)
+              s += `<text x="${w - 2}" y="${yy + 3}" text-anchor="end" class="l" fill="${PAL[2]}" style="paint-order:stroke;stroke:#fff;stroke-width:3px"><title>${esc(d.series[1]?.name ?? '')}: ${esc(tick)}</title>${esc(fitText(tick, 44, 10))}</text>`
+            }
+          }
+        }
+        return s
+      }
+      if (stackedArea) {
+        // Cumulative bands, top series first so lower bands paint over.
+        const pct = DESIGN === '100% Stacked'
+        const rawCum: number[][] = []
+        d.series.forEach((sr, si) => {
+          rawCum.push(labels.map((_, i) => (rawCum[si - 1]?.[i] ?? 0) + Math.max(0, sr.values[i] ?? 0)))
+        })
+        const cum = rawCum.map((row) => row.map((raw, i) => (pct ? (cumTotals[i] > 0 ? (raw / cumTotals[i]) * 100 : 0) : raw)))
+        for (let si = d.series.length - 1; si >= 0; si--) {
+          const topPts = pts(cum[si], a.L, a.pw, a.T, a.ph, lhi, llo)
+          const botPts = si === 0
+            ? labels.map((_, i) => [topPts[i][0], a.y(0)] as [number, number])
+            : pts(cum[si - 1], a.L, a.pw, a.T, a.ph, lhi, llo).slice().reverse()
+          s += `<path class="fade datum" data-index="${si}" d="${pathOf(topPts)} ${botPts.map((q) => `L${q[0].toFixed(1)},${q[1].toFixed(1)}`).join(' ')} Z" fill="${PAL[si % 10]}" opacity=".75"><title>${esc(d.series[si].name)}</title></path>`
+            + `<path class="line" d="${pathOf(topPts)}" fill="none" stroke="${PAL[si % 10]}" stroke-width="2" stroke-linejoin="round"><title>${esc(d.series[si].name)}</title></path>`
         }
         return s
       }
@@ -1932,23 +2000,42 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       }).join('')
     }
     case 'globe': case 'globebklit': {
+      // Bklit globe fallback (labels are not countries, so the island
+      // cannot place them): same pale sphere, thin graticule, quantile
+      // blue buckets and ink markers with a pulse ring as GlobeChart.
       const legendRows = Math.ceil(Math.min(labels.length, 6) / (w < 340 ? 2 : 3))
       const legendH = legendRows * 15 + 10
       const R = Math.max(12, Math.min(w, h - top - legendH) / 2 - 10)
       const cy = top + (h - top - legendH) / 2
       const shown = Math.min(12, vals.length)
-      let s = `<circle class="fade" cx="${cx}" cy="${cy}" r="${R}" fill="${id === 'globe' ? '#0b2a4a' : 'none'}" stroke="${PAL[0]}" stroke-width="2"/>`
+      const ramp = DESIGN === 'Mono'
+        ? ['#a1a1aa', '#71717a', '#52525b', '#3f3f46', '#09090b']
+        : DESIGN === 'Glow'
+          ? ['#7dd3fc', '#38bdf8', '#0ea5e9', '#2563eb', '#7c3aed']
+          : ['#93c5fd', '#60a5fa', '#3b82f6', '#1d4ed8', '#172554']
+      const sorted = [...vals].sort((a, b) => a - b)
+      const bucket = (v: number) => {
+        let i = 0
+        while (i < 4 && v > sorted[Math.min(sorted.length - 1, Math.floor(((i + 1) / 5) * sorted.length))]) i++
+        return ramp[i]
+      }
+      let s = `<defs><radialGradient id="globe-sphere" cx="35%" cy="35%" r="80%">` +
+        `<stop offset="0%" stop-color="#eef4fb"/><stop offset="100%" stop-color="#d7e6f5"/></radialGradient></defs>` +
+        `<circle class="fade" cx="${cx}" cy="${cy}" r="${R}" fill="url(#globe-sphere)" stroke="#c8d6e2"/>`
       for (let i = -2; i <= 2; i++) {
-        s += `<ellipse cx="${cx}" cy="${cy}" rx="${R * Math.abs(Math.cos((i * Math.PI) / 6))}" ry="${R}" fill="none" stroke="${PAL[7]}" opacity=".5"/>`
-        s += `<ellipse cx="${cx}" cy="${cy + (R * i) / 3}" rx="${R * Math.sqrt(Math.max(0, 1 - (i / 3) ** 2))}" ry="${R * 0.18}" fill="none" stroke="${PAL[7]}" opacity=".5"/>`
+        s += `<ellipse cx="${cx}" cy="${cy}" rx="${R * Math.abs(Math.cos((i * Math.PI) / 6))}" ry="${R}" fill="none" stroke="rgba(14,116,144,.16)"/>`
+        s += `<ellipse cx="${cx}" cy="${cy + (R * i) / 3}" rx="${R * Math.sqrt(Math.max(0, 1 - (i / 3) ** 2))}" ry="${R * 0.18}" fill="none" stroke="rgba(14,116,144,.16)"/>`
       }
       s += vals.slice(0, shown).map((v, i) => {
         const ang = (i / Math.max(shown, 1)) * Math.PI * 2 - Math.PI / 2
         const rr = R * (0.35 + ((i * 37) % 55) / 100)
         const x = cx + rr * Math.cos(ang), y = cy + rr * Math.sin(ang) * 0.8
-        return `<circle class="pop datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" style="animation-delay:${i * 70}ms" cx="${x}" cy="${y}" r="${4 + (10 * Math.abs(v)) / max}" fill="${PAL[i % 10]}" opacity=".9"><title>${esc(labels[i] ?? '')}: ${fmtSeries(d.series[0]?.name, v)}</title></circle>`
+        const title = `<title>${esc(labels[i] ?? '')}: ${fmtSeries(d.series[0]?.name, v)}</title>`
+        return `<circle class="fade" cx="${x}" cy="${y}" r="${7 + (8 * Math.abs(v)) / max}" fill="${bucket(v)}" opacity=".85">${title}</circle>` +
+          `<circle class="pop datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" style="animation-delay:${i * 70}ms" cx="${x}" cy="${y}" r="3.6" fill="#173f5f" stroke="#fff" stroke-width="1.6">${title}</circle>`
       }).join('')
-      return s + legend(labels, vals, w, h, d.series[0]?.name)
+      return s + legend(labels, vals, w, h, d.series[0]?.name, false,
+        labels.map((_, i) => bucket(vals[i] ?? 0)))
     }
     case 'kpi': case 'card': {
       // PowerBA KPI Card: 12 themes (designs.html kpiThemes), each with its
@@ -1998,6 +2085,16 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         return d.series.map((sr, i) => {
           const v = sr.values[sr.values.length - 1] ?? 0
           const x = 12 + (i % cols) * cw, y = top + 4 + Math.floor(i / cols) * ((h - top - 14) / rows), ch = Math.max(10, (h - top - 14) / rows - (rows > 1 ? 8 : 0))
+          // Short strip (Regional Sales cardVisual, ch=20): label above
+          // value cannot fit, the two baselines crossed. One line:
+          // value first, label after it, both inside the pill.
+          if (ch < 54) {
+            const valueText = fmtSeries(sr.name, v)
+            const valueFs = Math.max(11, Math.min(16, ch * 0.62, cw / 9))
+            const baseY = y + ch / 2 + valueFs * 0.36
+            const labelX = x + 16 + valueText.length * valueFs * 0.62 + 10
+            return `${cardBg(x + 4, y, cw - 8, ch, i, v)}<text x="${x + 16}" y="${baseY}" class="countup" font-family="${kt.font ?? 'system-ui'}" font-weight="800" fill="${kt.ink}" style="font-size:${valueFs}px" data-value="${v}" data-format="${esc(fmtStringFor(sr.name, v))}"><title>${esc(valueText)}</title>${esc(fitText(valueText, cw - 32, valueFs))}</text><text x="${labelX}" y="${baseY}" font-size="9" letter-spacing=".05em" fill="${kt.ink}" opacity=".75"><title>${esc(sr.name)}</title>${esc(fitText(sr.name.toUpperCase(), x + cw - labelX - 12, 9))}</text>`
+          }
           const [labelFs, labelLines] = wrapLabel(sr.name.toUpperCase(), cw - 32, 10, 0.08)
           const labelSvg = labelLines.map((line, li) =>
             `<text x="${x + 16}" y="${y + 19 + li * (labelFs + 3)}" font-size="${labelFs}" letter-spacing=".05em" fill="${kt.ink}" opacity=".75">${li === 0 ? `<title>${esc(sr.name)}</title>` : ''}${esc(line)}</text>`).join('')
@@ -2015,6 +2112,15 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       const pct = vals2.length && target ? (v / target) * 100 : null
       const ch = Math.max(10, h - top - 12)
       const label = TITLE?.trim() || d.series[0]?.name || 'KPI'
+      // Very short card (h=44 strip): label-over-value baselines ran
+      // past the bottom edge and clipped. One line, value then label.
+      if (h < 72) {
+        const valueText = fmtSeries(d.series[0]?.name, v)
+        const valueFs = Math.max(12, Math.min(20, h * 0.42))
+        const baseY = top + (h - top) / 2 + valueFs * 0.36
+        const labelX = 24 + valueText.length * valueFs * 0.62 + 12
+        return `${cardBg(8, top + 4, w - 16, ch, 0, v)}<text x="24" y="${baseY}" class="countup" font-family="${kt.font ?? 'system-ui'}" font-weight="800" fill="${kt.ink}" font-size="${valueFs}" data-value="${v}" data-format="${esc(fmtStringFor(d.series[0]?.name, v))}"><title>${esc(valueText)}</title>${esc(fitText(valueText, w - 48, valueFs))}</text><text x="${labelX}" y="${baseY}" font-size="10" letter-spacing=".06em" fill="${kt.ink}" opacity=".75"><title>${esc(label)}</title>${esc(fitText(label.toUpperCase(), w - labelX - 16, 10))}</text>`
+      }
       const [labelFs, labelLines] = wrapLabel(label.toUpperCase(), w - 40, 11, 0.12)
       const labelTop = top + (labelLines.length > 1 ? 18 : 20)
       const labelSvg = labelLines.map((line, li) =>
@@ -2268,21 +2374,45 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
       })
       let s = ''
       if (id === 'decomposition') {
+        // Branch by the last text dimension, aggregated: Corporate
+        // Spend exports (Var Plan, Sales Region, Period, IT Sub Area,
+        // IT Area) and chartData labels by Sales Region, so every
+        // branch read "Europe". IT Area is the decomposition level.
+        const branchCol = (() => {
+          const headers = d.headers ?? []
+          const rows = d.rows ?? []
+          if (headers.length < 3 || rows.length < 4) return -1
+          for (let c = headers.length - 1; c >= 0; c--) {
+            const uniq = new Set(rows.map((r) => r[c] ?? ''))
+            const texty = rows.every((r) => (r[c] ?? '').trim() === '' || Number.isNaN(num(r[c] ?? '')))
+            if (texty && uniq.size > 1 && uniq.size <= 12 && rows.length > uniq.size * 2) return c
+          }
+          return -1
+        })()
+        const valueCol = Math.max(0, (d.headers ?? []).indexOf(d.series[0]?.name ?? ''))
+        const branches: [string, number][] = branchCol >= 0
+          ? [...(d.rows ?? []).reduce((acc, r) => {
+              const k = r[branchCol] ?? ''
+              acc.set(k, (acc.get(k) ?? 0) + (Number.isNaN(num(r[valueCol] ?? '')) ? 0 : num(r[valueCol] ?? '')))
+              return acc
+            }, new Map<string, number>())].sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, 10)
+          : nodes.map((lab, i) => [String(lab), vals[i] ?? 0] as [string, number])
+        const branchTotal = branches.reduce((sum, [, v]) => sum + Math.abs(v), 0)
         // Geometry follows the card (fixed top+96 boxes overflowed short
         // visuals) and node ink follows each palette colour (white text
         // on Neon/Pastel fills was unreadable, the "dark" decomposition).
         const inkFor = (hex: string) => luminance(rgbOf(hex)) > 0.22 ? '#0b2a4a' : '#ffffff'
-        const nodeW = Math.max(24, Math.min(96, (w - 24) / Math.max(nodes.length, 1) - 8))
+        const nodeW = Math.max(24, Math.min(96, (w - 24) / Math.max(branches.length, 1) - 8))
         const nodeH = Math.max(18, Math.min(48, (h - top) * 0.3))
         const nodeY = Math.max(top + 6, Math.min(Math.max(top + 44, top + (h - top) * 0.52), h - nodeH - 14))
         const boxW = Math.min(150, Math.max(64, w - 16))
         s += `<rect class="fade" x="${cx - boxW / 2}" y="${top + 6}" width="${boxW}" height="32" rx="8" fill="${PAL[0]}"/><text x="${cx - boxW / 2 + 10}" y="${top + 26}" class="pie-center-label" data-label="Total" fill="${inkFor(PAL[0])}" font-size="11" font-weight="700" style="fill:${inkFor(PAL[0])}">Total</text><text x="${cx + boxW / 2 - 10}" y="${top + 26}" text-anchor="end" class="pie-center" data-value="${total}" data-format="${esc(fmtStringFor(d.series[0]?.name, total))}" data-label="Total" fill="${inkFor(PAL[0])}" font-size="13" style="fill:${inkFor(PAL[0])}">${esc(fmtSeries(d.series[0]?.name, total))}</text>`
-        s += nodes.map((lab, i) => {
-          const x = 12 + ((w - 24) * (i + 0.5)) / Math.max(nodes.length, 1)
+        s += branches.map(([lab, branchVal], i) => {
+          const x = 12 + ((w - 24) * (i + 0.5)) / Math.max(branches.length, 1)
           const midY = (top + 38 + nodeY) / 2
-          return `<path class="fade" d="M${cx},${top + 38} C${cx},${midY} ${x},${midY} ${x},${nodeY}" fill="none" stroke="${PAL[i % 10]}" stroke-width="${2 + 8 * (magTotal ? Math.abs(vals[i]) / magTotal : 0)}" opacity=".7"/><rect class="fade datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${vals[i]}" style="animation-delay:${i * 50}ms" x="${Math.max(2, x - nodeW / 2)}" y="${nodeY}" width="${nodeW}" height="${nodeH}" rx="8" fill="${PAL[i % 10]}"><title>${esc(String(lab))}: ${fmtSeries(d.series[0]?.name, vals[i])}</title></rect><text x="${x}" y="${nodeY + nodeH / 2 - 2}" text-anchor="middle" fill="${inkFor(PAL[i % 10])}" font-size="10" font-weight="700"><title>${esc(String(lab))}</title>${esc(fitText(String(lab), nodeW - 8, 10))}</text><text class="bar-label" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${vals[i]}" data-format="${esc(fmtStringFor(d.series[0]?.name, vals[i]))}" x="${x}" y="${nodeY + nodeH / 2 + 13}" text-anchor="middle" fill="${inkFor(PAL[i % 10])}" font-size="10" style="fill:${inkFor(PAL[i % 10])}">${esc(fmtSeries(d.series[0]?.name, vals[i]))}</text>`
+          return `<path class="fade" d="M${cx},${top + 38} C${cx},${midY} ${x},${midY} ${x},${nodeY}" fill="none" stroke="${PAL[i % 10]}" stroke-width="${2 + 8 * (magTotal ? Math.abs(branchVal) / branchTotal : 0)}" opacity=".7"/><rect class="fade datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${branchVal}" style="animation-delay:${i * 50}ms" x="${Math.max(2, x - nodeW / 2)}" y="${nodeY}" width="${nodeW}" height="${nodeH}" rx="8" fill="${PAL[i % 10]}"><title>${esc(String(lab))}: ${fmtSeries(d.series[0]?.name, branchVal)}</title></rect><text x="${x}" y="${nodeY + nodeH / 2 - 2}" text-anchor="middle" fill="${inkFor(PAL[i % 10])}" font-size="10" font-weight="700"><title>${esc(String(lab))}</title>${esc(fitText(String(lab), nodeW - 8, 10))}</text><text class="bar-label" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${branchVal}" data-format="${esc(fmtStringFor(d.series[0]?.name, branchVal))}" x="${x}" y="${nodeY + nodeH / 2 + 13}" text-anchor="middle" fill="${inkFor(PAL[i % 10])}" font-size="10" style="fill:${inkFor(PAL[i % 10])}">${esc(fmtSeries(d.series[0]?.name, branchVal))}</text>`
         }).join('')
-        return s + (labels.length > nodes.length ? `<text x="${w - 12}" y="${h - 6}" text-anchor="end" class="l">+${labels.length - nodes.length} more</text>` : '')
+        return s + (branchCol < 0 && labels.length > branches.length ? `<text x="${w - 12}" y="${h - 6}" text-anchor="end" class="l">+${labels.length - branches.length} more</text>` : '')
       }
       s += pos.map((p, i) => `<path class="fade" d="M${cx},${cy} Q${(cx + p[0]) / 2},${(cy + p[1]) / 2} ${p[0]},${p[1]}" fill="none" stroke="${designColor(i)}" stroke-width="${1 + 5 * (Math.abs(vals[i]) / max)}" opacity=".45"/>`).join('')
       {
@@ -2698,7 +2828,7 @@ export function bklitHasTooltip(chart: string): boolean {
   // gauge, sunburst, sankey) have hover motion only, so the Svelte
   // tooltip names the datum. Map islands draw their own country tooltip.
   return ['area', 'bar', 'line', 'composed', 'candlestick', 'profitloss', 'live', 'particle',
-    'waterfall', 'boxplot', 'heatmap', 'gantt', 'scatter', 'choropleth', 'globebklit'].includes(chart)
+    'waterfall', 'boxplot', 'heatmap', 'gantt', 'scatter', 'choropleth', 'globe', 'globebklit'].includes(chart)
 }
 
 /** Country labels for the map islands: ISO alpha-2/alpha-3 codes and
@@ -2787,8 +2917,12 @@ export function bklitFits(chart: string, data: ChartData): boolean {
   if (chart === 'boxplot' || chart === 'waterfall') return s === 1
   if (chart === 'heatmap') return crossTab(data) ? s === 1 : true
   if (chart === 'gantt') return s <= 2
-  if (chart === 'choropleth' || chart === 'globebklit')
-    return s === 1 && data.labels.every((l) => isCountryLabel(String(l)))
+  if (chart === 'choropleth' || chart === 'globe' || chart === 'globebklit') {
+    // Colour buckets use the first measure; the island tooltip lists
+    // every measure, so extra measures are shown, never dropped.
+    const matched = data.labels.filter((l) => isCountryLabel(String(l))).length
+    return matched > 0 && matched * 2 >= data.labels.length
+  }
   if (chart === 'scatter') return s >= 2 && s <= 3
   if (s > 2) return false
   const twoSeries = ['area', 'line', 'composed', 'radial', 'radar']
