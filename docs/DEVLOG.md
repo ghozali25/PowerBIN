@@ -7,6 +7,78 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 
 ## 2026-12-25
 
+### Small geo card layout: globe out from under the chrome
+- **What**: Store map crop (260x180 island) showed the sphere
+  covered by the Globe/Map toggle, zoom pill, overlay legend and
+  FACING VIEWER chip. Compact mode for small real-data geo cards
+  (h<340 or w<450): one-line counting header (22px), controls
+  scaled .78 into the corners, legend as a scroll strip under the
+  globe (city places ranked with whole values; quantile/gradient
+  inline), facing chip shrunk to the globe rim, smaller place
+  markers, globeSize 1.06. Catalog GlobeView untouched, so
+  Designs/Visuals three geo renders keep full chrome.
+- **Root**: `useBox` measured in a mount effect, but geo
+  renderers first return a loading note without the measured div,
+  so the box stayed 0x0 and no size-based layout could engage.
+  Callback ref now (also fixes choropleth/globe sizing inputs).
+- **Proof**: local PC 1600x1000 screenshots `globe-3jenis/`
+  viewer-store-west/unfiltered crop (land + USA + markers clear
+  of controls, legend whole, unfiltered 13/13 entries in the
+  strip scrollHeight 115 in 50px band, Seattle $36.4K first,
+  $334.72K total) and designs-globe-powerba (orange pins
+  unchanged), 0 page errors. App check 325/325 + build pass.
+  Gap: West city markers still cluster (geography), utility
+  overlay layers on tiny cards not re-audited this pass.
+
+### Three geo charts: PowerBA globe stops duplicating Bklit
+- **What**: king: globe still buggy, not like PowerBA, should be
+  3 geo types, duplicate in Designs, viewer/editor differ from
+  Designs. Root: catalog renderer map sent both `globe` and
+  `globebklit` to `globeBklit` (the PowerBA pin/facing renderer
+  existed, unused), and the app island sent both ids to the same
+  `GlobeReal`/`GlobeView`; both surfaces called it plain "Globe
+  Chart" with Bklit designs. Fix: `globe` = Globe Chart PowerBA
+  everywhere (catalog renderer, Designs/Visuals headings, palette
+  label/designs PowerBA/Mono/Glow, SVG fallback blue ocean +
+  orange stem pins, island variant grey land/blue ocean/compressed
+  blue data countries/orange stem pins/gradient legend), `globebklit`
+  keeps hatch/buckets/dark markers, choropleth flat map once in
+  the Designs grid. Island: every destination marked (was top 5),
+  facing-viewer panel with tap-to-fly (collapsed chip under 300px
+  globe height so small Store map cards stay readable), zoom/reset
+  top-right, reset always visible (disabled at rest), marker stems
+  outward in globe view and up in flat view.
+- **Proof**: local PC screenshots `globe-3jenis/` — Designs two
+  tall globes render differently + choropleth once, Visuals three
+  geo cards side by side, viewer Store Performance West (land,
+  USA coloured, Canada hatch, whole legend) and unfiltered 13/13
+  city data points including Seattle $36,369.45, editor palette
+  titles for the three geo charts. App check/build in commit.
+  Gap: sample is read-only so palette convert could not be clicked
+  through locally; island PowerBA variant proof is code + SVG
+  fallback test until an editable report is converted on screen.
+
+### Store map globe: legend ranks by value, Seattle cap removed
+- **What**: PC audit of the live Store map unfiltered (13 cities,
+  $334.7K) found only 12 data points — Seattle ($36.4K, largest)
+  missing — plus a 6-entry alphabetical legend with a dead
+  "+7 more", truncated values, and legend hover leaking marker
+  tooltips. Root caps: `hoverPoints` globe cap 12, SVG fallback
+  `shown = min(12, …)`, `legend()` first-6 alphabetical, island
+  legend `slice(0, 8)` alphabetical with `pointerEvents: none`.
+  Fix: no globe hover cap, SVG draws every bubble (smaller past
+  8), shared `globeLegendLayout` ranks by value (top 8, two
+  columns under 480px, font shrinks before truncating, smallest
+  in "+N more"), island legend lists every place ranked by value
+  under the measure name in a scrollable band that takes pointer
+  events, place markers 6+5√ instead of 9+7√, and geo island
+  clicks return no category instead of cross-filtering through
+  invented SVG centres (exact filter stays on data-point buttons).
+- **Proof**: regression test with the 13 alphabetical cities at
+  305x255 — 13 data points, Seattle bubble + legend lead whole,
+  Salt Lake City value untruncated, "+5 more", island click null,
+  SVG centre picks Seattle. App tests and build below in commit.
+
 ### Store map globe: city labels geocoded, land restored
 - **What**: `bklitFits` no longer gates globe/globebklit on country
   labels (choropleth keeps the gate); `GlobeReal` fetches

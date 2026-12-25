@@ -366,6 +366,9 @@ export interface GlobeMarkerProps {
   showLabel?: boolean;
   /** Format `value` in the label. Default: `String(value)` */
   formatValue?: (value: number) => string;
+  /** Pin stem length in px, drawn outward from the sphere centre
+   * (up in flat view): the PowerBA globe pin. Default: 0 (dot). */
+  stem?: number;
   className?: string;
 }
 
@@ -381,10 +384,12 @@ export function GlobeMarker({
   pulse = "hover",
   showLabel = false,
   formatValue = String,
+  stem = 0,
   className,
 }: GlobeMarkerProps) {
   const key = id ?? label;
-  const { registerMarker, width } = useGlobeStable();
+  const { registerMarker, width, height } = useGlobeStable();
+  const stemRef = useRef<SVGLineElement>(null);
   const { hoveredMarker, focusedKey } = useGlobeInteraction();
   const ref = useRef<SVGGElement>(null);
   const [lon, lat] = coordinates;
@@ -425,6 +430,16 @@ export function GlobeMarker({
       "transform",
       `translate(${point[0].toFixed(1)},${point[1].toFixed(1)})`
     );
+    if (stemRef.current && stem > 0) {
+      // Outward from the frame centre in globe view, straight up
+      // in flat view (clipAngle null), like the catalog pin.
+      let dx = point[0] - width / 2;
+      let dy = point[1] - height / 2;
+      if (clipAngle === null) { dx = 0; dy = -1; }
+      const dist = Math.hypot(dx, dy) || 1;
+      stemRef.current.setAttribute("x2", ((dx / dist) * stem).toFixed(1));
+      stemRef.current.setAttribute("y2", ((dy / dist) * stem).toFixed(1));
+    }
   });
 
   const r = size / 2;
@@ -454,6 +469,18 @@ export function GlobeMarker({
           key={changes}
           opacity={0.45}
           r={r}
+        />
+      )}
+      {stem > 0 && (
+        <line
+          ref={stemRef}
+          stroke={color}
+          strokeLinecap="round"
+          strokeWidth={2.4}
+          x1={0}
+          x2={0}
+          y1={0}
+          y2={-stem}
         />
       )}
       {/* Larger invisible hit target (fingers). */}
