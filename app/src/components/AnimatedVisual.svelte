@@ -958,6 +958,7 @@
           width: renderW, height: renderH, title, utilities,
           palette: themeDef.pal, ink: themeDef.bg === '#09090b' ? '#e4e4e7' : '#173f5f',
           dark: themeDef.bg === '#09090b', brushRange,
+          geoChromeBottom: chartId === 'choropleth' ? 44 : 72,
         })}
       </div>
     {/if}
@@ -966,6 +967,7 @@
       <!-- Brush strip drag: select a datum range, totals update live. -->
       <div
         class="brush-hit"
+        style:bottom={chartId === 'globe' || chartId === 'globebklit' ? '84px' : chartId === 'choropleth' ? '56px' : '16px'}
         role="slider"
         aria-label="Brush range"
         aria-valuemin="0"
