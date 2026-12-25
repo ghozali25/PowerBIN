@@ -2038,4 +2038,7 @@ export const GROUP_C: Record<string, (d: Data, design: string) => React.ReactNod
     ? <ChoroplethReal d={d} design={design} /> : <ChoroplethView d={d} design={design} />,
   globebklit: (d, design) => isReal(d)
     ? <GlobeReal d={d} design={design} /> : <GlobeView d={d} design={design} />,
+  // Saved styles may carry the old 'globe' id: same Bklit globe.
+  globe: (d, design) => isReal(d)
+    ? <GlobeReal d={d} design={design} /> : <GlobeView d={d} design={design} />,
 };
