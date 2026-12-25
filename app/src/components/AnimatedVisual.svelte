@@ -593,6 +593,24 @@
     tipPos = null
   }
 
+  // The tooltip is portalled to <body> and fixed to the viewport.
+  // On touch there is no pointerleave: tapping a KPI card, then
+  // scrolling to the Store map, left that card's "Return Rate"
+  // tooltip floating over the globe. Scrolling or tapping outside
+  // this visual clears it; the geo island owns its own tooltip.
+  $effect(() => {
+    const onScroll = () => clearHover()
+    const onDown = (e: PointerEvent) => {
+      if (host && e.target instanceof Node && !host.contains(e.target)) clearHover()
+    }
+    window.addEventListener('scroll', onScroll, { capture: true, passive: true })
+    window.addEventListener('pointerdown', onDown, { capture: true })
+    return () => {
+      window.removeEventListener('scroll', onScroll, { capture: true })
+      window.removeEventListener('pointerdown', onDown, { capture: true })
+    }
+  })
+
   /** The fx canvas keeps its last frame until cleared: switching from
    * Live/an effect to Gauge/KPI/Table (or back to Fidelity) left the
    * effect painted over the new chart. */
