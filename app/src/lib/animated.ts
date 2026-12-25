@@ -1640,7 +1640,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
           const sq = `M${cx},${cy - half} H${cx + half} V${cy + half} H${cx - half} V${cy - half} Z`
           return `<path class="pop datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" style="animation-delay:${i * 70}ms" d="${sq}" pathLength="100" fill="none" stroke="${colorFor(i)}" stroke-width="${Math.max(4, R - inner)}" stroke-dasharray="${sharePct} ${100 - sharePct}" stroke-dashoffset="${-cum}"><title>${esc(labels[i] ?? '')}: ${fmtSeries(d.series[0]?.name, v)}</title></path>`
         }
-        return `<path class="pop datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" style="animation-delay:${i * 70}ms${DESIGN === 'Glow' ? ';filter:drop-shadow(0 0 6px rgba(17,141,255,.65))' : ''}" d="${dPath}" fill="${colorFor(i)}" fill-rule="evenodd" stroke="#fff" stroke-width="2"><title>${esc(labels[i] ?? '')}: ${fmtSeries(d.series[0]?.name, v)}</title></path>${glyph}${spark}`
+        return `<path class="pop datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" data-mid="${(a0 - sweep / 2).toFixed(4)}" style="animation-delay:${i * 70}ms${DESIGN === 'Glow' ? ';filter:drop-shadow(0 0 6px rgba(17,141,255,.65))' : ''}" d="${dPath}" fill="${colorFor(i)}" fill-rule="evenodd" stroke="#fff" stroke-width="2"><title>${esc(labels[i] ?? '')}: ${fmtSeries(d.series[0]?.name, v)}</title></path>${glyph}${spark}`
       }).join('')
       // Counting centre (catalog behaviour): total at rest, hovered slice
       // value + category while hovering — AnimatedVisual animates the
@@ -1857,7 +1857,10 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         const r = R * (1 - i * 0.11)
         const c = 2 * Math.PI * r
         return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="rgba(23,63,95,.12)" stroke-width="9"/><circle class="fade datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${colorFor(i)}" stroke-width="9" stroke-linecap="round" stroke-dasharray="${(c * Math.abs(v)) / max} ${c}" transform="rotate(-90 ${cx} ${cy})"><title>${esc(labels[i] ?? '')}: ${fmtSeries(d.series[0]?.name, v)} · ${((Math.abs(v) / max) * 100).toFixed(0)}% of max</title></circle>`
-      }).join('') + legend(labels, vals, w, h, d.series[0]?.name, 'max')
+      }).join('')
+        + `<circle cx="${cx}" cy="${cy}" r="${Math.max(24, R * 0.3)}" fill="#fff" stroke="rgba(23,63,95,.14)"/>`
+        + `<text x="${cx}" y="${cy - 1}" text-anchor="middle" class="pie-center" data-value="${total}" data-format="${esc(fmtStringFor(d.series[0]?.name, total))}" data-label="${esc(d.series[0]?.name ?? 'Total')}" font-size="14">${esc(fmtSeries(d.series[0]?.name, total))}</text><text x="${cx}" y="${cy + 14}" text-anchor="middle" class="pie-center-label">${esc(fitText(d.series[0]?.name ?? 'Total', R * 0.55, 10))}</text>`
+        + legend(labels, vals, w, h, d.series[0]?.name, 'max')
     }
     case 'heatmap': {
       // Full matrix: two dimensions (cross-tab) or categories x measures,
@@ -2046,7 +2049,12 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       // the unfiltered Store map was Seattle, the largest store.
       const powerba = id === 'globe' && DESIGN !== 'Mono' && DESIGN !== 'Glow'
       const lay = globeLegendLayout(labels, vals, w, h)
-      const R = Math.max(12, Math.min(w, h - top - lay.legendH) / 2 - 10)
+      // Panel column reserved right; sphere fits the rest so the
+      // panel never covers the pins (same frame as island/catalog).
+      const pw2 = Math.min(196, Math.max(64, w * 0.52), w - 16)
+      const avail = Math.max(40, w - pw2 - 16)
+      const gcx = avail / 2 + 4
+      const R = Math.max(12, Math.min(avail, h - top - lay.legendH) / 2 - 10)
       const cy = top + (h - top - lay.legendH) / 2
       const shown = vals.length
       const ramp = DESIGN === 'Mono'
@@ -2065,25 +2073,25 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
           ? `<stop offset="0%" stop-color="#dbeafe"/><stop offset="100%" stop-color="#93c5fd"/>`
           : `<stop offset="0%" stop-color="#eef4fb"/><stop offset="100%" stop-color="#d7e6f5"/>`) +
         `</radialGradient></defs>` +
-        `<circle class="fade" cx="${cx}" cy="${cy}" r="${R}" fill="url(#globe-sphere)" stroke="#c8d6e2"/>`
+        `<circle class="fade" cx="${gcx}" cy="${cy}" r="${R}" fill="url(#globe-sphere)" stroke="#c8d6e2"/>`
       for (let i = -2; i <= 2; i++) {
-        s += `<ellipse cx="${cx}" cy="${cy}" rx="${R * Math.abs(Math.cos((i * Math.PI) / 6))}" ry="${R}" fill="none" stroke="rgba(14,116,144,.16)"/>`
-        s += `<ellipse cx="${cx}" cy="${cy + (R * i) / 3}" rx="${R * Math.sqrt(Math.max(0, 1 - (i / 3) ** 2))}" ry="${R * 0.18}" fill="none" stroke="rgba(14,116,144,.16)"/>`
+        s += `<ellipse cx="${gcx}" cy="${cy}" rx="${R * Math.abs(Math.cos((i * Math.PI) / 6))}" ry="${R}" fill="none" stroke="rgba(14,116,144,.16)"/>`
+        s += `<ellipse cx="${gcx}" cy="${cy + (R * i) / 3}" rx="${R * Math.sqrt(Math.max(0, 1 - (i / 3) ** 2))}" ry="${R * 0.18}" fill="none" stroke="rgba(14,116,144,.16)"/>`
       }
       const bubbleBase = shown > 20 ? 4 : shown > 8 ? 5 : 7
       const bubbleSpan = shown > 8 ? 6 : 8
       s += vals.slice(0, shown).map((v, i) => {
         const ang = (i / Math.max(shown, 1)) * Math.PI * 2 - Math.PI / 2
         const rr = R * (0.35 + ((i * 37) % 55) / 100)
-        const x = cx + rr * Math.cos(ang), y = cy + rr * Math.sin(ang) * 0.8
+        const x = gcx + rr * Math.cos(ang), y = cy + rr * Math.sin(ang) * 0.8
         const title = `<title>${esc(labels[i] ?? '')}: ${fmtSeries(d.series[0]?.name, v)}</title>`
         if (powerba) {
           // Orange pin (PowerBA reference): small anchor dot at the
           // place, stem outward from the sphere centre, bullet head
           // sized by value at the outer stem end.
-          const dist = Math.hypot(x - cx, y - cy) || 1
+          const dist = Math.hypot(x - gcx, y - cy) || 1
           const len = 6 + 22 * Math.pow(Math.abs(v) / max, 0.4)
-          const ex = Math.max(2, Math.min(w - 2, x + ((x - cx) / dist) * len))
+          const ex = Math.max(2, Math.min(avail, x + ((x - gcx) / dist) * len))
           const ey = Math.max(2, Math.min(h - 2, y + ((y - cy) / dist) * len))
           return `<line x1="${x}" y1="${y}" x2="${ex}" y2="${ey}" stroke="#f97316" stroke-width="2.4" stroke-linecap="round"/>` +
             `<circle class="pin-anchor" cx="${x}" cy="${y}" r="2" fill="#f97316" stroke="#fff" stroke-width="1"/>` +
@@ -2092,24 +2100,29 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         return `<circle class="fade" cx="${x}" cy="${y}" r="${bubbleBase + (bubbleSpan * Math.abs(v)) / max}" fill="${bucket(v)}" opacity=".85">${title}</circle>` +
           `<circle class="pop datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" style="animation-delay:${i * 70}ms" cx="${x}" cy="${y}" r="3.6" fill="#173f5f" stroke="#fff" stroke-width="1.6">${title}</circle>`
       }).join('')
-      // One geo chrome everywhere (plan): PowerBA = Facing Viewer
-      // panel (label : value, top row highlighted) + gradient
-      // measure legend; Bklit = quantile bucket legend. No dot-city
-      // legend list in any surface, fallback included.
-      const topRows = lay.order.slice(0, h < 140 ? 2 : 4)
-      const pw2 = Math.max(60, Math.min(176, w - 16, Math.max(140, w * 0.46)))
-      const px = Math.max(8, w - pw2 - 8), py = Math.max(4, h - 22 - topRows.length * 16)
-      const panel = `<rect x="${px}" y="${py}" width="${pw2}" height="${18 + topRows.length * 16}" rx="10" fill="${BG}" opacity=".94" stroke="#d7e1ea"/>`
-        + `<text x="${px + 8}" y="${py + 13}" class="l" style="font-size:9px;font-weight:700;letter-spacing:.04em">FACING VIEWER</text>` + (labels.length > topRows.length ? `<text x="${px + pw2 - 8}" y="${py + 13}" text-anchor="end" class="l" style="font-size:8.5px">+${labels.length - topRows.length} more</text>` : '')
+      // One geo chrome everywhere (plan): FACING VIEWER panel
+      // (label: value, plain names, top row highlighted) with
+      // every entry — row height shrinks instead of a "+N more"
+      // cap dropping Salt Lake City — + gradient/bucket legend.
+      // SVG cannot scroll: only an extreme label count on a tiny
+      // card caps (labelled); normal cards list every entry.
+      const fitRows = Math.max(1, Math.floor((h - top - 44) / 10))
+      const topRows = lay.order.slice(0, fitRows)
+      const rowH = Math.max(10, Math.min(16, (h - top - 44) / Math.max(topRows.length, 1)))
+      const panelH = 18 + topRows.length * rowH
+      const px = Math.max(8, w - pw2 - 8), py = Math.max(top + 2, h - 24 - panelH)
+      const panel = `<rect x="${px}" y="${py}" width="${pw2}" height="${panelH}" rx="10" fill="${BG}" opacity=".94" stroke="#d7e1ea"/>`
+        + `<text x="${px + 8}" y="${py + 13}" class="l" style="font-size:9px;font-weight:700;letter-spacing:.04em">FACING VIEWER</text>`
+        + (labels.length > topRows.length ? `<text x="${px + pw2 - 8}" y="${py + 13}" text-anchor="end" class="l" style="font-size:8.5px">+${labels.length - topRows.length} more</text>` : '')
         + topRows.map((i, r) => (r === 0
-          ? `<rect x="${px + 4}" y="${py + 17}" width="${pw2 - 8}" height="15" rx="5" fill="rgba(17,141,255,.14)"/>` : '')
-          + `<text x="${px + 8}" y="${py + 28 + r * 16}" class="l" style="font-size:9.5px;${r === 0 ? 'font-weight:700' : ''}">${esc(fitText(`${labels[i]} :`, pw2 - 48, 9))}</text>`
-          + `<text x="${px + pw2 - 8}" y="${py + 28 + r * 16}" text-anchor="end" class="l" style="font-size:10px;font-weight:700">${esc(fmtSeries(d.series[0]?.name, vals[i] ?? 0))}</text>`).join('')
+          ? `<rect x="${px + 4}" y="${py + 16}" width="${pw2 - 8}" height="${rowH}" rx="5" fill="rgba(17,141,255,.14)"/>` : '')
+          + `<text x="${px + 8}" y="${py + 16 + r * rowH + rowH - 3}" class="l" style="font-size:9.5px;${r === 0 ? 'font-weight:700' : ''}">${esc(fitText(`${labels[i]}:`, pw2 - 52, 9))}</text>`
+          + `<text x="${px + pw2 - 8}" y="${py + 16 + r * rowH + rowH - 3}" text-anchor="end" class="l" style="font-size:10px;font-weight:700">${esc(fmtSeries(d.series[0]?.name, vals[i] ?? 0))}</text>`).join('')
       const legendSvg = powerba
         ? `<defs><linearGradient id="globe-grad" x1="0" x2="1"><stop offset="0" stop-color="rgba(17,141,255,.25)"/><stop offset="1" stop-color="rgba(17,141,255,1)"/></linearGradient></defs>`
           + `<text x="10" y="${h - 10}" class="l" style="font-size:9.5px">0</text>`
           + `<rect x="24" y="${h - 17}" width="44" height="7" rx="2" fill="url(#globe-grad)"/>`
-          + (w >= 240 ? `<text x="74" y="${h - 10}" class="l" style="font-size:9.5px">${esc(fmtSeries(d.series[0]?.name, max))} ${esc(d.series[0]?.name ?? '')} · darker = more</text>` : '')
+          + (avail >= 190 ? `<text x="74" y="${h - 10}" class="l" style="font-size:9.5px">${esc(fmtSeries(d.series[0]?.name, max))} ${esc(d.series[0]?.name ?? '')} · darker = more</text>` : '')
         : ramp.map((c, i) => `<rect x="${10 + i * 52}" y="${h - 17}" width="10" height="10" rx="2" fill="${c}"/><text x="${23 + i * 52}" y="${h - 8}" class="l" style="font-size:8.5px">${esc(fmtSeries(d.series[0]?.name, sorted[Math.min(sorted.length - 1, Math.floor(((i + 1) / 5) * sorted.length))] ?? 0))}</text>`).join('')
       return s + panel + legendSvg
     }
@@ -3633,11 +3646,12 @@ export function hoverPoints(
     if (chart === 'globe' || chart === 'globebklit') {
       const { legendH } = globeLegendLayout(
         data.labels.map(String), data.series[0]?.values ?? [], width, height)
-      const R = Math.max(12, Math.min(width, height - top - legendH) / 2 - 10)
+      const avail = Math.max(40, width - Math.min(196, Math.max(64, width * 0.52), width - 16) - 16)
+      const R = Math.max(12, Math.min(avail, height - top - legendH) / 2 - 10)
       const cy = top + (height - top - legendH) / 2
       const ang = (pos / Math.max(count, 1)) * Math.PI * 2 - Math.PI / 2
       const rr = R * (0.35 + ((pos * 37) % 55) / 100)
-      return { x: (cx + rr * Math.cos(ang)) / width, y: (cy + rr * Math.sin(ang) * 0.8) / height }
+      return { x: (avail / 2 + 4 + rr * Math.cos(ang)) / width, y: (cy + rr * Math.sin(ang) * 0.8) / height }
     }
     if (chart === 'chord' || chart === 'network') {
       const R = Math.max(12, Math.min(width, height - top) / 2 - 18)
@@ -3863,6 +3877,16 @@ export function hoverIndexAt(
       cx = sideLegend ? Math.max(0, (width - (size + 6 + legendW)) / 2) + size / 2 : width / 2
       R = size / 2 - 12
       inner = chart === 'pie' ? size * 0.28 : 0
+    } else if (['pie', 'ring'].includes(chart) && height < 170 && width >= 160) {
+      // Short visual (editor zoom): renderBody draws the circle left
+      // with a side legend; hover must use that same centre/radius or
+      // slice hover (pop + centre counter) lands on empty card.
+      const top = opts.title ? 30 : 10
+      R = Math.max(12, Math.min((height - top) / 2 - 6, width * 0.27))
+      cx = R + 14
+      cy = top + (height - top) / 2
+      inner = chart === 'ring' ? R * (opts.design === 'Thin' ? 0.8 : opts.design === 'Thick' ? 0.44 : 0.64)
+        : opts.design === 'Pie' ? 0 : R * 0.64
     } else if (['pie', 'ring', 'sunburst', 'rose'].includes(chart)) {
       const legendRows = Math.ceil(Math.min(n, 6) / (width < 340 ? 2 : 3))
       const legendH = legendRows * 15 + (chart === 'rose' || chart === 'sunburst' ? 10 : 4)
