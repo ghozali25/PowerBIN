@@ -339,6 +339,7 @@
         {#each ANIMATED_CHARTS as c (c.id)}
           <button
             class="animated-tile"
+            class:geo-tile={['globe', 'globebklit', 'choropleth'].includes(c.id)}
             class:current={visualStyle?.mode === 'animated' && (visualStyle?.chart ?? (visual ? animatedFor(visual.visualType) : null)) === c.id}
             disabled={!canEdit || !visual || !page || !reportName}
             title={`${c.label}${c.isNew ? ' (new in PowerBIN)' : ''}${c.note ? ` — ${c.note}` : ''}`}
@@ -346,6 +347,9 @@
             aria-label={c.label}
           >
             {@html chartIconSvg(c.id)}
+            {#if ['globe', 'globebklit', 'choropleth'].includes(c.id)}
+              <span class="geo-tile-label">{c.label}</span>
+            {/if}
           </button>
         {/each}
       </div>
@@ -710,6 +714,20 @@
     border-radius: 6px;
     background: transparent;
     cursor: pointer;
+  }
+  /* Geo tiles carry a visible text label: three globe icons alone
+     did not tell PowerBA / Bklit / Choropleth apart. */
+  .animated-tile.geo-tile {
+    flex-direction: column;
+    gap: 2px;
+    width: 88px;
+    height: 54px;
+    padding: 4px 2px;
+  }
+  .geo-tile-label {
+    font-size: 10px;
+    line-height: 1.15;
+    text-align: center;
   }
   .animated-tile:hover:not(:disabled) {
     border-color: #f97316;
