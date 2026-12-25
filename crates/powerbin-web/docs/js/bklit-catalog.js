@@ -77,7 +77,7 @@ const nearViewport=el=>{if(!el.isConnected)return false;
 
 /* world geometry, shared by globe + choropleth */
 let worldP=null;
-function world(){if(!worldP)worldP=fetch('assets/world.geo.json').then(r=>r.json()).then(g=>{
+function world(){if(!worldP)worldP=fetch('/assets/world.geo.json').then(r=>r.json()).then(g=>{
  const feats=g.features.map(f=>{
   const polys=f.geometry.type==='Polygon'?[f.geometry.coordinates]:f.geometry.coordinates;
   let best=null,bestN=0;
@@ -87,6 +87,10 @@ function world(){if(!worldP)worldP=fetch('assets/world.geo.json').then(r=>r.json
    c:[lon/best.length,lat/best.length]}});
  return feats}).catch(()=>[]);
  return worldP}
+/* Both catalog pages open with geo cards: start the 1.4MB geometry
+   fetch while the rest of the page parses instead of after the first
+   render, which left Globe/Choropleth blank on first paint. */
+world();
 
 function setup(el){
  cleanup(el);el.innerHTML='';el.style.position='relative';
@@ -111,6 +115,9 @@ function setup(el){
 }
 function animate(el,draw,dur){
  if(reduced()){draw(1);return}
+ /* Paint axes/legend/labels synchronously: waiting for the first rAF
+    left visible cards blank while the catalog main thread was busy. */
+ draw(0);
  const t0=performance.now();
  const step=t=>{const p=Math.max(0,Math.min(1,(t-t0)/(dur||900)));
   draw(1-Math.pow(1-p,3));if(p<1)track(el,requestAnimationFrame(step))};
@@ -339,7 +346,8 @@ function particleLine(el,d){
   const i=Math.max(0,Math.min(ms.length-1,Math.round((x-L)/pw*(ms.length-1))));
   showTip(x,y,ms[i][0]+' \u00b7 revenue <b>'+compact(ms[i][1])+'</b>')};
  cv.onmouseleave=hideTip;
- if(reduced()){draw();return}
+ draw();
+ if(reduced())return;
  const step=ts=>{t=ts;if(nearViewport(el))draw();track(el,requestAnimationFrame(step))};
  track(el,requestAnimationFrame(step));
 }
@@ -1247,8 +1255,15 @@ function choropleth(el,d){
  const draw=p=>{const[w,h]=size();ctx.clearRect(0,0,w,h);
   /* Crop polar latitudes: full -90..90 left the map a small band in a
      tall card with no scale legend at all. */
-  const mw=w,mh=h-36,ox=0,oy=2;
+  const mw=w,mh=h-52,ox=0,oy=2;
   const proj=([lon,lat])=>[ox+(lon+180)/360*mw,oy+(84-Math.max(-58,Math.min(84,lat)))/142*mh];
+  /* First frame before geometry arrives: graticule + legend below,
+     never a blank card. */
+  ctx.strokeStyle=gridC();ctx.lineWidth=1;
+  for(let lon=-150;lon<180;lon+=30){const[x]=proj([lon,0]);
+   ctx.beginPath();ctx.moveTo(x,oy);ctx.lineTo(x,oy+mh);ctx.stroke()}
+  for(let lat=-30;lat<=60;lat+=30){const[,y]=proj([0,lat]);
+   ctx.beginPath();ctx.moveTo(ox,y);ctx.lineTo(ox+mw,y);ctx.stroke()}
   feats.forEach(f=>{const v=vals[f.code];
    const rgb=d.design==='Teal'?'13,148,136':d.design==='Mono'?'82,82,91':'17,141,255';
    ctx.fillStyle=v?`rgba(${rgb},${0.10+0.90*Math.pow(v/max,.35)*p})`
@@ -1260,24 +1275,28 @@ function choropleth(el,d){
     if(d.design==='Hatch'&&!v){ctx.fillStyle=hatchPat;ctx.fill()}
     ctx.stroke()}))});
   const rgb=d.design==='Teal'?'13,148,136':d.design==='Mono'?'82,82,91':'17,141,255';
-  const lx=14,ly=h-30,lw=Math.min(220,Math.max(120,w-190));
+  /* Legend owns the bottom strip: title row, then scale + No data.
+     The old single row squeezed "compressed scale" against the card
+     edge and the scale labels into each other. */
+  const lx=14,ly=h-34,lw=Math.max(110,Math.min(260,w-lx-118));
+  ctx.fillStyle=mut(d);ctx.font='600 10px "Segoe UI"';ctx.textAlign='left';
+  ctx.fillText('Destination revenue \u00b7 darker = more',lx,ly-8);
+  ctx.textAlign='right';ctx.fillText('compressed scale',w-14,ly-8);
   for(let i=0;i<24;i++){const f=i/23;
    ctx.fillStyle=`rgba(${rgb},${0.10+0.90*Math.pow(f,.35)})`;
    ctx.fillRect(lx+lw*i/24,ly,lw/24+1,9)}
   ctx.fillStyle=mut(d);ctx.font='10px "Segoe UI"';ctx.textAlign='left';
-  ctx.fillText('0',lx,ly+20);ctx.textAlign='right';
-  /* Mid + max labels overlapped ("418.4B836.9B") at card width:
-     end labels only; the card subtitle carries "darker = more". */
-  ctx.fillText(compact(max),lx+lw,ly+20);
+  ctx.fillText('0',lx,ly+21);ctx.textAlign='right';
+  ctx.fillText(compact(max),lx+lw,ly+21);
   ctx.textAlign='left';
-  ctx.fillStyle=dark()?'#2e2e33':'#e8edf2';ctx.fillRect(lx+lw+12,ly,14,9);
-  if(d.design==='Hatch'){ctx.fillStyle=hatchPat;ctx.fillRect(lx+lw+12,ly,14,9)}
-  ctx.strokeStyle=mut(d);ctx.strokeRect(lx+lw+12,ly,14,9);
-  ctx.fillStyle=mut(d);ctx.fillText('No data',lx+lw+30,ly+8);
-  ctx.fillText('compressed scale',lx+lw+82,ly+20)};
+  ctx.fillStyle=dark()?'#2e2e33':'#e8edf2';ctx.fillRect(lx+lw+14,ly,14,9);
+  if(d.design==='Hatch'){ctx.fillStyle=hatchPat;ctx.fillRect(lx+lw+14,ly,14,9)}
+  ctx.strokeStyle=mut(d);ctx.strokeRect(lx+lw+14,ly,14,9);
+  ctx.fillStyle=mut(d);ctx.fillText('No data',lx+lw+33,ly+8)};
+ draw(1);
  world().then(f=>{feats=f;animate(el,draw)});
  cv.onmousemove=e=>{const r=cv.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;
-  const mh=r.height-36;
+  const mh=r.height-52;
   const lon=x/r.width*360-180,lat=84-(y-2)/mh*142;
   const hit=feats.filter(f=>vals[f.code])
    .sort((a,b)=>Math.hypot(a.c[0]-lon,a.c[1]-lat)-Math.hypot(b.c[0]-lon,b.c[1]-lat))[0];
@@ -1363,7 +1382,7 @@ function globeResetBtn(el,onReset){
 function globeFacingPanel(el,d,vals,onPick,onHover){
  const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const panel=document.createElement('div');panel.className='pba-facing';
- panel.style.cssText='position:absolute;right:8px;bottom:8px;z-index:6;width:176px;max-width:58%;'+
+ panel.style.cssText='position:absolute;right:8px;bottom:8px;z-index:6;width:176px;max-width:46%;display:none;'+
   'background:'+(dark()?'rgba(24,24,27,.94)':'rgba(255,255,255,.95)')+
   ';border:1px solid '+(dark()?'#3f3f46':'#d7e1ea')+';border-radius:10px;padding:7px 8px;'+
   'box-shadow:0 8px 22px rgba(16,24,40,.16);font-family:"Segoe UI",system-ui';
@@ -1387,6 +1406,7 @@ function globeFacingPanel(el,d,vals,onPick,onHover){
     if(!facing.length){nearest=true;
      facing=all.sort((a,b)=>b.z-a.z).slice(0,3)}
    }
+   panel.style.display=facing.length?'':'none';
    topCode=!nearest&&facing.length?facing[0].f.code:null;
    const title=flat>.5?'Destinations \u00b7 tap to fly'
     :nearest?'Nearest destinations \u00b7 tap to fly':'Facing viewer \u00b7 tap to fly';
@@ -1483,11 +1503,11 @@ function globe(el,d){
   f=>{setView(0);tb.flyTo(f.c[0],f.c[1])},h2=>{panelHover=h2});
  let faceCode=null;
  const legend=document.createElement('div');legend.className='pba-globe-legend';
- legend.style.cssText='position:absolute;left:10px;bottom:8px;z-index:6;display:flex;flex-wrap:wrap;align-items:center;gap:6px;max-width:58%;'+
+ legend.style.cssText='position:absolute;left:10px;bottom:8px;z-index:6;display:flex;flex-wrap:wrap;align-items:center;gap:6px;max-width:calc(54% - 18px);'+
   'font:600 10px "Segoe UI";color:'+(dark()?'#d4d4d8':'#40566b')+
   ';background:'+(dark()?'rgba(24,24,27,.88)':'rgba(255,255,255,.88)')+
   ';border-radius:8px;padding:5px 8px';
- legend.innerHTML='<span>0</span><span style="width:72px;height:8px;border-radius:2px;'+
+ legend.innerHTML='<span>0</span><span style="width:56px;height:8px;border-radius:2px;'+
   'background:linear-gradient(90deg,rgba(17,141,255,.12),rgba(17,141,255,1))"></span>'+
   '<span>'+compact(max)+' revenue \u00b7 darker = more</span>';
  el.appendChild(legend);
@@ -1561,7 +1581,10 @@ function globe(el,d){
   if(!drag&&!panelHover&&!tb.animating()&&flat<.1&&!reduced())tb.spin(dt*0.008);
   if(nearViewport(el)){faceCode=facing?facing.update(feats,tb,flat,t):null;draw()}
   track(el,requestAnimationFrame(loop))};
- world().then(f=>{feats=f;track(el,requestAnimationFrame(loop))});
+ /* First frame now (sphere + graticule + legend); countries fade
+    in when geometry lands instead of a blank card until then. */
+ track(el,requestAnimationFrame(loop));
+ world().then(f=>{feats=f;prog=0});
  cv.style.cursor='grab';cv.style.touchAction='none';
  cv.onpointerdown=e=>{drag={x:e.clientX,y:e.clientY};
   cv.setPointerCapture(e.pointerId);cv.style.cursor='grabbing'};
@@ -1633,19 +1656,21 @@ function globeBklit(el,d){
  globeResetBtn(el,()=>{tb.reset();zoomTarget=1;setView(0);prog=0;hideTip()});
  /* quantile legend + no-data hatch swatch */
  const legend=document.createElement('div');legend.className='pba-globe-legend';
- legend.style.cssText='position:absolute;left:10px;bottom:8px;z-index:6;display:flex;'+
-  'flex-wrap:wrap;align-items:center;gap:4px 8px;max-width:min(300px,54%);'+
+ /* Legend and facing panel share the bottom edge: legend gets the
+    left 54% minus gutters, panel the right 46%, so they never meet. */
+ legend.style.cssText='position:absolute;left:10px;bottom:8px;z-index:6;display:grid;'+
+  'grid-template-columns:1fr 1fr;align-items:center;gap:4px 8px;width:min(300px,calc(54% - 18px));'+
   'font:600 10px "Segoe UI";color:'+(dark()?'#d4d4d8':'#40566b')+
   ';background:'+(dark()?'rgba(24,24,27,.9)':'rgba(255,255,255,.9)')+
-  ';border-radius:8px;padding:5px 8px';
+  ';border-radius:8px;padding:6px 8px';
  const fmt=v=>compact(v);
- legend.innerHTML='<span style="width:100%">Destination revenue \u00b7 darker = more</span>'+
+ legend.innerHTML='<span style="grid-column:1/-1">Destination revenue \u00b7 darker = more</span>'+
   BUCKETS.map((c,i)=>{
   const lo=i?thresholds[i-1]:0,hi=i<4?thresholds[i]:null;
   return `<span style="display:flex;align-items:center;gap:4px">`+
    `<i style="width:12px;height:9px;border-radius:2px;background:${c};display:inline-block"></i>`+
    `${i===0?'\u2264'+fmt(hi):hi!==null?fmt(lo)+'\u2013'+fmt(hi):fmt(lo)+'+'}</span>`}).join('')+
-  `<span style="display:flex;align-items:center;gap:4px">`+
+  `<span style="display:flex;align-items:center;gap:4px;grid-column:1/-1">`+
   `<i style="width:12px;height:9px;border-radius:2px;display:inline-block;border:1px solid ${dark()?'#71717a':'#64748b'};`+
   `background:repeating-linear-gradient(45deg,${dark()?'#d4d4d8':'#475569'} 0 1.5px,${dark()?'#27272a':'#f1f5f9'} 1.5px 5px)"></i>No data (hatched)</span>`;
  el.appendChild(legend);
@@ -1755,7 +1780,10 @@ function globeBklit(el,d){
   if(!drag&&!panelHover&&!tb.animating()&&flat<.1&&!reduced())tb.spin(dt*0.008);
   if(nearViewport(el)){faceCode=facing?facing.update(feats,tb,flat,t):null;draw(t)}
   track(el,requestAnimationFrame(loop))};
- world().then(f=>{feats=f;track(el,requestAnimationFrame(loop))});
+ /* First frame now (sphere + graticule + legend); countries fade
+    in when geometry lands instead of a blank card until then. */
+ track(el,requestAnimationFrame(loop));
+ world().then(f=>{feats=f;prog=0});
  cv.style.cursor='grab';cv.style.touchAction='none';
  cv.onpointerdown=e=>{drag={x:e.clientX,y:e.clientY,sx:e.clientX,sy:e.clientY,moved:false};
   downAt=performance.now();

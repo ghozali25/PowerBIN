@@ -7,6 +7,27 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 
 ## 2026-12-25
 
+### Visuals geo legend + blank first render
+- **What**: catalog world geometry fetch starts at script load from
+  the absolute `/assets/world.geo.json` (relative path 404'd on
+  trailing-slash routes); globe/globeBklit loops start before geometry
+  lands (sphere + graticule + legend first frame, countries fade in,
+  facing panel hidden until rows exist); choropleth paints graticule
+  + legend strip synchronously; `animate()` paints frame 0 and
+  Particle Line draws once synchronously; globe quantile legend is a
+  two-column grid capped at `min(300px, 54% - 18px)` beside the 46%
+  facing panel; choropleth legend title row + wider scale + No-data
+  clear of the edge; catalog cache-bust refreshed.
+- **Why**: after king updated the live site, Visuals Globe/Choropleth
+  cards were blank on first paint (geometry fetch only started at
+  render) and the globe legend ran under the facing panel while the
+  choropleth scale labels squeezed against the card edge.
+- **Proof**: local PC 1600×1000 screenshots
+  powerbin-fix-shots/audit25b-before (250ms blank geo cards) and
+  audit25b-after (geometry blocked: sphere/graticule/legend visible;
+  settled: legend/facing overlap 0px; trailing-slash choropleth
+  renders). Tests/build in commit message.
+
 ### Live audit fix: cancelled cards, slicer width, axis ticks, globe legend, anchor crop
 - **What**: visualDataCsv retries a lane-cancelled fetch while it is
   still the lane's latest and no filter mutation cancelled it
