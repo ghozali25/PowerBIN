@@ -70,7 +70,7 @@ export interface GlobeZoomControlsProps {
   position?: GlobeControlPosition;
   /** Zoom factor per click. Default: 1.5 */
   step?: number;
-  /** Show the reset button (only while zoomed). Default: true */
+  /** Show the reset button (disabled while not zoomed). Default: true */
   showReset?: boolean;
   className?: string;
 }
@@ -109,13 +109,14 @@ export function GlobeZoomControls({
       aria-label="Zoom"
       className={cn(GROUP_CLASS, POSITION_CLASS[position], className)}
     >
-      {showReset && isZoomed && (
+      {showReset && (
         <button
           aria-label="Reset zoom"
           className={cn(
             BUTTON_CLASS,
             "px-0 text-muted-foreground hover:text-foreground"
           )}
+          disabled={!isZoomed}
           onClick={resetZoom}
           type="button"
         >
