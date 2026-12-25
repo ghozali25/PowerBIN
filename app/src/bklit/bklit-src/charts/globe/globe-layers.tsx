@@ -495,7 +495,7 @@ export function GlobeMarker({
         />
       )}
       {/* Larger invisible hit target (fingers), on the bullet. */}
-      <circle fill="transparent" r={Math.max(10, r + 5)} />
+      <circle fill="transparent" r={Math.max(15, r + 8)} />
       <circle fill={color} r={r} stroke={stroke} strokeWidth={strokeWidth} />
       {showLabel && (
         <text

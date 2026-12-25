@@ -395,6 +395,9 @@ export function GlobeChart({
   const hoverRef = useRef(hover);
   hoverRef.current = hover;
   const dirtyRef = useRef(true);
+  /** Auto-rotate is idle motion: hold the data-facing home view
+   * first (and after any interaction) before spinning away. */
+  const spinReadyAtRef = useRef(performance.now() + 1800);
   /** On screen and the tab visible; offscreen charts neither spin nor draw. */
   const visibleRef = useRef(true);
   /** Keyboard (focus-visible) focus is inside the chart; pauses autoRotate. */
@@ -433,6 +436,7 @@ export function GlobeChart({
   const [rotateLon, rotateLat] = rotate;
   useEffect(() => {
     rotateRef.current = [rotateLon, rotateLat];
+    spinReadyAtRef.current = performance.now() + 1800;
     invalidate();
   }, [rotateLon, rotateLat, invalidate]);
 
@@ -571,17 +575,23 @@ export function GlobeChart({
         return;
       }
 
-      // Spin only the free globe: not zoomed, dragged, hovered or focused.
+      // Spin only the free, idle globe: not zoomed, dragged,
+      // hovered or focused, and not during the opening hold that
+      // keeps the data-facing orientation (pins visible) on load.
       const hovered = hoverRef.current;
+      const blocked =
+        !!dragRef.current ||
+        focusWithinRef.current ||
+        !!cameraTweenRef.current ||
+        cameraRef.current.weight !== 0 ||
+        hovered.featureIndex !== null ||
+        hovered.markerKey !== null;
+      if (blocked) spinReadyAtRef.current = now + 1200;
       const spinning =
         cfg.autoRotate !== 0 &&
-        !dragRef.current &&
-        !focusWithinRef.current &&
-        !cameraTweenRef.current &&
-        cameraRef.current.weight === 0 &&
-        progressRef.current < 0.5 &&
-        hovered.featureIndex === null &&
-        hovered.markerKey === null;
+        !blocked &&
+        now >= spinReadyAtRef.current &&
+        progressRef.current < 0.5;
       if (spinning) {
         const [lambda, phi] = rotateRef.current;
         rotateRef.current = [lambda + (cfg.autoRotate * dt) / 1000, phi];
@@ -597,7 +607,15 @@ export function GlobeChart({
         store.publish(progressRef.current, cameraRef.current.zoom);
       }
 
-      if (spinning || progressTweenRef.current || cameraTweenRef.current) {
+      if (
+        spinning ||
+        progressTweenRef.current ||
+        cameraTweenRef.current ||
+        // Keep the loop alive through the idle hold so spinning
+        // starts on its own once the hold expires.
+        (cfg.autoRotate !== 0 && visibleRef.current &&
+          progressRef.current < 0.5 && !blocked)
+      ) {
         raf = requestAnimationFrame(tick);
       } else {
         last = 0;
