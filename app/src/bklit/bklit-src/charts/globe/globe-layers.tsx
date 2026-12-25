@@ -367,7 +367,8 @@ export interface GlobeMarkerProps {
   /** Format `value` in the label. Default: `String(value)` */
   formatValue?: (value: number) => string;
   /** Pin stem length in px, drawn outward from the sphere centre
-   * (up in flat view): the PowerBA globe pin. Default: 0 (dot). */
+   * (up in flat view): the PowerBA globe pin — small anchor dot at
+   * the place, bullet head at the outer stem end. Default: 0. */
   stem?: number;
   className?: string;
 }
@@ -390,6 +391,7 @@ export function GlobeMarker({
   const key = id ?? label;
   const { registerMarker, width, height } = useGlobeStable();
   const stemRef = useRef<SVGLineElement>(null);
+  const headRef = useRef<SVGGElement>(null);
   const { hoveredMarker, focusedKey } = useGlobeInteraction();
   const ref = useRef<SVGGElement>(null);
   const [lon, lat] = coordinates;
@@ -430,15 +432,20 @@ export function GlobeMarker({
       "transform",
       `translate(${point[0].toFixed(1)},${point[1].toFixed(1)})`
     );
-    if (stemRef.current && stem > 0) {
+    if (stem > 0) {
       // Outward from the frame centre in globe view, straight up
-      // in flat view (clipAngle null), like the catalog pin.
+      // in flat view (clipAngle null), like the catalog pin. The
+      // bullet sits at the outer stem end (PowerBA reference), the
+      // place itself keeps only a small anchor dot.
       let dx = point[0] - width / 2;
       let dy = point[1] - height / 2;
       if (clipAngle === null) { dx = 0; dy = -1; }
       const dist = Math.hypot(dx, dy) || 1;
-      stemRef.current.setAttribute("x2", ((dx / dist) * stem).toFixed(1));
-      stemRef.current.setAttribute("y2", ((dy / dist) * stem).toFixed(1));
+      const ex = ((dx / dist) * stem).toFixed(1);
+      const ey = ((dy / dist) * stem).toFixed(1);
+      stemRef.current?.setAttribute("x2", ex);
+      stemRef.current?.setAttribute("y2", ey);
+      headRef.current?.setAttribute("transform", `translate(${ex},${ey})`);
     }
   });
 
@@ -454,6 +461,22 @@ export function GlobeMarker({
       ref={ref}
       visibility="hidden"
     >
+      {stem > 0 && (
+        <line
+          ref={stemRef}
+          stroke={color}
+          strokeLinecap="round"
+          strokeWidth={2.4}
+          x1={0}
+          x2={0}
+          y1={0}
+          y2={-stem}
+        />
+      )}
+      {stem > 0 && (
+        <circle fill={color} r={2} stroke={stroke} strokeWidth={1} />
+      )}
+      <g ref={headRef} transform={stem > 0 ? `translate(0,${-stem})` : undefined}>
       {(pulse === "always" || (pulse === "hover" && active)) && (
         <circle
           className="origin-center animate-ping [transform-box:fill-box] motion-reduce:hidden"
@@ -471,19 +494,7 @@ export function GlobeMarker({
           r={r}
         />
       )}
-      {stem > 0 && (
-        <line
-          ref={stemRef}
-          stroke={color}
-          strokeLinecap="round"
-          strokeWidth={2.4}
-          x1={0}
-          x2={0}
-          y1={0}
-          y2={-stem}
-        />
-      )}
-      {/* Larger invisible hit target (fingers). */}
+      {/* Larger invisible hit target (fingers), on the bullet. */}
       <circle fill="transparent" r={Math.max(10, r + 5)} />
       <circle fill={color} r={r} stroke={stroke} strokeWidth={strokeWidth} />
       {showLabel && (
@@ -502,6 +513,7 @@ export function GlobeMarker({
           {text}
         </text>
       )}
+      </g>
     </g>
   );
 }
