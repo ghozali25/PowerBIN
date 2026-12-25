@@ -419,6 +419,10 @@ test('hover: share charts sort largest-first with share row and cross-filter pos
   assert.equal(hoverIndexAt('pie', pie, 0.5, 0.15), 0)
   assert.equal(hoverIndexAt('pie', pie, 0.5, 0.52, { design: 'Donut' }), null, 'donut hole is no datum')
   assert.equal(hoverIndexAt('pie', pie, 0.02, 0.02, { width: 420, height: 300 }), null, 'corner outside the circle')
+  // Short editor donut: circle left + side legend, hover follows the
+  // drawn centre (top of the left circle = first slice), not card centre.
+  assert.equal(hoverIndexAt('pie', pie, 82 / 420, 30 / 140, { design: 'Donut', width: 420, height: 140 }), 0, 'short donut top slice')
+  assert.equal(hoverIndexAt('pie', pie, 0.5, 0.5, { design: 'Donut', width: 420, height: 140 }), null, 'short donut legend area is no slice')
   // Treemap aggregates past 11 into a non-clickable Other.
   const tm = hoverPoints('treemap', chartData('Cat,Sales\n' + Array.from({ length: 20 }, (_, i) => `C${i},${100 - i}`).join('\n')))
   assert.equal(tm.length, 12)
@@ -518,10 +522,12 @@ test('bklit gate: islands only when every category and measure is drawn', () => 
   assert.equal(storePts[12].label, 'Seattle')
   const storeSvg = renderAnimated('globebklit', stores, { width: 305, height: 255, title: 'Store map' })
   assert.ok(storeSvg.includes('data-index="12"'), 'Seattle bubble drawn in the SVG fallback')
-  assert.ok(storeSvg.includes('Seattle :') && storeSvg.includes('>36.4K</text>'), 'facing panel leads with the largest store, value whole')
-  assert.ok(storeSvg.includes('Salt Lake City :') && storeSvg.includes('>26.5K</text>'), 'facing value not truncated in a narrow card')
-  assert.ok(storeSvg.includes('+9 more'), 'facing panel labels the cap, no dot-city legend')
-  assert.ok(!storeSvg.includes('Asheville :'), 'smallest store not in facing top rows')
+  assert.ok(storeSvg.includes('Seattle:') && storeSvg.includes('>36.4K</text>'), 'facing panel leads with the largest store, value whole')
+  assert.ok(storeSvg.includes('Salt Lake City:') && storeSvg.includes('>26.5K</text>'), 'facing value not truncated in a narrow card')
+  assert.ok(!storeSvg.includes('+9 more'), 'facing panel has no row cap')
+  assert.ok(storeSvg.includes('Asheville:') && storeSvg.includes('Portland:'),
+    'every store in the facing panel, names whole')
+  assert.ok(!storeSvg.includes('Seattle :'), 'no space before the colon')
   // Island geo clicks never resolve through invented SVG centres.
   assert.equal(hoverIndexAt('globebklit', storePts, 0.5, 0.5, { width: 305, height: 255, island: true }), null)
   assert.equal(hoverIndexAt('globebklit', storePts, storePts[12].at!.x, storePts[12].at!.y, { width: 305, height: 255 }), 12)
@@ -546,7 +552,7 @@ test('bklit gate: islands only when every category and measure is drawn', () => 
   assert.ok(head && anchor && (head[1] !== anchor[1] || head[2] !== anchor[2]),
     'PowerBA pin bullet sits at the stem end, not on the place')
   assert.ok(pbaSvg.includes('#93c5fd'), 'PowerBA globe SVG: blue ocean')
-  assert.ok(pbaSvg.includes('Seattle :') && pbaSvg.includes('>36.4K</text>'),
+  assert.ok(pbaSvg.includes('Seattle:') && pbaSvg.includes('>36.4K</text>'),
     'facing panel: city name, value whole')
   assert.ok(!storeSvg.includes('#f97316'), 'Bklit globe SVG: no orange pins')
   assert.ok(bklitFits('globebklit', chartData('Region,Sales\nWest,60\nEast,40\n')), 'globe island lists unplaced labels instead of an empty sphere')
