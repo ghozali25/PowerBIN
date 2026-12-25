@@ -1548,9 +1548,10 @@ function globe(el,d){
      path.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));
      ctx.closePath();ctx.globalAlpha=prog;ctx.fill();ctx.stroke();ctx.globalAlpha=1})}))});
   if(flat<1)ctx.restore();
-  /* Markers anchored on the country centroid; the bar is a short
-     tick outward from it. Putting the dot at the bar end dropped
-     coastal markers (KWT/DJI/ROU) into the sea as the globe spun. */
+  /* PowerBA pin: small anchor dot on the country centroid, stem
+     outward, bullet head at the outer stem end (reference
+     IMG_5708). The anchor keeps the place readable; the bullet
+     no longer covers the land. */
   const marks=[];
   feats.filter(f=>vals[f.code]).forEach(f=>{
    const[x,y,z]=project(f.c[0],f.c[1],w,h);
@@ -1562,11 +1563,14 @@ function globe(el,d){
    ctx.shadowColor=(d.pal||PAL)[2]+'88';ctx.shadowBlur=7;
    ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(ex,ey);ctx.stroke();ctx.shadowBlur=0;
    ctx.fillStyle=(d.pal||PAL)[2];ctx.beginPath();
-   ctx.arc(x,y,3+Math.pow(vals[f.code]/max,.5)*4,0,7);ctx.fill();
+   ctx.arc(x,y,2,0,7);ctx.fill();
+   ctx.strokeStyle=dark()?'#101014':'#fff';ctx.lineWidth=1;ctx.stroke();
+   ctx.beginPath();
+   ctx.arc(ex,ey,3+Math.pow(vals[f.code]/max,.5)*4,0,7);ctx.fill();
    if(f.code===faceCode){ctx.strokeStyle=(d.pal||PAL)[2];ctx.lineWidth=2;
-    ctx.beginPath();ctx.arc(x,y,9+Math.pow(vals[f.code]/max,.5)*4,0,7);ctx.stroke()}
+    ctx.beginPath();ctx.arc(ex,ey,9+Math.pow(vals[f.code]/max,.5)*4,0,7);ctx.stroke()}
    ctx.strokeStyle=dark()?'#101014':'#fff';ctx.lineWidth=1.6;ctx.stroke();
-   if(flat>.5||z>0.3)marks.push({code:f.code,x,y,v:vals[f.code]})});
+   if(flat>.5||z>0.3)marks.push({code:f.code,x:ex,y:ey,v:vals[f.code]})});
   globeLabels(ctx,marks,w,h);
  }
  let last=performance.now();
