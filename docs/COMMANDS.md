@@ -220,7 +220,7 @@ Flags: **M** mutates an open document (ordered per document) · **L** long-runni
 | [`data.loadCsv`](#dataloadcsv) | Replaces a table's data with a CSV ("Load CSV manually…") and recomputes what depends on it. | M L A |
 | [`data.inspectXlsx`](#datainspectxlsx) | Lists worksheets, defined Excel tables, columns and row estimates inside an .xlsx workbook. | A |
 | [`data.loadXlsx`](#dataloadxlsx) | Replaces a table's data with a sheet or table from an .xlsx workbook and recomputes what depends on it. | M L A |
-| [`data.importTable`](#dataimporttable) | Creates a new table from an .xlsx sheet/table, a CSV file, or CSV text (e.g. a Google Sheets export), with header names and detected types; numeric columns summarize by sum and the rows are stored in the document. | M L A |
+| [`data.importTable`](#dataimporttable) | Creates a table from an .xlsx sheet, CSV file, or CSV text with detected types; rows are stored in the document. | M L A |
 | [`data.addDerivedColumn`](#dataaddderivedcolumn) | Adds a session-only column (people parsing or a DAX expression), re-applied after every refresh; never saved to the model. | M A |
 | [`data.removeDerivedColumn`](#dataremovederivedcolumn) | Removes a session derived column from the table data and the session model. | M A |
 | [`security.viewAs`](#securityviewas) | Views the data as roles and/or a user (row-level security), a perspective or a culture (translated captions; neither is security). None stops it. | M A |
@@ -1738,7 +1738,7 @@ Examples:
 
 ### `data.importTable`
 
-**Import a spreadsheet table.** Creates a new table from an .xlsx sheet/table, a CSV file, or CSV text (e.g. a Google Sheets export), with header names and detected types; numeric columns summarize by sum and the rows are stored in the document.
+**Import a spreadsheet table.** Creates a table from an .xlsx sheet, CSV file, or CSV text with detected types; rows are stored in the document.
 
 _mutates the document, long-running, agent-safe; since 0.7.0._
 
