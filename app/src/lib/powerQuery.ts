@@ -250,11 +250,18 @@ export function pqSortRows(t: PqTable, index: number, direction: 'asc' | 'desc')
   return next
 }
 
-export function pqRemoveDuplicates(t: PqTable): PqTable {
+/**
+ * Remove duplicates by the selected column (Power Query semantics:
+ * the chosen column(s) are the key, first row wins). Without an index
+ * the whole row is the key.
+ */
+export function pqRemoveDuplicates(t: PqTable, index?: number): PqTable {
   const next = clone(t)
   const seen = new Set<string>()
   next.rows = next.rows.filter((row) => {
-    const key = row.map((c) => (c ?? '').trim().toLowerCase()).join('\u0000')
+    const key = index === undefined || index < 0 || index >= t.columns.length
+      ? row.map((c) => (c ?? '').trim().toLowerCase()).join('\u0000')
+      : (row[index] ?? '').trim().toLowerCase()
     if (seen.has(key)) return false
     seen.add(key)
     return true
