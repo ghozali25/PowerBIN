@@ -481,7 +481,7 @@ export function GlobeMarker({
         <circle
           className="origin-center animate-ping [transform-box:fill-box] motion-reduce:hidden"
           fill={color}
-          opacity={0.35}
+          opacity={0.22}
           r={r}
         />
       )}
@@ -495,7 +495,7 @@ export function GlobeMarker({
         />
       )}
       {/* Larger invisible hit target (fingers), on the bullet. */}
-      <circle fill="transparent" r={Math.max(15, r + 8)} />
+      <circle fill="transparent" r={Math.max(11, r + 6)} />
       <circle fill={color} r={r} stroke={stroke} strokeWidth={strokeWidth} />
       {showLabel && (
         <text
