@@ -62,6 +62,16 @@ const TYPES=[
  ['waterfall','Waterfall Chart']];
 const compact=v=>Math.abs(v)>=1e12?(v/1e12).toFixed(2)+'T':Math.abs(v)>=1e9?(v/1e9).toFixed(1)+'B':
  Math.abs(v)>=1e6?(v/1e6).toFixed(1)+'M':Math.abs(v)>=1e3?(v/1e3).toFixed(1)+'K':String(Math.round(v));
+/* Centre counters tick through intermediate values like the KPI
+   count-up: one extra decimal so 1.56T visibly passes 0.42T, 1.03T
+   instead of jumping in coarse 0.1B steps. */
+const compactFine=v=>Math.abs(v)>=1e12?(v/1e12).toFixed(2)+'T':Math.abs(v)>=1e9?(v/1e9).toFixed(2)+'B':
+ Math.abs(v)>=1e6?(v/1e6).toFixed(2)+'M':Math.abs(v)>=1e3?(v/1e3).toFixed(1)+'K':String(Math.round(v));
+/* Plain place name, never "OMN \u00b7 Oman": strip a code prefix if a
+   data source ever supplies one, prefer destNames, then geo label. */
+const plainName=(d,code,label)=>{
+ const raw=(d&&d.destNames&&d.destNames[code])||label||code||'';
+ return String(raw).replace(/^[A-Z]{2,3}\s*[\u00b7|\-]\s*/,'')};
 const dark=()=>document.documentElement.dataset.theme==='dark';
 const ink=d=>(d&&d.variant==='Neon')||dark()?'#e4e4e7':'#173f5f', mut=d=>(d&&d.variant==='Neon')||dark()?'#a1a1aa':'#64748b',
  gridC=()=>dark()?'rgba(255,255,255,.09)':'rgba(23,63,95,.09)';
@@ -118,10 +128,22 @@ function animate(el,draw,dur){
  /* Paint axes/legend/labels synchronously: waiting for the first rAF
     left visible cards blank while the catalog main thread was busy. */
  draw(0);
- const t0=performance.now();
- const step=t=>{const p=Math.max(0,Math.min(1,(t-t0)/(dur||900)));
-  draw(1-Math.pow(1-p,3));if(p<1)track(el,requestAnimationFrame(step))};
- track(el,requestAnimationFrame(step));
+ let started=false;
+ const start=()=>{if(started)return;started=true;
+  const t0=performance.now();
+  const step=t=>{const p=Math.max(0,Math.min(1,(t-t0)/(dur||900)));
+   draw(1-Math.pow(1-p,3));if(p<1)track(el,requestAnimationFrame(step))};
+  track(el,requestAnimationFrame(step))};
+ /* Count-up/geometry must run while the card is on screen, not
+    before: lazy render + anchor jump/rejump used to finish the
+    900ms entrance unseen, so centres read as static final values.
+    Wait for real visibility; scroll re-entry replays via
+    observeReplay rerendering the chart. */
+ if(!('IntersectionObserver' in window)){start();return}
+ const io=new IntersectionObserver(es=>{
+  if(es.some(e=>e.isIntersecting&&e.intersectionRatio>=0.15)){
+   io.disconnect();start()}},{threshold:[0,0.15,0.5]});
+ io.observe(el);
 }
 const MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 const axisLabel=s=>{const m=String(s).match(/^(\d{4})-(\d{1,2})/);return m?MON[Number(m[2])-1]:String(s)};
@@ -388,10 +410,18 @@ function pieLike(el,d,ringMode){
     ctx.textAlign='center';ctx.fillText((c[1]/total*100).toFixed(0)+'%',
      ox+Math.cos(mid)*R*.79,oy+Math.sin(mid)*R*.79)}
    ctx.strokeStyle=dark()?'#101014':'#fff';ctx.lineWidth=3;ctx.stroke();ctx.restore();a0+=sweep});
-  ctx.fillStyle=ink(d);ctx.textAlign='center';ctx.font='800 20px "Segoe UI"';
-  if(des!=='Pie'&&des!=='Exploded')ctx.fillText(compact(centerShown),cx,cy+2);
-  ctx.fillStyle=mut(d);ctx.font='11px "Segoe UI"';
-  if(des!=='Pie'&&des!=='Exploded')ctx.fillText(hover>=0?cats[hover][0]:'All categories',cx,cy+20);
+  /* Centre counter on every pie design: Donut reads in the hole,
+     Pie/Exploded get the same counter in a centre badge (Rose
+     parity) instead of no counter at all. */
+  if(des==='Pie'||des==='Exploded'){
+   ctx.beginPath();ctx.arc(cx,cy,36,0,7);
+   ctx.fillStyle=dark()?'rgba(24,24,27,.94)':'rgba(255,255,255,.94)';ctx.fill();
+   ctx.strokeStyle=gridC();ctx.lineWidth=1;ctx.stroke()}
+  ctx.fillStyle=ink(d);ctx.textAlign='center';ctx.font='800 19px "Segoe UI"';
+  ctx.fillText(compactFine(centerShown),cx,cy+2);
+  ctx.fillStyle=mut(d);ctx.font='10px "Segoe UI"';
+  const cLab=hover>=0?cats[hover][0]:'All categories';
+  ctx.fillText(cLab,cx,cy+19);
   ctx.textAlign='left';cats.forEach((c,i)=>{
    const lx=narrow?(i%2?w/2+10:16):w-legendW+16;
    const y=narrow?h-46+Math.floor(i/2)*20:cy-cats.length*12+i*24;
@@ -410,7 +440,7 @@ function pieLike(el,d,ringMode){
    centerShown=from+(to-from)*(1-Math.pow(1-f,3));draw(prog);
    if(f<1)countRaf=requestAnimationFrame(tick);else counting=false};
   countRaf=requestAnimationFrame(tick)};
- animate(el,draw);
+ animate(el,draw,1400);
  const pick=e=>{const r=cv.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;
   if(!geom)return;
   const li=geom.legend.findIndex(b=>x>=b.x&&x<=b.x+b.w&&y>=b.y&&y<=b.y+b.h);
@@ -427,47 +457,6 @@ function pieLike(el,d,ringMode){
  cv.onmouseleave=()=>{setHover(-1);hideTip()};
 }
 
-function roseChart(el,d){
- /* True rose (coxcomb): every category gets the SAME angle; the value
-    is carried by radius, r - rInner proportional to sqrt(value) so
-    petal area is proportional to revenue. Not a pie in disguise. */
- const {ctx,size,cv,showTip,hideTip}=setup(el);
- const cats=catsOf(d).filter(c=>c[1]>0).slice(0,8);
- const total=cats.reduce((s2,c)=>s2+c[1],0)||1;
- const max=Math.max(...cats.map(c=>c[1]),1);
- const sweep=Math.PI*2/Math.max(1,cats.length);let geom=null;
- animate(el,p=>{const[w,h]=size();ctx.clearRect(0,0,w,h);
-  const cx=w/2,cy=h/2+8,R=Math.min(w,h-30)/2-24,r0=R*.34;
-  geom={cx,cy,R,r0,cats:[]};
-  cats.forEach((c,i)=>{const a0=-Math.PI/2+i*sweep;
-   const r=r0+(R-r0)*Math.sqrt(c[1]/max)*p;
-   ctx.beginPath();ctx.arc(cx,cy,r,a0,a0+sweep);
-   ctx.arc(cx,cy,r0,a0+sweep,a0,true);ctx.closePath();
-   ctx.fillStyle=(d.pal||PAL)[i%10];ctx.fill();
-   ctx.strokeStyle=dark()?'#101014':'#fff';ctx.lineWidth=2.5;ctx.stroke();
-   const mid=a0+sweep/2;
-   ctx.fillStyle=ink(d);ctx.font='600 10px "Segoe UI"';
-   ctx.textAlign=Math.cos(mid)>.35?'left':Math.cos(mid)<-.35?'right':'center';
-   ctx.fillText(c[0].replace(/^Category/,'Cat ')+' '+
-    (c[1]/total*100).toFixed(0)+'%',
-    cx+Math.cos(mid)*(R+8),cy+Math.sin(mid)*(R+8)+3);
-   geom.cats.push({name:c[0],value:c[1],a0,a1:a0+sweep,r})});
-  ctx.fillStyle=ink(d);ctx.textAlign='center';ctx.font='800 15px "Segoe UI"';
-  ctx.fillText(compact(total*p),cx,cy+2);
-  ctx.fillStyle=mut(d);ctx.font='10px "Segoe UI"';
-  ctx.fillText('Total',cx,cy+18);
-  ctx.textAlign='left';
-  ctx.fillText('Equal angles · area = revenue',8,13)});
- cv.onmousemove=e=>{const r=cv.getBoundingClientRect(),
-  x=e.clientX-r.left,y=e.clientY-r.top;
-  if(!geom){hideTip();return}
-  const dx=x-geom.cx,dy=y-geom.cy,dist=Math.hypot(dx,dy);
-  let ang=Math.atan2(dy,dx);if(ang<-Math.PI/2)ang+=Math.PI*2;
-  const hit=geom.cats.find(c=>ang>=c.a0&&ang<c.a1&&dist>=geom.r0&&dist<=c.r);
-  hit?showTip(x,y,`${hit.name} · <b>${compact(hit.value)}</b> `+
-    `(${(hit.value/total*100).toFixed(1)}%)`):hideTip()};
- cv.onmouseleave=hideTip;
-}
 function barHorizontal(el,d){
  /* Horizontal bar with the dimensions the right way round: category
     on the vertical axis (largest on top), revenue on the horizontal
@@ -538,7 +527,7 @@ function ringChart(el,d){
     ctx.beginPath();ctx.arc(cx,cy,r,-Math.PI/2,-Math.PI/2+Math.PI*2*share*p)}
    ctx.strokeStyle=c[0]==='Other'?'#94a3b8':(d.pal||PAL)[i];ctx.lineCap=d.design==='Square'?'butt':'round';if(d.design==='Glow'){ctx.shadowColor=(d.pal||PAL)[i];ctx.shadowBlur=12}ctx.stroke();ctx.shadowBlur=0});
   ctx.fillStyle=ink(d);ctx.textAlign='center';ctx.font='800 19px "Segoe UI"';
-  ctx.fillText(compact(total*p),cx,cy+2);
+  ctx.fillText(compactFine(total*p),cx,cy+2);
   ctx.fillStyle=mut(d);ctx.font='11px "Segoe UI"';
   ctx.fillText('All categories',cx,cy+19);
   ctx.textAlign='left';cats.forEach((c,i)=>{
@@ -548,7 +537,7 @@ function ringChart(el,d){
    ctx.fillStyle=ink(d);ctx.font='600 '+(narrow?'11px':'12px')+' "Segoe UI"';
    ctx.fillText(`${c[0].replace(/^Category\s*/i,'Cat ')}  ${compact(c[1])}  ${(c[1]/total*100).toFixed(1)}%`,lx,y)});
   ctx.fillStyle=mut(d);ctx.font='10px "Segoe UI"';
-  if(!narrow)ctx.fillText('share of total',cx+R+34,cy+cats.length*13+4)});
+  if(!narrow)ctx.fillText('share of total',cx+R+34,cy+cats.length*13+4)},1400);
  cv.onmousemove=e=>{const r=cv.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;
   const narrow=r.width<430;
   const R=narrow?Math.max(40,Math.min(r.width/2-14,(r.height-118)/2))
@@ -588,13 +577,18 @@ function radialChart(el,d){
    ctx.fillStyle=mut(d);ctx.font=(w<340?'9px':'10px')+' "Segoe UI"';ctx.textAlign='center';
    const lx=Math.max(30,Math.min(w-30,cx+Math.cos(a)*(R+16)));
    ctx.fillText(axisLabel(m[0]),lx,cy+Math.sin(a)*(R+16)+3)});
-  ctx.beginPath();ctx.arc(cx,cy,34,0,7);
+  /* Centre pill sized to its label: the old 34px circle cut
+     "Top-10 destinations" and bars struck through the text. */
+  const cLab=d.centreLabel||(/^\d{4}-/.test(String(ms[0]&&ms[0][0]))?'Last 12 months':'Top destinations');
+  ctx.font='600 10px "Segoe UI"';
+  const pillW=Math.max(84,ctx.measureText(cLab).width+22);
+  ctx.beginPath();ctx.roundRect(cx-pillW/2,cy-26,pillW,52,16);
   ctx.fillStyle=dark()?'#18181b':'#ffffff';ctx.fill();
-  ctx.strokeStyle=gridC();ctx.stroke();
+  ctx.strokeStyle=gridC();ctx.lineWidth=1;ctx.stroke();
   ctx.fillStyle=ink(d);ctx.font='800 15px "Segoe UI"';ctx.textAlign='center';
-  ctx.fillText(compact(total*p),cx,cy+2);
-  ctx.fillStyle=mut(d);ctx.font='10px "Segoe UI"';
-  ctx.fillText(d.centreLabel||(/^\d{4}-/.test(String(ms[0]&&ms[0][0]))?'Last 12 months':'Top destinations'),cx,cy+17)});
+  ctx.fillText(compactFine(total*p),cx,cy+1);
+  ctx.fillStyle=mut(d);ctx.font='600 10px "Segoe UI"';
+  ctx.fillText(cLab,cx,cy+17)},1400);
 }
 function radarChart(el,d){
  const {ctx,size}=setup(el),ms=monthsOf(d);
@@ -999,7 +993,7 @@ function gaugeChart(el,d){
   ctx.fillStyle=ink(d);ctx.textAlign='center';ctx.font='800 30px "Segoe UI"';
   ctx.fillText((share*100*p).toFixed(1)+'%',cx,hasNeedle?cy+40:cy-6);
   ctx.fillStyle=mut(d);ctx.font='12px "Segoe UI"';
-  ctx.fillText((cats[0]?cats[0][0]:'')+' share',cx,hasNeedle?cy+60:cy+16)});
+  ctx.fillText((cats[0]?cats[0][0]:'')+' share',cx,hasNeedle?cy+60:cy+16)},1400);
 }
 
 function sankeyChart(el,d){
@@ -1116,22 +1110,30 @@ function sunburstChart(el,d){
      if(ps>0)seg(cx,cy,rOut0,R,a,a+ps,(d.pal||PAL)[g.ci%10],.45,ox,oy);
      gg.parts.push({name:pt.name,value:pt.value,a0:a,a1:a+ps});a+=ps});
     g.parts.forEach((pt,k)=>{const q=gg.parts[k];
-     if(pt.value/total>.025&&q.a1-q.a0>.16){
+     if(pt.value/total>.02&&q.a1-q.a0>.14){
       const m=(q.a0+q.a1)/2;
-      ctx.fillStyle=mut(d);ctx.font='600 8px "Segoe UI"';
-      ctx.textAlign='center';
-      ctx.fillText(pt.name.slice(2),cx+ox+Math.cos(m)*R*.815,
-       cy+oy+Math.sin(m)*R*.815+3)}})}
+      /* Outer label is the plain name (Oman, Iraq) or month
+         (May 23), never pt.name.slice(2) which turned the
+         destination code OMN into the single letter "N". */
+      const lab=/^\d{4}-\d{1,2}/.test(pt.name)?xLab(pt.name)
+       :plainName(d,pt.name,pt.name);
+      const arc=(q.a1-q.a0)*R*.815;
+      ctx.fillStyle=mut(d);ctx.textAlign='center';
+      ctx.font='600 9px "Segoe UI"';
+      if(ctx.measureText(lab).width>arc+26)ctx.font='600 7.5px "Segoe UI"';
+      if(ctx.measureText(lab).width<=arc+34)
+       ctx.fillText(lab,cx+ox+Math.cos(m)*R*.815,
+        cy+oy+Math.sin(m)*R*.815+3)}})}
    if(sweep>.3){ctx.fillStyle='#fff';ctx.font='700 11px "Segoe UI"';
     ctx.textAlign='center';
     ctx.fillText((g.total/total*100).toFixed(0)+'%',
      cx+ox+Math.cos(mid)*(rIn0+rIn1)/2,cy+oy+Math.sin(mid)*(rIn0+rIn1)/2+4)}
    geom.groups.push(gg);a0+=sweep});
   ctx.fillStyle=ink(d);ctx.textAlign='center';ctx.font='800 16px "Segoe UI"';
-  ctx.fillText(compact(total*p),cx,cy+2);
+  ctx.fillText(compactFine(total*p),cx,cy+2);
   ctx.fillStyle=mut(d);ctx.font='10px "Segoe UI"';
-  ctx.fillText(ct.derived?'derived':'cat → month',cx,cy+17);
-  ctx.textAlign='left';ctx.fillText(ct.note,8,13)});
+  ctx.fillText(ct.derived?'derived':'cat \u2192 month',cx,cy+17);
+  ctx.textAlign='left';ctx.fillText(ct.note,8,13)},1400);
  cv.onmousemove=e=>{const r=cv.getBoundingClientRect(),
   x=e.clientX-r.left,y=e.clientY-r.top;
   if(!geom){hideTip();return}
@@ -1324,7 +1326,7 @@ function choropleth(el,d){
   const hit=feats.filter(f=>vals[f.code])
    .sort((a,b)=>Math.hypot(a.c[0]-lon,a.c[1]-lat)-Math.hypot(b.c[0]-lon,b.c[1]-lat))[0];
   if(hit&&Math.hypot(hit.c[0]-lon,hit.c[1]-lat)<22)
-   showTip(x,y,`${(d.destNames||{})[hit.code]||hit.label} · <b>${compact(vals[hit.code])}</b>`);
+   showTip(x,y,`${plainName(d,hit.code,hit.label)} \u00b7 <b>${compact(vals[hit.code])}</b>`);
   else hideTip()};
  cv.onmouseleave=hideTip;
 }
@@ -1397,7 +1399,7 @@ function globeDataHome(feats,vals,tb){
 /* Panel column reserved on the right: globe centre/radius fit the
    remaining width so the panel never covers the pins. */
 function globeFrame(w,h,zoom){
- const panelW=Math.min(212,w*.52),avail=Math.max(120,w-panelW);
+ const panelW=Math.min(240,w*.62),avail=Math.max(120,w-panelW);
  return{R:Math.max(40,Math.min(avail,h)/2-14)*(zoom||1),cx:avail/2,cy:h/2,avail};
 }
 /* icon-only reset-position button, top-right of the globe card */
@@ -1420,7 +1422,7 @@ function globeResetBtn(el,onReset){
 function globeFacingPanel(el,d,vals,onPick,onHover){
  const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const panel=document.createElement('div');panel.className='pba-facing';
- panel.style.cssText='position:absolute;right:8px;bottom:8px;z-index:6;width:196px;max-width:52%;max-height:calc(100% - 16px);overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;display:none;'+
+ panel.style.cssText='position:absolute;right:8px;bottom:8px;z-index:6;width:224px;max-width:min(62%,240px);max-height:calc(100% - 56px);overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;display:none;'+
   'background:'+(dark()?'rgba(24,24,27,.94)':'rgba(255,255,255,.95)')+
   ';border:1px solid '+(dark()?'#3f3f46':'#d7e1ea')+';border-radius:10px;padding:7px 8px;'+
   'box-shadow:0 8px 22px rgba(16,24,40,.16);font-family:"Segoe UI",system-ui';
@@ -1453,7 +1455,7 @@ function globeFacingPanel(el,d,vals,onPick,onHover){
    lastKey=key;titleEl.textContent=title;
    rowsEl.innerHTML='';
    facing.forEach((x,i)=>{
-    const v=vals[x.f.code],name=(d.destNames||{})[x.f.code]||x.f.label;
+    const v=vals[x.f.code],name=plainName(d,x.f.code,x.f.label);
     const b=document.createElement('button');b.type='button';
     b.className='pba-facing-row';b.dataset.code=x.f.code;
     b.dataset.lon=x.f.c[0];b.dataset.lat=x.f.c[1];
@@ -1463,7 +1465,7 @@ function globeFacingPanel(el,d,vals,onPick,onHover){
      (!nearest&&!i?(dark()?'rgba(17,141,255,.22)':'rgba(17,141,255,.12)'):'transparent')+
      ';opacity:'+(nearest?.75:i?0.88:1);
     b.innerHTML='<span style="font:'+(!nearest&&!i?'700':'600')+' 11px \'Segoe UI\';color:'+
-     (dark()?'#fafafa':'#173f5f')+';white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+
+     (dark()?'#fafafa':'#173f5f')+';flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+
      esc(name)+':</span>'+
      '<span style="margin-left:auto;flex:none;font:700 11px \'Segoe UI\';color:'+
      (dark()?'#fafafa':'#173f5f')+'">'+compact(v)+'</span>';
@@ -1608,7 +1610,7 @@ function globe(el,d){
    if(f.code===faceCode){ctx.strokeStyle=(d.pal||PAL)[2];ctx.lineWidth=2;
     ctx.beginPath();ctx.arc(ex,ey,9+Math.pow(vals[f.code]/max,.5)*4,0,7);ctx.stroke()}
    ctx.strokeStyle=dark()?'#101014':'#fff';ctx.lineWidth=1.6;ctx.stroke();
-   if(flat>.5||z>0.3)marks.push({code:f.code,name:(d.destNames||{})[f.code]||f.label,x:ex,y:ey,v:vals[f.code]})});
+   if(flat>.5||z>0.3)marks.push({code:f.code,name:plainName(d,f.code,f.label),x:ex,y:ey,v:vals[f.code]})});
   globeLabels(ctx,marks,w,h);
  }
  let last=performance.now();
@@ -1636,7 +1638,7 @@ function globe(el,d){
    drag.x=e.clientX;drag.y=e.clientY;hideTip();return}
   const x=e.clientX-r.left,y=e.clientY-r.top;
   const best=pinHit(x,y,r);
-  best?showTip(x,y,`${(d.destNames||{})[best.code]||best.label} · <b>${compact(vals[best.code])}</b>`)
+  best?showTip(x,y,`${plainName(d,best.code,best.label)} \u00b7 <b>${compact(vals[best.code])}</b>`)
    :hideTip()};
  /* Bullet head sits at the stem end, away from the centroid:
     hit-test the bullet (and anchor), not just the country centre,
@@ -1658,7 +1660,7 @@ function globe(el,d){
   if(wasDrag)return;
   const r=cv.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;
   const best=pinHit(x,y,r);
-  if(best)showTip(x,y,`${(d.destNames||{})[best.code]||best.label} · <b>${compact(vals[best.code])}</b>`)};
+  if(best)showTip(x,y,`${plainName(d,best.code,best.label)} \u00b7 <b>${compact(vals[best.code])}</b>`)};
  cv.onpointercancel=()=>{drag=null;cv.style.cursor='grab'};
  cv.ondblclick=()=>{tb.reset();setView(0);prog=0;hideTip()};
  cv.onmouseleave=()=>hideTip();
@@ -1823,7 +1825,7 @@ function globeBklit(el,d){
    if(f.code===faceCode){ctx.strokeStyle=(d.pal||PAL)[0];ctx.lineWidth=2;
     ctx.beginPath();ctx.arc(x,y,10,0,7);ctx.stroke()}
    ctx.strokeStyle=dark()?'#101014':'#fff';ctx.lineWidth=1.6;ctx.stroke();
-   if(flat>.5||z>0.3)marks.push({code:f.code,name:(d.destNames||{})[f.code]||f.label,x,y,v:vals[f.code]})});
+   if(flat>.5||z>0.3)marks.push({code:f.code,name:plainName(d,f.code,f.label),x,y,v:vals[f.code]})});
   globeLabels(ctx,marks,w,h);
  }
  let last=performance.now();
@@ -1860,7 +1862,7 @@ function globeBklit(el,d){
    const[px,py,z]=project(f.c[0],f.c[1],r.width,r.height);
    if(flat<.5&&z<=0.05)return;
    const dd=Math.hypot(px-x,py-y);if(dd<bd){bd=dd;best=f}});
-  best?showTip(x,y,`${(d.destNames||{})[best.code]||best.label} · <b>${compact(vals[best.code])}</b>`)
+  best?showTip(x,y,`${plainName(d,best.code,best.label)} \u00b7 <b>${compact(vals[best.code])}</b>`)
    :hideTip()};
  cv.onpointerup=e=>{
   const wasClick=drag&&!drag.moved&&performance.now()-downAt<450;
@@ -1876,7 +1878,7 @@ function globeBklit(el,d){
   if(best&&flat<.5){
    tb.flyTo(best.c[0],best.c[1]);
    zoomTarget=2.1;
-   showTip(x,y,`${(d.destNames||{})[best.code]||best.label} · <b>${compact(vals[best.code])}</b>`);
+   showTip(x,y,`${plainName(d,best.code,best.label)} \u00b7 <b>${compact(vals[best.code])}</b>`);
   }else{zoomTarget=1;hideTip()}};
  cv.onpointercancel=()=>{drag=null;cv.style.cursor='grab'};
  cv.ondblclick=()=>{tb.reset();zoomTarget=1;setView(0);prog=0;hideTip()};
@@ -2220,35 +2222,82 @@ function ridgeChart(el,d){
    ctx.fillText(xLab(m[0]),L+pw*i/(ms.length-1),h-8)})});
 }
 function roseChart(el,d){
- const {ctx,size}=setup(el);
+ /* True rose (coxcomb), same behaviour as the viewer donut: equal
+    angles, radius by sqrt(value); centre counter counts up on
+    entry, hovering/tapping a petal or legend row pops it outward
+    with a glow, dims the rest, and the counter counts to that
+    slice + its name. (Was defined twice; the later static copy
+    silently overrode the hover one.) */
+ const {ctx,size,cv,showTip,hideTip}=setup(el);
  const all=catsOf(d).filter(c=>c[1]>0).sort((a,b)=>b[1]-a[1]);
  const total=all.reduce((sum,c)=>sum+c[1],0)||1;
  const cats=all.length>7?[...all.slice(0,6),
   ['Other',all.slice(6).reduce((sum,c)=>sum+c[1],0)]]:all;
  const max=Math.max(...cats.map(c=>c[1]),1);
- animate(el,p=>{const[w,h]=size();ctx.clearRect(0,0,w,h);
+ let prog=0,geom=null,hover=-1,centerShown=0,counting=false,countRaf=0;
+ const draw=p=>{prog=p;const[w,h]=size();ctx.clearRect(0,0,w,h);
+  if(!counting&&hover<0)centerShown=total*p;
   const narrow=w<430,legendW=narrow?0:150;
   const cx=(w-legendW)/2,cy=narrow?(h-64)/2:h/2;
   const R=Math.min((w-legendW)/2-12,(h-(narrow?84:30))/2-6);
   const sweep=Math.PI*2/cats.length;
+  geom={cx,cy,R,legend:[],cats:[]};
   cats.forEach((c,i)=>{const a0=-Math.PI/2+i*sweep+.02,a1=a0+sweep-.04;
+   const mid=(a0+a1)/2,off=i===hover?9:0;
+   const ox=cx+Math.cos(mid)*off,oy=cy+Math.sin(mid)*off;
    const r=R*(0.25+0.75*Math.sqrt(c[1]/max))*p;
-   ctx.beginPath();ctx.moveTo(cx,cy);ctx.arc(cx,cy,r,a0,a1);ctx.closePath();
+   ctx.save();
+   if(hover>=0&&i!==hover)ctx.globalAlpha=.4;
+   if(i===hover){ctx.shadowColor=c[0]==='Other'?'#94a3b8':(d.pal||PAL)[i%10];
+    ctx.shadowBlur=16}
+   ctx.beginPath();ctx.moveTo(ox,oy);ctx.arc(ox,oy,r,a0,a1);ctx.closePath();
    ctx.fillStyle=c[0]==='Other'?'#94a3b8':(d.pal||PAL)[i%10];ctx.fill();
-   ctx.strokeStyle=dark()?'#101014':'#fff';ctx.lineWidth=2;ctx.stroke()});
-  ctx.beginPath();ctx.arc(cx,cy,26,0,7);
-  ctx.fillStyle=dark()?'#18181b':'#fff';ctx.fill();
-  ctx.fillStyle=ink(d);ctx.textAlign='center';ctx.font='800 13px "Segoe UI"';
-  ctx.fillText(compact(total),cx,cy+1);
-  ctx.fillStyle=mut(d);ctx.font='9px "Segoe UI"';ctx.fillText('Revenue',cx,cy+14);
+   ctx.shadowBlur=0;
+   ctx.strokeStyle=dark()?'#101014':'#fff';ctx.lineWidth=2;ctx.stroke();
+   ctx.restore();
+   geom.cats.push({a0,a1,r})});
+  ctx.beginPath();ctx.arc(cx,cy,36,0,7);
+  ctx.fillStyle=dark()?'rgba(24,24,27,.94)':'rgba(255,255,255,.94)';ctx.fill();
+  ctx.strokeStyle=gridC();ctx.lineWidth=1;ctx.stroke();
+  ctx.fillStyle=ink(d);ctx.textAlign='center';ctx.font='800 15px "Segoe UI"';
+  ctx.fillText(compactFine(centerShown),cx,cy+1);
+  ctx.fillStyle=mut(d);ctx.font='9px "Segoe UI"';
+  ctx.fillText(hover>=0?cats[hover][0]:'Revenue',cx,cy+15);
   ctx.textAlign='left';cats.forEach((c,i)=>{
    const lx=narrow?(i%2?w/2+8:14):w-legendW+18;
    const y=narrow?h-58+Math.floor(i/2)*20:cy-cats.length*12+i*24;
+   geom.legend.push({x:lx-16,y:y-14,w:narrow?w/2-20:legendW-8,h:20});
+   ctx.save();if(hover>=0&&i!==hover)ctx.globalAlpha=.4;
    ctx.fillStyle=c[0]==='Other'?'#94a3b8':(d.pal||PAL)[i%10];
    ctx.beginPath();ctx.arc(lx-11,y-4,5,0,7);ctx.fill();
-   ctx.fillStyle=ink(d);ctx.font='600 '+(narrow?'10px':'11px')+' "Segoe UI"';
+   ctx.fillStyle=ink(d);
+   ctx.font=(i===hover?'800 ':'600 ')+(narrow?'10px':'11px')+' "Segoe UI"';
    const rlab=c[0].replace(/^Category\s*/i,'Cat ')+' '+(c[1]/total*100).toFixed(1)+'%';
-   ctx.fillText(rlab,Math.min(lx,w-ctx.measureText(rlab).width-4),y)})});
+   ctx.fillText(rlab,Math.min(lx,w-ctx.measureText(rlab).width-4),y);
+   ctx.restore()})};
+ const setHover=i=>{
+  if(i===hover)return;hover=i;
+  const from=centerShown,to=i>=0?cats[i][1]:total,t0=performance.now();
+  cancelAnimationFrame(countRaf);counting=true;
+  const tick=t=>{const f=Math.min(1,(t-t0)/450);
+   centerShown=from+(to-from)*(1-Math.pow(1-f,3));draw(prog);
+   if(f<1)countRaf=requestAnimationFrame(tick);else counting=false};
+  countRaf=requestAnimationFrame(tick)};
+ animate(el,draw,1400);
+ const pick=e=>{const r=cv.getBoundingClientRect(),
+   x=e.clientX-r.left,y=e.clientY-r.top;
+  if(!geom)return;
+  const li=geom.legend.findIndex(b=>x>=b.x&&x<=b.x+b.w&&y>=b.y&&y<=b.y+b.h);
+  if(li>=0){setHover(li);
+   showTip(x,y,`${cats[li][0]} \u00b7 <b>${compact(cats[li][1])}</b> (${(cats[li][1]/total*100).toFixed(1)}%)`);return}
+  const dx=x-geom.cx,dy=y-geom.cy,dist=Math.hypot(dx,dy);
+  let ang=Math.atan2(dy,dx);if(ang<-Math.PI/2)ang+=Math.PI*2;
+  const i=geom.cats.findIndex(c=>ang>=c.a0&&ang<c.a1&&dist<=c.r+12);
+  if(i>=0&&dist>20){setHover(i);
+   showTip(x,y,`${cats[i][0]} \u00b7 <b>${compact(cats[i][1])}</b> (${(cats[i][1]/total*100).toFixed(1)}%)`)}
+  else{setHover(-1);hideTip()}};
+ cv.onmousemove=pick;cv.onclick=pick;
+ cv.onmouseleave=()=>{setHover(-1);hideTip()};
 }
 function lollipopChart(el,d){
  const {ctx,size}=setup(el);
