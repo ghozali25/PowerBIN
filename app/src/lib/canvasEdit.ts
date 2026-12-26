@@ -171,6 +171,7 @@ export function fallbackWellSpecs(visualType: string): WellMetadata[] {
   const pie = [w('Category', 'Legend', 16, false), w('Y', 'Values', 16, true)]
   switch (visualType) {
     case 'barChart': case 'columnChart': case 'clusteredBarChart': case 'clusteredColumnChart':
+    case 'stackedBarChart': case 'stackedColumnChart':
     case 'hundredPercentStackedBarChart': case 'hundredPercentStackedColumnChart':
     case 'lineChart': case 'areaChart': case 'stackedAreaChart':
     case 'hundredPercentStackedAreaChart': case 'ribbonChart':
@@ -295,4 +296,37 @@ export function snapRect(rect: VisualRect, page?: PageBounds, step: number = SNA
     width,
     height,
   }
+}
+
+/** Default well for a Data-pane checkbox bind (Power BI): measure to
+ * the first measure well, column to the first empty column well. */
+export function defaultWellForField(
+  specs: WellMetadata[],
+  fields: Array<{ role: string }>,
+  isMeasure: boolean,
+): string | null {
+  if (!specs.length) return null
+  if (isMeasure) return specs.find((w) => w.acceptsMeasures)?.role ?? null
+  const counts = new Map<string, number>()
+  for (const f of fields) counts.set(f.role, (counts.get(f.role) ?? 0) + 1)
+  return specs.find((w) => !w.acceptsMeasures && (counts.get(w.role) ?? 0) === 0)?.role
+    ?? specs.find((w) => w.acceptsMeasures)?.role
+    ?? specs[0].role
+}
+
+/** Delete key deletes the selected visual in Report view, unless the
+ * key belongs to a text field, modal, or the Data tree. */
+export function deleteVisualKey(opts: {
+  key: string
+  activeView: string
+  hasVisual: boolean
+  targetTag: string
+  inTree: boolean
+  inModal: boolean
+  editable: boolean
+}): boolean {
+  return (opts.key === 'Delete' || opts.key === 'Backspace')
+    && opts.activeView === 'report' && opts.hasVisual && opts.editable
+    && !opts.inTree && !opts.inModal
+    && !['INPUT', 'TEXTAREA', 'SELECT'].includes(opts.targetTag)
 }

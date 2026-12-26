@@ -3869,6 +3869,17 @@ export interface FileChangeOut {
   change: FileChangeKind
 }
 
+export interface FilterAddParams {
+  docId: string
+  report?: string | null
+  page?: string | null
+  visual?: string | null
+  /** `report`, `page` or `visual`. */
+  scope: string
+  /** `Table[Field]` or `[Measure]`. */
+  field: string
+}
+
 /** Result of `report.filter.clear` / `report.bookmark.add`. */
 export interface FilterClearOut {
   changed: boolean
@@ -8721,6 +8732,8 @@ export interface OpsCommands {
   'report.visual.setSyncGroup': { params: SetSyncGroupParams; output: SyncGroupOut }
   /** Clears one report, page or visual filter card's condition (the card stays, showing (All)) as one undoable edit. */
   'report.filter.clear': { params: FilterClearParams; output: FilterClearOut }
+  /** Adds an (All) filter card for a field at report, page or visual scope, as one undoable edit. */
+  'report.filter.add': { params: FilterAddParams; output: FilterClearOut }
   /** Adds a bookmark capturing the current page and its slicer selections, as one undoable edit. */
   'report.bookmark.add': { params: BookmarkAddParams; output: BookmarkAddOut }
   /** Sets a page's size, background color and wallpaper color as one undoable edit. */
@@ -9015,6 +9028,7 @@ export const OPS_META = {
   'report.visual.copyFormat': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'report.visual.setSyncGroup': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'report.filter.clear': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.filter.add': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'report.bookmark.add': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'report.page.update': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'report.state.persist': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
@@ -9346,6 +9360,8 @@ export function makeOps<O = undefined>(run: OpsRunner<O>) {
     reportVisualSetSyncGroup: (params: SetSyncGroupParams, options?: O) => run('report.visual.setSyncGroup', params, options),
     /** Clears one report, page or visual filter card's condition (the card stays, showing (All)) as one undoable edit. */
     reportFilterClear: (params: FilterClearParams, options?: O) => run('report.filter.clear', params, options),
+    /** Adds an (All) filter card for a field at report, page or visual scope, as one undoable edit. */
+    reportFilterAdd: (params: FilterAddParams, options?: O) => run('report.filter.add', params, options),
     /** Adds a bookmark capturing the current page and its slicer selections, as one undoable edit. */
     reportBookmarkAdd: (params: BookmarkAddParams, options?: O) => run('report.bookmark.add', params, options),
     /** Sets a page's size, background color and wallpaper color as one undoable edit. */

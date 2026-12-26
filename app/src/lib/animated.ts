@@ -300,11 +300,21 @@ export function styleKey(report: string, page: string, visual: string): string {
   return `${report}::${page}::${visual}`
 }
 
-export function getStyle(report: string, page: string, visual: string): VisualStyle {
+export function getStyle(report: string, page: string, visual: string, defaultFidelity = false): VisualStyle {
   const map = load()
   // A copy, never the cached object (or the shared FIDELITY constant):
   // a caller mutating the result must not mutate every other visual.
-  return { ...(map[styleKey(report, page, visual)] ?? map[styleKey(report, page, '*')] ?? AUTO_ANIMATED) }
+  // PBIX/PBIT open as Power BI shows them (Fidelity); an explicit
+  // stored style still wins. New/PBIP documents keep Animated.
+  return { ...(map[styleKey(report, page, visual)] ?? map[styleKey(report, page, '*')] ?? (defaultFidelity ? FIDELITY : AUTO_ANIMATED)) }
+}
+
+/** Fidelity type changed: drop the pinned animated chart/design so
+ * the new type inherits its own counterpart (Map -> Globe, bar ->
+ * Bar), never the previous visual's chart. Mode/theme/effect stay. */
+export function resetStyleChart(report: string, page: string, visual: string, defaultFidelity = false): void {
+  const cur = getStyle(report, page, visual, defaultFidelity)
+  setStyle(report, page, visual, { ...cur, chart: null, design: null, gaugeVariant: null })
 }
 
 export function setStyle(report: string, page: string, visual: string, style: VisualStyle): void {
@@ -1678,7 +1688,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
           return `<rect x="${lx}" y="${y - 8}" width="9" height="9" rx="2" fill="${colorFor(i)}"/><text x="${lx + 13}" y="${y}" class="l"><title>${esc(text)}</title>${esc(fitText(text, w - lx - 20, 10))}</text>`
         }).join('') + (labels.length > shown ? `<text x="${lx}" y="${top + 12 + shown * 16}" class="l">+${labels.length - shown} more</text>` : '')
       } else {
-        s += legend(labels, vals, w, h, d.series[0]?.name, true)
+        s += legend(labels, vals, w, h, d.series[0]?.name, true, undefined, { indices: labels.map((_, i) => src(i)) })
       }
       return s
     }
@@ -2125,13 +2135,13 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       const rowH = Math.max(10, Math.min(16, (h - top - 44) / Math.max(topRows.length, 1)))
       const panelH = 18 + topRows.length * rowH
       const px = Math.max(8, w - pw2 - 8), py = Math.max(top + 2, h - 24 - panelH)
-      const panel = `<rect x="${px}" y="${py}" width="${pw2}" height="${panelH}" rx="10" fill="${BG}" opacity=".94" stroke="#d7e1ea"/>`
+      const panel = `<g data-facing-panel="1"><rect x="${px}" y="${py}" width="${pw2}" height="${panelH}" rx="10" fill="${BG}" opacity=".94" stroke="#d7e1ea"/>`
         + `<text x="${px + 8}" y="${py + 13}" class="l" style="font-size:9px;font-weight:700;letter-spacing:.04em">FACING VIEWER</text>`
         + (labels.length > topRows.length ? `<text x="${px + pw2 - 8}" y="${py + 13}" text-anchor="end" class="l" style="font-size:8.5px">+${labels.length - topRows.length} more</text>` : '')
         + topRows.map((i, r) => (r === 0
           ? `<rect x="${px + 4}" y="${py + 16}" width="${pw2 - 8}" height="${rowH}" rx="5" fill="rgba(17,141,255,.14)"/>` : '')
           + `<text x="${px + 8}" y="${py + 16 + r * rowH + rowH - 3}" class="l" style="font-size:9.5px;${r === 0 ? 'font-weight:700' : ''}">${esc(fitText(`${labels[i]}:`, pw2 - 52, 9))}</text>`
-          + `<text x="${px + pw2 - 8}" y="${py + 16 + r * rowH + rowH - 3}" text-anchor="end" class="l" style="font-size:10px;font-weight:700">${esc(fmtSeries(d.series[0]?.name, vals[i] ?? 0))}</text>`).join('')
+          + `<text x="${px + pw2 - 8}" y="${py + 16 + r * rowH + rowH - 3}" text-anchor="end" class="l" style="font-size:10px;font-weight:700">${esc(fmtSeries(d.series[0]?.name, vals[i] ?? 0))}</text>`).join('') + `</g>`
       const legendSvg = powerba
         ? `<defs><linearGradient id="globe-grad" x1="0" x2="1"><stop offset="0" stop-color="rgba(17,141,255,.25)"/><stop offset="1" stop-color="rgba(17,141,255,1)"/></linearGradient></defs>`
           + `<text x="10" y="${h - 10}" class="l" style="font-size:9.5px">0</text>`
@@ -2629,18 +2639,19 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
       const n = vals.length
       const legendRows = Math.ceil(Math.min(labels.length, 6) / (w < 340 ? 2 : 3))
       const legendH = legendRows * 15 + 10
-      const R = Math.max(12, Math.min(w, h - top - legendH) / 2 - 10)
+      const R = Math.max(12, Math.min(w, h - top - legendH) / 2 - (DESIGN === 'Glow' ? 18 : 10))
       // Hole wide enough for the counting centre (value + label)
       // without spilling over the petals in a short editor visual.
       const hole = Math.max(16, R * 0.42)
       const cy = top + (h - top - legendH) / 2
       const pt = (r: number, a: number) => `${(cx + r * Math.cos(a)).toFixed(1)},${(cy + r * Math.sin(a)).toFixed(1)}`
       return vals.map((v, i) => {
-        const a0 = (i / n) * Math.PI * 2 - Math.PI / 2, a1 = ((i + 1) / n) * Math.PI * 2 - Math.PI / 2
+        const gap = Math.min(0.035, Math.PI / Math.max(n, 1) * 0.18)
+        const a0 = (i / n) * Math.PI * 2 - Math.PI / 2 + gap, a1 = ((i + 1) / n) * Math.PI * 2 - Math.PI / 2 - gap
         const r = hole + (R - hole) * (Math.abs(v) / max)
         const share = magTotal > 0 ? ((Math.abs(v) / magTotal) * 100).toFixed(1) : '0.0'
         const fill = DESIGN === 'Mono' ? monoFor(i) : PAL[i % 10]
-        const glow = DESIGN === 'Glow' ? `;filter:drop-shadow(0 0 5px ${fill}) drop-shadow(0 0 14px ${fill})` : ''
+        const glow = DESIGN === 'Glow' ? `;filter:drop-shadow(0 0 7px ${fill})` : ''
         return `<path class="pop datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" data-radius="${r.toFixed(1)}" data-hole="${hole.toFixed(1)}" style="animation-delay:${i * 60}ms${glow}" d="M${pt(hole, a0)} L${pt(r, a0)} A${r.toFixed(1)},${r.toFixed(1)} 0 0 1 ${pt(r, a1)} L${pt(hole, a1)} A${hole.toFixed(1)},${hole.toFixed(1)} 0 0 0 ${pt(hole, a0)} Z" fill="${fill}" opacity=".88" stroke="#fff" stroke-width="2"><title>${esc(String(labels[i] ?? ''))}: ${fmtSeries(d.series[0]?.name, v)} · ${share}%</title></path>`
       }).join('')
         + (() => {
@@ -2648,7 +2659,7 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
           const centreFs = Math.max(8, Math.min(15, (hole * 1.8) / Math.max(1, centreText.length * 0.62)))
           return `<text class="pie-center" data-value="${total}" data-format="${esc(fmtStringFor(d.series[0]?.name, total))}" data-label="${esc(d.series[0]?.name ?? 'Total')}" x="${cx}" y="${cy}" text-anchor="middle" font-size="${centreFs.toFixed(1)}"><title>${esc(centreText)}</title>${esc(fitText(centreText, hole * 1.85, centreFs))}</text><text class="pie-center-label" x="${cx}" y="${cy + Math.max(11, centreFs)}" text-anchor="middle">${esc(fitText(d.series[0]?.name ?? 'Total', hole * 1.8, 10))}</text>`
         })()
-        + legend(labels, vals, w, h, d.series[0]?.name, true)
+        + legend(labels, vals, w, h, d.series[0]?.name, true, labels.map((_, i) => DESIGN === 'Mono' ? monoFor(i) : PAL[i % 10]), { indices: labels.map((_, i) => src(i)) })
     }
     case 'activity': {
       const semi = DESIGN === 'Semi', sweep = DESIGN === '270°' ? 0.75 : semi ? 0.5 : 1
@@ -2783,7 +2794,7 @@ function globeLegendLayout(labels: string[], vals: number[], w: number, h: numbe
   return { order, perRow, shownCount, rows, legendH: rows * 15 + 10 }
 }
 
-function legend(labels: string[], vals: number[], w: number, h: number, seriesName?: string, share: boolean | 'max' = false, colors?: string[], opts?: { shownCount?: number; perRow?: number }): string {
+function legend(labels: string[], vals: number[], w: number, h: number, seriesName?: string, share: boolean | 'max' = false, colors?: string[], opts?: { shownCount?: number; perRow?: number; indices?: number[] }): string {
   const perRow = opts?.perRow ?? (w < 340 ? 2 : 3), cw = (w - 24) / perRow
   // Short cards: fewer legend rows (the rest is "+N more"), never a band
   // that starts above the plot or off the card.
@@ -2809,7 +2820,7 @@ function legend(labels: string[], vals: number[], w: number, h: number, seriesNa
     + items.map((_lab, i) => {
       const x = 12 + (i % perRow) * cw, y = bandY + Math.floor(i / perRow) * 15
       const text = texts[i]
-      return `<rect x="${x}" y="${y}" width="9" height="9" rx="2" fill="${colors?.[i] ?? colorFor(i)}"/><text x="${x + 13}" y="${y + 8}" class="l" style="font-size:${fs.toFixed(1)}px"><title>${esc(text)}</title>${esc(fitText(text, cw - 20, fs))}</text>`
+      return `<g data-legend-index="${opts?.indices?.[i] ?? i}" style="cursor:pointer"><rect x="${x}" y="${y}" width="9" height="9" rx="2" fill="${colors?.[i] ?? colorFor(i)}"/><text x="${x + 13}" y="${y + 8}" class="l" style="font-size:${fs.toFixed(1)}px"><title>${esc(text)}</title>${esc(fitText(text, cw - 20, fs))}</text></g>`
     }).join('')
     // "+N more" is its own untruncated note, not a suffix fitText eats.
     + (hidden > 0 ? `<text x="${w - 10}" y="${bandY - 6}" text-anchor="end" class="l">+${hidden} more</text>` : '')
@@ -3959,7 +3970,12 @@ export function hoverIndexAt(
         : 0.75 + (1 - py) / 8
     }
     // Equal-sector / equal-node charts: sector by angle, never by share.
-    if (chart === 'rose') return clampSlot(frac)
+    if (chart === 'rose') {
+      const slot = clampSlot(frac)
+      const maxShare = Math.max(...points.map((pt) => pt.share ?? 0), 1e-9)
+      const petalR = inner + (R - inner) * ((points[slot]?.share ?? 0) / maxShare)
+      return dist <= petalR + 4 ? slot : null
+    }
     if (chart === 'radar' || chart === 'chord' || chart === 'network' || chart === 'globe' || chart === 'globebklit')
       return (Math.round(frac * n) % n) + 0
     if (chart === 'sunburst') {
