@@ -10,7 +10,7 @@
   import { NOT_AVAILABLE } from '../../lib/shell'
   import { GALLERY, galleryEntry, visualKind } from '../../lib/visuals'
   import { chartIconSvg } from '../../lib/chartIcons'
-  import { ANIMATED_CHARTS, ANIMATED_EFFECTS, ANIMATED_THEMES, ANIMATED_UTILITIES, FIDELITY, GAUGE_VARIANTS, animatedFor, cleanUtilities, designsFor, getStyle, onStyleChange, setStyle, styleChangeAffects } from '../../lib/animated'
+  import { ANIMATED_CHARTS, ANIMATED_EFFECTS, ANIMATED_THEMES, ANIMATED_UTILITIES, FIDELITY, GAUGE_VARIANTS, animatedFor, cleanUtilities, designsFor, getStyle, onStyleChange, resetStyleChart, setStyle, styleChangeAffects } from '../../lib/animated'
 
   const wellCache = new Map<string, VisualWellOut[]>()
 
@@ -33,6 +33,7 @@
     onedited,
     onstatus,
     oncollapse,
+    defaultFidelity = false,
   }: {
     visual: VisualDto | null
     page: PageDto | null
@@ -46,6 +47,7 @@
     onstatus?: (message: string, isError?: boolean) => void
     /** Clicking the already-active tab collapses the pane (Desktop). */
     oncollapse?: () => void
+    defaultFidelity?: boolean
   } = $props()
 
   let tab = $state<'build' | 'format'>('build')
@@ -76,12 +78,12 @@
   $effect(() => onStyleChange((key) => { if (!visual || !page || !reportName || styleChangeAffects(key, reportName, page.name, visual.name)) styleVersion++ }))
   const visualStyle = $derived.by(() => {
     void styleVersion
-    return visual && page && reportName ? getStyle(reportName, page.name, visual.name) : null
+    return visual && page && reportName ? getStyle(reportName, page.name, visual.name, defaultFidelity) : null
   })
 
   function applyAnimated(patch: Partial<{ chart: string | null; effect: string | null; gaugeVariant: string | null; design: string | null; theme: string | null; utilities: string[] }>) {
     if (!canEdit || !visual || !page || !reportName) return
-    const current = getStyle(reportName, page.name, visual.name)
+    const current = getStyle(reportName, page.name, visual.name, defaultFidelity)
     setStyle(reportName, page.name, visual.name, { ...current, ...patch, mode: 'animated' })
     onstatus?.('Animated style applied to the selected visual', false)
   }
@@ -102,7 +104,7 @@
   // the previous visual must not label the new visual's fields.
   const wellRows = $derived(
     pendingType
-      ? buildWellRows(visual && visual.visualType === pendingType ? visual.fields : [], fallbackWellSpecs(pendingType))
+      ? buildWellRows(visual?.fields ?? [], fallbackWellSpecs(pendingType))
       : visual && wellSpecsType === visual.visualType ? buildWellRows(visual.fields, wellSpecs) : [],
   )
 
@@ -110,9 +112,10 @@
   // wells in view instead of leaving them below the animated gallery.
   $effect(() => {
     const id = visual?.id ?? null
-    const fresh = id !== null && id !== lastVisualId && (visual?.fields.length ?? 0) === 0
+    const changed = id !== null && id !== lastVisualId
     lastVisualId = id
-    if (!fresh) return
+    if (!changed) return
+    insertMode = false
     tab = 'build'
     requestAnimationFrame(() => wellsEl?.scrollIntoView({ block: 'start', behavior: 'smooth' }))
   })
@@ -192,6 +195,7 @@
     pendingType = visualType
     const done = () => { if (pendingType === visualType) pendingType = null }
     if (visual && !insertMode && !visual.isGroup) {
+      if (reportName) resetStyleChart(reportName, page.name, visual.name, defaultFidelity)
       void runOp(
         () => ops.reportVisualChangeType({ docId, report: reportName ?? undefined, page: page.name, visual: visual.name, visualType }),
         `Changed visual to ${label}`,
@@ -228,7 +232,7 @@
           field: selectedField.ref,
         }),
       `Added ${selectedField.label} to ${displayName}`,
-    )
+    ).then(() => requestAnimationFrame(() => wellsEl?.scrollIntoView({ block: 'start', behavior: 'smooth' })))
   }
 
   function removeBound(role: string, index: number, label: string) {
@@ -492,7 +496,7 @@
             <select
               disabled={!canEdit || !visual || !page || !reportName}
               value={visualStyle?.design ?? designsFor(currentChart)[0]}
-              onchange={(e) => applyAnimated({ chart: currentChart, design: (e.currentTarget as HTMLSelectElement).value })}
+              onchange={(e) => applyAnimated({ design: (e.currentTarget as HTMLSelectElement).value })}
             >
               {#each designsFor(currentChart) as v (v)}<option value={v}>{v}</option>{/each}
             </select>
@@ -502,7 +506,7 @@
             <select
               disabled={!canEdit || !visual || !page || !reportName}
               value={visualStyle?.theme ?? 'Default'}
-              onchange={(e) => applyAnimated({ chart: currentChart, theme: (e.currentTarget as HTMLSelectElement).value })}
+              onchange={(e) => applyAnimated({ theme: (e.currentTarget as HTMLSelectElement).value })}
             >
               {#each Object.keys(ANIMATED_THEMES) as v (v)}<option value={v}>{v}</option>{/each}
             </select>
