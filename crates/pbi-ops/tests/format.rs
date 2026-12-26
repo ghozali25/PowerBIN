@@ -162,8 +162,25 @@ async fn catalog_of_a_visual_type_without_a_document() {
             json!({"visualType": "slicer"}),
         )
         .await;
-    assert_eq!(slicer["supported"], false);
-    assert_eq!(slicer["properties"], json!([]));
+    // The classic slicer joined the slice in round five: Style
+    // (List/Dropdown) and Select all under Slicer settings.
+    assert_eq!(slicer["supported"], true);
+    let style = prop(&slicer, "data.mode");
+    assert_eq!(style["kind"], "enum");
+    assert_eq!(style["section"], "Slicer settings");
+    assert_eq!(style["family"], "slicer");
+    assert_eq!(style["default"], "Basic");
+    assert_eq!(
+        style["options"],
+        json!([
+            {"value": "Basic", "label": "List"},
+            {"value": "Dropdown", "label": "Dropdown"},
+        ])
+    );
+    let select_all = prop(&slicer, "selection.selectAllCheckboxEnabled");
+    assert_eq!(select_all["kind"], "bool");
+    assert_eq!(select_all["section"], "Slicer settings");
+    assert_eq!(select_all["default"], false);
     let err = r
         .try_run("report.visual.formatCatalog", json!({}))
         .await
