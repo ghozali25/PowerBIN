@@ -203,6 +203,7 @@ Flags: **M** mutates an open document (ordered per document) · **L** long-runni
 | [`report.visual.copyFormat`](#reportvisualcopyformat) | Format painter: copies a visual's formatting objects onto another visual as one undoable edit. | M A |
 | [`report.visual.setSyncGroup`](#reportvisualsetsyncgroup) | Puts every slicer over the same field(s) into one sync group (or removes the group), so a selection on one page applies on all, as one undoable edit. | M A |
 | [`report.filter.clear`](#reportfilterclear) | Clears one report, page or visual filter card's condition (the card stays, showing (All)) as one undoable edit. | M A |
+| [`report.filter.add`](#reportfilteradd) | Adds an (All) filter card for a field at report, page or visual scope, as one undoable edit. | M A |
 | [`report.bookmark.add`](#reportbookmarkadd) | Adds a bookmark capturing the current page and its slicer selections, as one undoable edit. | M A |
 | [`report.page.update`](#reportpageupdate) | Sets a page's size, background color and wallpaper color as one undoable edit. | M A |
 | [`report.state.persist`](#reportstatepersist) | Writes the applied slicer selections and changed filters into the report as one undoable edit, so a save keeps them; refused when persistent filters are off. | M A |
@@ -6395,6 +6396,38 @@ Result:
 Examples:
 
 - Clear the page's Region filter: `{"docId":"d1","page":"1","scope":"page","filter":"Region"}`
+
+### `report.filter.add`
+
+**Add a filter card.** Adds an (All) filter card for a field at report, page or visual scope, as one undoable edit.
+
+_mutates the document, agent-safe; since 0.6.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `report` (optional) | string \| null |  |
+| `page` (optional) | string \| null |  |
+| `visual` (optional) | string \| null |  |
+| `scope` | string | `report`, `page` or `visual`. |
+| `field` | string | `Table[Field]` or `[Measure]`. |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `filter` | string | The filter card that was cleared (it stays, showing (All)). |
+| `scope` | string |  |
+
+Examples:
+
+- Add a page Region filter: `{"docId":"d1","page":"1","scope":"page","field":"Sales[Region]"}`
 
 ### `report.bookmark.add`
 
