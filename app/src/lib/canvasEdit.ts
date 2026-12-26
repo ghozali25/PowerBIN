@@ -103,14 +103,61 @@ export function keyboardEdit(
   return changed ? { kind: modifiers.altKey ? 'resize' : 'move', rect: next } : null
 }
 
-/** Staggered default placement for a newly inserted visual inside page bounds. */
-export function nextVisualPlacement(page: { width: number; height: number; count: number }): VisualRect {
-  const width = Math.min(360, Math.max(MIN_VISUAL_SIZE, Math.round(page.width)))
-  const height = Math.min(240, Math.max(MIN_VISUAL_SIZE, Math.round(page.height)))
-  const step = page.count % 6
-  const x = Math.round(clamp(24 + step * 24, 0, Math.max(0, page.width - width)))
-  const y = Math.round(clamp(24 + step * 24, 0, Math.max(0, page.height - height)))
-  return { x, y, width, height }
+/**
+ * Placement for a newly inserted visual: the first free slot that does not
+ * overlap an existing visual (candidates at the margin and just past each
+ * existing visual's edges, top-left first), shrinking the default size
+ * when the page is crowded. Only a completely full page falls back to the
+ * least-overlapping slot.
+ */
+export function nextVisualPlacement(page: {
+  width: number
+  height: number
+  count: number
+  existing?: VisualRect[]
+  widthWanted?: number
+  heightWanted?: number
+}): VisualRect {
+  const existing = (page.existing ?? []).filter((r) => r.width > 0 && r.height > 0)
+  const overlaps = (r: VisualRect) =>
+    existing.some((e) => r.x < e.x + e.width && e.x < r.x + r.width && r.y < e.y + e.height && e.y < r.y + r.height)
+  const sizes: Array<[number, number]> = [
+    [page.widthWanted ?? 360, page.heightWanted ?? 240],
+    [300, 200],
+    [240, 160],
+    [180, 120],
+  ]
+  for (const [wantedW, wantedH] of sizes) {
+    const width = Math.min(wantedW, Math.max(MIN_VISUAL_SIZE, Math.round(page.width)))
+    const height = Math.min(wantedH, Math.max(MIN_VISUAL_SIZE, Math.round(page.height)))
+    const xs = [...new Set([24, ...existing.map((e) => Math.round(e.x + e.width + 16))])].sort((a, b) => a - b)
+    const ys = [...new Set([24, ...existing.map((e) => Math.round(e.y + e.height + 16))])].sort((a, b) => a - b)
+    for (const y of ys) {
+      for (const x of xs) {
+        const rect = { x, y, width, height }
+        if (x + width <= page.width - 8 && y + height <= page.height - 8 && !overlaps(rect)) return rect
+      }
+    }
+  }
+  // Full page: least overlap on a coarse grid, smallest size.
+  const width = Math.min(180, Math.max(MIN_VISUAL_SIZE, Math.round(page.width)))
+  const height = Math.min(120, Math.max(MIN_VISUAL_SIZE, Math.round(page.height)))
+  let best: VisualRect = { x: 24, y: 24, width, height }
+  let bestArea = Number.POSITIVE_INFINITY
+  for (let y = 24; y + height <= page.height - 8; y += 24) {
+    for (let x = 24; x + width <= page.width - 8; x += 24) {
+      const area = existing.reduce((sum, e) => {
+        const ox = Math.max(0, Math.min(x + width, e.x + e.width) - Math.max(x, e.x))
+        const oy = Math.max(0, Math.min(y + height, e.y + e.height) - Math.max(y, e.y))
+        return sum + ox * oy
+      }, 0)
+      if (area < bestArea) {
+        bestArea = area
+        best = { x, y, width, height }
+      }
+    }
+  }
+  return best
 }
 
 /** Merges backend `WellMetadata` specs with bound visual fields and 0-based per-role indices. */

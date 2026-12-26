@@ -1541,8 +1541,13 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
           const mag1 = Math.max(...vals.map(Math.abs), 0)
           const mag2 = Math.max(...vals2.map(Math.abs), 0)
           const dual = mag1 > 0 && mag2 > 0 && (mag1 / mag2 > 20 || mag2 / mag1 > 20)
-          const lo2 = dual ? Math.min(0, ...vals2) : llo
-          const hi2 = dual ? Math.max(0, ...vals2) || 1 : lhi
+          // Zoom the secondary axis to its range (zero baseline
+          // flattened the invoice line); ticks label the real range.
+          const rawLo2 = Math.min(...vals2)
+          const rawHi2 = Math.max(...vals2)
+          const range2 = Math.max(rawHi2 - rawLo2, Math.abs(rawHi2) * 0.05, 1)
+          const lo2 = dual ? Math.max(0, rawLo2 - range2 * 0.35) : llo
+          const hi2 = dual ? rawHi2 + range2 * 0.35 : lhi
           const lp = pts(vals2, a.L, a.pw, a.T, a.ph, hi2, lo2)
           s += `<path class="line" d="${pathOf(lp)}" fill="none" stroke="${PAL[2]}" stroke-width="2.5"><title>${esc(d.series[1]?.name ?? '')}</title></path>`
             + lp.map((q, i) => `<circle class="pop datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${vals2[i] ?? 0}" cx="${q[0]}" cy="${q[1]}" r="3" fill="${PAL[2]}" stroke="#fff" stroke-width="1.5"><title>${esc(labels[i] ?? '')} · ${esc(d.series[1]?.name ?? '')}: ${fmtSeries(d.series[1]?.name, vals2[i] ?? 0)}</title></circle>`).join('')

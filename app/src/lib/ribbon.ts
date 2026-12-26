@@ -128,8 +128,12 @@ export interface RibbonActions {
   convertStyle: (mode: 'fidelity' | 'animated') => void
   /** Share > Publish (web): publish the open document as a shareable dashboard. */
   publish: () => void
-  /** Get data: open a Power BI file from disk / upload. */
+  /** Get data: import an Excel workbook or CSV as a new table. */
   getData: () => void
+  /** Get data from a Google Sheets / Excel online link. */
+  getDataUrl: () => void
+  /** Open a Power BI file from disk / upload. */
+  openPowerBi: () => void
   /** Recent sources: the File backstage with recent files. */
   recentSources: () => void
   /** Insert → New page. */
@@ -236,9 +240,8 @@ export interface RibbonContext {
 
 /** Honest explanations for commands PowerBIN cannot run; clicking the button shows this. */
 export const UNAVAILABLE_REASONS: Record<string, string> = {
-  excel: 'Excel workbook import is not available in PowerBIN: it opens Power BI files (PBIX/PBIP/PBIT/TMDL) offline. Alternative: load a CSV via Transform data → Load CSV manually, or Enter data for a small table.',
   onelake: 'OneLake catalog needs a Microsoft Fabric account and network access; PowerBIN is offline/self-hosted and cannot connect to OneLake. Alternative: download the file and open it with Get data.',
-  'sql-server': 'Live SQL Server connections are not available in PowerBIN (offline engine, no network database access). Alternative: export the data to CSV and use Transform data → Load CSV manually, or refresh through a blob map.',
+  'sql-server': 'Live SQL Server connections are not available in PowerBIN (offline engine, no network database access). Alternative: export the data to CSV and use Get data, or refresh through a blob map.',
   dataverse: 'Dataverse needs a Microsoft Power Platform account and network access; PowerBIN cannot connect to it. Alternative: export to CSV/PBIX and open it with Get data.',
   sensitivity: 'Sensitivity labels are a Microsoft 365 / Purview feature; PowerBIN has no M365 account to apply them. Your file stays unlabelled and fully usable offline.',
   publish: 'Publish needs the PowerBIN web server: open this dashboard on your PowerBIN site, then Share → Publish gives it a shareable URL. The desktop app has no server to publish to.',
@@ -338,8 +341,19 @@ function data(ctx: RibbonContext): RibbonGroup {
   return group(
     'data',
     'Data',
-    button('get-data', 'Get data', 'getData', { enabled: ctx.hasBackend && !ctx.readOnlyReason, title: ctx.readOnlyReason ?? 'Get data: open a Power BI file (PBIX, PBIP, PBIT, TMDL)', unavailable: ctx.readOnlyReason ?? 'Get data needs the PowerBIN backend (desktop app or web server).', onclick: ctx.act.getData }),
-    off('excel', 'Excel workbook', 'excel'),
+    button('get-data', 'Get data', 'getData', {
+      enabled: ctx.hasBackend && !ctx.readOnlyReason,
+      split: true,
+      title: ctx.readOnlyReason ?? 'Get data: Excel workbook, CSV, Google Sheets / Excel online link, or a Power BI file',
+      unavailable: ctx.readOnlyReason ?? 'Get data needs the PowerBIN backend (desktop app or web server).',
+      onclick: ctx.act.getData,
+      menu: [
+        { label: 'Excel workbook / CSV file…', icon: 'excel', enabled: ctx.hasBackend && !ctx.readOnlyReason, unavailable: ctx.readOnlyReason ?? undefined, onclick: ctx.act.getData },
+        { label: 'Google Sheets / Excel online link…', icon: 'getData', enabled: ctx.hasBackend && !ctx.readOnlyReason, unavailable: ctx.readOnlyReason ?? undefined, onclick: ctx.act.getDataUrl },
+        { label: 'Power BI file (PBIX, PBIP, PBIT, TMDL)…', icon: 'getData', enabled: ctx.hasBackend && !ctx.readOnlyReason, unavailable: ctx.readOnlyReason ?? undefined, onclick: ctx.act.openPowerBi },
+      ],
+    }),
+    button('excel', 'Excel workbook', 'excel', { enabled: ctx.hasBackend && !ctx.readOnlyReason, title: ctx.readOnlyReason ?? 'Import an Excel workbook (.xlsx) or CSV as a new table', unavailable: ctx.readOnlyReason ?? 'Excel import needs the PowerBIN backend (desktop app or web server).', onclick: ctx.act.getData }),
     off('onelake', 'OneLake catalog', 'onelake'),
     off('sql-server', 'SQL Server', 'sqlServer'),
     enterData(ctx),
@@ -351,15 +365,16 @@ function data(ctx: RibbonContext): RibbonGroup {
 function queries(ctx: RibbonContext): RibbonGroup {
   const { act } = ctx
   const menu: MenuItem[] = [
-    { label: 'Transform data', icon: 'transformData', enabled: ctx.localModel && !ctx.readOnlyReason, title: ctx.readOnlyReason ?? 'Power Query Editor (read-only): M queries, parameters, DAX', unavailable: ctx.readOnlyReason ?? undefined, onclick: act.transformData },
+    { label: 'Transform data', icon: 'transformData', enabled: ctx.localModel && !ctx.readOnlyReason, title: ctx.readOnlyReason ?? 'Power Query Editor: transform imported tables, M queries, parameters, DAX', unavailable: ctx.readOnlyReason ?? undefined, onclick: act.transformData },
     { label: 'Data source settings', icon: 'blob', enabled: ctx.hasBackend && !ctx.refreshing && !ctx.readOnlyReason, title: ctx.readOnlyReason ?? 'Blob map…: AzureStorage.Blobs URLs → local files (no network)', unavailable: ctx.readOnlyReason ?? undefined, onclick: act.chooseBlobMap },
     ...(ctx.blobMap?.path ? [{ label: 'Stop using the blob map', icon: 'close' as const, enabled: !ctx.refreshing, onclick: act.clearBlobMap }] : []),
-    { label: 'Edit parameters', icon: 'parameter', enabled: ctx.hasParameters && !ctx.readOnlyReason, title: ctx.readOnlyReason ?? 'Show the parameters (read-only)', unavailable: ctx.readOnlyReason ?? undefined, onclick: act.editParameters },
+    { label: 'Edit parameters', icon: 'parameter', enabled: ctx.hasParameters && !ctx.readOnlyReason, title: ctx.readOnlyReason ?? 'Show the parameters', unavailable: ctx.readOnlyReason ?? undefined, onclick: act.editParameters },
     { separator: true, label: '' },
-    { header: true, label: 'Load CSV manually…' },
+    { header: true, label: 'Load CSV' },
+    { label: 'New table from CSV / Excel…', icon: 'csv', enabled: ctx.hasBackend && !ctx.refreshing && !ctx.readOnlyReason, unavailable: ctx.readOnlyReason ?? undefined, onclick: act.getData },
     ...(ctx.csvTables.length > 0
-      ? ctx.csvTables.map((t): MenuItem => ({ label: t, icon: 'csv', enabled: ctx.hasBackend && !ctx.refreshing && !ctx.readOnlyReason, unavailable: ctx.readOnlyReason ?? (ctx.refreshing ? 'A refresh is running; wait for it to finish.' : 'Load CSV needs the PowerBIN backend.'), onclick: () => act.loadCsv(t) }))
-      : [{ label: 'No table can load a CSV', enabled: false, unavailable: 'No table in this model can load a CSV manually (calculated tables cannot). Open a model with imported tables first.' }]),
+      ? ctx.csvTables.map((t): MenuItem => ({ label: `Replace ${t}…`, icon: 'csv', enabled: ctx.hasBackend && !ctx.refreshing && !ctx.readOnlyReason, unavailable: ctx.readOnlyReason ?? (ctx.refreshing ? 'A refresh is running; wait for it to finish.' : 'Load CSV needs the PowerBIN backend.'), onclick: () => act.loadCsv(t) }))
+      : []),
   ]
   return group(
     'queries',
@@ -368,7 +383,7 @@ function queries(ctx: RibbonContext): RibbonGroup {
       enabled: ctx.localModel && !ctx.readOnlyReason,
       split: true,
       menu,
-      title: ctx.readOnlyReason ?? 'Transform data: the Power Query Editor (read-only). The arrow has Data source settings (blob map), Edit parameters and Load CSV manually…',
+      title: ctx.readOnlyReason ?? 'Transform data: the Power Query Editor. The arrow has Data source settings (blob map), Edit parameters and Load CSV…',
       unavailable: ctx.readOnlyReason ?? undefined,
       onclick: act.transformData,
     }),
