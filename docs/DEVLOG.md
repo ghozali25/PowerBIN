@@ -7,6 +7,24 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 
 ## 2026-12-26
 
+### Geo facing panel + donut/centre counters
+- **What**: live audit of 3a221c9 fixes. Panel title is
+  FACING VIEWER everywhere, plain names, all facing entries
+  in a scrolling panel clear of the pins, `Name: value`
+  format; island and catalog globes open facing their data
+  (1.8s hold) before idle auto-rotate; bullet hit area and
+  catalog pin hover fixed; editor palette geo tiles get
+  distinct icons and visible labels. Donut hover pops/glows
+  the slice and dims the rest in catalog and SVG (short
+  editor donut hover geometry now matches its drawing);
+  ChartStatFlow centres (donut, ring, radial, sunburst,
+  gauge) count from 0, catalog centres count with entrance
+  progress, SVG radial gains its centre counter.
+- **Proof**: app check 325/325, build, PC screenshots in
+  globe-3jenis (donut before/after/hover, counter mid-way
+  1.14T of 1.56T, Designs globes, viewer donut, editor
+  palette). Store map viewer not re-shot locally.
+
 ### Globe abbreviations removed
 - **What**: king dropped the `Name (ABBR)` labels. Facing
   panel, legend, and marker tooltips show plain names again

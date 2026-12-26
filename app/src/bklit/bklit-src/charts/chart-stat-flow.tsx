@@ -1,7 +1,7 @@
 "use client";
 
 import NumberFlow from "@number-flow/react";
-import { type ReactNode, useMemo, useSyncExternalStore } from "react";
+import { type ReactNode, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { cn } from "@/lib/utils";
 
 /** Subset of `Intl.NumberFormatOptions` supported by NumberFlow */
@@ -101,9 +101,18 @@ export function ChartStatFlow({
   icon,
 }: ChartStatFlowProps) {
   const numberFlowReady = useNumberFlowElementReady();
+  /* Counter counts up from 0 on entry/replay (donut, ring, radial,
+     sunburst and gauge centres, counting headers), then NumberFlow
+     counts between values on hover/filter. Starting at the final
+     value made every centre appear static on load. */
+  const [countedValue, setCountedValue] = useState(0);
+  useEffect(() => {
+    const id = requestAnimationFrame(() => setCountedValue(value));
+    return () => cancelAnimationFrame(id);
+  }, [value]);
   const staticValue = useMemo(
-    () => formatStatValue(value, formatOptions, prefix, suffix),
-    [value, formatOptions, prefix, suffix]
+    () => formatStatValue(countedValue, formatOptions, prefix, suffix),
+    [countedValue, formatOptions, prefix, suffix]
   );
 
   return (
@@ -120,7 +129,7 @@ export function ChartStatFlow({
             isolate
             prefix={prefix}
             suffix={suffix}
-            value={value}
+            value={countedValue}
             willChange
           />
         ) : (

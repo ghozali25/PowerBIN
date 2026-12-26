@@ -495,8 +495,15 @@
         } else if (el.tagName === 'circle') {
           el.style.transformOrigin = 'center'
           el.style.transform = 'scale(1.7)'
+        } else if (el.dataset.mid !== undefined) {
+          // Donut/pie slice: pop outward along its mid angle with a
+          // glow, the bklit translate hover, not a centre scale.
+          const mid = Number(el.dataset.mid)
+          el.style.transformOrigin = 'center'
+          el.style.transform = `translate(${Math.cos(mid) * 8}px, ${Math.sin(mid) * 8}px) scale(1.02)`
+          el.style.filter = 'brightness(1.13) saturate(1.18) drop-shadow(0 0 7px rgba(23,63,95,.45))'
         } else {
-          // Slice / funnel segment / tile: pop from its own centre.
+          // Funnel segment / tile: pop from its own centre.
           el.style.transformOrigin = 'center'
           el.style.transform = 'scale(1.045)'
         }
@@ -515,32 +522,42 @@
     const hp = hoverPoint
     if (!host || reactMode) return
     const mine = ++countToken
-    const animateText = (el: Element, target: number, fmt: string | null) => {
+    const animateText = (el: Element, target: number, fmt: string | null, dur = 450) => {
       const finalText = countUpText(target, target, fmt)
+      const node = el as HTMLElement
       if (reduced()) {
+        node.dataset.shown = String(target)
         setSvgText(el, finalText)
         return
       }
+      // Count from the value currently shown (entrance: 0 -> total;
+      // hover: total -> slice; leave: slice -> total), never restart
+      // from 0 on every hover like the old tick did.
+      const from = Number(node.dataset.shown ?? 0)
       const t0 = performance.now()
       const tick = (t: number) => {
         if (mine !== countToken || !el.isConnected) return
-        const f = Math.min(1, Math.max(0, (t - t0) / 450))
-        const v = target * (1 - Math.pow(1 - f, 3))
+        const f = Math.min(1, Math.max(0, (t - t0) / dur))
+        const v = from + (target - from) * (1 - Math.pow(1 - f, 3))
+        node.dataset.shown = String(v)
         setSvgText(el, f < 1 ? countUpText(v, target, fmt) : finalText)
         if (f < 1) requestAnimationFrame(tick)
       }
       requestAnimationFrame(tick)
       // rAF can stall (background tab): never leave a transient value.
       setTimeout(() => {
-        if (mine === countToken && el.isConnected) setSvgText(el, finalText)
-      }, 700)
+        if (mine === countToken && el.isConnected) {
+          node.dataset.shown = String(target)
+          setSvgText(el, finalText)
+        }
+      }, dur + 250)
     }
     host.querySelectorAll<SVGElement>('svg .bar-label').forEach((el) => {
       const target = Number(el.dataset.value ?? 0)
       el.dataset.text ??= visibleText(el)
       if (hp !== null && Number(el.dataset.index) === hp)
         animateText(el, target, el.dataset.format || null)
-      else setSvgText(el, el.dataset.text)
+      else { delete el.dataset.shown; setSvgText(el, el.dataset.text) }
     })
     const center = host.querySelector<SVGElement>('svg .pie-center')
     const centerLabel = host.querySelector<SVGElement>('svg .pie-center-label')
@@ -558,7 +575,9 @@
         if (centerLabel) { centerLabel.style.opacity = '0'; setSvgText(centerLabel, '') }
         return
       }
-      animateText(center, target, center.dataset.format || null)
+      const entered = center.dataset.entered === '1'
+      center.dataset.entered = '1'
+      animateText(center, target, center.dataset.format || null, entered ? 450 : 950)
       if (solid) {
         center.style.opacity = '1'
         if (centerLabel) centerLabel.style.opacity = '1'
