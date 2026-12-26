@@ -2212,7 +2212,9 @@
 
   async function reportEdited(opts?: { selectVisual?: string }) {
     await afterEdit()
-    if (opts?.selectVisual) selectVisualByName(opts.selectVisual)
+    if (opts?.selectVisual && !selectVisualByName(opts.selectVisual)) {
+      status = { message: 'Visual added, but it could not be selected — click it on the canvas', isError: true }
+    }
   }
 
   function findVisualById(visualId: number) {
@@ -2292,9 +2294,14 @@
       fail(r.error)
       return
     }
-    status = { message: `Added ${visualType} visual — add fields in the Visualizations pane`, isError: false }
     await afterEdit()
-    selectVisualByName(r.value.visual)
+    const selectedNew = selectVisualByName(r.value.visual)
+    status = {
+      message: selectedNew
+        ? `Added ${visualType} visual — add fields in the Visualizations pane`
+        : `Added ${visualType} visual, but it could not be selected — click it on the canvas`,
+      isError: !selectedNew,
+    }
   }
 
   // --- Ribbon wave: Clipboard, Format painter, Quick measure, Insert, Design ---
@@ -3162,9 +3169,11 @@
     else if (result.kind !== 'cancelled') fail(result.error)
   }
 
-  function selectVisualByName(name: string) {
+  function selectVisualByName(name: string): boolean {
     const v = page?.visuals.find((x) => x.name === name)
-    if (v) selectVisual(v.id)
+    if (!v) return false
+    selectVisual(v.id)
+    return true
   }
 
   async function copyLink(url: string) {
