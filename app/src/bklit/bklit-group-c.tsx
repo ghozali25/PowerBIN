@@ -1458,10 +1458,12 @@ function featureCode(f: any): string {
 }
 function featureName(d: Data, f: any): string {
   const code = featureCode(f);
-  return d.destNames?.[code]
+  const raw = d.destNames?.[code]
     || (code === "ARE" ? d.destNames?.UAE : undefined)
     || f?.properties?.label
     || code;
+  // Plain name only, never "OMN · Oman" if a source supplies a prefix.
+  return String(raw).replace(/^[A-Z]{2,3}\s*[·|-]\s*/, "");
 }
 
 /** Centroid of the largest outer ring (same approximation as the old catalog). */
@@ -1727,8 +1729,11 @@ function GlobeFacingPanel({ entries, format, compact }: {
   return (
     <div style={{
       position: "absolute", right: 8, bottom: 8, zIndex: 6,
-      width: small ? 150 : 196, maxWidth: "52%",
-      maxHeight: "calc(100% - 16px)", overflowY: "auto", overflowX: "hidden",
+      // Wide enough for the title + "Salt Lake City: $26.5K" whole
+      // (150px/52% truncated both), height capped so the expanded
+      // panel never covers the top-right zoom controls.
+      width: small ? 196 : 224, maxWidth: "min(72%, 240px)",
+      maxHeight: "calc(100% - 64px)", overflowY: "auto", overflowX: "hidden",
       overscrollBehavior: "contain",
       background: "color-mix(in oklch, var(--background) 94%, transparent)",
       border: "1px solid var(--border, #d7e1ea)", borderRadius: 10,
@@ -1738,8 +1743,7 @@ function GlobeFacingPanel({ entries, format, compact }: {
       <div style={{
         fontSize: 10, fontWeight: 700, letterSpacing: ".04em",
         textTransform: "uppercase", color: "var(--chart-label)",
-        marginBottom: 4, whiteSpace: "nowrap", overflow: "hidden",
-        textOverflow: "ellipsis",
+        marginBottom: 4, whiteSpace: "nowrap",
       }} onClick={small ? () => setOpen(false) : undefined}>{panel.title}</div>
       {panel.rows.map((r, i) => (
         <button
@@ -1757,7 +1761,7 @@ function GlobeFacingPanel({ entries, format, compact }: {
         >
           <span style={{
             whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
-            minWidth: 0,
+            minWidth: 0, flex: 1,
           }}>{r.label}:</span>
           <span style={{ marginLeft: "auto", fontWeight: 700, flex: "none" }}>{format(r.value)}</span>
         </button>
