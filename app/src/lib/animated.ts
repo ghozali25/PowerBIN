@@ -103,6 +103,7 @@ export const ANIMATED_DESIGNS: Record<string, string[]> = {
   activity: ['Full', '270°', 'Semi', 'Pattern fill'],
   slicerpanel: ['Light', 'Dark', 'Navy', 'Mint'],
   linear: ['Linear', 'Bar in Bar', 'Cylinder', 'Thermometer', 'Linear Vertical', 'Bar in Bar Vertical'],
+  rose: ['Rose', 'Glow', 'Mono'],
 }
 export const designsFor = (id: string): string[] => ANIMATED_DESIGNS[id] ?? ['Default', 'Glow', 'Mono']
 
@@ -283,7 +284,7 @@ export const AUTO_ANIMATED: VisualStyle = { mode: 'animated', chart: null, effec
 const KEY = 'powerbin-style-v1'
 type StyleMap = Record<string, VisualStyle>
 let cache: StyleMap | null = null
-const listeners = new Set<() => void>()
+const listeners = new Set<(key: string) => void>()
 
 function load(): StyleMap {
   if (cache) return cache
@@ -312,7 +313,8 @@ export function setStyle(report: string, page: string, visual: string, style: Vi
   // AUTO_ANIMATED, so deleting the key (the old behaviour) would flip
   // Back to Fidelity / Convert Style -> Fidelity straight back to
   // Animated on the next read.
-  map[styleKey(report, page, visual)] = { ...style }
+  const key = styleKey(report, page, visual)
+  map[key] = { ...style }
   // Listeners fire even when the new style equals the old one:
   // re-picking the same Animated chart replays its entrance.
   try {
@@ -320,7 +322,9 @@ export function setStyle(report: string, page: string, visual: string, style: Vi
   } catch {
     /* storage unavailable: style lasts for the session */
   }
-  listeners.forEach((fn) => fn())
+  // Only the target visual (or its page default) re-renders: a style
+  // change on one chart must not replay every KPI count-up.
+  listeners.forEach((fn) => fn(key))
 }
 
 /** Convert a whole page/report: page-level default style (`*` visual).
@@ -334,7 +338,12 @@ export function convertPage(report: string, page: string, mode: 'fidelity' | 'an
   setStyle(report, page, '*', mode === 'animated' ? { mode, chart: null, effect: null, gaugeVariant: null } : FIDELITY)
 }
 
-export function onStyleChange(fn: () => void): () => void {
+/** Whether a style-change key targets this visual (itself or page `*`). */
+export function styleChangeAffects(key: string, report: string, page: string, visual: string): boolean {
+  return key === styleKey(report, page, visual) || key === styleKey(report, page, '*')
+}
+
+export function onStyleChange(fn: (key: string) => void): () => void {
   listeners.add(fn)
   return () => listeners.delete(fn)
 }
@@ -2614,20 +2623,25 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
         ? `<text x="${w - 12}" y="${h - 6}" text-anchor="end" class="l">+${d.series.length - bands} more series</text>` : '')
     }
     case 'rose': {
-      // Nightingale rose: equal sectors, radius by sqrt(value) so petal
-      // AREA is proportional to the value (no baseline offset).
+      // Rose Donut: equal sectors, petal length proportional to the
+      // value (radius linear, not sqrt), annular sectors around a
+      // real donut hole that carries the counting centre.
       const n = vals.length
       const legendRows = Math.ceil(Math.min(labels.length, 6) / (w < 340 ? 2 : 3))
       const legendH = legendRows * 15 + 10
       const R = Math.max(12, Math.min(w, h - top - legendH) / 2 - 10)
+      const hole = Math.max(10, R * 0.34)
       const cy = top + (h - top - legendH) / 2
+      const pt = (r: number, a: number) => `${(cx + r * Math.cos(a)).toFixed(1)},${(cy + r * Math.sin(a)).toFixed(1)}`
       return vals.map((v, i) => {
         const a0 = (i / n) * Math.PI * 2 - Math.PI / 2, a1 = ((i + 1) / n) * Math.PI * 2 - Math.PI / 2
-        const r = R * Math.sqrt(Math.abs(v) / max)
+        const r = hole + (R - hole) * (Math.abs(v) / max)
         const share = magTotal > 0 ? ((Math.abs(v) / magTotal) * 100).toFixed(1) : '0.0'
-        return `<path class="pop datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" style="animation-delay:${i * 60}ms" d="M${cx},${cy} L${cx + r * Math.cos(a0)},${cy + r * Math.sin(a0)} A${r},${r} 0 0 1 ${cx + r * Math.cos(a1)},${cy + r * Math.sin(a1)} Z" fill="${PAL[i % 10]}" opacity=".88" stroke="#fff" stroke-width="2"><title>${esc(String(labels[i] ?? ''))}: ${fmtSeries(d.series[0]?.name, v)} · ${share}%</title></path>`
+        const fill = DESIGN === 'Mono' ? monoFor(i) : PAL[i % 10]
+        const glow = DESIGN === 'Glow' ? `;filter:drop-shadow(0 0 6px ${fill})` : ''
+        return `<path class="pop datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" data-radius="${r.toFixed(1)}" data-hole="${hole.toFixed(1)}" style="animation-delay:${i * 60}ms${glow}" d="M${pt(hole, a0)} L${pt(r, a0)} A${r.toFixed(1)},${r.toFixed(1)} 0 0 1 ${pt(r, a1)} L${pt(hole, a1)} A${hole.toFixed(1)},${hole.toFixed(1)} 0 0 0 ${pt(hole, a0)} Z" fill="${fill}" opacity=".88" stroke="#fff" stroke-width="2"><title>${esc(String(labels[i] ?? ''))}: ${fmtSeries(d.series[0]?.name, v)} · ${share}%</title></path>`
       }).join('')
-        + `<text class="pie-center" data-value="${total}" data-format="${esc(fmtStringFor(d.series[0]?.name, total))}" data-label="${esc(d.series[0]?.name ?? 'Total')}" x="${cx}" y="${cy}" text-anchor="middle" font-size="14" opacity="0" style="paint-order:stroke;stroke:#fff;stroke-width:4px"></text><text class="pie-center-label" x="${cx}" y="${cy + 15}" text-anchor="middle" opacity="0" style="paint-order:stroke;stroke:#fff;stroke-width:3px"></text>`
+        + `<text class="pie-center" data-value="${total}" data-format="${esc(fmtStringFor(d.series[0]?.name, total))}" data-label="${esc(d.series[0]?.name ?? 'Total')}" x="${cx}" y="${cy}" text-anchor="middle" font-size="14">${esc(fmtSeries(d.series[0]?.name, total))}</text><text class="pie-center-label" x="${cx}" y="${cy + 15}" text-anchor="middle">${esc(fitText(d.series[0]?.name ?? 'Total', hole * 1.9, 10))}</text>`
         + legend(labels, vals, w, h, d.series[0]?.name, true)
     }
     case 'activity': {
@@ -3899,7 +3913,7 @@ export function hoverIndexAt(
       cy = top + (height - top - legendH) / 2
       inner = chart === 'ring' ? R * (opts.design === 'Thin' ? 0.8 : opts.design === 'Thick' ? 0.44 : 0.64)
         : chart === 'pie' ? (opts.design === 'Pie' ? 0 : opts.design === 'Donut' ? R * 0.64 : 0)
-        : chart === 'sunburst' ? R * 0.3 : 0
+        : chart === 'sunburst' ? R * 0.3 : chart === 'rose' ? R * 0.34 : 0
     }
     const dx = xFrac * width - cx
     const dy = yFrac * height - cy

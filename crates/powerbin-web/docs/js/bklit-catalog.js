@@ -420,7 +420,7 @@ function pieLike(el,d,ringMode){
      Pie/Exploded get the same counter in a centre badge (Rose
      parity) instead of no counter at all. */
   if(des==='Pie'||des==='Exploded'){
-   ctx.beginPath();ctx.arc(cx,cy,36,0,7);
+   ctx.beginPath();ctx.arc(cx,cy,Math.max(18,R*0.34),0,7);
    ctx.fillStyle=dark()?'rgba(24,24,27,.94)':'rgba(255,255,255,.94)';ctx.fill();
    ctx.strokeStyle=gridC();ctx.lineWidth=1;ctx.stroke()}
   ctx.fillStyle=ink(d);ctx.textAlign='center';ctx.font='800 19px "Segoe UI"';
@@ -1432,8 +1432,21 @@ function globeFacingPanel(el,d,vals,onPick,onHover){
   'background:'+(dark()?'rgba(24,24,27,.94)':'rgba(255,255,255,.95)')+
   ';border:1px solid '+(dark()?'#3f3f46':'#d7e1ea')+';border-radius:10px;padding:7px 8px;'+
   'box-shadow:0 8px 22px rgba(16,24,40,.16);font-family:"Segoe UI",system-ui';
- panel.innerHTML='<div class="gf-title" style="font:700 10px \'Segoe UI\';letter-spacing:.04em;text-transform:uppercase;color:'+
-  (dark()?'#a1a1aa':'#64748b')+';margin-bottom:4px">Facing viewer</div><div class="gf-rows"></div>';
+ panel.innerHTML='<div style="display:flex;align-items:center;gap:6px;margin-bottom:4px">'+
+  '<span class="gf-title" style="flex:1;min-width:0;overflow-wrap:anywhere;font:700 10px \'Segoe UI\';letter-spacing:.04em;text-transform:uppercase;color:'+
+  (dark()?'#a1a1aa':'#64748b')+'">Facing viewer</span>'+
+  '<button type="button" class="gf-close" aria-label="Hide facing viewer panel" title="Hide panel" '+
+  'style="border:0;background:transparent;cursor:pointer;color:inherit;font-size:14px;line-height:1;padding:1px 3px">\u00d7</button></div>'+
+  '<div class="gf-rows"></div>';
+ const chip=document.createElement('button');chip.type='button';chip.textContent='Facing viewer';
+ chip.style.cssText='position:absolute;right:8px;bottom:8px;z-index:6;display:none;'+
+  'background:'+(dark()?'rgba(24,24,27,.94)':'rgba(255,255,255,.95)')+
+  ';border:1px solid '+(dark()?'#3f3f46':'#d7e1ea')+';border-radius:999px;padding:4px 10px;cursor:pointer;'+
+  'font:700 10px \'Segoe UI\';letter-spacing:.04em;text-transform:uppercase;color:'+(dark()?'#a1a1aa':'#64748b');
+ el.appendChild(chip);
+ let panelOpen=true;
+ panel.querySelector('.gf-close').onclick=()=>{panelOpen=false;panel.style.display='none';chip.style.display=''};
+ chip.onclick=()=>{panelOpen=true;chip.style.display='none';panel.style.display=''};
  el.appendChild(panel);
  if(onHover){panel.addEventListener('pointerenter',()=>onHover(true));
   panel.addEventListener('pointerleave',()=>onHover(false))}
@@ -1456,7 +1469,8 @@ function globeFacingPanel(el,d,vals,onPick,onHover){
     if(!facing.length){nearest=true;
      facing=all.sort((a,b)=>b.z-a.z).slice(0,3).sort(byVal)}
    }
-   panel.style.display=facing.length?'':'none';
+   panel.style.display=panelOpen&&facing.length?'':'none';
+   chip.style.display=!panelOpen&&facing.length?'':'none';
    topCode=!nearest&&facing.length?facing[0].f.code:null;
    const title='Facing viewer';
    const key=title+'|'+facing.map(x=>x.f.code).join(',');
@@ -1735,7 +1749,7 @@ function globeBklit(el,d){
   ';background:'+(dark()?'rgba(24,24,27,.9)':'rgba(255,255,255,.9)')+
   ';border-radius:8px;padding:6px 8px';
  const fmt=v=>compact(v);
- legend.innerHTML='<span style="grid-column:1/-1">Destination revenue \u00b7 darker = more</span>'+
+ legend.innerHTML='<span style="grid-column:1/-1;min-width:0;overflow-wrap:anywhere">Destination revenue \u00b7 darker = more</span>'+
   BUCKETS.map((c,i)=>{
   const lo=i?thresholds[i-1]:0,hi=i<4?thresholds[i]:null;
   return `<span style="display:flex;align-items:center;gap:4px;min-width:0;white-space:nowrap;font-size:9.5px">`+
@@ -2231,8 +2245,9 @@ function ridgeChart(el,d){
    ctx.fillText(xLab(m[0]),L+pw*i/(ms.length-1),h-8)})});
 }
 function roseChart(el,d){
- /* True rose (coxcomb), same behaviour as the viewer donut: equal
-    angles, radius by sqrt(value); centre counter counts up on
+ /* Rose Donut, same behaviour as the viewer donut: equal angles,
+    petal length proportional to value around a donut hole; centre
+    counter counts up on
     entry, hovering/tapping a petal or legend row pops it outward
     with a glow, dims the rest, and the counter counts to that
     slice + its name. (Was defined twice; the later static copy
@@ -2255,20 +2270,22 @@ function roseChart(el,d){
   cats.forEach((c,i)=>{const a0=-Math.PI/2+i*sweep+.02,a1=a0+sweep-.04;
    const mid=(a0+a1)/2,off=i===hover?9:0;
    const ox=cx+Math.cos(mid)*off,oy=cy+Math.sin(mid)*off;
-   /* Petals visible from frame one (was white/invisible until
-       the entrance caught up): grow from 35% radius. */
-   const r=R*(0.25+0.75*Math.sqrt(c[1]/max))*(0.35+0.65*p);
+   /* Petals visible from frame one: grow from 35% of petal length.
+      Radius linear in value from the hole edge (not sqrt). */
+   const hole=Math.max(18,R*0.34);
+   const r=hole+(R-hole)*(c[1]/max)*(0.35+0.65*p);
    ctx.save();
    if(hover>=0&&i!==hover)ctx.globalAlpha=.4;
-   if(i===hover){ctx.shadowColor=c[0]==='Other'?'#94a3b8':(d.pal||PAL)[i%10];
-    ctx.shadowBlur=16}
-   ctx.beginPath();ctx.moveTo(ox,oy);ctx.arc(ox,oy,r,a0,a1);ctx.closePath();
+   if(i===hover||d.design==='Glow'){ctx.shadowColor=c[0]==='Other'?'#94a3b8':(d.pal||PAL)[i%10];
+    ctx.shadowBlur=i===hover?16:10}
+   ctx.beginPath();ctx.arc(ox,oy,r,a0,a1);
+   ctx.arc(ox,oy,hole,a1,a0,true);ctx.closePath();
    ctx.fillStyle=c[0]==='Other'?'#94a3b8':(d.pal||PAL)[i%10];ctx.fill();
    ctx.shadowBlur=0;
    ctx.strokeStyle=dark()?'#101014':'#fff';ctx.lineWidth=2;ctx.stroke();
    ctx.restore();
-   geom.cats.push({a0,a1,r})});
-  ctx.beginPath();ctx.arc(cx,cy,36,0,7);
+   geom.cats.push({a0,a1,r,hole})});
+  ctx.beginPath();ctx.arc(cx,cy,Math.max(18,R*0.34),0,7);
   ctx.fillStyle=dark()?'rgba(24,24,27,.94)':'rgba(255,255,255,.94)';ctx.fill();
   ctx.strokeStyle=gridC();ctx.lineWidth=1;ctx.stroke();
   ctx.fillStyle=ink(d);ctx.textAlign='center';ctx.font='800 15px "Segoe UI"';
@@ -2305,7 +2322,7 @@ function roseChart(el,d){
   const dx=x-geom.cx,dy=y-geom.cy,dist=Math.hypot(dx,dy);
   let ang=Math.atan2(dy,dx);if(ang<-Math.PI/2)ang+=Math.PI*2;
   const i=geom.cats.findIndex(c=>ang>=c.a0&&ang<c.a1&&dist<=c.r+12);
-  if(i>=0&&dist>20){setHover(i);
+  if(i>=0&&dist>(geom.cats[i].hole||20)){setHover(i);
    showTip(x,y,`${cats[i][0]} \u00b7 <b>${compact(cats[i][1])}</b> (${(cats[i][1]/total*100).toFixed(1)}%)`)}
   else{setHover(-1);hideTip()}};
  cv.onmousemove=pick;cv.onclick=pick;

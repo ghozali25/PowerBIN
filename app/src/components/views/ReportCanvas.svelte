@@ -7,6 +7,7 @@
   import type { CanvasAction, FilterSpec, PageDto, RenderedPage, ReportDto, TooltipLine, TooltipPage, VisualDto } from '../../lib/backend'
   import type { CanvasInteractionOut } from '../../lib/ops'
   import { contains, parseHit, sanitizeSvg, scrollableAt, wheelPixels, type Hit } from '../../lib/canvas'
+  import { hitIdCandidates, hitIdForPattern, hitPatternOf } from '../../lib/dashboard'
   import { DRILL_COMMANDS, canDrill, drillMenu, drillthroughMenu } from '../../lib/drillthrough'
   import type { DrillActionParam } from '../../lib/ops'
   import type { IconName } from '../../lib/icons'
@@ -397,6 +398,38 @@
     if (!result) return
     accept(result.page)
     if (result.action) onaction?.(result.action)
+  }
+
+  /** Animated-geometry datum click in the editor: select the visual
+   * and cross-filter by that data point (the fidelity hit overlay
+   * sits under the animated layer, so its geometry never matched
+   * e.g. a Rose petal or a sorted bar). */
+  const animatedHitPatterns = new Map<string, string>()
+  let animatedSelected = $state<Record<string, number[]>>({})
+  async function animatedPointClick(visualName: string, index: number, mods: { ctrl: boolean; shift: boolean }) {
+    if (!rendered || readOnly) return
+    selectVisual(visualName)
+    if (drillMode.includes(visualName) && visualInfo.get(visualName)?.drill?.canDrillDown) {
+      void drillAct(report.id, page.id, visualName, 'down', hitIdCandidates(visualName, index)[0])
+      return
+    }
+    const hadCross = rendered.selections.some((sel) => sel.kind === 'crossFilter' && sel.visual === visualName)
+    const known = hitIdForPattern(visualName, index, animatedHitPatterns.get(visualName) ?? null)
+    for (const hitId of hitIdCandidates(visualName, index, known)) {
+      const result = await run(() => backend.canvasClick(report.id, page.id, hitId, mods))
+      if (!result) continue
+      accept(result.page)
+      if (result.action) onaction?.(result.action)
+      const hasCross = (result.page?.selections ?? []).some((sel) => sel.kind === 'crossFilter' && sel.visual === visualName)
+      // Applied (or a re-click cleared it): done. No change at all
+      // means the wrong series/index encoding: try the other one.
+      if (hasCross || hadCross) {
+        animatedSelected = hasCross ? { [visualName]: [index] } : {}
+        const pattern = hitPatternOf(hitId, visualName, index)
+        if (pattern) animatedHitPatterns.set(visualName, pattern)
+        return
+      }
+    }
   }
 
   function onclick(event: MouseEvent) {
@@ -1138,6 +1171,8 @@
               height={Math.max(60, Math.round(info.rect.height))}
               generation={rendered.generation}
               fields={byName.get(info.name)?.fields ?? []}
+              onpointclick={(index, mods) => void animatedPointClick(info.name, index, mods ?? { ctrl: false, shift: false })}
+              selectedPoints={animatedSelected[info.name] ?? null}
             />
             {/key}
           </div>

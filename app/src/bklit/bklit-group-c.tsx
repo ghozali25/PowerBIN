@@ -1507,7 +1507,7 @@ function QuantileLegend({ ramp, thresholds, inline, format = compact }: {
       position: "absolute", left: 10, bottom: 8, zIndex: 6, pointerEvents: "none",
       // Row-wrap, not a 6-row column: in a dashboard-height card the
       // column legend covered the sphere's lower-left quadrant.
-      display: "flex", flexWrap: "wrap", gap: "2px 7px", maxWidth: "min(280px, calc(100% - 256px))",
+      display: "flex", flexWrap: "wrap", gap: "2px 7px", maxWidth: "min(280px, 52%)", minWidth: 0, overflowWrap: "anywhere",
       fontSize: 9.5, fontWeight: 600, color: "var(--chart-label)",
       background: "color-mix(in oklch, var(--background) 82%, transparent)",
       borderRadius: 8, padding: "6px 8px",
@@ -1673,7 +1673,13 @@ function GlobeFacingPanel({ entries, format, compact }: {
   // panel never covers the toggle/zoom or the whole sphere.
   const small = height < 150;
   const [panel, setPanel] = useState<{ title: string; rows: FacingEntry[] } | null>(null);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(true);
+  const openTouched = useRef(false);
+  // Small cards start as a chip so the panel never covers the sphere;
+  // the user can open it, and closing returns to the chip.
+  useEffect(() => {
+    if (!openTouched.current && height > 0) setOpen(height >= 150);
+  }, [height]);
   const last = useRef({ key: "", at: 0 });
   useEffect(() => registerDrawer(({ centre, clipAngle }) => {
     const now = performance.now();
@@ -1715,11 +1721,11 @@ function GlobeFacingPanel({ entries, format, compact }: {
     setPanel(rows.length ? { title, rows } : null);
   }), [registerDrawer, entries]);
   if (!panel) return null;
-  if (small && !open) {
+  if (!open) {
     return (
       <button
         type="button"
-        onClick={() => setOpen(true)}
+        onClick={() => { openTouched.current = true; setOpen(true); }}
         style={{
           position: "absolute", right: compact ? 4 : 8, bottom: compact ? 4 : 8, zIndex: 6,
           background: "color-mix(in oklch, var(--background) 94%, transparent)",
@@ -1750,10 +1756,20 @@ function GlobeFacingPanel({ entries, format, compact }: {
       fontSize: small ? 10 : 11, color: "var(--foreground, #173f5f)",
     }}>
       <div style={{
+        display: "flex", alignItems: "center", gap: 6,
         fontSize: 10, fontWeight: 700, letterSpacing: ".04em",
         textTransform: "uppercase", color: "var(--chart-label)",
-        marginBottom: 2, whiteSpace: "nowrap", position: "sticky", top: 0,
-      }} onClick={small ? () => setOpen(false) : undefined}>{panel.title}</div>
+        marginBottom: 2, position: "sticky", top: 0,
+        background: "inherit",
+      }}>
+        <span style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>{panel.title}</span>
+        <button type="button" aria-label="Hide facing viewer panel"
+          title="Hide panel" onClick={() => { openTouched.current = true; setOpen(false); }}
+          style={{
+            border: 0, background: "transparent", cursor: "pointer",
+            color: "inherit", fontSize: 13, lineHeight: 1, padding: "1px 3px",
+          }}>×</button>
+      </div>
       {panel.rows.map((r, i) => (
         <button
           key={r.key}
@@ -2246,7 +2262,7 @@ function GlobeReal({ d, design, variant = "bklit" }: {
         ) : powerba && small ? null : powerba ? (
           <div style={{
             position: "absolute", left: 10, bottom: 8, zIndex: 6, pointerEvents: "none",
-            display: "flex", alignItems: "center", gap: 6, maxWidth: "52%",
+            display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, maxWidth: "52%", minWidth: 0, overflowWrap: "anywhere",
             fontSize: 10, fontWeight: 600, color: "var(--chart-label)",
             background: "color-mix(in oklch, var(--background) 82%, transparent)",
             borderRadius: 8, padding: "6px 8px", lineHeight: 1.35,
@@ -2409,7 +2425,7 @@ function GlobeView({ d, design, variant = "bklit" }: {
       {powerba ? (
         <div style={{
           position: "absolute", left: 10, bottom: 8, zIndex: 6, pointerEvents: "none",
-          display: "flex", alignItems: "center", gap: 6, maxWidth: "52%",
+          display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, maxWidth: "52%", minWidth: 0, overflowWrap: "anywhere",
           fontSize: 10, fontWeight: 600, color: "var(--chart-label)",
           background: "color-mix(in oklch, var(--background) 82%, transparent)",
           borderRadius: 8, padding: "6px 8px", lineHeight: 1.35,

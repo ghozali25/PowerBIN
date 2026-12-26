@@ -102,6 +102,10 @@ test('power query transforms: delete, rename, type, filter, sort, dedupe, replac
   assert.equal(pqFilterRows(pqSample, 0, 'equals', 'a').rows.length, 2)
   assert.deepEqual(pqSortRows(pqSample, 1, 'desc').rows.map((r) => r[1]), ['30', '10', '10', 'bad'])
   assert.equal(pqRemoveDuplicates(pqSample).rows.length, 3)
+  // Selected-column key: Store A repeats with different Sales, first wins.
+  const dupStore: PqTable = { ...pqSample, rows: [['A', '10', '2'], ['A', '99', '1'], ['B', '30', '3']] }
+  assert.deepEqual(pqRemoveDuplicates(dupStore, 0).rows.map((r) => r[1]), ['10', '30'])
+  assert.equal(pqRemoveDuplicates(dupStore, 1).rows.length, 3)
   assert.equal(pqReplaceValues(pqSample, 0, 'A', 'Alpha').rows[0][0], 'Alpha')
   const added = pqAddColumn(pqSample, 'Total', '[Sales] * [Qty]')
   assert.equal(added.columns[3].name, 'Total')

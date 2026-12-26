@@ -7,6 +7,20 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 
 ## 2026-12-26
 
+### Round-two retest fixes (live bb7f667)
+- **What**: B1 Power Query dedupe by selected column + rows-removed
+  feedback; B2 Rose Donut annular petals, linear radius, centre in
+  the hole, Design Glow = drop-shadow only (no fx-glow radar morph);
+  B3 keyed style-change notices (target visual only, KPI siblings
+  stay settled); B4 facing panel collapsible to chip (island +
+  catalog), legend/panel titles wrap, island chrome clicks do not
+  cross-filter so Globe/Map morph works; B5 editor animated datum
+  click selects + cross-filters via deterministic hit ids; B6 wells
+  keyed by visual type, status after select settles. BIcraft used
+  as behaviour reference only, code original.
+- **Numbers**: app check 327/327, svelte-check 0 errors (7 old
+  warnings), build ok; local screenshot round2/rose-globe.png.
+
 ### Get data Excel/CSV, Power Query transforms, draft save (live audit a5d470f)
 - **What**: audit fixes (Facing Viewer panel sorted by value,
   pixel-capped height, compact rows; legend wrap; catalog

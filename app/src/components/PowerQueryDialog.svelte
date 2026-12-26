@@ -55,6 +55,7 @@
   let loading = $state(false)
   let applying = $state(false)
   let error = $state<string | null>(null)
+  let notice = $state<string | null>(null)
 
   let renameTo = $state('')
   let newColumnName = $state('')
@@ -89,6 +90,7 @@
     }
     steps = []
     history = []
+    notice = null
     column = 0
     renameTo = table.columns[0]?.name ?? ''
   }
@@ -101,11 +103,25 @@
 
   function applyStep(label: string, next: PqTable) {
     if (!table || next === table) return
+    notice = null
     history = [...history, table]
     table = next
     steps = [...steps, label]
     if (column >= next.columns.length) column = Math.max(0, next.columns.length - 1)
     renameTo = next.columns[column]?.name ?? ''
+  }
+
+  function removeDuplicates() {
+    if (!table) return
+    const name = table.columns[column]?.name ?? ''
+    const next = pqRemoveDuplicates(table, column)
+    const removed = table.rows.length - next.rows.length
+    if (removed === 0) {
+      notice = `No duplicates in ${name} — 0 rows removed.`
+      return
+    }
+    applyStep(`Removed duplicates in ${name} (${removed} ${removed === 1 ? 'row' : 'rows'} removed)`, next)
+    notice = `${removed} duplicate ${removed === 1 ? 'row' : 'rows'} removed by ${name}; ${next.rows.length} rows remain.`
   }
 
   function undoStep() {
@@ -209,6 +225,9 @@
     {#if error}
       <p class="error" role="alert">{error}</p>
     {/if}
+    {#if notice}
+      <p class="notice" role="status">{notice}</p>
+    {/if}
 
     {#if loading}
       <p class="empty muted">Loading table…</p>
@@ -240,7 +259,7 @@
             </label>
             <button onclick={() => table && applyStep(`Sorted by ${table.columns[column].name} ascending`, pqSortRows(table, column, 'asc'))}>Sort A→Z</button>
             <button onclick={() => table && applyStep(`Sorted by ${table.columns[column].name} descending`, pqSortRows(table, column, 'desc'))}>Sort Z→A</button>
-            <button onclick={() => table && applyStep('Removed duplicates', pqRemoveDuplicates(table))}>Remove duplicates</button>
+            <button onclick={removeDuplicates} title="Keep the first row per value of the selected column">Remove duplicates</button>
           </div>
         </fieldset>
 
@@ -487,6 +506,11 @@
   }
   .hint {
     margin: 6px 0 0;
+    color: var(--color-text-muted);
+    font-size: 12px;
+  }
+  .notice {
+    margin: 10px 14px 0;
     color: var(--color-text-muted);
     font-size: 12px;
   }

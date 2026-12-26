@@ -28,6 +28,8 @@ import {
   setStyle,
   convertPage,
   onStyleChange,
+  styleChangeAffects,
+  styleKey,
   FIDELITY,
   AUTO_ANIMATED,
 } from '../src/lib/animated.ts'
@@ -585,15 +587,27 @@ test('scatter is pure x/y: data domain, bubble size, nearest-datum hover', () =>
   assert.equal(hoverIndexAt('scatter', pts, pts[0].at!.x + 0.01, pts[0].at!.y, { width: 420, height: 300 }), 0)
 })
 
-test('rose: equal sectors, sqrt radius, angle hover by sector not share', () => {
+test('rose: equal sectors, linear radius, donut hole, angle hover by sector', () => {
   const d = chartData('Cat,Sales\nBig,100\nSmall,1\nMid,25\nTiny,4\n')
   const svg = renderAnimated('rose', d, { width: 420, height: 320, title: 'Rose' })
   assert.ok(svg.includes('Big: 100'))
+  // Radius linear in value from the hole edge: Big (100) reaches R,
+  // Mid (25) sits hole + 25% of the petal span, never sqrt.
+  const radii = [...svg.matchAll(/data-radius="([\d.]+)" data-hole="([\d.]+)"/g)].map((m) => [Number(m[1]), Number(m[2])])
+  assert.equal(radii.length, 4)
+  const [bigR, hole] = radii[0]
+  assert.ok(hole > 10, 'donut hole')
+  assert.ok(Math.abs(radii[2][0] - (hole + (bigR - hole) * 0.25)) < 0.2, 'Mid radius linear')
+  assert.ok(svg.includes('class="pie-center"'), 'centre counter in the hole')
+  const glow = renderAnimated('rose', d, { width: 420, height: 320, title: 'Rose', design: 'Glow' })
+  assert.ok(glow.includes('drop-shadow'), 'Glow design glows the petals')
+  assert.ok(!glow.includes('radar'), 'Glow does not morph to radar')
   const pts = hoverPoints('rose', d, { width: 420, height: 320, title: 'Rose' })
   assert.deepEqual(pts.map((p) => p.label), ['Big', 'Small', 'Mid', 'Tiny'], 'saved order, equal sectors')
   // Second sector (right side) is Small even though Big holds 77% share.
   assert.equal(hoverIndexAt('rose', pts, 0.72, 0.62, { width: 420, height: 320, title: 'Rose' }), 1)
   assert.equal(hoverIndexAt('rose', pts, 0.5, 0.98, { width: 420, height: 320, title: 'Rose' }), null, 'legend band')
+  assert.equal(hoverIndexAt('rose', pts, 0.5, 0.47, { width: 420, height: 320, title: 'Rose' }), null, 'donut hole')
 })
 
 test('sankey + sunburst + heatmap read the two-dimension cross-tab', () => {
@@ -806,6 +820,10 @@ test('Back to Fidelity beats the page Animated default; re-pick notifies; styles
   setStyle('R-back', 'P', 'V1', { ...style })
   off()
   assert.equal(notices, 2, 'identical re-pick notifies twice')
+  // Keyed notices: styling V1 must not replay sibling KPI V2.
+  assert.equal(styleChangeAffects(styleKey('R', 'P', 'V1'), 'R', 'P', 'V1'), true)
+  assert.equal(styleChangeAffects(styleKey('R', 'P', 'V1'), 'R', 'P', 'V2'), false)
+  assert.equal(styleChangeAffects(styleKey('R', 'P', '*'), 'R', 'P', 'V2'), true, 'page default affects all')
   // Mutating a returned style must not mutate the store or FIDELITY.
   const got = getStyle('R-back', 'P', 'V1')
   got.chart = 'radar'

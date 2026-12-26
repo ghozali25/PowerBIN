@@ -17,6 +17,7 @@
     hoverLayout,
     hoverPoints,
     onStyleChange,
+    styleChangeAffects,
     plotSlotGeometry,
     formatWithString,
     renderAnimated,
@@ -89,7 +90,7 @@
   } = $props()
 
   let styleVersion = $state(0)
-  $effect(() => onStyleChange(() => styleVersion++))
+  $effect(() => onStyleChange((key) => { if (styleChangeAffects(key, reportName, pageName, visualName)) styleVersion++ }))
 
   const style = $derived.by(() => {
     void styleVersion
@@ -816,9 +817,10 @@
               ? effect
               : (FX_IDS as readonly string[]).includes(chart)
                 ? chart
-                : design === 'Glow'
-                  ? 'fx-glow'
-                  : null
+                : null
+          // Design 'Glow' is a drop-shadow on the chart's own marks
+          // (renderAnimated), never the Warm Glow effect: that canvas
+          // drew a radar polygon over e.g. a Rose Donut.
           if (fxId && fxCanvas) stopFx = startEffect(fxCanvas, fxId, data, { width, height, title, pal, pointer: () => fxPointer })
         })
       }
@@ -972,6 +974,9 @@
     onpointerleave={clearHover}
     onclick={(e) => {
       if (Date.now() - brushedAt < 250) return
+      // Island chrome (Globe/Map toggle, zoom, facing panel rows)
+      // handles its own click; it must not also cross-filter.
+      if ((e.target as Element).closest('button, a, select, input, [role="button"]')) return
       if (!onpointclick || !points.length || !host) return
       const r = host.getBoundingClientRect()
       const idx = hoverIndexAt(pointsChart || chartId, points,
