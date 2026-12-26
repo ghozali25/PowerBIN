@@ -95,7 +95,7 @@ export interface Data {
    the old hardcoded default palette ignored the chosen theme. */
 const PAL = ["var(--chart-1)", "var(--chart-2)", "var(--chart-3)", "var(--chart-4)", "var(--chart-5)", "var(--chart-1)", "var(--chart-2)", "var(--chart-3)", "var(--chart-4)", "var(--chart-5)"];
 const INK = "var(--chart-foreground)";
-const NO_DATA = "var(--chart-grid)";
+const NO_DATA = "#e4e4e7";
 
 const compact = (v: number) =>
   Math.abs(v) >= 1e12 ? (v / 1e12).toFixed(2) + "T"
@@ -1494,21 +1494,21 @@ function topMarkers(geo: any, d: Data, vals: Record<string, number>, limit: numb
     });
 }
 
-function QuantileLegend({ ramp, thresholds, hatch, inline, format = compact }: {
+function QuantileLegend({ ramp, thresholds, inline, format = compact }: {
   ramp: string[]; thresholds: number[]; hatch?: boolean; inline?: boolean;
   format?: (v: number) => string;
 }) {
   return (
     <div style={inline ? {
-      flex: "none", display: "flex", flexWrap: "wrap", gap: "2px 10px",
+      flex: "none", display: "flex", flexWrap: "wrap", gap: "2px 7px",
       alignItems: "center", padding: "4px 8px 2px",
-      fontSize: 10, fontWeight: 600, color: "var(--chart-label)",
+      fontSize: 9.5, fontWeight: 600, color: "var(--chart-label)",
     } : {
       position: "absolute", left: 10, bottom: 8, zIndex: 6, pointerEvents: "none",
       // Row-wrap, not a 6-row column: in a dashboard-height card the
       // column legend covered the sphere's lower-left quadrant.
-      display: "flex", flexWrap: "wrap", gap: "2px 10px", maxWidth: "min(320px, 52%)",
-      fontSize: 10, fontWeight: 600, color: "var(--chart-label)",
+      display: "flex", flexWrap: "wrap", gap: "2px 7px", maxWidth: "min(280px, calc(100% - 256px))",
+      fontSize: 9.5, fontWeight: 600, color: "var(--chart-label)",
       background: "color-mix(in oklch, var(--background) 82%, transparent)",
       borderRadius: 8, padding: "6px 8px",
     }}>
@@ -1528,9 +1528,7 @@ function QuantileLegend({ ramp, thresholds, hatch, inline, format = compact }: {
       <span style={{ display: "flex", alignItems: "center", gap: 6, whiteSpace: "nowrap" }}>
         <i style={{
           width: 12, height: 9, borderRadius: 2, display: "inline-block", flex: "none",
-          background: hatch
-            ? "repeating-linear-gradient(45deg, var(--muted-foreground) 0 1px, transparent 1px 4px)"
-            : "color-mix(in oklch, var(--chart-label) 30%, var(--background))",
+          background: "repeating-linear-gradient(45deg, #a1a1aa 0 1px, #e4e4e7 1px 4px)",
         }} />
         No data
       </span>
@@ -1702,7 +1700,14 @@ function GlobeFacingPanel({ entries, format, compact }: {
       // the 4th West city and the old 3-row cap dropped it); the
       // panel scrolls instead of truncating the list.
       const facing = scored.filter((x) => x.z > 0.3);
-      rows = facing.length ? facing.map((x) => x.e) : scored.slice(0, 3).map((x) => x.e);
+      // Largest first (audit: Kuwait led the catalog panel while
+      // Iraq 836.9B sat below; viewer Salt Lake City hid under
+      // Boise). Highlight = largest facing entry.
+      const byValue = (a: FacingEntry, b: FacingEntry) =>
+        Math.abs(b.value) - Math.abs(a.value);
+      rows = facing.length
+        ? facing.map((x) => x.e).sort(byValue)
+        : scored.slice(0, 3).map((x) => x.e).sort(byValue);
     }
     const key = `${title}|${rows.map((r) => r.key).join(",")}`;
     if (key === last.current.key) return;
@@ -1733,17 +1738,21 @@ function GlobeFacingPanel({ entries, format, compact }: {
       // (150px/52% truncated both), height capped so the expanded
       // panel never covers the top-right zoom controls.
       width: small ? 196 : 224, maxWidth: "min(72%, 240px)",
-      maxHeight: "calc(100% - 64px)", overflowY: "auto", overflowX: "hidden",
+      // Px cap from the measured globe height: the % cap resolved
+      // against an indefinite containing block in the viewer card
+      // and rows spilled below the card behind the legend strip.
+      maxHeight: height > 0 ? Math.max(72, height - 44) : "calc(100% - 44px)",
+      overflowY: "auto", overflowX: "hidden",
       overscrollBehavior: "contain",
       background: "color-mix(in oklch, var(--background) 94%, transparent)",
       border: "1px solid var(--border, #d7e1ea)", borderRadius: 10,
-      padding: "7px 8px", boxShadow: "0 8px 22px rgba(16,24,40,.16)",
+      padding: small ? "5px 7px" : "7px 8px", boxShadow: "0 8px 22px rgba(16,24,40,.16)",
       fontSize: small ? 10 : 11, color: "var(--foreground, #173f5f)",
     }}>
       <div style={{
         fontSize: 10, fontWeight: 700, letterSpacing: ".04em",
         textTransform: "uppercase", color: "var(--chart-label)",
-        marginBottom: 4, whiteSpace: "nowrap",
+        marginBottom: 2, whiteSpace: "nowrap", position: "sticky", top: 0,
       }} onClick={small ? () => setOpen(false) : undefined}>{panel.title}</div>
       {panel.rows.map((r, i) => (
         <button
@@ -1753,10 +1762,10 @@ function GlobeFacingPanel({ entries, format, compact }: {
           onClick={() => { api.setView("globe"); api.focusPoint(r.coordinates, r.key); }}
           style={{
             display: "flex", alignItems: "baseline", gap: 6, width: "100%",
-            textAlign: "left", padding: "3px 5px", border: 0, borderRadius: 6,
+            textAlign: "left", padding: small ? "2px 5px" : "3px 5px", border: 0, borderRadius: 6,
             cursor: "pointer", color: "inherit",
             background: i === 0 ? "rgba(17,141,255,.14)" : "transparent",
-            fontWeight: i === 0 ? 700 : 600, fontSize: 11,
+            fontWeight: i === 0 ? 700 : 600, fontSize: small ? 10.5 : 11, lineHeight: 1.35,
           }}
         >
           <span style={{
@@ -1843,20 +1852,18 @@ function ChoroplethReal({ d, design }: { d: Data; design: string }) {
             fadedOpacity={0.35}
             getFeatureColor={(f: any) => {
               const v = vals[featureCode(f)];
-              return v === undefined
-                ? "color-mix(in oklch, var(--chart-label) 30%, var(--background))"
-                : colorOf(v);
+              return v === undefined ? NO_DATA : colorOf(v);
             }}
             patterns={<>
               <PatternPreset id={selPatternId} preset="diagonal-up"
                 color="var(--foreground,#09090b)" tileBackground="transparent" opacity={0.9} />
-              {hatch && <PatternPreset id={nodataPatternId} preset="diagonal-up"
-                color="var(--muted-foreground)" tileBackground={NO_DATA} opacity={0.55} />}
+              <PatternPreset id={nodataPatternId} preset="diagonal-up"
+                color="#a1a1aa" tileBackground={NO_DATA} opacity={0.55} />
             </>}
             getFeaturePattern={(f: any) => {
               const code = featureCode(f);
               if (selCodes.has(code)) return selPatternId;
-              if (hatch && vals[code] === undefined) return nodataPatternId;
+              if (vals[code] === undefined) return nodataPatternId;
               return null;
             }}
           />
@@ -1940,16 +1947,10 @@ function ChoroplethView({ d, design }: { d: Data; design: string }) {
           fadedOpacity={0.85}
           getFeatureColor={(f: any) => {
             const v = vals[featureCode(f)];
-            return v === undefined
-              ? "color-mix(in oklch, var(--chart-label) 30%, var(--background))"
-              : colorOf(v);
+            return v === undefined ? NO_DATA : colorOf(v);
           }}
-          patterns={hatch
-            ? <PatternPreset id="choropleth-nodata" preset="diagonal-up" color="var(--muted-foreground)" tileBackground={NO_DATA} opacity={0.55} />
-            : undefined}
-          getFeaturePattern={hatch
-            ? (f: any) => (vals[featureCode(f)] === undefined ? "choropleth-nodata" : null)
-            : undefined}
+          patterns={<PatternPreset id="choropleth-nodata" preset="diagonal-up" color="#a1a1aa" tileBackground={NO_DATA} opacity={0.55} />}
+          getFeaturePattern={(f: any) => (vals[featureCode(f)] === undefined ? "choropleth-nodata" : null)}
         />
         {markers.map((m, i) => (
           <ChoroplethMarker
@@ -2248,7 +2249,7 @@ function GlobeReal({ d, design, variant = "bklit" }: {
             display: "flex", alignItems: "center", gap: 6, maxWidth: "52%",
             fontSize: 10, fontWeight: 600, color: "var(--chart-label)",
             background: "color-mix(in oklch, var(--background) 82%, transparent)",
-            borderRadius: 8, padding: "6px 8px", whiteSpace: "nowrap",
+            borderRadius: 8, padding: "6px 8px", lineHeight: 1.35,
           }}>
             <span>0</span>
             <span style={{
@@ -2284,13 +2285,13 @@ function GlobeReal({ d, design, variant = "bklit" }: {
         </div>
       ) : small && powerba ? (
         <div style={{
-          flex: "none", display: "flex", alignItems: "center", gap: 6,
+          flex: "none", display: "flex", flexWrap: "wrap", alignItems: "center", gap: "2px 6px",
           padding: "3px 8px 4px", fontSize: 9.5, fontWeight: 600,
-          color: "var(--chart-label)", whiteSpace: "nowrap", overflow: "hidden",
+          color: "var(--chart-label)", lineHeight: 1.35,
         }}>
           <span>0</span>
           <span style={{
-            width: 44, height: 7, borderRadius: 2, flex: "none",
+            width: 44, minWidth: 24, height: 7, borderRadius: 2, flex: "0 1 44px",
             background: "linear-gradient(90deg,rgba(17,141,255,.25),rgba(17,141,255,1))",
           }} />
           <span>{fmtShort(d, 0, placeRows.length ? Math.max(...placeRows.map((r) => Math.abs(r.value)), 0) : Math.max(...Object.values(vals), 0))} {seriesName(d, 0)} · darker = more</span>
@@ -2411,7 +2412,7 @@ function GlobeView({ d, design, variant = "bklit" }: {
           display: "flex", alignItems: "center", gap: 6, maxWidth: "52%",
           fontSize: 10, fontWeight: 600, color: "var(--chart-label)",
           background: "color-mix(in oklch, var(--background) 82%, transparent)",
-          borderRadius: 8, padding: "6px 8px", whiteSpace: "nowrap",
+          borderRadius: 8, padding: "6px 8px", lineHeight: 1.35,
         }}>
           <span>0</span>
           <span style={{
