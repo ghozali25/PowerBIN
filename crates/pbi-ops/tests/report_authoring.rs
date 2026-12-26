@@ -412,3 +412,39 @@ async fn ribbon_wave_commands_work_and_undo() {
         .unwrap();
     assert_eq!(overview["width"], 640.0);
 }
+
+#[tokio::test]
+async fn report_filter_add_scopes_duplicate_and_undo() {
+    let dir = tmp_dir("ops-report-filter-add-");
+    let pbip = mini_pbip(dir.path());
+    let runner = Runner::new();
+    let doc_id = runner.open(json!({ "path": pbip.to_string_lossy() })).await;
+    let added = runner
+        .run(
+            "report.filter.add",
+            json!({ "docId": doc_id, "page": "Overview", "scope": "page",
+                    "field": "Sales[Region]" }),
+        )
+        .await;
+    assert_eq!(added["scope"], "page");
+    // An (All) card has no condition, so report.filters (effective
+    // filters) stays empty; the duplicate check proves the card exists.
+    let err = runner
+        .try_run(
+            "report.filter.add",
+            json!({ "docId": doc_id, "page": "Overview", "scope": "page",
+                    "field": "Sales[Region]" }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, OpErrorCode::InvalidParams);
+    runner.run("doc.undo", json!({ "docId": doc_id })).await;
+    // After undo the same add succeeds again.
+    runner
+        .run(
+            "report.filter.add",
+            json!({ "docId": doc_id, "page": "Overview", "scope": "page",
+                    "field": "Sales[Region]" }),
+        )
+        .await;
+}
