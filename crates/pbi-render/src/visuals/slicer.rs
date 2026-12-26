@@ -584,7 +584,9 @@ impl Slicer {
             }
         }
 
-        let single_select = o.bool("selection", "singleSelect").unwrap_or(true);
+        // Power BI: singleSelect is Ctrl multi-select; strictSingleSelect
+        // is the radio mode. Select all shows in Ctrl mode.
+        let single_select = o.bool("selection", "strictSingleSelect").unwrap_or(false);
         let inverted_mode = o
             .bool("data", "isInvertedSelectionMode")
             .or_else(|| o.bool("general", "isInvertedSelectionMode"))
