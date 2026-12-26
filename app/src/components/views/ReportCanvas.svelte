@@ -410,18 +410,25 @@
     }
     const hit = hitOf(event)
     if (!hit && inOverlay(event)) return
+    // Donut centre/legend and other animated-only areas carry no
+    // fidelity hit target: fall back to the topmost visual rectangle
+    // under the pointer so the click still selects the visual.
+    const fallbackVisual = !hit
+      ? [...rendered.visuals].reverse().find((v) => v.rect && !v.hidden && contains(v.rect, point.x, point.y))?.name ?? null
+      : null
     tip = null
     if (hit?.kind === 'dataPoint' && (event.target as Element).closest('.pbi-expander')) {
       void toggleRow(hit.id)
       return
     }
-    selectVisual(hit?.visual ?? null)
+    selectVisual(hit?.visual ?? fallbackVisual)
     // Clicking a visual selects it; also give its keyboard target the focus
     // so the advertised Arrow-key move / Alt+arrow resize / Delete work
     // right after the click (before, focus stayed on <body> and the keys
     // did nothing until the user Tabbed to the visual).
-    if (canEdit && hit && (hit.kind === 'visual' || hit.kind === 'dataPoint')) {
-      pageEl?.querySelector<HTMLElement>(`.focus-target[data-visual-name="${CSS.escape(hit.visual)}"]`)?.focus({ preventScroll: true })
+    const focusName = hit && (hit.kind === 'visual' || hit.kind === 'dataPoint') ? hit.visual : fallbackVisual
+    if (canEdit && focusName) {
+      pageEl?.querySelector<HTMLElement>(`.focus-target[data-visual-name="${CSS.escape(focusName)}"]`)?.focus({ preventScroll: true })
     }
     if (hit?.kind === 'dataPoint' && drillMode.includes(hit.visual) && visualInfo.get(hit.visual)?.drill?.canDrillDown) {
       void drillAct(report.id, page.id, hit.visual, 'down', hit.id)
