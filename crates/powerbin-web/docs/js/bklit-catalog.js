@@ -420,7 +420,7 @@ function pieLike(el,d,ringMode){
      Pie/Exploded get the same counter in a centre badge (Rose
      parity) instead of no counter at all. */
   if(des==='Pie'||des==='Exploded'){
-   ctx.beginPath();ctx.arc(cx,cy,Math.max(18,R*0.34),0,7);
+   ctx.beginPath();ctx.arc(cx,cy,Math.max(22,R*0.42),0,7);
    ctx.fillStyle=dark()?'rgba(24,24,27,.94)':'rgba(255,255,255,.94)';ctx.fill();
    ctx.strokeStyle=gridC();ctx.lineWidth=1;ctx.stroke()}
   ctx.fillStyle=ink(d);ctx.textAlign='center';ctx.font='800 19px "Segoe UI"';
@@ -1436,7 +1436,7 @@ function globeFacingPanel(el,d,vals,onPick,onHover){
   '<span class="gf-title" style="flex:1;min-width:0;overflow-wrap:anywhere;font:700 10px \'Segoe UI\';letter-spacing:.04em;text-transform:uppercase;color:'+
   (dark()?'#a1a1aa':'#64748b')+'">Facing viewer</span>'+
   '<button type="button" class="gf-close" aria-label="Hide facing viewer panel" title="Hide panel" '+
-  'style="border:0;background:transparent;cursor:pointer;color:inherit;font-size:14px;line-height:1;padding:1px 3px">\u00d7</button></div>'+
+  'style="border:1px solid '+(dark()?'#3f3f46':'#d7e1ea')+';border-radius:999px;background:transparent;cursor:pointer;color:inherit;font-size:14px;line-height:1;width:20px;height:20px;flex:none">\u00d7</button></div>'+
   '<div class="gf-rows"></div>';
  const chip=document.createElement('button');chip.type='button';chip.textContent='Facing viewer';
  chip.style.cssText='position:absolute;right:8px;bottom:8px;z-index:6;display:none;'+
@@ -2272,12 +2272,12 @@ function roseChart(el,d){
    const ox=cx+Math.cos(mid)*off,oy=cy+Math.sin(mid)*off;
    /* Petals visible from frame one: grow from 35% of petal length.
       Radius linear in value from the hole edge (not sqrt). */
-   const hole=Math.max(18,R*0.34);
+   const hole=Math.max(22,R*0.42);
    const r=hole+(R-hole)*(c[1]/max)*(0.35+0.65*p);
    ctx.save();
    if(hover>=0&&i!==hover)ctx.globalAlpha=.4;
    if(i===hover||d.design==='Glow'){ctx.shadowColor=c[0]==='Other'?'#94a3b8':(d.pal||PAL)[i%10];
-    ctx.shadowBlur=i===hover?16:10}
+    ctx.shadowBlur=i===hover?16:14}
    ctx.beginPath();ctx.arc(ox,oy,r,a0,a1);
    ctx.arc(ox,oy,hole,a1,a0,true);ctx.closePath();
    ctx.fillStyle=c[0]==='Other'?'#94a3b8':(d.pal||PAL)[i%10];ctx.fill();
@@ -2285,11 +2285,14 @@ function roseChart(el,d){
    ctx.strokeStyle=dark()?'#101014':'#fff';ctx.lineWidth=2;ctx.stroke();
    ctx.restore();
    geom.cats.push({a0,a1,r,hole})});
-  ctx.beginPath();ctx.arc(cx,cy,Math.max(18,R*0.34),0,7);
+  ctx.beginPath();ctx.arc(cx,cy,Math.max(22,R*0.42),0,7);
   ctx.fillStyle=dark()?'rgba(24,24,27,.94)':'rgba(255,255,255,.94)';ctx.fill();
   ctx.strokeStyle=gridC();ctx.lineWidth=1;ctx.stroke();
-  ctx.fillStyle=ink(d);ctx.textAlign='center';ctx.font='800 15px "Segoe UI"';
-  ctx.fillText(compactFine(centerShown),cx,cy+1);
+  ctx.fillStyle=ink(d);ctx.textAlign='center';
+  const holeR=Math.max(22,R*0.42),centreTxt=compactFine(centerShown);
+  const centreFs=Math.max(9,Math.min(15,(holeR*1.8)/Math.max(1,centreTxt.length*0.62)));
+  ctx.font='800 '+centreFs+'px "Segoe UI"';
+  ctx.fillText(centreTxt,cx,cy+1);
   ctx.fillStyle=mut(d);ctx.font='9px "Segoe UI"';
   ctx.fillText(hover>=0?cats[hover][0]:'Revenue',cx,cy+15);
   ctx.textAlign='left';cats.forEach((c,i)=>{
