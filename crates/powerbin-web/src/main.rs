@@ -751,7 +751,7 @@ async fn app_command(
         .and_then(Value::as_str)
         .unwrap_or_default();
     let result: Result<Value, Value> = match req.command.as_str() {
-        "appVersion" => Ok(json!(env!("CARGO_PKG_VERSION"))),
+        "appVersion" => Ok(json!(version_string(BUILD_COMMIT))),
         "aiDemoMode" => Ok(json!(false)),
         // No argv path on the web; the SPA auto-opens /d/<slug> instead.
         "startupPath" => Ok(Value::Null),
@@ -1809,6 +1809,16 @@ const BUILD_COMMIT: &str = match option_env!("POWERBIN_COMMIT") {
     Some(commit) if !commit.is_empty() => commit,
     _ => "unknown",
 };
+
+fn version_string(commit: &str) -> String {
+    let version = env!("CARGO_PKG_VERSION");
+    if commit.is_empty() || commit == "unknown" {
+        version.to_owned()
+    } else {
+        let short: String = commit.chars().take(7).collect();
+        format!("{version} (commit {short})")
+    }
+}
 
 const LANDING_HTML: &str = include_str!("../landing/index.html");
 const LANDING_CSS: &str = include_str!("../landing/css/style.css");
