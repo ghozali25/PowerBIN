@@ -3,10 +3,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use pbi_model::{
-    AddPage, AddVisual, AddVisualField, ChangeVisualType, Column, CommandError, DeletePage,
-    DeleteVisual, Document, FieldExpr, History, InteractionKind, Measure, Model, MoveVisualField,
-    Page, Position, RemoveVisualField, RenamePage, Report, SortDirection, SortItem, Table, Visual,
-    VisualInteraction, is_valid_pbir_name, wells_for_visual_type,
+    AddPage, AddVisual, AddVisualField, AggregationFunction, ChangeVisualType, Column,
+    CommandError, DataType, DeletePage, DeleteVisual, Document, FieldExpr, History,
+    InteractionKind, Measure, Model, MoveVisualField, Page, Position, RemoveVisualField,
+    RenamePage, Report, SortDirection, SortItem, Table, Visual, VisualInteraction,
+    is_valid_pbir_name, wells_for_visual_type,
 };
 
 fn fixture_doc() -> Document {
@@ -25,6 +26,11 @@ fn fixture_doc() -> Document {
                     },
                     Column {
                         name: "Segment".into(),
+                        ..Column::default()
+                    },
+                    Column {
+                        name: "Amount".into(),
+                        data_type: DataType::Double,
                         ..Column::default()
                     },
                 ],
@@ -549,4 +555,45 @@ fn table_to_donut_remaps_values_onto_category_and_y() {
             .collect::<Vec<_>>(),
         vec!["Revenue"]
     );
+}
+
+#[test]
+fn numeric_column_bound_to_values_sums_not_counts() {
+    let mut doc = fixture_doc();
+    let mut history = History::new();
+    let visual = doc.reports[0].pages[0].visuals[0].id;
+    history
+        .execute(
+            &mut doc,
+            AddVisualField {
+                visual,
+                role: "Y".into(),
+                field: col("Sales", "Amount"),
+                index: None,
+            },
+        )
+        .unwrap();
+    let p = &doc.reports[0].pages[0].visuals[0].projections[0];
+    assert_eq!(
+        p.field,
+        FieldExpr::aggregation(col("Sales", "Amount"), AggregationFunction::Sum)
+    );
+    assert_eq!(p.query_ref, "Sum(Sales.Amount)");
+    // Grouping well keeps the plain column.
+    history
+        .execute(
+            &mut doc,
+            AddVisualField {
+                visual,
+                role: "Category".into(),
+                field: col("Sales", "Region"),
+                index: None,
+            },
+        )
+        .unwrap();
+    let cat = doc.reports[0].pages[0].visuals[0]
+        .projections_for("Category")
+        .next()
+        .unwrap();
+    assert_eq!(cat.field, col("Sales", "Region"));
 }
