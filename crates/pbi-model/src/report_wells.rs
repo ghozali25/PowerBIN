@@ -5,8 +5,9 @@ use std::collections::HashMap;
 use crate::command::CommandError;
 use crate::document::Document;
 use crate::names::names_eq;
-use crate::query::FieldExpr;
+use crate::query::{AggregationFunction, FieldExpr};
 use crate::report::{Projection, Visual, VisualKind};
+use crate::semantic::SummarizeBy;
 
 /// Capability and cardinality constraints of one data role on a visual type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -219,6 +220,50 @@ pub fn resolve_field_in_document(
         _ => base,
     };
     Some((canonical, is_measure))
+}
+
+/// A plain column bound to a summarizing well becomes its implicit
+/// measure at bind time (Power BI Desktop): numeric columns Sum
+/// (never Count), text/date columns Count, honouring the column's
+/// `summarizeBy`. Measures and already-aggregated fields pass through,
+/// as do columns in grouping wells (Legend/Axis/table Columns).
+pub fn summarized_field(
+    doc: &Document,
+    visual_type: &str,
+    role: &str,
+    field: FieldExpr,
+) -> FieldExpr {
+    if !well_summarizes_columns(visual_type, role) {
+        return field;
+    }
+    let FieldExpr::Column { entity, property } = &field else {
+        return field;
+    };
+    let Some(column) = doc
+        .model
+        .as_ref()
+        .and_then(|m| m.table(entity))
+        .and_then(|t| t.column(property))
+    else {
+        return field;
+    };
+    // A grouped column (field parameter display column) binds plain:
+    // wrapping it in an aggregation breaks the composite key.
+    if !column.group_by_columns().is_empty() {
+        return field;
+    }
+    let function = match &column.summarize_by {
+        Some(SummarizeBy::Sum) => AggregationFunction::Sum,
+        Some(SummarizeBy::Min) => AggregationFunction::Min,
+        Some(SummarizeBy::Max) => AggregationFunction::Max,
+        Some(SummarizeBy::Count) => AggregationFunction::CountNonNull,
+        Some(SummarizeBy::Average) => AggregationFunction::Avg,
+        Some(SummarizeBy::DistinctCount) => AggregationFunction::DistinctCount,
+        Some(SummarizeBy::None) => AggregationFunction::CountNonNull,
+        _ if column.data_type.is_numeric() => AggregationFunction::Sum,
+        _ => AggregationFunction::CountNonNull,
+    };
+    FieldExpr::aggregation(field, function)
 }
 
 /// Builds a projection record for `role` and canonical `field`.
