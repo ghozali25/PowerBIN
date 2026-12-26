@@ -245,6 +245,7 @@ impl Command for AddVisual {
             .index
             .map_or(page.visuals.len(), |i| i.min(page.visuals.len()));
         let mut visual = self.visual.clone();
+        crate::report_wells::ensure_slicer_defaults(&mut visual);
         doc.assign_fresh_visual_ids(&mut visual);
         let id = visual.id;
         doc.reports[r].pages[p].visuals.insert(at, visual);
