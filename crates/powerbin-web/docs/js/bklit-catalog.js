@@ -139,6 +139,9 @@ function animate(el,draw,dur){
     900ms entrance unseen, so centres read as static final values.
     Wait for real visibility; scroll re-entry replays via
     observeReplay rerendering the chart. */
+ const r0=el.getBoundingClientRect();
+ if(r0.height>0&&r0.bottom>0&&r0.top<innerHeight&&
+  Math.min(r0.bottom,innerHeight)-Math.max(r0.top,0)>=r0.height*0.15){start();return}
  if(!('IntersectionObserver' in window)){start();return}
  const io=new IntersectionObserver(es=>{
   if(es.some(e=>e.isIntersecting&&e.intersectionRatio>=0.15)){
@@ -389,8 +392,11 @@ function pieLike(el,d,ringMode){
  const draw=p=>{prog=p;const[w,h]=size();ctx.clearRect(0,0,w,h);
   if(!counting&&hover<0)centerShown=total*p;
   const narrow=w<430,legendW=narrow?0:148;
-  const cx=(w-legendW)/2,cy=narrow?(h-58)/2:h/2;
-  const R=Math.min((w-legendW)/2-14,(h-(narrow?76:24))/2-6),des=d.design||'Donut';let a0=-Math.PI/2;
+  /* Narrow legend is 2 cols x ceil(n/2) rows: reserve all of it
+     (58px for 4 rows clipped 'Other' off the card bottom). */
+  const legendH=narrow?Math.ceil(cats.length/2)*20+14:0;
+  const cx=(w-legendW)/2,cy=narrow?(h-legendH)/2:h/2;
+  const R=Math.min((w-legendW)/2-14,(h-(narrow?legendH+18:24))/2-6),des=d.design||'Donut';let a0=-Math.PI/2;
   geom={cx,cy,R,legend:[]};
   cats.forEach((c,i)=>{const sweep=c[1]/total*Math.PI*2*p;
    const mid=a0+sweep/2,off=(des==='Exploded'?10:0)+(i===hover?9:0);
@@ -424,7 +430,7 @@ function pieLike(el,d,ringMode){
   ctx.fillText(cLab,cx,cy+19);
   ctx.textAlign='left';cats.forEach((c,i)=>{
    const lx=narrow?(i%2?w/2+10:16):w-legendW+16;
-   const y=narrow?h-46+Math.floor(i/2)*20:cy-cats.length*12+i*24;
+   const y=narrow?h-legendH+16+Math.floor(i/2)*20:cy-cats.length*12+i*24;
    geom.legend.push({x:lx-16,y:y-14,w:narrow?w/2-20:legendW-8,h:20});
    ctx.save();if(hover>=0&&i!==hover)ctx.globalAlpha=.4;
    ctx.fillStyle=c[0]==='Other'?'#94a3b8':(d.pal||PAL)[i%10];
@@ -1422,7 +1428,7 @@ function globeResetBtn(el,onReset){
 function globeFacingPanel(el,d,vals,onPick,onHover){
  const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const panel=document.createElement('div');panel.className='pba-facing';
- panel.style.cssText='position:absolute;right:8px;bottom:8px;z-index:6;width:224px;max-width:min(62%,240px);max-height:calc(100% - 56px);overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;display:none;'+
+ panel.style.cssText='position:absolute;right:8px;bottom:8px;z-index:6;width:224px;max-width:min(62%,240px);max-height:calc(100% - 16px);overflow-y:auto;scrollbar-width:thin;overflow-x:hidden;overscroll-behavior:contain;display:none;'+
   'background:'+(dark()?'rgba(24,24,27,.94)':'rgba(255,255,255,.95)')+
   ';border:1px solid '+(dark()?'#3f3f46':'#d7e1ea')+';border-radius:10px;padding:7px 8px;'+
   'box-shadow:0 8px 22px rgba(16,24,40,.16);font-family:"Segoe UI",system-ui';
@@ -1441,11 +1447,14 @@ function globeFacingPanel(el,d,vals,onPick,onHover){
     .map(f=>({f,z:tb.view(f.c[0],f.c[1])[2]}));
    let facing,nearest=false;
    /* Every facing entry, panel scrolls: no row cap dropping data. */
-   if(flat>.5){facing=all.sort((a,b)=>vals[b.f.code]-vals[a.f.code])}
+   /* Largest first on every surface: z-order led with Kuwait
+      while Iraq 836.9B sat below (live audit a5d470f). */
+   const byVal=(a,b)=>Math.abs(vals[b.f.code])-Math.abs(vals[a.f.code]);
+   if(flat>.5){facing=all.sort(byVal)}
    else{
-    facing=all.filter(x=>x.z>0.30).sort((a,b)=>b.z-a.z);
+    facing=all.filter(x=>x.z>0.30).sort(byVal);
     if(!facing.length){nearest=true;
-     facing=all.sort((a,b)=>b.z-a.z).slice(0,3)}
+     facing=all.sort((a,b)=>b.z-a.z).slice(0,3).sort(byVal)}
    }
    panel.style.display=facing.length?'':'none';
    topCode=!nearest&&facing.length?facing[0].f.code:null;
@@ -1461,9 +1470,9 @@ function globeFacingPanel(el,d,vals,onPick,onHover){
     b.dataset.lon=x.f.c[0];b.dataset.lat=x.f.c[1];
     b.title='Fly to '+name;
     b.style.cssText='display:flex;align-items:baseline;gap:6px;width:100%;text-align:left;'+
-     'padding:3px 5px;border:0;border-radius:6px;cursor:pointer;background:'+
+     'padding:'+(facing.length>6?'2px 5px':'3px 5px')+';border:0;border-radius:6px;cursor:pointer;background:'+
      (!nearest&&!i?(dark()?'rgba(17,141,255,.22)':'rgba(17,141,255,.12)'):'transparent')+
-     ';opacity:'+(nearest?.75:i?0.88:1);
+     ';opacity:'+(nearest?.75:1);
     b.innerHTML='<span style="font:'+(!nearest&&!i?'700':'600')+' 11px \'Segoe UI\';color:'+
      (dark()?'#fafafa':'#173f5f')+';flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+
      esc(name)+':</span>'+
@@ -1547,9 +1556,9 @@ function globe(el,d){
   'font:600 10px "Segoe UI";color:'+(dark()?'#d4d4d8':'#40566b')+
   ';background:'+(dark()?'rgba(24,24,27,.88)':'rgba(255,255,255,.88)')+
   ';border-radius:8px;padding:5px 8px';
- legend.innerHTML='<span>0</span><span style="width:56px;height:8px;border-radius:2px;'+
+ legend.innerHTML='<span>0</span><span style="width:56px;min-width:24px;flex:0 1 56px;height:8px;border-radius:2px;'+
   'background:linear-gradient(90deg,rgba(17,141,255,.12),rgba(17,141,255,1))"></span>'+
-  '<span>'+compact(max)+' revenue \u00b7 darker = more</span>';
+  '<span style="min-width:0;line-height:1.35">'+compact(max)+' revenue \u00b7 darker = more</span>';
  el.appendChild(legend);
  function project(lon,lat,w,h){
   const{R,cx,cy,avail}=globeFrame(w,h);
@@ -1721,7 +1730,7 @@ function globeBklit(el,d){
  /* Legend and facing panel share the bottom edge: legend gets the
     left 54% minus gutters, panel the right 46%, so they never meet. */
  legend.style.cssText='position:absolute;left:10px;bottom:8px;z-index:6;display:grid;'+
-  'grid-template-columns:1fr 1fr;align-items:center;gap:4px 8px;width:min(300px,calc(54% - 18px));'+
+  'grid-template-columns:1fr 1fr;align-items:center;gap:4px 6px;width:min(300px,calc(54% - 18px));'+
   'font:600 10px "Segoe UI";color:'+(dark()?'#d4d4d8':'#40566b')+
   ';background:'+(dark()?'rgba(24,24,27,.9)':'rgba(255,255,255,.9)')+
   ';border-radius:8px;padding:6px 8px';
@@ -1729,7 +1738,7 @@ function globeBklit(el,d){
  legend.innerHTML='<span style="grid-column:1/-1">Destination revenue \u00b7 darker = more</span>'+
   BUCKETS.map((c,i)=>{
   const lo=i?thresholds[i-1]:0,hi=i<4?thresholds[i]:null;
-  return `<span style="display:flex;align-items:center;gap:4px">`+
+  return `<span style="display:flex;align-items:center;gap:4px;min-width:0;white-space:nowrap;font-size:9.5px">`+
    `<i style="width:12px;height:9px;border-radius:2px;background:${c};display:inline-block"></i>`+
    `${i===0?'\u2264'+fmt(hi):hi!==null?fmt(lo)+'\u2013'+fmt(hi):fmt(lo)+'+'}</span>`}).join('')+
   `<span style="display:flex;align-items:center;gap:4px;grid-column:1/-1">`+
@@ -2238,14 +2247,17 @@ function roseChart(el,d){
  const draw=p=>{prog=p;const[w,h]=size();ctx.clearRect(0,0,w,h);
   if(!counting&&hover<0)centerShown=total*p;
   const narrow=w<430,legendW=narrow?0:150;
-  const cx=(w-legendW)/2,cy=narrow?(h-64)/2:h/2;
-  const R=Math.min((w-legendW)/2-12,(h-(narrow?84:30))/2-6);
+  const legendH=narrow?Math.ceil(cats.length/2)*20+14:0;
+  const cx=(w-legendW)/2,cy=narrow?(h-legendH)/2:h/2;
+  const R=Math.min((w-legendW)/2-12,(h-(narrow?legendH+18:30))/2-6);
   const sweep=Math.PI*2/cats.length;
   geom={cx,cy,R,legend:[],cats:[]};
   cats.forEach((c,i)=>{const a0=-Math.PI/2+i*sweep+.02,a1=a0+sweep-.04;
    const mid=(a0+a1)/2,off=i===hover?9:0;
    const ox=cx+Math.cos(mid)*off,oy=cy+Math.sin(mid)*off;
-   const r=R*(0.25+0.75*Math.sqrt(c[1]/max))*p;
+   /* Petals visible from frame one (was white/invisible until
+       the entrance caught up): grow from 35% radius. */
+   const r=R*(0.25+0.75*Math.sqrt(c[1]/max))*(0.35+0.65*p);
    ctx.save();
    if(hover>=0&&i!==hover)ctx.globalAlpha=.4;
    if(i===hover){ctx.shadowColor=c[0]==='Other'?'#94a3b8':(d.pal||PAL)[i%10];
@@ -2265,7 +2277,7 @@ function roseChart(el,d){
   ctx.fillText(hover>=0?cats[hover][0]:'Revenue',cx,cy+15);
   ctx.textAlign='left';cats.forEach((c,i)=>{
    const lx=narrow?(i%2?w/2+8:14):w-legendW+18;
-   const y=narrow?h-58+Math.floor(i/2)*20:cy-cats.length*12+i*24;
+   const y=narrow?h-legendH+16+Math.floor(i/2)*20:cy-cats.length*12+i*24;
    geom.legend.push({x:lx-16,y:y-14,w:narrow?w/2-20:legendW-8,h:20});
    ctx.save();if(hover>=0&&i!==hover)ctx.globalAlpha=.4;
    ctx.fillStyle=c[0]==='Other'?'#94a3b8':(d.pal||PAL)[i%10];
