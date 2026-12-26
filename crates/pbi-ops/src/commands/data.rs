@@ -796,7 +796,7 @@ impl Command for DataImportTable {
         CommandMeta {
             id: "data.importTable",
             title: "Import a spreadsheet table",
-            summary: "Creates a new table from an .xlsx sheet/table, a CSV file, or CSV text (e.g. a Google Sheets export), with header names and detected types; numeric columns summarize by sum and the rows are stored in the document.",
+            summary: "Creates a table from an .xlsx sheet, CSV file, or CSV text with detected types; rows are stored in the document.",
             category: Category::Data,
             mutates_document: true,
             long_running: true,
