@@ -46,6 +46,7 @@
   import TmdlView from './components/views/TmdlView.svelte'
   import * as ai from './lib/ai'
   import * as backend from './lib/backend'
+  import { AutosaveGate } from './lib/autosave'
   import { dashboardSlug, isWeb, newDraftDir, publishDashboard, renameDashboard, setEditMode } from './lib/web'
   import { swalConfirm, swalInfo, swalPrompt, swalToast } from './lib/swal'
   import type {
@@ -1340,6 +1341,7 @@
       else if (!restored) selectedVisualId = null
     }
     await Promise.all([refreshHistory(), dataChanged()])
+    if (doc) autosaveGate.edited(doc.summary.docId)
     scheduleAutosave()
   }
 
@@ -1348,6 +1350,7 @@
   // this browser and reopened on reload), so Enter data and imported
   // tables are not lost. Edits are written after a short debounce.
   let autosaveTimer: ReturnType<typeof setTimeout> | null = null
+  const autosaveGate = new AutosaveGate()
   let savedAt = $state('')
   let saveError = $state('')
   const DRAFT_DIR_KEY = 'powerbin.draftDir'
@@ -1355,7 +1358,13 @@
   function scheduleAutosave() {
     if (!isWeb || viewMode || isSample || !doc) return
     if (autosaveTimer) clearTimeout(autosaveTimer)
-    autosaveTimer = setTimeout(() => void autosave(), 2000)
+    const docId = doc.summary.docId
+    const revision = history?.revision ?? 0
+    if (autosaveGate.isSuppressed(docId, revision)) return
+    autosaveTimer = setTimeout(() => {
+      if (docId !== doc?.summary.docId || autosaveGate.isSuppressed(docId, history?.revision ?? 0)) return
+      void autosaveGate.track(autosave())
+    }, 2000)
   }
   async function autosave() {
     if (!doc || saving || isSample) return
@@ -2619,6 +2628,12 @@
    */
   async function confirmDiscard(): Promise<boolean> {
     if (!doc || !backend.hasBackend || isSample) return true
+    // Stop the debounce first: a pending auto-save must not write edits
+    // while the prompt/chooser is open, and an in-flight write settles
+    // before Don't save is offered for it.
+    if (autosaveTimer) { clearTimeout(autosaveTimer); autosaveTimer = null }
+    autosaveGate.cancelPending()
+    await autosaveGate.settle()
     const docId = doc.summary.docId
     const result = await backend.history()
     if (!result.ok || !result.value.dirty || docId !== doc?.summary.docId) return true
@@ -2629,7 +2644,12 @@
       { id: 'cancel', label: 'Cancel' },
     ])
     if (choice === 'save') return saveDocument()
-    return choice === 'discard'
+    if (choice === 'discard') {
+      autosaveGate.discard(docId, result.value.revision)
+      return true
+    }
+    scheduleAutosave()
+    return false
   }
 
   /** Edits were written to disk: the TMDL view shows the files again, the title loses its `*`. */
