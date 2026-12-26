@@ -80,6 +80,7 @@ pub enum Family {
     TableHeaders,
     TableValues,
     Totals,
+    Slicer,
 }
 
 impl Family {
@@ -101,6 +102,7 @@ impl Family {
             Family::TableHeaders => "tableHeaders",
             Family::TableValues => "tableValues",
             Family::Totals => "totals",
+            Family::Slicer => "slicer",
         }
     }
 }
@@ -286,6 +288,8 @@ pub const CARD_TYPES: &[&str] = &["card"];
 pub const NEW_CARD_TYPES: &[&str] = &["cardVisual"];
 /// Tables and matrices.
 pub const GRID_TYPES: &[&str] = &["tableEx", "pivotTable"];
+/// The classic slicer.
+pub const SLICER_TYPES: &[&str] = &["slicer"];
 /// Every visual type of this slice.
 pub const ALL_TYPES: &[&str] = &[
     "clusteredBarChart",
@@ -301,6 +305,7 @@ pub const ALL_TYPES: &[&str] = &[
     "cardVisual",
     "tableEx",
     "pivotTable",
+    "slicer",
 ];
 
 /// Font families the renderer draws with a bundled font that matches them
@@ -405,6 +410,17 @@ const LINE_STYLES: &[EnumOption] = &[
     EnumOption {
         value: EnumValue::Text("solid"),
         label: "Solid",
+    },
+];
+
+const SLICER_STYLES: &[EnumOption] = &[
+    EnumOption {
+        value: EnumValue::Text("Basic"),
+        label: "List",
+    },
+    EnumOption {
+        value: EnumValue::Text("Dropdown"),
+        label: "Dropdown",
     },
 ];
 
@@ -1388,6 +1404,29 @@ const GRIDS: [PropertyDescriptor; 17] = [
     ),
 ];
 
+const SLICERS: [PropertyDescriptor; 2] = [
+    d(
+        "Slicer settings",
+        "data",
+        "mode",
+        "Style",
+        F::Slicer,
+        K::Enum(SLICER_STYLES),
+        T("Basic"),
+        SLICER_TYPES,
+    ),
+    d(
+        "Slicer settings",
+        "selection",
+        "selectAllCheckboxEnabled",
+        "Select all",
+        F::Slicer,
+        K::Bool,
+        B(false),
+        SLICER_TYPES,
+    ),
+];
+
 const fn concat<const LEN: usize>(parts: &[&[PropertyDescriptor]]) -> [PropertyDescriptor; LEN] {
     let mut out = [GENERAL[0]; LEN];
     let mut n = 0;
@@ -1414,7 +1453,8 @@ const TOTAL: usize = GENERAL.len()
     + VALUE_AXIS.len()
     + CARTESIAN.len()
     + CARDS.len()
-    + GRIDS.len();
+    + GRIDS.len()
+    + SLICERS.len();
 
 static CATALOG: [PropertyDescriptor; TOTAL] = concat(&[
     &GENERAL,
@@ -1426,6 +1466,7 @@ static CATALOG: [PropertyDescriptor; TOTAL] = concat(&[
     &LABELS_PIE,
     &CARDS,
     &GRIDS,
+    &SLICERS,
 ]);
 
 /// Every descriptor, in pane order (General first, then the Visual tab).
@@ -1650,8 +1691,9 @@ mod tests {
             assert!(seen.len() >= 25, "{vt}: only {} descriptors", seen.len());
         }
         assert!(catalog().iter().all(|d| !d.visual_types.is_empty()));
-        assert!(!is_supported("slicer"));
-        assert_eq!(for_visual_type("slicer").count(), 0);
+        assert!(is_supported("slicer"));
+        assert!(find("slicer", "data", "mode").is_some());
+        assert!(find("slicer", "selection", "selectAllCheckboxEnabled").is_some());
     }
 
     #[test]
