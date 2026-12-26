@@ -250,7 +250,10 @@ function Pie({ d, design }: { d: Data; design: string }) {
   const realRows: [string, number][] | null = d.realData && d.rows?.length
     ? d.rows.map((r) => [r.label, r.values[0] ?? 0] as [string, number]).filter((r) => r[1] > 0)
     : null;
-  const rows = realRows ?? topN(d.cats, 6);
+  // Largest first, exactly like hoverPoints/renderAnimated share
+  // order: unsorted island slices made an angle click cross-filter
+  // whichever category owned that angle in sorted order.
+  const rows = realRows ? [...realRows].sort((a, b) => b[1] - a[1]) : topN(d.cats, 6);
   const total = rows.reduce((a, r) => a + r[1], 0) || 1;
   const data = rows.map(([label, value], i) => ({
     label, value, color: label === "Other" && !realRows ? "#94a3b8" : colCycle(i),
@@ -328,7 +331,7 @@ function RingView({ d, design }: { d: Data; design: string }) {
   const realRows: [string, number][] | null = d.realData && d.rows?.length
     ? d.rows.map((r) => [r.label, r.values[0] ?? 0] as [string, number]).filter((r) => r[1] > 0)
     : null;
-  const rows = realRows ?? topN(d.cats, 4);
+  const rows = realRows ? [...realRows].sort((a, b) => b[1] - a[1]) : topN(d.cats, 4);
   const max = Math.max(...rows.map((r) => r[1]), 1);
   const total = rows.reduce((a, r) => a + r[1], 0) || 1;
   const data = rows.map(([label, value], i) => ({
