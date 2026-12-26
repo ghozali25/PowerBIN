@@ -1089,9 +1089,9 @@ export function renderAnimated(
   })
   // Effects are live canvas loops (lib/fx.ts, ported from PowerBA), drawn
   // over this SVG by AnimatedVisual — no static SVG overlay dots.
-  // Stacked is data semantics from the visual type, not a picked
-  // design: labelling it sat on the x axis ("11 Stacked").
-  const fx = (DESIGN && DESIGN !== 'Stacked' && DESIGN !== '100% Stacked' && !(chartId === 'bar' && DESIGN?.includes('Horizontal')) ? `<text x="${w - 10}" y="${h - 8}" text-anchor="end" class="l">${esc(DESIGN)}</text>` : '')
+  // The picked design is pane state, never printed on the visual:
+  // a "Glow"/"Mono" caption in the corner read as chart data.
+  const fx = ''
   return `<svg viewBox="0 0 ${w} ${h}" width="100%" height="100%" role="img" aria-label="${esc(opts.title ?? chartId)}">
 <style>
 .t{font:600 13px system-ui;fill:${ink}}.l{font:10px system-ui;fill:${dark ? '#a1a1aa' : '#64748b'}}.v{font:700 12px system-ui;fill:${ink}}
@@ -2630,7 +2630,9 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
       const legendRows = Math.ceil(Math.min(labels.length, 6) / (w < 340 ? 2 : 3))
       const legendH = legendRows * 15 + 10
       const R = Math.max(12, Math.min(w, h - top - legendH) / 2 - 10)
-      const hole = Math.max(10, R * 0.34)
+      // Hole wide enough for the counting centre (value + label)
+      // without spilling over the petals in a short editor visual.
+      const hole = Math.max(16, R * 0.42)
       const cy = top + (h - top - legendH) / 2
       const pt = (r: number, a: number) => `${(cx + r * Math.cos(a)).toFixed(1)},${(cy + r * Math.sin(a)).toFixed(1)}`
       return vals.map((v, i) => {
@@ -2638,10 +2640,14 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
         const r = hole + (R - hole) * (Math.abs(v) / max)
         const share = magTotal > 0 ? ((Math.abs(v) / magTotal) * 100).toFixed(1) : '0.0'
         const fill = DESIGN === 'Mono' ? monoFor(i) : PAL[i % 10]
-        const glow = DESIGN === 'Glow' ? `;filter:drop-shadow(0 0 6px ${fill})` : ''
+        const glow = DESIGN === 'Glow' ? `;filter:drop-shadow(0 0 5px ${fill}) drop-shadow(0 0 14px ${fill})` : ''
         return `<path class="pop datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" data-radius="${r.toFixed(1)}" data-hole="${hole.toFixed(1)}" style="animation-delay:${i * 60}ms${glow}" d="M${pt(hole, a0)} L${pt(r, a0)} A${r.toFixed(1)},${r.toFixed(1)} 0 0 1 ${pt(r, a1)} L${pt(hole, a1)} A${hole.toFixed(1)},${hole.toFixed(1)} 0 0 0 ${pt(hole, a0)} Z" fill="${fill}" opacity=".88" stroke="#fff" stroke-width="2"><title>${esc(String(labels[i] ?? ''))}: ${fmtSeries(d.series[0]?.name, v)} · ${share}%</title></path>`
       }).join('')
-        + `<text class="pie-center" data-value="${total}" data-format="${esc(fmtStringFor(d.series[0]?.name, total))}" data-label="${esc(d.series[0]?.name ?? 'Total')}" x="${cx}" y="${cy}" text-anchor="middle" font-size="14">${esc(fmtSeries(d.series[0]?.name, total))}</text><text class="pie-center-label" x="${cx}" y="${cy + 15}" text-anchor="middle">${esc(fitText(d.series[0]?.name ?? 'Total', hole * 1.9, 10))}</text>`
+        + (() => {
+          const centreText = fmtSeries(d.series[0]?.name, total)
+          const centreFs = Math.max(8, Math.min(15, (hole * 1.8) / Math.max(1, centreText.length * 0.62)))
+          return `<text class="pie-center" data-value="${total}" data-format="${esc(fmtStringFor(d.series[0]?.name, total))}" data-label="${esc(d.series[0]?.name ?? 'Total')}" x="${cx}" y="${cy}" text-anchor="middle" font-size="${centreFs.toFixed(1)}"><title>${esc(centreText)}</title>${esc(fitText(centreText, hole * 1.85, centreFs))}</text><text class="pie-center-label" x="${cx}" y="${cy + Math.max(11, centreFs)}" text-anchor="middle">${esc(fitText(d.series[0]?.name ?? 'Total', hole * 1.8, 10))}</text>`
+        })()
         + legend(labels, vals, w, h, d.series[0]?.name, true)
     }
     case 'activity': {
@@ -3890,12 +3896,29 @@ export function hoverIndexAt(
     let R = Math.min(width, height) / 2
     let inner = 0
     if (opts.island) {
+      // Mirror SquareLegend exactly: the island title row takes 24px,
+      // side legend at >=240px wide, bottom legend below that (its
+      // height counts every category, not a top-6 cap); PieChart
+      // outer = size/2 - hover offset (9), hole = size * 0.30
+      // (Donut) / 0.26 (real data).
+      const titleH = opts.title ? 24 : 0
+      const bodyH = Math.max(40, height - titleH)
       const sideLegend = chart === 'pie' && width >= 240
-      const legendW = sideLegend ? Math.min(156, Math.max(124, width * 0.38)) : 0
-      const size = Math.max(80, Math.min(width - legendW - (sideLegend ? 6 : 0), height))
-      cx = sideLegend ? Math.max(0, (width - (size + 6 + legendW)) / 2) + size / 2 : width / 2
-      R = size / 2 - 12
-      inner = chart === 'pie' ? size * 0.28 : 0
+      if (chart === 'pie' && !sideLegend) {
+        const legendH = Math.min(Math.round(bodyH * 0.42), 132, Math.ceil(n / 2) * 21 + 10)
+        const size = Math.max(80, Math.min(width, bodyH - legendH))
+        cx = width / 2
+        cy = titleH + (bodyH - (size + 6 + legendH)) / 2 + size / 2
+        R = size / 2 - 9
+        inner = size * (opts.design === 'Donut' ? 0.3 : 0.26)
+      } else {
+        const legendW = sideLegend ? Math.min(156, Math.max(124, width * 0.38)) : 0
+        const size = Math.max(80, Math.min(width - legendW - (sideLegend ? 6 : 0), bodyH))
+        cx = sideLegend ? Math.max(0, (width - (size + 6 + legendW)) / 2) + size / 2 : width / 2
+        cy = titleH + bodyH / 2
+        R = size / 2 - 9
+        inner = chart === 'pie' ? size * (opts.design === 'Donut' ? 0.3 : 0.26) : 0
+      }
     } else if (['pie', 'ring'].includes(chart) && height < 170 && width >= 160) {
       // Short visual (editor zoom): renderBody draws the circle left
       // with a side legend; hover must use that same centre/radius or
@@ -3913,7 +3936,7 @@ export function hoverIndexAt(
       cy = top + (height - top - legendH) / 2
       inner = chart === 'ring' ? R * (opts.design === 'Thin' ? 0.8 : opts.design === 'Thick' ? 0.44 : 0.64)
         : chart === 'pie' ? (opts.design === 'Pie' ? 0 : opts.design === 'Donut' ? R * 0.64 : 0)
-        : chart === 'sunburst' ? R * 0.3 : chart === 'rose' ? R * 0.34 : 0
+        : chart === 'sunburst' ? R * 0.3 : chart === 'rose' ? Math.max(16, R * 0.42) : 0
     }
     const dx = xFrac * width - cx
     const dy = yFrac * height - cy
@@ -3922,6 +3945,10 @@ export function hoverIndexAt(
       if (dist > R + 6 || dist < inner) return null
     } else if (dist < Math.min(width, height) * 0.07 && chart !== 'radar') return null
     let frac = (((Math.atan2(dy, dx) + Math.PI / 2) / (Math.PI * 2)) % 1 + 1) % 1
+    // The bklit PieChart starts its first slice at 9 o'clock
+    // (d3 startAngle -PI/2), the SVG pie at 12: island clicks
+    // rotate a quarter turn or every slice is off by that much.
+    if (opts.island && chart === 'pie') frac = (frac + 0.25) % 1
     if (chart === 'ring' && opts.design === 'Square' && !opts.island) {
       // Perimeter fraction of the square ring (starts top centre, clockwise).
       const half = Math.max(Math.abs(dx), Math.abs(dy), 1e-9)

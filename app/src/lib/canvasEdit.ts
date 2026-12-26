@@ -160,6 +160,55 @@ export function nextVisualPlacement(page: {
   return best
 }
 
+/** Well specs mirrored from the backend catalog (report_wells.rs) so a
+ * newly added visual shows its wells in the same render it is
+ * selected, instead of after the wells round-trip lands. The backend
+ * answer replaces these when it arrives. */
+export function fallbackWellSpecs(visualType: string): WellMetadata[] {
+  const w = (role: string, displayName: string, maxFields: number, acceptsMeasures: boolean): WellMetadata =>
+    ({ role, displayName, maxFields, acceptsMeasures })
+  const cartesian = [w('Category', 'Axis', 16, false), w('Series', 'Legend', 1, false), w('Y', 'Values', 32, true)]
+  const pie = [w('Category', 'Legend', 16, false), w('Y', 'Values', 16, true)]
+  switch (visualType) {
+    case 'barChart': case 'columnChart': case 'clusteredBarChart': case 'clusteredColumnChart':
+    case 'hundredPercentStackedBarChart': case 'hundredPercentStackedColumnChart':
+    case 'lineChart': case 'areaChart': case 'stackedAreaChart':
+    case 'hundredPercentStackedAreaChart': case 'ribbonChart':
+      return cartesian
+    case 'lineStackedColumnComboChart': case 'lineClusteredColumnComboChart':
+      return [w('Category', 'Shared axis', 16, false), w('Series', 'Column legend', 1, false),
+        w('Y', 'Column values', 32, true), w('Y2', 'Line values', 32, true)]
+    case 'pieChart': case 'donutChart': case 'funnel': case 'waterfallChart':
+      return pie
+    case 'treemap':
+      return [w('Group', 'Category', 16, false), w('Details', 'Details', 16, false), w('Values', 'Values', 16, true)]
+    case 'scatterChart':
+      return [w('Category', 'Values', 16, false), w('Series', 'Legend', 1, false),
+        w('X', 'X Axis', 1, true), w('Y', 'Y Axis', 1, true), w('Size', 'Size', 1, true)]
+    case 'gauge':
+      return [w('Y', 'Value', 1, true), w('MinValue', 'Minimum value', 1, true),
+        w('MaxValue', 'Maximum value', 1, true), w('TargetValue', 'Target value', 1, true)]
+    case 'kpi':
+      return [w('Indicator', 'Value', 1, true), w('TrendLine', 'Trend axis', 1, false), w('Goal', 'Target', 1, true)]
+    case 'card': return [w('Values', 'Fields', 1, true)]
+    case 'cardVisual': return [w('Data', 'Data', 16, true)]
+    case 'multiRowCard': return [w('Values', 'Fields', 32, true)]
+    case 'slicer': case 'advancedSlicerVisual': case 'listSlicer': case 'textSlicer':
+      return [w('Values', 'Field', 1, false)]
+    case 'tableEx': case 'table': return [w('Values', 'Columns', 64, true)]
+    case 'pivotTable': case 'matrix':
+      return [w('Rows', 'Rows', 16, false), w('Columns', 'Columns', 16, false), w('Values', 'Values', 64, true)]
+    case 'map': case 'filledMap': case 'shapeMap': case 'azureMap':
+      return [w('Category', 'Location', 16, false), w('Series', 'Legend', 1, false),
+        w('Size', 'Bubble size', 1, true), w('Y', 'Values', 16, true)]
+    case '': case 'textbox': case 'image': case 'shape': case 'basicShape':
+    case 'actionButton': case 'bookmarkNavigator': case 'pageNavigator': case 'group':
+      return []
+    default:
+      return [w('Values', 'Values', 64, true)]
+  }
+}
+
 /** Merges backend `WellMetadata` specs with bound visual fields and 0-based per-role indices. */
 export function buildWellRows<F extends { role: string }>(fields: F[], specs: WellMetadata[]): WellRow<F>[] {
   const grouped = new Map<string, Array<{ dto: F; roleIndex: number }>>()

@@ -4,7 +4,7 @@
   import { activeCoverage, coverageKey, uncoveredCards, type FormatCoverage } from '../../lib/formatPane'
   import * as backend from '../../lib/backend'
   import type { FormatCardDto, PageDto, VisualDto, VisualFormatDto } from '../../lib/bindings'
-  import { buildWellRows, nextVisualPlacement, rovingGridIndex } from '../../lib/canvasEdit'
+  import { buildWellRows, fallbackWellSpecs, nextVisualPlacement, rovingGridIndex } from '../../lib/canvasEdit'
   import { fieldTooltip } from '../../lib/model'
   import { ops, type OpsOutcome, type VisualWellOut } from '../../lib/ops'
   import { NOT_AVAILABLE } from '../../lib/shell'
@@ -62,6 +62,10 @@
   let editError = $state<string | null>(null)
   let busy = $state(false)
   let insertMode = $state(false)
+  // Type of a visual being added / switched to: its wells render in
+  // the same frame as the tile click, before the backend round-trip
+  // selects the new visual.
+  let pendingType = $state<string | null>(null)
   let wellSeq = 0
   let galleryEl = $state<HTMLDivElement | null>(null)
   let wellsEl = $state<HTMLDivElement | null>(null)
@@ -96,7 +100,11 @@
   const kind = $derived(visual ? visualKind(visual.visualType) : null)
   // Wells only from the selected visual's own type: specs cached for
   // the previous visual must not label the new visual's fields.
-  const wellRows = $derived(visual && wellSpecsType === visual.visualType ? buildWellRows(visual.fields, wellSpecs) : [])
+  const wellRows = $derived(
+    pendingType
+      ? buildWellRows(visual && visual.visualType === pendingType ? visual.fields : [], fallbackWellSpecs(pendingType))
+      : visual && wellSpecsType === visual.visualType ? buildWellRows(visual.fields, wellSpecs) : [],
+  )
 
   // A newly added visual has no fields yet: show Build with its field
   // wells in view instead of leaving them below the animated gallery.
@@ -140,8 +148,10 @@
       wellsLoading = false
       return
     }
-    wellSpecs = []
-    wellSpecsType = null
+    // Same-render wells from the mirrored catalog; the backend
+    // answer below replaces them (identical for known types).
+    wellSpecs = fallbackWellSpecs(vType)
+    wellSpecsType = vType
     wellsLoading = true
     void ops.reportVisualWells({ visualType: vType }).then((r) => {
       if (mine !== wellSeq) return
@@ -150,9 +160,9 @@
         wellCache.set(vType, r.value.wells)
         wellSpecs = r.value.wells
         wellSpecsType = vType
-      } else {
-        wellSpecs = []
-        wellSpecsType = null
+      } else if (wellSpecsType !== vType) {
+        wellSpecs = fallbackWellSpecs(vType)
+        wellSpecsType = vType
       }
     })
   })
@@ -179,11 +189,13 @@
 
   function clickGalleryType(visualType: string, label: string) {
     if (!canEdit || !docId || !page) return
+    pendingType = visualType
+    const done = () => { if (pendingType === visualType) pendingType = null }
     if (visual && !insertMode && !visual.isGroup) {
       void runOp(
         () => ops.reportVisualChangeType({ docId, report: reportName ?? undefined, page: page.name, visual: visual.name, visualType }),
         `Changed visual to ${label}`,
-      )
+      ).then(done)
     } else {
       const rect = nextVisualPlacement({ width: page.width, height: page.height, count: page.visuals.length, existing: page.visuals.map((v) => v.position) })
       insertMode = false
@@ -191,7 +203,7 @@
         () => ops.reportVisualAdd({ docId, report: reportName ?? undefined, page: page.name, visualType, ...rect }),
         `Added ${label}`,
         (out) => out.visual,
-      )
+      ).then(done)
     }
   }
 
@@ -356,9 +368,9 @@
       {#if editError}
         <p class="error" role="alert">{editError}</p>
       {/if}
-      {#if !visual}
+      {#if !visual && !pendingType}
         <p class="hint">Select a visual on the canvas{canEdit ? ' or pick a visual type above' : ' to see its fields'}.</p>
-      {:else if visual.isGroup}
+      {:else if visual?.isGroup && !pendingType}
         <p class="hint">Visual groups do not hold data fields.</p>
       {:else if wellsLoading && wellRows.length === 0}
         <p class="hint">Loading field wells…</p>

@@ -519,6 +519,10 @@
   // pie/ring centre counts from the total to the hovered slice (and
   // back), naming the slice — the catalog behaviour, in SVG too.
   let countToken = 0
+  /** Last centre value shown: a design/style re-render replaces the
+   * SVG node, and counting from its fresh dataset restarted the
+   * centre at 0 on every design change. */
+  let centreShown: number | null = null
   $effect(() => {
     void svg
     const hp = hoverPoint
@@ -535,13 +539,14 @@
       // Count from the value currently shown (entrance: 0 -> total;
       // hover: total -> slice; leave: slice -> total), never restart
       // from 0 on every hover like the old tick did.
-      const from = Number(node.dataset.shown ?? 0)
+      const from = Number(node.dataset.shown ?? centreShown ?? 0)
       const t0 = performance.now()
       const tick = (t: number) => {
         if (mine !== countToken || !el.isConnected) return
         const f = Math.min(1, Math.max(0, (t - t0) / dur))
         const v = from + (target - from) * (1 - Math.pow(1 - f, 3))
         node.dataset.shown = String(v)
+        if (el.classList.contains('pie-center')) centreShown = v
         setSvgText(el, f < 1 ? countUpText(v, target, fmt) : finalText)
         if (f < 1) requestAnimationFrame(tick)
       }
@@ -550,6 +555,7 @@
       setTimeout(() => {
         if (mine === countToken && el.isConnected) {
           node.dataset.shown = String(target)
+          if (el.classList.contains('pie-center')) centreShown = target
           setSvgText(el, finalText)
         }
       }, dur + 250)
@@ -577,8 +583,10 @@
         if (centerLabel) { centerLabel.style.opacity = '0'; setSvgText(centerLabel, '') }
         return
       }
-      const entered = center.dataset.entered === '1'
+      const entered = centreShown !== null
       center.dataset.entered = '1'
+      if (centreShown !== null && center.dataset.shown === undefined)
+        center.dataset.shown = String(centreShown)
       animateText(center, target, center.dataset.format || null, entered ? 450 : 950)
       if (solid) {
         center.style.opacity = '1'
@@ -734,7 +742,11 @@
     // replaying the count-up showed false intermediate values on
     // every slicer/cross-filter click (FMCG audit). Same replay
     // token = island re-renders new data without remounting.
-    const styleKey = animatedRenderKey({ generation: 0, styleVersion, retrySeq, viewportSeq, chart, effect, gaugeVariant: variant, design, theme, utilities: utils, visualName })
+    // Design/theme/utility picks restyle the same chart: morph to the
+    // new look, never replay entrance + count-up from zero (the KPI
+    // and donut centre flashed false intermediate values on a mere
+    // Glow/Mono switch). Chart/effect changes still animate in.
+    const styleKey = animatedRenderKey({ generation: 0, styleVersion: 0, retrySeq, viewportSeq, chart, effect, gaugeVariant: variant, design: null, theme: null, utilities: [], visualName })
     const filterOnly = !resizeOnly && lastRenderedChart === chart && styleKey === lastStyleKey
     lastStyleKey = styleKey
     const replayToken = resizeOnly || filterOnly ? lastReplayToken : mine

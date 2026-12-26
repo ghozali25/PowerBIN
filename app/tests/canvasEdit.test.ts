@@ -4,6 +4,7 @@ import {
   applyMoveDelta,
   applyResizeDelta,
   buildWellRows,
+  fallbackWellSpecs,
   headerShown,
   keyboardEdit,
   nextVisualPlacement,
@@ -118,4 +119,12 @@ test('headerShown hides a header turned off in reading view only', () => {
   assert.equal(headerShown({ show: false }, false), false)
   assert.equal(headerShown({ show: false }, true), true)
   assert.equal(headerShown(null, false), true)
+})
+test('fallbackWellSpecs mirrors backend wells for same-render display', () => {
+  assert.deepEqual(fallbackWellSpecs('donutChart').map((w) => [w.role, w.displayName]),
+    [['Category', 'Legend'], ['Y', 'Values']])
+  assert.deepEqual(fallbackWellSpecs('clusteredColumnChart').map((w) => w.role),
+    ['Category', 'Series', 'Y'])
+  assert.deepEqual(fallbackWellSpecs('textbox'), [])
+  assert.equal(fallbackWellSpecs('card')[0].displayName, 'Fields')
 })

@@ -1441,7 +1441,7 @@ function destValues(d: Data) {
 
 /** 5 quantile buckets over destination values (bklit analytics scale). */
 function quantileScale(vals: Record<string, number>, ramp: string[]) {
-  const sorted = Object.values(vals).sort((a, b) => a - b);
+  const sorted = [...new Set(Object.values(vals))].sort((a, b) => a - b);
   const q = (p: number) =>
     sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))] : 0;
   const thresholds = [q(0.2), q(0.4), q(0.6), q(0.8)];
@@ -1766,8 +1766,10 @@ function GlobeFacingPanel({ entries, format, compact }: {
         <button type="button" aria-label="Hide facing viewer panel"
           title="Hide panel" onClick={() => { openTouched.current = true; setOpen(false); }}
           style={{
-            border: 0, background: "transparent", cursor: "pointer",
-            color: "inherit", fontSize: 13, lineHeight: 1, padding: "1px 3px",
+            border: "1px solid var(--border, #d7e1ea)", borderRadius: 999,
+            background: "color-mix(in oklch, var(--background) 92%, transparent)",
+            cursor: "pointer", color: "inherit", fontSize: 13, lineHeight: 1,
+            width: 20, height: 20, flex: "none", display: "grid", placeItems: "center",
           }}>×</button>
       </div>
       {panel.rows.map((r, i) => (
@@ -1892,7 +1894,7 @@ function ChoroplethReal({ d, design }: { d: Data; design: string }) {
               size={i === 0 ? 11 : 7}
               color={INK}
               stroke="var(--background)"
-              pulse={i === 0 ? "always" : "hover"}
+              pulse="hover"
             />
           ))}
           {selMarkers.filter((m) => !markers.some((t) => t.code === m.code)).map((m) => (
@@ -1977,7 +1979,7 @@ function ChoroplethView({ d, design }: { d: Data; design: string }) {
             size={i === 0 ? 11 : 7}
             color={INK}
             stroke="var(--background)"
-            pulse={i === 0 ? "always" : "hover"}
+            pulse="hover"
           />
         ))}
         <ChoroplethTooltip
@@ -2172,10 +2174,10 @@ function GlobeReal({ d, design, variant = "bklit" }: {
               label={matched.agg.get(m.code)?.name ?? m.label}
               value={m.value}
               formatValue={(v: number) => fmtShort(d, 0, v)}
-              size={powerba ? 5 + 3.5 * Math.sqrt(Math.abs(m.value) / Math.max(...markers.map((x) => Math.abs(x.value)), 1)) : i === 0 ? 7 : 5.5}
+              size={powerba ? 4 + 2.5 * Math.sqrt(Math.abs(m.value) / Math.max(...markers.map((x) => Math.abs(x.value)), 1)) : i === 0 ? 5.5 : 4.5}
               color={glow ? "#38bdf8" : powerba ? "#f97316" : INK}
               stem={powerba ? 10 + 20 * Math.pow(Math.abs(m.value) / Math.max(...markers.map((x) => Math.abs(x.value)), 1), 0.4) : 0}
-              pulse={i === 0 ? "always" : "hover"}
+              pulse="hover"
             />
           ))}
           {placeRows.map((r) => {
@@ -2188,10 +2190,10 @@ function GlobeReal({ d, design, variant = "bklit" }: {
                 label={r.label}
                 value={r.value}
                 formatValue={(v: number) => fmtShort(d, 0, v)}
-                size={powerba ? 5 + 3.5 * Math.sqrt(Math.abs(r.value) / max) : 4.5 + 3 * Math.sqrt(Math.abs(r.value) / max)}
+                size={powerba ? 4 + 2.5 * Math.sqrt(Math.abs(r.value) / max) : 4 + 2 * Math.sqrt(Math.abs(r.value) / max)}
                 color={powerba ? "#f97316" : placeColorOf(r.value)}
                 stem={powerba ? 10 + 20 * Math.pow(Math.abs(r.value) / max, 0.4) : 0}
-                pulse={sel.has(r.index) ? "always" : "hover"}
+                pulse="hover"
               />
             );
           })}
@@ -2203,7 +2205,7 @@ function GlobeReal({ d, design, variant = "bklit" }: {
               label={m.label}
               value={m.value}
               formatValue={(v: number) => fmtShort(d, 0, v)}
-              size={9}
+              size={7}
               color="var(--foreground,#09090b)"
               pulse="always"
             />
@@ -2399,10 +2401,10 @@ function GlobeView({ d, design, variant = "bklit" }: {
             label={m.label}
             value={m.value}
             formatValue={compact}
-            size={powerba ? 5 + 3.5 * Math.sqrt(Math.abs(m.value) / Math.max(...markers.map((x) => Math.abs(x.value)), 1)) : i === 0 ? 7 : 5.5}
+            size={powerba ? 4 + 2.5 * Math.sqrt(Math.abs(m.value) / Math.max(...markers.map((x) => Math.abs(x.value)), 1)) : i === 0 ? 5.5 : 4.5}
             color={glow ? "#38bdf8" : powerba ? "#f97316" : INK}
             stem={powerba ? 6 + 22 * Math.pow(Math.abs(m.value) / Math.max(...markers.map((x) => Math.abs(x.value)), 1), 0.4) : 0}
-            pulse={i === 0 ? "always" : "hover"}
+            pulse="hover"
           />
         ))}
         <GlobeTooltip

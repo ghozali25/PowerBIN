@@ -11,7 +11,7 @@ use crate::query::FieldExpr;
 use crate::report::{Page, Visual, VisualInteraction};
 use crate::report_wells::{
     add_projection, change_visual_type, make_projection, move_projection, remove_projection,
-    resolve_field_in_document,
+    resolve_field_in_document, summarized_field,
 };
 
 const MAX_PAGES: usize = 10_000;
@@ -427,10 +427,11 @@ impl Command for AddVisualField {
                         self.field.query_ref().unwrap_or_default()
                     ))
                 })?;
+            let field = summarized_field(d, &v.visual_type, &self.role, canonical);
             add_projection(
                 v,
                 &self.role,
-                make_projection(&self.role, canonical),
+                make_projection(&self.role, field),
                 self.index,
             )
         })
