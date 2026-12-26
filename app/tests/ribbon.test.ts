@@ -69,7 +69,7 @@ test('every ribbon button responds: handler/menu when enabled, explanation when 
 })
 
 test('Microsoft-service commands explain themselves honestly', () => {
-  for (const id of ['onelake', 'dataverse', 'sensitivity', 'sql-server', 'excel']) {
+  for (const id of ['onelake', 'dataverse', 'sensitivity', 'sql-server']) {
     assert.match(UNAVAILABLE_REASONS[id], /PowerBIN|Microsoft|offline/)
     assert.ok(UNAVAILABLE_REASONS[id].length > 60, id)
   }
@@ -90,13 +90,13 @@ function counts(view: RibbonContext['view']) {
   return { instances, enabledInstances, unique: seen.size, enabled: [...seen.values()].filter(Boolean).length, seen }
 }
 
-test('ribbon wave counts: report 48 -> 69 of 91 unique enabled, dax 11 -> 14 of 18', () => {
+test('ribbon wave counts: report 48 -> 70 of 91 unique enabled, dax 11 -> 14 of 18', () => {
   // Rich state (measure selected, visual selected, clipboard full, theme set):
   // before this wave report was 101 instances / 55 enabled, 91 unique / 48
   // enabled; dax 18 / 11. The wave activates 21 report ids + format/find/replace.
   const report = counts('report')
   assert.equal(report.unique, 91)
-  assert.equal(report.enabled, 69, [...report.seen].filter(([, v]) => !v).map(([k]) => k).join(' '))
+  assert.equal(report.enabled, 70, [...report.seen].filter(([, v]) => !v).map(([k]) => k).join(' '))
   const dax = counts('dax')
   assert.equal(dax.unique, 18)
   assert.equal(dax.enabled, 14)
@@ -124,7 +124,7 @@ test('read-only sample: New measure/Animated/Refresh/Transform/Get data disabled
   sample.canEdit = false
   sample.readOnlyReason = 'Sample is read-only: open your own file to edit, save or publish.'
   const buttons = buildRibbon(sample).flatMap((t) => tabButtons(t))
-  for (const id of ['new-measure', 'new-column', 'quick-measure', 'convert-animated', 'convert-fidelity', 'refresh', 'transform-data', 'get-data']) {
+  for (const id of ['new-measure', 'new-column', 'quick-measure', 'convert-animated', 'convert-fidelity', 'refresh', 'transform-data', 'get-data', 'excel']) {
     const found = buttons.filter((b) => b.id === id)
     assert.ok(found.length > 0, id)
     for (const b of found) {

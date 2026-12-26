@@ -64,3 +64,47 @@ test('previewStatusText formats truncated tables, cell errors, lists and records
   }
   assert.equal(previewStatusText(listPreview), '2 items')
 })
+
+import {
+  pqAddColumn,
+  pqChangeType,
+  pqDeleteColumn,
+  pqFilterRows,
+  pqRemoveDuplicates,
+  pqRenameColumn,
+  pqReplaceValues,
+  pqSortRows,
+  type PqTable,
+} from '../src/lib/powerQuery.ts'
+
+const pqSample: PqTable = {
+  columns: [
+    { name: 'Store', type: 'text' },
+    { name: 'Sales', type: 'wholeNumber' },
+    { name: 'Qty', type: 'wholeNumber' },
+  ],
+  rows: [
+    ['A', '10', '2'],
+    ['B', '30', '3'],
+    ['A', '10', '2'],
+    ['C', 'bad', '1'],
+  ],
+}
+
+test('power query transforms: delete, rename, type, filter, sort, dedupe, replace, add', () => {
+  assert.deepEqual(pqDeleteColumn(pqSample, 2).columns.map((c) => c.name), ['Store', 'Sales'])
+  assert.equal(pqRenameColumn(pqSample, 0, 'Shop').columns[0].name, 'Shop')
+  assert.equal(pqRenameColumn(pqSample, 0, 'Sales').columns[0].name, 'Store')
+  const typed = pqChangeType(pqSample, 1, 'decimalNumber')
+  assert.equal(typed.columns[1].type, 'decimalNumber')
+  assert.equal(typed.rows[3][1], null)
+  assert.equal(pqFilterRows(pqSample, 1, 'gt', '10').rows.length, 1)
+  assert.equal(pqFilterRows(pqSample, 0, 'equals', 'a').rows.length, 2)
+  assert.deepEqual(pqSortRows(pqSample, 1, 'desc').rows.map((r) => r[1]), ['30', '10', '10', 'bad'])
+  assert.equal(pqRemoveDuplicates(pqSample).rows.length, 3)
+  assert.equal(pqReplaceValues(pqSample, 0, 'A', 'Alpha').rows[0][0], 'Alpha')
+  const added = pqAddColumn(pqSample, 'Total', '[Sales] * [Qty]')
+  assert.equal(added.columns[3].name, 'Total')
+  assert.equal(added.rows[1][3], '90')
+  assert.equal(added.rows[3][3], null)
+})
