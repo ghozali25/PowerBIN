@@ -4,6 +4,7 @@
    gantt, choropleth and globe (GeoJSON from assets/world.geo.json).
    Each renderer fills its parent; labels stay inside via chart margins. */
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { geocodePlace, normalizePlace, parsePlaceLabel, sphericalCentre, type PlaceCandidate } from "../lib/geo";
 import { BarChart } from "./bklit-src/charts/bar-chart";
 import { Bar } from "./bklit-src/charts/bar";
 import { BarTick, BarWhisker } from "./bklit-src/charts/bar-whisker";
@@ -1381,9 +1382,9 @@ function useWorld() {
    not countries, so country matching alone left the Store map globe
    with no land and no markers. Columns: name, ascii, admin, country,
    ISO2, lon*100, lat*100; rows ordered by prominence, first hit wins. */
-interface Place { name: string; country: string; iso2: string; coordinates: [number, number] }
-let placesPromise: Promise<Map<string, Place>> | null = null;
-function loadPlaces(): Promise<Map<string, Place>> {
+type Place = PlaceCandidate;
+let placesPromise: Promise<Map<string, Place[]>> | null = null;
+function loadPlaces(): Promise<Map<string, Place[]>> {
   if (!placesPromise) {
     placesPromise = fetch("/assets/places.tsv")
       .then((r) => {
@@ -1391,16 +1392,19 @@ function loadPlaces(): Promise<Map<string, Place>> {
         return r.text();
       })
       .then((text) => {
-        const map = new Map<string, Place>();
+        const map = new Map<string, Place[]>();
         for (const line of text.split("\n")) {
           const c = line.split("\t");
           if (c.length < 7) continue;
           const coordinates: [number, number] = [Number(c[5]) / 100, Number(c[6]) / 100];
           if (!validCoordinates(coordinates)) continue;
-          const place: Place = { name: c[0], country: c[3], iso2: c[4], coordinates };
+          const place: Place = { name: c[0], admin: c[2], country: c[3], iso2: c[4], coordinates };
           for (const key of [c[0], c[1]]) {
-            const k = key.trim().toLowerCase();
-            if (k && !map.has(k)) map.set(k, place);
+            const k = normalizePlace(key);
+            if (!k) continue;
+            const list = map.get(k) ?? [];
+            if (!list.includes(place)) list.push(place);
+            map.set(k, list);
           }
         }
         return map;
@@ -1410,7 +1414,7 @@ function loadPlaces(): Promise<Map<string, Place>> {
   return placesPromise;
 }
 function usePlaces(enabled: boolean) {
-  const [places, setPlaces] = useState<Map<string, Place> | null>(null);
+  const [places, setPlaces] = useState<Map<string, Place[]> | null>(null);
   useEffect(() => {
     if (!enabled) return;
     let live = true;
@@ -2045,10 +2049,18 @@ function GlobeReal({ d, design, variant = "bklit" }: {
   // coloured aggregate so the land under the markers is not hatch.
   const placeRows = useMemo(() => {
     if (!matched || !places) return [];
-    return matched.unmatched.flatMap((u) => {
-      const place = places.get(u.label.trim().toLowerCase());
-      return place ? [{ ...u, place }] : [];
-    });
+    const context = [...matched.agg.values()].map((a) => a.name);
+    const byPlace = new Map<string, any>();
+    for (const u of matched.unmatched) {
+      const candidates = places.get(parsePlaceLabel(u.label).city) ?? [];
+      const place = geocodePlace(u.label, candidates, context);
+      if (!place) continue;
+      const key = `${place.name}|${place.admin}|${place.country}`;
+      const cur = byPlace.get(key);
+      if (cur) { cur.value += u.value; cur.values = cur.values.map((v: number, j: number) => v + (u.values[j] ?? 0)); }
+      else byPlace.set(key, { ...u, place });
+    }
+    return [...byPlace.values()];
   }, [matched, places]);
   const vals = useMemo(() => {
     const out: Record<string, number> = {};
@@ -2076,19 +2088,13 @@ function GlobeReal({ d, design, variant = "bklit" }: {
   const countryMarkers = useMemo(
     () => (geo ? topMarkers(geo, d, vals, Number.MAX_SAFE_INTEGER) : []),
     [geo, d, vals]);
-  const markers = placeRows.length ? [] : countryMarkers;
+  const markers = placeRows.length
+    ? countryMarkers.filter((m) => !placeRows.some((r) => normalizePlace(r.place.country) === normalizePlace(matched?.agg.get(m.code)?.name ?? m.label)))
+    : countryMarkers;
   const rotate = useMemo<[number, number]>(() => {
-    const pts = placeRows.length
-      ? placeRows.map((r) => ({ coordinates: r.place.coordinates, value: r.value }))
-      : markers;
-    if (!pts.length) return [-18, -24];
-    let lon = 0, lat = 0, wgt = 0;
-    for (const m of pts) {
-      lon += m.coordinates[0] * Math.abs(m.value);
-      lat += m.coordinates[1] * Math.abs(m.value);
-      wgt += Math.abs(m.value);
-    }
-    return [-(lon / (wgt || 1)), -Math.max(-35, Math.min(35, lat / (wgt || 1)))];
+    const pts = [...placeRows.map((r) => ({ coordinates: r.place.coordinates, value: r.value })), ...markers];
+    const centre = sphericalCentre(pts);
+    return centre ? [-centre[0], -centre[1]] : [-18, -24];
   }, [markers, placeRows]);
   if (error) return <div style={centerNote}>Map data failed to load ({error})</div>;
   if (!geo || !matched) return <div style={centerNote}>Loading map…</div>;
@@ -2198,7 +2204,7 @@ function GlobeReal({ d, design, variant = "bklit" }: {
               pulse="hover"
             />
           ))}
-          {placeRows.map((r) => {
+          {[...placeRows].sort((a, b) => Math.abs(a.value) - Math.abs(b.value)).map((r) => {
             const max = Math.max(...placeRows.map((x) => Math.abs(x.value)), 1);
             return (
               <GlobeMarker
@@ -2212,6 +2218,7 @@ function GlobeReal({ d, design, variant = "bklit" }: {
                 color={powerba ? "#f97316" : placeColorOf(r.value)}
                 stem={powerba ? 10 + 20 * Math.pow(Math.abs(r.value) / max, 0.4) : 0}
                 pulse="hover"
+                showLabel={placeLegend.slice(0, 5).some((x) => x.index === r.index)}
               />
             );
           })}
@@ -2355,14 +2362,8 @@ function GlobeView({ d, design, variant = "bklit" }: {
     () => (geo ? topMarkers(geo, d, vals, Number.MAX_SAFE_INTEGER) : []),
     [geo, vals]);
   const rotate = useMemo<[number, number]>(() => {
-    if (!markers.length) return [-18, -24];
-    let lon = 0, lat = 0, w = 0;
-    for (const m of markers) {
-      lon += m.coordinates[0] * m.value;
-      lat += m.coordinates[1] * m.value;
-      w += m.value;
-    }
-    return [-(lon / (w || 1)), -Math.max(-35, Math.min(35, lat / (w || 1)))];
+    const centre = sphericalCentre(markers);
+    return centre ? [-centre[0], -centre[1]] : [-18, -24];
   }, [markers]);
   if (error) return <div style={centerNote}>Map data failed to load ({error})</div>;
   if (!geo) return <div style={centerNote}>Loading map…</div>;

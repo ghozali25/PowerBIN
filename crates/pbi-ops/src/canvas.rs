@@ -711,6 +711,7 @@ fn is_newer(a: u32, b: u32) -> bool {
 struct LastRender {
     generation: u32,
     state_version: u64,
+    revision: u64,
     snapshot: Arc<EngineSnapshot>,
     model: Arc<Model>,
     /// The page as rendered (clicks read its fields).
@@ -884,6 +885,7 @@ struct Job {
     view: PageViewState,
     viewport: Option<(f64, f64)>,
     state_version: u64,
+    revision: u64,
     cached: Option<Arc<PageData>>,
     cancel: CancellationToken,
     active_bookmark: Option<String>,
@@ -911,7 +913,14 @@ impl CanvasStore {
 
     /// Starts a render: a newer generation; cancels the running renders of
     /// an older interaction state (and the oldest beyond [`MAX_RUNNING`]).
-    fn begin(&self, key: PageKey, page: &Page, env: &QueryEnv, culture: Option<&str>) -> Job {
+    fn begin(
+        &self,
+        key: PageKey,
+        page: &Page,
+        env: &QueryEnv,
+        culture: Option<&str>,
+        revision: u64,
+    ) -> Job {
         let active_bookmark = self.active_bookmark(key.0);
         self.update(key, page, &env.model, |entry| {
             entry.generation = entry.generation.wrapping_add(1);
@@ -938,6 +947,7 @@ impl CanvasStore {
                 .as_ref()
                 .filter(|l| {
                     l.state_version == entry.state_version
+                        && l.revision == revision
                         && Arc::ptr_eq(&l.snapshot, &env.snapshot)
                         && Arc::ptr_eq(&l.model, &env.model)
                         && l.culture.as_deref() == culture
@@ -952,6 +962,7 @@ impl CanvasStore {
                 view: entry.view.clone(),
                 viewport: entry.viewport,
                 state_version: entry.state_version,
+                revision,
                 cached,
                 cancel,
                 active_bookmark,
@@ -1512,10 +1523,13 @@ async fn render(target: &Target) -> Result<CanvasPageOut, OpError> {
     let page = Arc::new(page);
     let env = target.env(&revision, &report);
     let culture = target.culture();
-    let job = target
-        .entry
-        .canvas
-        .begin(target.key(), &page, &env, culture.as_deref());
+    let job = target.entry.canvas.begin(
+        target.key(),
+        &page,
+        &env,
+        culture.as_deref(),
+        revision.revision,
+    );
     let theme = target.theme();
     let entry = Arc::clone(&target.entry);
     let at = revision.revision;
@@ -1577,6 +1591,7 @@ fn run_job(
     let last = LastRender {
         generation: job.generation,
         state_version: job.state_version,
+        revision: job.revision,
         snapshot: env.snapshot,
         model: env.model,
         page: shown,
@@ -4310,6 +4325,7 @@ mod tests {
         LastRender {
             generation: job.generation,
             state_version: job.state_version,
+            revision: job.revision,
             snapshot: Arc::clone(&env.snapshot),
             model: Arc::clone(&env.model),
             page: Arc::new(Page::default()),
@@ -4329,8 +4345,8 @@ mod tests {
     fn newest_completed_render_wins_and_never_regresses() {
         let (store, env, page, key) = (CanvasStore::default(), env(), Page::default(), (1, 1));
         // Two renders of the same state (a scroll during a scroll): neither is cancelled.
-        let a = store.begin(key, &page, &env, None);
-        let b = store.begin(key, &page, &env, None);
+        let a = store.begin(key, &page, &env, None, 1);
+        let b = store.begin(key, &page, &env, None, 1);
         assert!(!a.cancel.is_cancelled());
         // The newer one finishes first; the older one can no longer replace it.
         assert!(store.finish(&b, done(&b, &env)).is_ok());
@@ -4339,21 +4355,21 @@ mod tests {
         assert_eq!(shown(&store, key), Some(b.generation));
 
         // In order: the older render is shown while the newer one is still running.
-        let c = store.begin(key, &page, &env, None);
-        let d = store.begin(key, &page, &env, None);
+        let c = store.begin(key, &page, &env, None, 1);
+        let d = store.begin(key, &page, &env, None, 1);
         assert!(store.finish(&c, done(&c, &env)).is_ok());
         assert_eq!(shown(&store, key), Some(c.generation));
         assert!(store.finish(&d, done(&d, &env)).is_ok());
         assert_eq!(shown(&store, key), Some(d.generation));
 
         // A new interaction state cancels the renders of the old one.
-        let e = store.begin(key, &page, &env, None);
+        let e = store.begin(key, &page, &env, None, 1);
         store.update(key, &page, &env.model, |entry| {
             let mut state = entry.state.clone();
             state.selected_points = Some(PointSelection::default());
             assert!(entry.set_state(state));
         });
-        let f = store.begin(key, &page, &env, None);
+        let f = store.begin(key, &page, &env, None, 1);
         assert!(e.cancel.is_cancelled() && !f.cancel.is_cancelled());
         assert!(store.finish(&e, done(&e, &env)).is_err());
         assert!(store.finish(&f, done(&f, &env)).is_ok());
@@ -4361,13 +4377,13 @@ mod tests {
 
         // At most MAX_RUNNING renders of one state run at once: the oldest is cancelled.
         let running: Vec<Job> = (0..=MAX_RUNNING)
-            .map(|_| store.begin(key, &page, &env, None))
+            .map(|_| store.begin(key, &page, &env, None, 1))
             .collect();
         assert!(running.first().is_some_and(|j| j.cancel.is_cancelled()));
         assert!(running.iter().skip(1).all(|j| !j.cancel.is_cancelled()));
 
         // Closing the document cancels whatever still runs.
-        let g = store.begin(key, &page, &env, None);
+        let g = store.begin(key, &page, &env, None, 1);
         store.cancel_all();
         assert!(g.cancel.is_cancelled());
         assert!(running.iter().all(|j| j.cancel.is_cancelled()));
@@ -4425,7 +4441,7 @@ mod tests {
     #[test]
     fn cached_query_results_are_reused_while_state_and_data_are_unchanged() {
         let (store, env, page, key) = (CanvasStore::default(), env(), Page::default(), (0, 0));
-        let a = store.begin(key, &page, &env, None);
+        let a = store.begin(key, &page, &env, None, 1);
         assert!(a.cached.is_none());
         let data = Arc::new(PageData {
             id: PageData::next_id(),
@@ -4437,17 +4453,20 @@ mod tests {
         };
         assert!(store.finish(&a, last).is_ok());
         // Same state and snapshot: the same results (same render-cache id) are reused.
-        let b = store.begin(key, &page, &env, None);
+        let b = store.begin(key, &page, &env, None, 1);
         assert!(b.cached.as_ref().is_some_and(|c| Arc::ptr_eq(c, &data)));
+        // A report edit (new document revision) must not reuse pre-edit data:
+        // a visual added/bound after the last render is absent from it.
+        assert!(store.begin(key, &page, &env, None, 2).cached.is_none());
         // A new snapshot (data changed) or a new interaction state invalidates them.
         let other = super::tests::env();
-        assert!(store.begin(key, &page, &other, None).cached.is_none());
+        assert!(store.begin(key, &page, &other, None, 1).cached.is_none());
         store.update(key, &page, &env.model, |entry| {
             let mut state = entry.state.clone();
             state.selected_points = Some(PointSelection::default());
             entry.set_state(state);
         });
-        assert!(store.begin(key, &page, &env, None).cached.is_none());
+        assert!(store.begin(key, &page, &env, None, 1).cached.is_none());
     }
 
     #[test]

@@ -20,6 +20,8 @@ export interface LegendItemData {
   maxValue?: number;
   /** Item color */
   color: string;
+  /** Original data row index for legend click cross-filter. */
+  sourceIndex?: number;
 }
 
 export interface LegendContextValue {

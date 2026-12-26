@@ -52,7 +52,7 @@ export interface Data {
   series?: string[];
   formatValue?: (series: number, value: number) => string;
   /** Real visual rows: every category, values aligned with `series`. */
-  rows?: { label: string; values: number[] }[];
+  rows?: { label: string; values: number[]; sourceIndex?: number }[];
   /** True when rows/series are the visual's real data (editor/view). */
   realData?: true;
   /** Selected category indices: outline follows the datum shape. */
@@ -174,7 +174,7 @@ function SquareLegend({ legend, legendCount, children }: {
 }
 
 function SideLegend({ items, progress, hoveredIndex, onHoverChange, format, layout = "side" }: {
-  items: { label: string; value: number; maxValue: number; color: string }[];
+  items: { label: string; value: number; maxValue: number; color: string; sourceIndex?: number }[];
   progress?: boolean;
   hoveredIndex?: number | null;
   onHoverChange?: (index: number | null) => void;
@@ -247,16 +247,16 @@ function Pie({ d, design }: { d: Data; design: string }) {
   const [hover, setHover] = useState<number | null>(null);
   /* Real data: every category (no top-6 / Other fold). Slices need a
    * positive value; non-positive categories cannot be drawn as a share. */
-  const realRows: [string, number][] | null = d.realData && d.rows?.length
-    ? d.rows.map((r) => [r.label, r.values[0] ?? 0] as [string, number]).filter((r) => r[1] > 0)
+  const realRows: [string, number, number?][] | null = d.realData && d.rows?.length
+    ? d.rows.map((r) => [r.label, r.values[0] ?? 0, r.sourceIndex] as [string, number, number?]).filter((r) => r[1] > 0)
     : null;
   // Largest first, exactly like hoverPoints/renderAnimated share
   // order: unsorted island slices made an angle click cross-filter
   // whichever category owned that angle in sorted order.
   const rows = realRows ? [...realRows].sort((a, b) => b[1] - a[1]) : topN(d.cats, 6);
   const total = rows.reduce((a, r) => a + r[1], 0) || 1;
-  const data = rows.map(([label, value], i) => ({
-    label, value, color: label === "Other" && !realRows ? "#94a3b8" : colCycle(i),
+  const data = rows.map(([label, value, sourceIndex], i) => ({
+    label, value, sourceIndex, color: label === "Other" && !realRows ? "#94a3b8" : colCycle(i),
   }));
   /* Selection indices address the full category list; in real mode the
    * slice list drops non-positive rows, so remap by label. */
@@ -328,14 +328,14 @@ function RingView({ d, design }: { d: Data; design: string }) {
   const [hover, setHover] = useState<number | null>(null);
   /* Real data: a ring per category (stroke shrinks to fit, see below);
    * catalog keeps the top-4 composition. */
-  const realRows: [string, number][] | null = d.realData && d.rows?.length
-    ? d.rows.map((r) => [r.label, r.values[0] ?? 0] as [string, number]).filter((r) => r[1] > 0)
+  const realRows: [string, number, number?][] | null = d.realData && d.rows?.length
+    ? d.rows.map((r) => [r.label, r.values[0] ?? 0, r.sourceIndex] as [string, number, number?]).filter((r) => r[1] > 0)
     : null;
   const rows = realRows ? [...realRows].sort((a, b) => b[1] - a[1]) : topN(d.cats, 4);
   const max = Math.max(...rows.map((r) => r[1]), 1);
   const total = rows.reduce((a, r) => a + r[1], 0) || 1;
-  const data = rows.map(([label, value], i) => ({
-    label: label.replace(/^category\s*/i,"Cat "), value, maxValue: max, color: label === "Other" && !realRows ? "#94a3b8" : colCycle(i),
+  const data = rows.map(([label, value, sourceIndex], i) => ({
+    label: label.replace(/^category\s*/i,"Cat "), value, maxValue: max, sourceIndex, color: label === "Other" && !realRows ? "#94a3b8" : colCycle(i),
   }));
   const wanted = design === "Thin" ? 6 : design === "Thick" ? 22 : 14;
   const fmt = (v: number) => {
@@ -498,8 +498,8 @@ function Funnel({ d, design }: { d: Data; design: string }) {
    * No aggregated "Other" stage either way: its sum can exceed the first
    * stage and rendered as e.g. 485%. */
   const real = d.realData && d.rows?.length ? d.rows : null;
-  const rows: [string, number][] = real
-    ? real.map((r) => [r.label, r.values[0] ?? 0] as [string, number]).filter((r) => r[1] > 0).sort((a, b) => b[1] - a[1])
+  const rows: [string, number, number?][] = real
+    ? real.map((r) => [r.label, r.values[0] ?? 0, r.sourceIndex] as [string, number, number?]).filter((r) => r[1] > 0).sort((a, b) => b[1] - a[1])
     : sorted(d.cats).slice(0, 5);
   const total = rows.reduce((a, r) => a + r[1], 0) || 1;
   const fmt = (v: number) => {
@@ -546,7 +546,7 @@ function Funnel({ d, design }: { d: Data; design: string }) {
   }
   /* Legend (label + value + %) synced both ways with segment hover:
    * side on wide cards, wrapped below on narrow ones. */
-  const legendItems = data.map((x, i) => ({ label: rows[i][0], value: x.value, maxValue: total, color: x.color }));
+  const legendItems = data.map((x, i) => ({ label: rows[i][0], value: x.value, maxValue: total, color: x.color, sourceIndex: rows[i][2] }));
   return (
     <Measure>
       {(w, h) => w < 480 ? (

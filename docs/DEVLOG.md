@@ -5,6 +5,21 @@ every wave or merged change ([AGENTS.md §9](../AGENTS.md#9-dev-log)); details l
 the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by short hash
 (`git show <hash>`) once it is known; the entries below predate the current history and carry none.
 
+## 2026-12-27
+
+### Round-five retest fixes (live b759d38)
+- **What**: canvas PageData cache keyed by document revision
+  (new Region slicer + Fidelity Animated-built page render data);
+  slicer format catalog (Style List/Dropdown, Select all);
+  auto-save gate (cancel debounce, settle in-flight, discard
+  suppresses revision, Open chooser continues); transient
+  labels-only measure holds skeleton, never Count=1; island
+  legend sourceIndex click cross-filter (tiny slice via legend);
+  globe geocode normalize/suffix/context, duplicate aggregate,
+  city+country pin union, spherical centre, top-place labels.
+- **Tests**: app 334/334 incl. round5 (autosave, transient,
+  legend, geo); pbi-pbir format_catalog 3/3.
+
 ## 2026-12-26
 
 ### Round-four retest fixes (live 767aace)

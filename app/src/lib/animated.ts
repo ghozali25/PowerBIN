@@ -506,6 +506,20 @@ export function chartData(csv: string): ChartData {
   return { labels, series, headers: header, rows: body }
 }
 
+export interface VisualFieldLike { role?: string; kind?: string; aggregation?: string | null }
+
+/** True when the payload can be drawn without inventing values: a
+ * magnitude chart with a bound measure/aggregation must carry a real
+ * series. Labels-only is only ready for text/table/card/slicer visuals
+ * or visuals with no measure bound. */
+export function visualDataReady(chart: string, fields: VisualFieldLike[], data: ChartData): boolean {
+  if (data.series.length && data.series[0].values.length) return true
+  if (['card', 'kpi', 'table', 'matrix', 'multirow', 'slicerpanel', 'datepicker', 'textbox'].includes(chart)) return true
+  const expects = fields.some((f) => f.kind === 'measure' || f.kind === 'aggregation' || !!f.aggregation
+    || ['Values', 'Y', 'Value', 'Measure'].includes(f.role ?? ''))
+  return !expects
+}
+
 // ---------------------------------------------------------------------------
 // SVG rendering. Every chart id + effect id renders from ChartData.
 
@@ -1045,7 +1059,7 @@ export function utilityOverlaySvg(
 export function renderAnimated(
   chartId: string,
   data: ChartData,
-  opts: { width: number; height: number; title?: string | null; effect?: string | null; gaugeVariant?: string | null; design?: string | null; theme?: string | null; formats?: Record<string, string | null>; utilities?: string[] | null; brushRange?: { start: number; end: number } | null },
+  opts: { width: number; height: number; title?: string | null; effect?: string | null; gaugeVariant?: string | null; design?: string | null; theme?: string | null; formats?: Record<string, string | null>; utilities?: string[] | null; brushRange?: { start: number; end: number } | null; expectSeries?: boolean },
 ): string {
   const { width: w, height: h } = opts
   const theme = ANIMATED_THEMES[opts.theme ?? 'Default'] ?? ANIMATED_THEMES.Default
@@ -1091,7 +1105,7 @@ export function renderAnimated(
   const title = opts.title && !titleAsLabel ? `<text x="12" y="20" class="t">${esc(fitText(opts.title, w - 24, 13))}</text>` : ''
   const top = opts.title && !titleAsLabel ? 30 : 10
   const grads = PAL.slice(0, 10).map((c, i) => `<linearGradient id="${GRAD}${i}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${c}"/><stop offset="1" stop-color="${c}" stop-opacity=".55"/></linearGradient>`).join('')
-  const body = renderBody(chartId, data, w, h, top, opts.gaugeVariant ?? null)
+  const body = renderBody(chartId, data, w, h, top, opts.gaugeVariant ?? null, opts.expectSeries ?? false)
   const utility = utilityOverlayGroup(chartId, data, {
     width: w, height: h, title: opts.title, utilities: opts.utilities,
     palette: PAL, ink, dark, brushRange: opts.brushRange, uid: GRAD,
@@ -1436,7 +1450,7 @@ function calendarLayout(labels: string[], w: number, h: number, top: number) {
   }
 }
 
-function renderBody(id: string, d: ChartData, w: number, h: number, top: number, variant: string | null): string {
+function renderBody(id: string, d: ChartData, w: number, h: number, top: number, variant: string | null, expectSeries = false): string {
   const labels = d.labels
   // Text-only visuals (slicer values, narrative, text table): render the
   // real labels/rows. Magnitude charts count one per label; card/table
@@ -1449,8 +1463,14 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       const bigFs = Math.max(16, Math.min(30, h * 0.28))
       return `<text x="24" y="${top + 16}" class="l">${esc(fitText(d.headers?.[0] ?? 'Value', w - 48, 10))}</text><text x="24" y="${top + 52}" class="big" font-size="${bigFs}">${esc(fitText(String(cells[0] ?? ''), w - 48, bigFs))}</text>${cells.length > 1 ? `<text x="24" y="${top + 76}" class="l">${esc(cells.slice(1, 4).join(' · ').slice(0, 48))}</text>` : ''}`
     }
-    if (id !== 'table' && id !== 'matrix' && id !== 'multirow')
+    if (id !== 'table' && id !== 'matrix' && id !== 'multirow') {
+      // A measure is bound but its values have not landed: never invent
+      // Count=1 per label (the transient wrong chart). Skeleton upstream
+      // holds until real values arrive; this is the last line of defence.
+      if (expectSeries)
+        return `<text x="${w / 2}" y="${h / 2}" text-anchor="middle" class="l">Loading…</text>`
       return renderBody(id, { ...d, series: [{ name: 'Count', values: labels.map(() => 1) }] }, w, h, top, variant)
+    }
   }
   const vals = d.series[0]?.values ?? []
   const vals2 = d.series[1]?.values ?? []
@@ -1680,12 +1700,12 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       }
       if (sideLegend) {
         const lx = cx + R + 14
-        const shown = Math.min(labels.length, 6, Math.max(1, Math.floor((h - top - 8) / 16)))
+        const shown = Math.min(labels.length, Math.max(1, Math.floor((h - top - 8) / 16)))
         s += labels.slice(0, shown).map((lab, i) => {
           const y = top + 12 + i * 16
           const pct = magTotal > 0 ? ` · ${((Math.abs(vals[i]) / magTotal) * 100).toFixed(1)}%` : ''
           const text = `${String(lab)} ${fmtSeries(d.series[0]?.name, vals[i])}${pct}`
-          return `<rect x="${lx}" y="${y - 8}" width="9" height="9" rx="2" fill="${colorFor(i)}"/><text x="${lx + 13}" y="${y}" class="l"><title>${esc(text)}</title>${esc(fitText(text, w - lx - 20, 10))}</text>`
+          return `<g data-legend-index="${src(i)}" data-legend-label="${esc(String(lab))}" style="cursor:pointer"><rect x="${lx - 2}" y="${y - 10}" width="${Math.max(10, w - lx - 8)}" height="15" fill="transparent"/><rect x="${lx}" y="${y - 8}" width="9" height="9" rx="2" fill="${colorFor(i)}"/><text x="${lx + 13}" y="${y}" class="l"><title>${esc(text)}</title>${esc(fitText(text, w - lx - 20, 10))}</text></g>`
         }).join('') + (labels.length > shown ? `<text x="${lx}" y="${top + 12 + shown * 16}" class="l">+${labels.length - shown} more</text>` : '')
       } else {
         s += legend(labels, vals, w, h, d.series[0]?.name, true, undefined, { indices: labels.map((_, i) => src(i)) })
@@ -1884,7 +1904,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       }).join('')
         + `<circle cx="${cx}" cy="${cy}" r="${Math.max(24, R * 0.3)}" fill="#fff" stroke="rgba(23,63,95,.14)"/>`
         + `<text x="${cx}" y="${cy - 1}" text-anchor="middle" class="pie-center" data-value="${total}" data-format="${esc(fmtStringFor(d.series[0]?.name, total))}" data-label="${esc(d.series[0]?.name ?? 'Total')}" font-size="14">${esc(fmtSeries(d.series[0]?.name, total))}</text><text x="${cx}" y="${cy + 14}" text-anchor="middle" class="pie-center-label">${esc(fitText(d.series[0]?.name ?? 'Total', R * 0.55, 10))}</text>`
-        + legend(labels, vals, w, h, d.series[0]?.name, 'max')
+        + legend(labels, vals, w, h, d.series[0]?.name, 'max', undefined, { indices: labels.map((_, i) => src(i)) })
     }
     case 'heatmap': {
       // Full matrix: two dimensions (cross-tab) or categories x measures,
@@ -2698,7 +2718,7 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
         `<text class="pie-center" data-value="${total}" data-format="${esc(fmtStringFor(d.series[0]?.name, total))}" data-label="${esc(d.series[0]?.name ?? 'Total')}" x="${cx}" y="${centreY}" text-anchor="middle" font-size="${centreFs.toFixed(1)}"><title>${esc(centreText)}</title>${esc(fitText(centreText, innerR * 1.85, centreFs))}</text><text class="pie-center-label" x="${cx}" y="${centreY + 15}" text-anchor="middle">${esc(fitText(d.series[0]?.name ?? 'Total', innerR * 1.7, 10))}</text>`
       // Ring fraction is value/max; the legend says so ("% of max")
       // instead of implying a share of the total.
-      return rings + centre + legend(labels, vals, w, h, d.series[0]?.name, 'max')
+      return rings + centre + legend(labels, vals, w, h, d.series[0]?.name, 'max', undefined, { indices: labels.map((_, i) => src(i)) })
     }
     case 'linear': {
       const vertical = (DESIGN ?? '').includes('Vertical')
@@ -2772,7 +2792,7 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
           ? `<circle class="pop" style="animation-delay:${i * 12}ms" cx="${x}" cy="${y}" r="${r}" fill="rgba(100,116,139,.22)"/>`
           : `<circle class="pop datum" data-index="${o}" data-pos="${o}" data-src-index="${src(o)}" data-value="${vals[o]}" style="animation-delay:${i * 12}ms${DESIGN === 'Glow' ? ';filter:drop-shadow(0 0 4px rgba(17,141,255,.65))' : ''}" cx="${x}" cy="${y}" r="${r}" fill="${designColor(o)}"><title>${esc(String(labels[o] ?? ''))}: ${fmtSeries(d.series[0]?.name, vals[o])} · ${exact[o].toFixed(1)}%</title></circle>`
       }).join('')
-      return dots + legend(labels, vals, w, h, d.series[0]?.name, true, labels.map((_, i) => designColor(i)))
+      return dots + legend(labels, vals, w, h, d.series[0]?.name, true, labels.map((_, i) => designColor(i)), { indices: labels.map((_, i) => src(i)) })
     }
     default:
       return renderBody('bar', d, w, h, top, variant)
@@ -2799,7 +2819,7 @@ function legend(labels: string[], vals: number[], w: number, h: number, seriesNa
   // Short cards: fewer legend rows (the rest is "+N more"), never a band
   // that starts above the plot or off the card.
   const maxRows = Math.max(1, Math.floor((h - 70) / 15))
-  const shownCount = Math.min(labels.length, opts?.shownCount ?? 6, perRow * maxRows)
+  const shownCount = Math.min(labels.length, opts?.shownCount ?? 6, perRow * Math.min(maxRows, 4))
   const items = labels.slice(0, shownCount)
   const magTotal = vals.reduce((a, v) => a + Math.abs(v), 0)
   const magMax = Math.max(...vals.map(Math.abs), 1e-9)
@@ -2820,7 +2840,7 @@ function legend(labels: string[], vals: number[], w: number, h: number, seriesNa
     + items.map((_lab, i) => {
       const x = 12 + (i % perRow) * cw, y = bandY + Math.floor(i / perRow) * 15
       const text = texts[i]
-      return `<g data-legend-index="${opts?.indices?.[i] ?? i}" style="cursor:pointer"><rect x="${x}" y="${y}" width="9" height="9" rx="2" fill="${colors?.[i] ?? colorFor(i)}"/><text x="${x + 13}" y="${y + 8}" class="l" style="font-size:${fs.toFixed(1)}px"><title>${esc(text)}</title>${esc(fitText(text, cw - 20, fs))}</text></g>`
+      return `<g data-legend-index="${opts?.indices?.[i] ?? i}" data-legend-label="${esc(String(_lab))}" style="cursor:pointer"><rect x="${x - 2}" y="${y - 2}" width="${cw - 2}" height="14" fill="transparent"/><rect x="${x}" y="${y}" width="9" height="9" rx="2" fill="${colors?.[i] ?? colorFor(i)}"/><text x="${x + 13}" y="${y + 8}" class="l" style="font-size:${fs.toFixed(1)}px"><title>${esc(text)}</title>${esc(fitText(text, cw - 20, fs))}</text></g>`
     }).join('')
     // "+N more" is its own untruncated note, not a suffix fitText eats.
     + (hidden > 0 ? `<text x="${w - 10}" y="${bandY - 6}" text-anchor="end" class="l">+${hidden} more</text>` : '')
@@ -3103,10 +3123,13 @@ export function bklitFits(chart: string, data: ChartData): boolean {
 export function catalogRows(
   labels: string[],
   series: { name: string; values: number[] }[],
-): { label: string; values: number[] }[] {
+  sourceIndices?: (number | null)[],
+): { label: string; values: number[]; sourceIndex?: number }[] {
   return labels.map((label, i) => ({
     label: String(label),
     values: series.map((sr) => sr.values[i] ?? 0),
+    ...(sourceIndices && sourceIndices[i] != null && sourceIndices[i]! >= 0
+      ? { sourceIndex: sourceIndices[i]! } : {}),
   }))
 }
 

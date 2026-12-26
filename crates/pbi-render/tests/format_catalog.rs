@@ -146,6 +146,11 @@ fn baseline(v: &Visual, d: &PropertyDescriptor) -> Visual {
             });
         }
         ("dataPoint", _) => out.projections.retain(|p| p.role != "Series"),
+        // Select all only shows when the slicer is not strict single-select.
+        ("selection", "selectAllCheckboxEnabled") => {
+            set_property(&mut out.objects, "selection", "strictSingleSelect", None, json!({"expr":{"Literal":{"Value":"false"}}}))
+                .unwrap();
+        }
         _ => {}
     }
     let mut cur = *d;

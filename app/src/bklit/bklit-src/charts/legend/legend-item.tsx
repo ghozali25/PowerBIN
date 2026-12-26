@@ -13,7 +13,7 @@ export interface LegendItemProps {
 
 export function LegendItem({ className = "", children }: LegendItemProps) {
   const { setHoveredIndex } = useLegend();
-  const { index, isHovered } = useLegendItem();
+  const { index, isHovered, item } = useLegendItem();
 
   return (
     // biome-ignore lint/a11y/noNoninteractiveElementInteractions: Legend item hover interaction
@@ -25,6 +25,8 @@ export function LegendItem({ className = "", children }: LegendItemProps) {
         className
       )}
       data-hovered={isHovered ? "" : undefined}
+      data-legend-index={item.sourceIndex ?? undefined}
+      data-legend-label={item.sourceIndex != null ? item.label : undefined}
       onMouseEnter={() => setHoveredIndex(index)}
       onMouseLeave={() => setHoveredIndex(null)}
     >
