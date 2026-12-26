@@ -7,7 +7,6 @@
   import type { CanvasAction, FilterSpec, PageDto, RenderedPage, ReportDto, TooltipLine, TooltipPage, VisualDto } from '../../lib/backend'
   import type { CanvasInteractionOut } from '../../lib/ops'
   import { contains, parseHit, sanitizeSvg, scrollableAt, wheelPixels, type Hit } from '../../lib/canvas'
-  import { hitIdCandidates, hitIdForPattern, hitPatternOf } from '../../lib/dashboard'
   import { DRILL_COMMANDS, canDrill, drillMenu, drillthroughMenu } from '../../lib/drillthrough'
   import type { DrillActionParam } from '../../lib/ops'
   import type { IconName } from '../../lib/icons'
@@ -77,6 +76,7 @@
     gridlines = false,
     snapToGrid = false,
     locked = false,
+    defaultFidelity = false,
   }: {
     report: ReportDto
     page: PageDto
@@ -100,6 +100,7 @@
     gridlines?: boolean
     snapToGrid?: boolean
     locked?: boolean
+    defaultFidelity?: boolean
   } = $props()
   const uid = $props.id()
   const editHelpId = `${uid}-edit-help`
@@ -404,31 +405,32 @@
    * and cross-filter by that data point (the fidelity hit overlay
    * sits under the animated layer, so its geometry never matched
    * e.g. a Rose petal or a sorted bar). */
-  const animatedHitPatterns = new Map<string, string>()
   let animatedSelected = $state<Record<string, number[]>>({})
-  async function animatedPointClick(visualName: string, index: number, mods: { ctrl: boolean; shift: boolean }) {
+  async function animatedPointClick(visualName: string, index: number, mods: { ctrl: boolean; shift: boolean }, label?: string) {
     if (!rendered || readOnly) return
     selectVisual(visualName)
     if (drillMode.includes(visualName) && visualInfo.get(visualName)?.drill?.canDrillDown) {
-      void drillAct(report.id, page.id, visualName, 'down', hitIdCandidates(visualName, index)[0])
+      void drillAct(report.id, page.id, visualName, 'down', `${visualName}|dataPoint|0|${index}`)
       return
     }
-    const hadCross = rendered.selections.some((sel) => sel.kind === 'crossFilter' && sel.visual === visualName)
-    const known = hitIdForPattern(visualName, index, animatedHitPatterns.get(visualName) ?? null)
-    for (const hitId of hitIdCandidates(visualName, index, known)) {
-      const result = await run(() => backend.canvasClick(report.id, page.id, hitId, mods))
-      if (!result) continue
-      accept(result.page)
-      if (result.action) onaction?.(result.action)
-      const hasCross = (result.page?.selections ?? []).some((sel) => sel.kind === 'crossFilter' && sel.visual === visualName)
-      // Applied (or a re-click cleared it): done. No change at all
-      // means the wrong series/index encoding: try the other one.
-      if (hasCross || hadCross) {
-        animatedSelected = hasCross ? { [visualName]: [index] } : {}
-        const pattern = hitPatternOf(hitId, visualName, index)
-        if (pattern) animatedHitPatterns.set(visualName, pattern)
-        return
-      }
+    const before = animatedSelected
+    const mine = before[visualName] ?? []
+    const next = mods.ctrl || mods.shift
+      ? mine.includes(index) ? mine.filter((i) => i !== index) : [...mine, index]
+      : mine.length === 1 && mine[0] === index ? [] : [index]
+    animatedSelected = next.length ? { [visualName]: next } : {}
+    // One canonical hit id; the transposed id selects category 0.
+    const result = await run(() => backend.canvasClick(report.id, page.id, `${visualName}|dataPoint|0|${index}`, mods))
+    if (!result) { animatedSelected = before; return }
+    accept(result.page)
+    if (result.action) onaction?.(result.action)
+    const sel = (result.page?.selections ?? []).find((x) => x.kind === 'crossFilter' && x.visual === visualName)
+    const mismatch = next.length > 0 && label && sel?.values?.length && !sel.values.includes(label)
+    if (!!sel !== (next.length > 0) || mismatch) {
+      const cleared = await run(() => backend.clearSelections(report.id, page.id, visualName))
+      if (cleared) accept(cleared)
+      animatedSelected = {}
+      onerror?.('The cross-filter could not be applied to that data point.')
     }
   }
 
@@ -442,7 +444,10 @@
       return
     }
     const hit = hitOf(event)
-    if (!hit && inOverlay(event)) return
+    if (!hit && inOverlay(event)) {
+      if (rendered.interactions.some((i) => i.dropdownOpen)) void run(() => backend.closePopups(report.id, page.id)).then(accept)
+      return
+    }
     // Donut centre/legend and other animated-only areas carry no
     // fidelity hit target: fall back to the topmost visual rectangle
     // under the pointer so the click still selects the visual.
@@ -1101,7 +1106,11 @@
   const label = (v: VisualDto) => v.title ?? v.fields[0]?.displayName ?? visualKind(v.visualType).label
 </script>
 
-<svelte:window {onkeydown} />
+<svelte:window {onkeydown} onpointerdown={(e) => {
+  if (!rendered?.interactions.some((i) => i.dropdownOpen)) return
+  if (pageEl && e.target instanceof Node && pageEl.contains(e.target)) return
+  void run(() => backend.closePopups(report.id, page.id)).then(accept)
+}} />
 
 <!-- Keyboard: the focusable visual targets below and Esc (window). -->
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
@@ -1171,7 +1180,8 @@
               height={Math.max(60, Math.round(info.rect.height))}
               generation={rendered.generation}
               fields={byName.get(info.name)?.fields ?? []}
-              onpointclick={(index, mods) => void animatedPointClick(info.name, index, mods ?? { ctrl: false, shift: false })}
+              onpointclick={(index, mods, label) => void animatedPointClick(info.name, index, mods ?? { ctrl: false, shift: false }, label)}
+              {defaultFidelity}
               selectedPoints={animatedSelected[info.name] ?? null}
             />
             {/key}
@@ -1559,8 +1569,8 @@
     padding: 8px;
     border: 1.5px dashed var(--color-brand);
     border-radius: 4px;
-    background: rgb(255 255 255 / 0.72);
-    color: var(--color-text-muted);
+    background: #eef3f9;
+    color: var(--color-text);
     font-size: 12px;
     text-align: center;
     pointer-events: none;
