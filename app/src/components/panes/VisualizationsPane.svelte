@@ -10,7 +10,7 @@
   import { NOT_AVAILABLE } from '../../lib/shell'
   import { GALLERY, galleryEntry, visualKind } from '../../lib/visuals'
   import { chartIconSvg } from '../../lib/chartIcons'
-  import { ANIMATED_CHARTS, ANIMATED_EFFECTS, ANIMATED_THEMES, ANIMATED_UTILITIES, FIDELITY, GAUGE_VARIANTS, animatedFor, cleanUtilities, designsFor, getStyle, onStyleChange, setStyle } from '../../lib/animated'
+  import { ANIMATED_CHARTS, ANIMATED_EFFECTS, ANIMATED_THEMES, ANIMATED_UTILITIES, FIDELITY, GAUGE_VARIANTS, animatedFor, cleanUtilities, designsFor, getStyle, onStyleChange, setStyle, styleChangeAffects } from '../../lib/animated'
 
   const wellCache = new Map<string, VisualWellOut[]>()
 
@@ -57,6 +57,7 @@
   let seq = 0
 
   let wellSpecs = $state.raw<VisualWellOut[]>([])
+  let wellSpecsType = $state<string | null>(null)
   let wellsLoading = $state(false)
   let editError = $state<string | null>(null)
   let busy = $state(false)
@@ -68,7 +69,7 @@
   let galleryFocus = $state(0)
 
   let styleVersion = $state(0)
-  $effect(() => onStyleChange(() => styleVersion++))
+  $effect(() => onStyleChange((key) => { if (!visual || !page || !reportName || styleChangeAffects(key, reportName, page.name, visual.name)) styleVersion++ }))
   const visualStyle = $derived.by(() => {
     void styleVersion
     return visual && page && reportName ? getStyle(reportName, page.name, visual.name) : null
@@ -93,7 +94,9 @@
 
   const entry = $derived(visual ? galleryEntry(visual.visualType) : null)
   const kind = $derived(visual ? visualKind(visual.visualType) : null)
-  const wellRows = $derived(visual ? buildWellRows(visual.fields, wellSpecs) : [])
+  // Wells only from the selected visual's own type: specs cached for
+  // the previous visual must not label the new visual's fields.
+  const wellRows = $derived(visual && wellSpecsType === visual.visualType ? buildWellRows(visual.fields, wellSpecs) : [])
 
   // A newly added visual has no fields yet: show Build with its field
   // wells in view instead of leaving them below the animated gallery.
@@ -103,7 +106,7 @@
     lastVisualId = id
     if (!fresh) return
     tab = 'build'
-    requestAnimationFrame(() => wellsEl?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }))
+    requestAnimationFrame(() => wellsEl?.scrollIntoView({ block: 'start', behavior: 'smooth' }))
   })
 
   $effect(() => {
@@ -126,15 +129,19 @@
     if (!visual) insertMode = false
     if (!vType || !backend.hasBackend) {
       wellSpecs = []
+      wellSpecsType = null
       wellsLoading = false
       return
     }
     const cached = wellCache.get(vType)
     if (cached) {
       wellSpecs = cached
+      wellSpecsType = vType
       wellsLoading = false
       return
     }
+    wellSpecs = []
+    wellSpecsType = null
     wellsLoading = true
     void ops.reportVisualWells({ visualType: vType }).then((r) => {
       if (mine !== wellSeq) return
@@ -142,8 +149,10 @@
       if (r.ok) {
         wellCache.set(vType, r.value.wells)
         wellSpecs = r.value.wells
+        wellSpecsType = vType
       } else {
         wellSpecs = []
+        wellSpecsType = null
       }
     })
   })
@@ -159,8 +168,10 @@
         onstatus?.(r.error, true)
         return
       }
-      onstatus?.(label, false)
       await onedited?.(selectFrom ? { selectVisual: selectFrom(r.value) } : undefined)
+      // Status last: it must describe the settled state (new visual
+      // selected, wells shown), not the pre-refresh one.
+      onstatus?.(label, false)
     } finally {
       busy = false
     }
