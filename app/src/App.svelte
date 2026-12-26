@@ -2,6 +2,7 @@
   import { onMount, tick, untrack } from 'svelte'
   import type { ExplainTarget } from './components/ai/ExplainPane.svelte'
   import CsvDialog from './components/CsvDialog.svelte'
+  import GetDataDialog from './components/GetDataDialog.svelte'
   import Modal from './components/Modal.svelte'
   import DeleteDialog from './components/DeleteDialog.svelte'
   import DiagnosticsPanel from './components/DiagnosticsPanel.svelte'
@@ -87,7 +88,7 @@
   import * as formats from './lib/formatString'
   import { baseName, formatTimestamp, plural } from './lib/format'
   import { daxColumnRef, daxTableRef, findHierarchy, ownerTables, type LoadedDocument, type SelectedId } from './lib/model'
-  import { ops, type AiPreviewParams, type AiStatusOut, type CalcGroupOut, type CreateWhatIfParams, type CultureEditOut, type DateTableValidationOut, type DependentOut, type DiagramOperation, type FieldParameterFieldParam, type FieldParameterOut, type GroupGetOut, type KpiGetOut, type KpiSetParams, type ModelCulturesOut, type ModelDiagramOut, type ModelSynonymsOut, type PerspectiveEditOut, type PerspectiveOut, type RelationshipEditParam, type RoleEditOut } from './lib/ops'
+  import { ops, type AiPreviewParams, type AiStatusOut, type CalcGroupOut, type CreateWhatIfParams, type CultureEditOut, type DateTableValidationOut, type EnterDataOut, type DependentOut, type DiagramOperation, type FieldParameterFieldParam, type FieldParameterOut, type GroupGetOut, type KpiGetOut, type KpiSetParams, type ModelCulturesOut, type ModelDiagramOut, type ModelSynonymsOut, type PerspectiveEditOut, type PerspectiveOut, type RelationshipEditParam, type RoleEditOut } from './lib/ops'
   import { buildRibbon, type FormatTarget, type RibbonSelection } from './lib/ribbon'
   import { convertPage } from './lib/animated'
   import { uniqueMeasureName, type QuickMeasure } from './lib/quickMeasure'
@@ -186,6 +187,7 @@
   let refreshPanelOpen = $state(false)
   let blobMap = $state.raw<BlobMapDto | null>(null)
   let csvTarget = $state<{ table: string; reason: string | null } | null>(null)
+  let getDataDialog = $state<{ initial: 'file' | 'url' } | null>(null)
   // The data shown comes from the PBIP local data cache (`.pbi/cache.abf`), loaded on open.
   let cacheNote = $state<{ asOf: string | null } | null>(null)
   // A template (PBIT) with parameters was refreshed on open with the values saved in it.
@@ -671,7 +673,9 @@
           if (report && page) { convertPage(report.name, page.name, mode); status = { message: mode === 'fidelity' ? 'Fidelity style restored for the page' : 'Animated style applied to the page', isError: false } }
         },
         publish: () => void publishCurrent(),
-        getData: () => void pickAndOpen('file'),
+        getData: () => void openGetData('file'),
+        getDataUrl: () => void openGetData('url'),
+        openPowerBi: () => void pickAndOpen('file'),
         recentSources: () => openBackstage('home'),
         newPage: () => void addPage(),
         addVisual: (visualType) => void addVisualFromRibbon(visualType),
@@ -1097,9 +1101,42 @@
       }
       showDocument(opened.value)
       activeView = 'report'
+      if (isWeb && !publishedSlug) {
+        localStorage.removeItem(DRAFT_DIR_KEY)
+        localStorage.removeItem(DRAFT_PATH_KEY)
+        savedAt = ''
+        saveError = ''
+      }
     } finally {
       busy = false
     }
+  }
+
+  /** Home → Get data / Excel workbook: a blank document first when none is open. */
+  async function openGetData(initial: 'file' | 'url') {
+    if (isSample) {
+      fail('Sample is read-only: open your own file or create a new report to import data.')
+      return
+    }
+    if (!doc) await newBlankDocument()
+    if (!doc) return
+    if (!canEdit) {
+      fail('This document cannot be edited: it has no local model.')
+      return
+    }
+    activeView = 'report'
+    getDataDialog = { initial }
+  }
+
+  /** A spreadsheet table was imported: select it and show the report. */
+  async function spreadsheetImported(result: EnterDataOut) {
+    getDataDialog = null
+    status = { message: `Imported '${result.name}': ${result.rows} rows, ${result.columns.length} columns`, isError: false }
+    toast('info', `Imported '${result.name}' (${result.rows} rows). Add a Card or chart and bind its fields.`)
+    selected = result.tableId
+    newObject = null
+    activeView = 'report'
+    await afterEdit()
   }
 
   async function closeDocument() {
@@ -1299,24 +1336,30 @@
     scheduleAutosave()
   }
 
-  // Auto-save (web, published dashboard in Edit mode): edits are written
-  // back to the server (/data volume) after a short debounce.
+  // Auto-save (web): published dashboards save back to their slug;
+  // unpublished documents save to a stable server draft (remembered in
+  // this browser and reopened on reload), so Enter data and imported
+  // tables are not lost. Edits are written after a short debounce.
   let autosaveTimer: ReturnType<typeof setTimeout> | null = null
   let savedAt = $state('')
   let saveError = $state('')
+  const DRAFT_DIR_KEY = 'powerbin.draftDir'
+  const DRAFT_PATH_KEY = 'powerbin.draftPath'
   function scheduleAutosave() {
-    if (!isWeb || !publishedSlug || viewMode || isSample) return
+    if (!isWeb || viewMode || isSample || !doc) return
     if (autosaveTimer) clearTimeout(autosaveTimer)
     autosaveTimer = setTimeout(() => void autosave(), 2000)
   }
   async function autosave() {
-    if (!doc || saving || !publishedSlug || isSample) return
+    if (!doc || saving || isSample) return
+    if (history && !history.dirty) return
+    if (!publishedSlug) return autosaveDraft()
     saving = true
     let okSaved = false
     let failure = ''
     try {
       await backend.persistState()
-      if (editing.canSaveInPlace(doc.summary.format) || doc.summary.format === 'pbix') {
+      if ((editing.canSaveInPlace(doc.summary.format) || doc.summary.format === 'pbix') && doc.summary.path.includes('/')) {
         // PBIP saves in place; a published PBIX saves back into its own
         // .pbix on the server (report edits only, embedded data kept).
         // Converting it to a PBIP project here — the old auto-save —
@@ -1355,6 +1398,53 @@
       // "Auto-save on" when the edit was not written (e.g. a legacy
       // PBIX layout whose visuals cannot be saved yet).
       saveError = failure || 'unknown error'
+      status = { message: `Auto-save failed: ${saveError}`, isError: true }
+      toast('error', `Auto-save failed: ${saveError}`)
+    }
+  }
+
+  /** Auto-save an unpublished web document into its server draft. */
+  async function autosaveDraft() {
+    if (!doc || saving) return
+    saving = true
+    let failure = ''
+    try {
+      await backend.persistState()
+      if ((editing.canSaveInPlace(doc.summary.format) || doc.summary.format === 'pbix') && doc.summary.path.includes('/')) {
+        // PBIP in place; PBIX back into its own file (embedded data
+        // kept) — converting a PBIX draft to PBIP would drop its data.
+        const r = await backend.save(true)
+        if (!r.ok) failure = r.error
+        else localStorage.setItem(DRAFT_PATH_KEY, doc.summary.path)
+      } else {
+        let dir = localStorage.getItem(DRAFT_DIR_KEY)
+        if (!dir) {
+          dir = await newDraftDir()
+          localStorage.setItem(DRAFT_DIR_KEY, dir)
+        }
+        const r = await backend.saveAs(dir, true)
+        if (!r.ok) failure = r.error
+        else {
+          const pbip = `${r.value.projectDir.replace(/[\\/]+$/, '')}/${r.value.pbipFile}`
+          localStorage.setItem(DRAFT_PATH_KEY, pbip)
+          // The document is a PBIP project now; refresh its summary.
+          saving = false
+          await afterEdit()
+          saving = true
+        }
+      }
+    } catch (e) {
+      failure = e instanceof Error ? e.message : String(e)
+    } finally {
+      saving = false
+    }
+    if (!failure) {
+      saveError = ''
+      savedAt = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      status = { message: `Saved draft ${savedAt}`, isError: false }
+      await documentSaved()
+    } else {
+      saveError = failure
       status = { message: `Auto-save failed: ${saveError}`, isError: true }
       toast('error', `Auto-save failed: ${saveError}`)
     }
@@ -1837,6 +1927,22 @@
     return null
   }
 
+  /** Power Query Close & Apply: replace an imported table's rows/columns as one undo step. */
+  async function applyPowerQuery(
+    tableId: number,
+    content: ReturnType<typeof enterData.enterDataParams>,
+  ): Promise<string | null> {
+    if (!doc || !canEdit) return 'This document cannot be edited: it has no local model.'
+    const docId = doc.summary.docId
+    const result = await ops.modelEnterDataUpdate({ docId, tableId, ...content })
+    if (!result.ok) return result.error
+    if (docId !== doc?.summary.docId) return null
+    status = { message: `Applied Power Query changes to '${result.value.name}'`, isError: false }
+    selected = result.value.tableId
+    await afterEdit()
+    return null
+  }
+
   /** New group / Edit groups of a column (Data pane, Table view, Column tools): the Groups dialog with `model.group.get`. */
   async function openGroups(table: TableDto, column: ColumnDto) {
     if (!doc) return
@@ -2180,7 +2286,7 @@
 
   async function addVisualFromRibbon(visualType: string) {
     if (!canEdit || !doc || !report || !page) return
-    const rect = nextVisualPlacement({ width: page.width, height: page.height, count: page.visuals.length })
+    const rect = nextVisualPlacement({ width: page.width, height: page.height, count: page.visuals.length, existing: page.visuals.map((v) => v.position) })
     const r = await ops.reportVisualAdd({ docId: doc.summary.docId, report: report.name, page: page.name, visualType, ...rect })
     if (!r.ok) {
       fail(r.error)
@@ -2270,15 +2376,20 @@
 
   async function insertSpec(spec: InsertSpec, label: string) {
     if (!canEdit || !doc || !report || !page) return
+    const rect = nextVisualPlacement({
+      width: page.width,
+      height: page.height,
+      count: page.visuals.length,
+      existing: page.visuals.map((v) => v.position),
+      widthWanted: spec.width,
+      heightWanted: spec.height,
+    })
     const r = await ops.reportVisualAdd({
       docId: doc.summary.docId,
       report: report.name,
       page: page.name,
       visualType: spec.visualType,
-      x: 24,
-      y: 24,
-      width: spec.width,
-      height: spec.height,
+      ...rect,
       ...(spec.objects ? { objects: spec.objects } : {}),
       ...(spec.containerObjects ? { containerObjects: spec.containerObjects } : {}),
     })
@@ -2478,6 +2589,12 @@
     // A published PBIX saves back into its own .pbix on the server, like
     // auto-save; only an unpublished PBIX goes through Save as project.
     const publishedPbix = isWeb && publishedSlug !== null && doc.summary.format === 'pbix'
+    if (isWeb && !publishedSlug && !editing.canSaveInPlace(doc.summary.format)) {
+      // Save the draft now (Enter data / imported rows included); it
+      // reopens on reload and Publish gives it a shareable URL.
+      await autosaveDraft()
+      return !saveError
+    }
     if (!editing.canSaveInPlace(doc.summary.format) && !publishedPbix) return saveAsProject(true)
     const fileName = doc.summary.fileName
     saving = true
@@ -2531,7 +2648,7 @@
         'Save as a Power BI project',
         [
           `PowerBIN saves edits as a Power BI project (PBIP) folder; ${summary.fileName} stays unchanged.`,
-          'Data imported into the file is not carried over: refresh the project to load it.',
+          'Embedded PBIX data is not carried over; Enter data and imported Excel/CSV tables are stored in the project and kept.',
         ],
         [
           { id: 'saveAs', label: 'Save as project…', primary: true },
@@ -2579,6 +2696,10 @@
       return false
     }
     const saved = result.value
+    if (isWeb && !publishedSlug) {
+      localStorage.setItem(DRAFT_DIR_KEY, folder)
+      localStorage.setItem(DRAFT_PATH_KEY, `${saved.projectDir.replace(/[\\/]+$/, '')}/${saved.pbipFile}`)
+    }
     clearExternal()
     externalUntracked = null
     await afterEdit()
@@ -3638,6 +3759,13 @@
         } else {
           const startup = await backend.startupPath()
           if (startup && !disposed) await openPath(startup)
+          else if (isWeb && !publishedSlug && !disposed) {
+            const draft = localStorage.getItem(DRAFT_PATH_KEY)
+            if (draft) {
+              await openPath(draft)
+              if (doc) status = { message: 'Reopened your saved draft', isError: false }
+            }
+          }
         }
         if (publishedSlug && busyLabel === 'Loading dashboard…') busy = false
         // Unsaved edits left by a session that ended without saving (Auto recovery).
@@ -3732,7 +3860,7 @@
 {/snippet}
 
 <div class="shell">
-  <TitleBar title={windowTitle} items={searchItems} {qat} docName={doc ? (publishedTitle ?? displayDocName(doc.summary.fileName)) : null} saveState={publishedSlug && !viewMode ? (isSample ? 'Sample · read-only' : saving ? 'Saving…' : saveError ? 'Auto-save failed' : savedAt ? `Saved ${savedAt}` : 'Auto-save on') : ''} onrename={viewMode || isSample ? undefined : (n) => void renameTitle(n)} />
+  <TitleBar title={windowTitle} items={searchItems} {qat} docName={doc ? (publishedTitle ?? displayDocName(doc.summary.fileName)) : null} saveState={isWeb && !viewMode && doc ? (isSample ? 'Sample · read-only' : saving ? 'Saving…' : saveError ? 'Auto-save failed' : savedAt ? `Saved ${savedAt}` : 'Auto-save on') : ''} onrename={viewMode || isSample ? undefined : (n) => void renameTitle(n)} />
   {#if viewMode}
     <div class="view-bar">
       <span class="view-note">View mode</span><nav class="view-nav"><a href="/">Dashboards</a><a href="/visuals">Visuals</a><a href="/designs">Designs</a><a href="/app">Open app</a></nav>
@@ -4116,8 +4244,24 @@
     <CsvDialog table={target.table} reason={target.reason} onclose={() => (csvTarget = null)} onloaded={(result) => csvLoaded(target.table, result)} />
   {/if}
 
+  {#if getDataDialog && doc}
+    <GetDataDialog
+      docId={doc.summary.docId}
+      initial={getDataDialog.initial}
+      onclose={() => (getDataDialog = null)}
+      onimported={(result) => void spreadsheetImported(result)}
+    />
+  {/if}
+
   {#if powerQuery && doc}
-    <PowerQueryDialog tree={doc.tree} docId={doc.summary.docId} initial={powerQuery.initial} onclose={() => (powerQuery = null)} />
+    <PowerQueryDialog
+      tree={doc.tree}
+      docId={doc.summary.docId}
+      initial={powerQuery.initial}
+      {canEdit}
+      onapply={applyPowerQuery}
+      onclose={() => (powerQuery = null)}
+    />
   {/if}
 
   {#if viewAsOpen && doc && security}
