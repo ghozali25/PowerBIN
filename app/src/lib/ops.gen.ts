@@ -8755,7 +8755,7 @@ export interface OpsCommands {
   'data.inspectXlsx': { params: DataInspectXlsxParams; output: DataInspectXlsxOut }
   /** Replaces a table's data with a sheet or table from an .xlsx workbook and recomputes what depends on it. */
   'data.loadXlsx': { params: DataLoadXlsxParams; output: RefreshOut }
-  /** Creates a new table from an .xlsx sheet/table, a CSV file, or CSV text (e.g. a Google Sheets export), with header names and detected types; numeric columns summarize by sum and the rows are stored in the document. */
+  /** Creates a table from an .xlsx sheet, CSV file, or CSV text with detected types; rows are stored in the document. */
   'data.importTable': { params: DataImportTableParams; output: EnterDataOut }
   /** Adds a session-only column (people parsing or a DAX expression), re-applied after every refresh; never saved to the model. */
   'data.addDerivedColumn': { params: DataAddDerivedColumnParams; output: DerivedColumnOut }
@@ -9380,7 +9380,7 @@ export function makeOps<O = undefined>(run: OpsRunner<O>) {
     dataInspectXlsx: (params: DataInspectXlsxParams, options?: O) => run('data.inspectXlsx', params, options),
     /** Replaces a table's data with a sheet or table from an .xlsx workbook and recomputes what depends on it. */
     dataLoadXlsx: (params: DataLoadXlsxParams, options?: O) => run('data.loadXlsx', params, options),
-    /** Creates a new table from an .xlsx sheet/table, a CSV file, or CSV text (e.g. a Google Sheets export), with header names and detected types; numeric columns summarize by sum and the rows are stored in the document. */
+    /** Creates a table from an .xlsx sheet, CSV file, or CSV text with detected types; rows are stored in the document. */
     dataImportTable: (params: DataImportTableParams, options?: O) => run('data.importTable', params, options),
     /** Adds a session-only column (people parsing or a DAX expression), re-applied after every refresh; never saved to the model. */
     dataAddDerivedColumn: (params: DataAddDerivedColumnParams, options?: O) => run('data.addDerivedColumn', params, options),
