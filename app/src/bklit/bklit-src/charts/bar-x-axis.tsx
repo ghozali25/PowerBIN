@@ -205,14 +205,39 @@ const BarXAxisInner = memo(function BarXAxisInner({
       return { label, x };
     });
 
-    // If showAllLabels is true or we have fewer than maxLabels, show all
-    if (showAllLabels || allLabels.length <= resolvedMaxLabels) {
-      return allLabels;
+    // Consecutive duplicate categories (store x category rows:
+    // "Seattle Flagship" x4) label once, centred over the run;
+    // repeating them diagonally overlapped into mush.
+    const clean = (v: string) => v.replace(/\u200b/g, "");
+    const deduped: typeof allLabels = [];
+    for (const item of allLabels) {
+      const prev = deduped[deduped.length - 1] as
+        | (typeof item & { run?: number })
+        | undefined;
+      if (prev && clean(prev.label) === clean(item.label)) {
+        prev.run = (prev.run ?? 1) + 1;
+        prev.x += (item.x - prev.x) / prev.run;
+      } else {
+        deduped.push({ ...item });
+      }
     }
-
-    // Otherwise, skip some labels to avoid crowding
-    const step = Math.ceil(allLabels.length / Math.max(1, resolvedMaxLabels));
-    return allLabels.filter((_, i) => i % step === 0);
+    // Rotated labels need ~16px of band spacing to clear the
+    // neighbouring diagonal; thin evenly below that.
+    const spacing =
+      deduped.length > 1
+        ? (deduped[deduped.length - 1].x - deduped[0].x) /
+          (deduped.length - 1)
+        : Infinity;
+    const fitMax =
+      spacing < 16
+        ? Math.max(2, Math.floor((width || 320) / 16))
+        : resolvedMaxLabels;
+    const cap = Math.min(resolvedMaxLabels, fitMax);
+    if (showAllLabels || deduped.length <= cap) {
+      return deduped;
+    }
+    const step = Math.ceil(deduped.length / Math.max(1, cap));
+    return deduped.filter((_, i) => i % step === 0);
   }, [
     barScale,
     bandWidth,
