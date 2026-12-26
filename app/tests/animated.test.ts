@@ -634,8 +634,10 @@ test('rose: equal sectors, linear radius, donut hole, angle hover by sector', ()
   assert.ok(hole >= bigR * 0.4, 'hole wide enough for the centre counter')
   const pts = hoverPoints('rose', d, { width: 420, height: 320, title: 'Rose' })
   assert.deepEqual(pts.map((p) => p.label), ['Big', 'Small', 'Mid', 'Tiny'], 'saved order, equal sectors')
-  // Second sector (right side) is Small even though Big holds 77% share.
-  assert.equal(hoverIndexAt('rose', pts, 0.72, 0.62, { width: 420, height: 320, title: 'Rose' }), 1)
+  // Second sector (right side) is Small even though Big holds 77% share;
+  // a point beyond Small's short petal is no datum, inside it is Small.
+  assert.equal(hoverIndexAt('rose', pts, 0.72, 0.62, { width: 420, height: 320, title: 'Rose' }), null)
+  assert.equal(hoverIndexAt('rose', pts, 0.59, 0.59, { width: 420, height: 320, title: 'Rose' }), 1)
   assert.equal(hoverIndexAt('rose', pts, 0.5, 0.98, { width: 420, height: 320, title: 'Rose' }), null, 'legend band')
   assert.equal(hoverIndexAt('rose', pts, 0.5, 0.47, { width: 420, height: 320, title: 'Rose' }), null, 'donut hole')
 })
