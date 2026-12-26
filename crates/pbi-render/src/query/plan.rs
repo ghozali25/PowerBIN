@@ -190,15 +190,33 @@ pub(crate) fn plan_fields(
         } else {
             None
         };
+        // A plain column whose model summarizeBy is an aggregation is a
+        // value in a table too (cards exported/animated as tables lost
+        // their Shape::Card and grouped by the raw values, so a Card
+        // bound to a Sum column showed one row per value). Numeric
+        // Default columns keep the legacy queryRef-empty rule.
         let summarized = hint.is_some()
             || (is_column
-                && p.query_ref.is_empty()
                 && shape == Shape::Table
                 && builder
                     .resolve_column(&p.field)
                     .ok()
                     .and_then(|c| model.column(&c.table, &c.column))
-                    .is_some_and(summarized_by_default));
+                    .is_some_and(|c| {
+                        summarized_by_default(c)
+                            && (p.query_ref.is_empty()
+                                || matches!(
+                                    c.summarize_by,
+                                    Some(
+                                        SummarizeBy::Sum
+                                            | SummarizeBy::Min
+                                            | SummarizeBy::Max
+                                            | SummarizeBy::Count
+                                            | SummarizeBy::Average
+                                            | SummarizeBy::DistinctCount
+                                    )
+                                ))
+                    }));
         let kind = role_kind(shape, &p.role, &p.field, summarized);
         let query_ref = if p.query_ref.is_empty() {
             p.field.query_ref().unwrap_or_default()
