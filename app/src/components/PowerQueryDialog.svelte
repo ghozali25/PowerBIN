@@ -3,25 +3,134 @@
   import Icon from './Icon.svelte'
   import QueriesView from './views/QueriesView.svelte'
   import type { ModelTreeDto } from '../lib/bindings'
+  import { enterDataParams, isEnterDataTable, TYPE_OPTIONS, typeLabel } from '../lib/enterData'
   import { modal } from '../lib/modal'
-  import { NOT_AVAILABLE } from '../lib/shell'
+  import { ops, type EnterDataTypeParam } from '../lib/ops'
+  import {
+    pqAddColumn,
+    pqChangeType,
+    pqDeleteColumn,
+    pqFilterRows,
+    pqRemoveDuplicates,
+    pqRenameColumn,
+    pqReplaceValues,
+    pqSortRows,
+    type PqFilterOp,
+    type PqTable,
+  } from '../lib/powerQuery'
 
-  // Home → Transform data: a read-only stand-in for Desktop's Power Query Editor window — the
-  // M queries, parameters and DAX expressions of the model with their code.
+  // Home → Transform data: basic Power Query transforms for imported /
+  // Enter-data tables (delete/add/rename column, change type, filter,
+  // sort, remove duplicates, replace values, Close & Apply), plus the
+  // read-only M queries, parameters and DAX of the model.
   let {
     tree,
     docId = null,
     initial,
+    canEdit = false,
+    onapply,
     onclose,
   }: {
     tree: ModelTreeDto
     docId?: string | null
     /** Object to show first (a parameter for Edit parameters). */
     initial: number | null
+    canEdit?: boolean
+    onapply?: (
+      tableId: number,
+      content: ReturnType<typeof enterDataParams>,
+    ) => Promise<string | null>
     onclose: () => void
   } = $props()
 
   let selected = $state<number | null>(untrack(() => initial))
+  let mode = $state<'transform' | 'queries'>(untrack(() => (initial === null ? 'transform' : 'queries')))
+
+  const editableTables = $derived(tree.tables.filter((t) => isEnterDataTable(t)))
+  let tableId = $state<number | null>(null)
+  let table = $state.raw<PqTable | null>(null)
+  let steps = $state<string[]>([])
+  let history = $state.raw<PqTable[]>([])
+  let column = $state(0)
+  let loading = $state(false)
+  let applying = $state(false)
+  let error = $state<string | null>(null)
+
+  let renameTo = $state('')
+  let newColumnName = $state('')
+  let newColumnExpr = $state('')
+  let filterOp = $state<PqFilterOp>('equals')
+  let filterValue = $state('')
+  let replaceFind = $state('')
+  let replaceWith = $state('')
+
+  const dirty = $derived(steps.length > 0)
+  const currentName = $derived(editableTables.find((t) => t.id === tableId)?.name ?? '')
+
+  async function loadTable(id: number) {
+    if (!docId) return
+    loading = true
+    error = null
+    const result = await ops.modelEnterDataGet({ docId, tableId: id })
+    loading = false
+    if (!result.ok) {
+      error = result.error
+      return
+    }
+    if (!result.value.enterData) {
+      error = `'${result.value.name}' is not an imported table; its query is read-only here.`
+      table = null
+      return
+    }
+    tableId = id
+    table = {
+      columns: result.value.columns.map((c) => ({ name: c.name, type: c.dataType })),
+      rows: result.value.rows.map((r) => [...r]),
+    }
+    steps = []
+    history = []
+    column = 0
+    renameTo = table.columns[0]?.name ?? ''
+  }
+
+  $effect(() => {
+    if (mode === 'transform' && tableId === null && editableTables.length > 0) {
+      void loadTable(editableTables[0].id)
+    }
+  })
+
+  function applyStep(label: string, next: PqTable) {
+    if (!table || next === table) return
+    history = [...history, table]
+    table = next
+    steps = [...steps, label]
+    if (column >= next.columns.length) column = Math.max(0, next.columns.length - 1)
+    renameTo = next.columns[column]?.name ?? ''
+  }
+
+  function undoStep() {
+    const previous = history.at(-1)
+    if (!previous) return
+    history = history.slice(0, -1)
+    steps = steps.slice(0, -1)
+    table = previous
+    if (column >= previous.columns.length) column = Math.max(0, previous.columns.length - 1)
+    renameTo = previous.columns[column]?.name ?? ''
+  }
+
+  async function closeApply() {
+    if (!table || tableId === null || !onapply || applying) return
+    applying = true
+    error = null
+    const grid = {
+      columns: table.columns.map((c) => ({ name: c.name, type: c.type })),
+      rows: table.rows.map((r) => r.map((v) => v ?? '')),
+    }
+    const failed = await onapply(tableId, enterDataParams(grid))
+    applying = false
+    if (failed) error = failed
+    else onclose()
+  }
 
   function keydown(event: KeyboardEvent) {
     if (event.key === 'Escape') {
@@ -31,16 +140,198 @@
   }
 </script>
 
-<div class="pq" role="dialog" aria-modal="true" aria-label="Power Query Editor (read-only)" tabindex="-1" use:modal onkeydown={keydown}>
+<div class="pq" role="dialog" aria-modal="true" aria-label="Power Query Editor" tabindex="-1" use:modal onkeydown={keydown}>
   <header>
     <Icon name="transformData" size={18} />
-    <h2>Power Query Editor <span class="muted">— read-only</span></h2>
-    <span class="note">Queries are evaluated offline by PowerBIN's M engine on Refresh; editing is {NOT_AVAILABLE.toLowerCase()}.</span>
-    <button class="close" onclick={onclose} title="Close (Esc)" aria-label="Close"><Icon name="close" size={16} /></button>
+    <h2>Power Query Editor</h2>
+    <div class="modes" role="tablist" aria-label="Power Query mode">
+      <button role="tab" aria-selected={mode === 'transform'} class:active={mode === 'transform'} onclick={() => (mode = 'transform')}>Transform</button>
+      <button role="tab" aria-selected={mode === 'queries'} class:active={mode === 'queries'} onclick={() => (mode = 'queries')}>Queries</button>
+    </div>
+    <span class="note">
+      {mode === 'transform'
+        ? 'Transforms apply to imported Excel/CSV and Enter data tables. Other queries stay read-only.'
+        : "M queries, parameters and DAX, evaluated offline on Refresh."}
+    </span>
+    {#if mode === 'transform' && table}
+      <button class="apply" disabled={!canEdit || applying || !dirty} onclick={closeApply}>
+        {applying ? 'Applying…' : 'Close & Apply'}
+      </button>
+    {/if}
+    <button class="close" onclick={onclose} title="Close without applying (Esc)" aria-label="Close"><Icon name="close" size={16} /></button>
   </header>
-  <div class="body">
-    <QueriesView {tree} {docId} {selected} onselect={(id) => (selected = id)} />
-  </div>
+
+  {#if mode === 'queries'}
+    <div class="body">
+      <QueriesView {tree} {docId} {selected} onselect={(id) => (selected = id)} />
+    </div>
+  {:else if editableTables.length === 0}
+    <div class="empty">
+      <p>No imported table to transform yet.</p>
+      <p class="muted">Use Home → Get data to import an Excel workbook, CSV, or Google Sheets link, or Enter data for a typed table. Then transform it here.</p>
+    </div>
+  {:else}
+    <div class="toolbar">
+      <label>
+        Table
+        <select
+          value={tableId ?? ''}
+          onchange={(e) => void loadTable(Number((e.currentTarget as HTMLSelectElement).value))}
+          disabled={loading || applying}
+        >
+          {#each editableTables as t (t.id)}
+            <option value={t.id}>{t.name}</option>
+          {/each}
+        </select>
+      </label>
+      {#if table}
+        <label>
+          Column
+          <select
+            value={column}
+            onchange={(e) => {
+              column = Number((e.currentTarget as HTMLSelectElement).value)
+              renameTo = table?.columns[column]?.name ?? ''
+            }}
+          >
+            {#each table.columns as c, i (c.name)}
+              <option value={i}>{c.name} ({typeLabel(c.type)})</option>
+            {/each}
+          </select>
+        </label>
+        <span class="rows">{table.rows.length} rows × {table.columns.length} columns</span>
+      {/if}
+      <span class="spacer"></span>
+      <button disabled={!dirty || applying} onclick={undoStep}>Undo step</button>
+      <button disabled={!dirty || applying} onclick={() => tableId !== null && void loadTable(tableId)}>Discard</button>
+    </div>
+
+    {#if error}
+      <p class="error" role="alert">{error}</p>
+    {/if}
+
+    {#if loading}
+      <p class="empty muted">Loading table…</p>
+    {:else if table}
+      <div class="tools">
+        <fieldset disabled={!canEdit || applying}>
+          <legend>Column</legend>
+          <div class="tool-row">
+            <input bind:value={renameTo} aria-label="New column name" placeholder="New name" />
+            <button onclick={() => table && applyStep(`Renamed ${table.columns[column].name} to ${renameTo.trim()}`, pqRenameColumn(table, column, renameTo))}>Rename header</button>
+            <button onclick={() => table && applyStep(`Removed column ${table.columns[column].name}`, pqDeleteColumn(table, column))}>Delete column</button>
+          </div>
+          <div class="tool-row">
+            <label>
+              Type
+              <select
+                value={table.columns[column]?.type}
+                onchange={(e) =>
+                  table &&
+                  applyStep(
+                    `Changed type of ${table.columns[column].name}`,
+                    pqChangeType(table, column, (e.currentTarget as HTMLSelectElement).value as EnterDataTypeParam),
+                  )}
+              >
+                {#each TYPE_OPTIONS as option (option.value)}
+                  <option value={option.value}>{option.label}</option>
+                {/each}
+              </select>
+            </label>
+            <button onclick={() => table && applyStep(`Sorted by ${table.columns[column].name} ascending`, pqSortRows(table, column, 'asc'))}>Sort A→Z</button>
+            <button onclick={() => table && applyStep(`Sorted by ${table.columns[column].name} descending`, pqSortRows(table, column, 'desc'))}>Sort Z→A</button>
+            <button onclick={() => table && applyStep('Removed duplicates', pqRemoveDuplicates(table))}>Remove duplicates</button>
+          </div>
+        </fieldset>
+
+        <fieldset disabled={!canEdit || applying}>
+          <legend>Filter rows</legend>
+          <div class="tool-row">
+            <select bind:value={filterOp} aria-label="Filter operator">
+              <option value="equals">equals</option>
+              <option value="notEquals">does not equal</option>
+              <option value="contains">contains</option>
+              <option value="gt">greater than</option>
+              <option value="gte">greater than or equal</option>
+              <option value="lt">less than</option>
+              <option value="lte">less than or equal</option>
+              <option value="empty">is empty</option>
+              <option value="notEmpty">is not empty</option>
+            </select>
+            <input bind:value={filterValue} aria-label="Filter value" placeholder="Value" disabled={filterOp === 'empty' || filterOp === 'notEmpty'} />
+            <button onclick={() => table && applyStep(`Filtered ${table.columns[column].name} ${filterOp} ${filterValue}`, pqFilterRows(table, column, filterOp, filterValue))}>Filter</button>
+          </div>
+          <div class="tool-row">
+            <input bind:value={replaceFind} aria-label="Find value" placeholder="Find" />
+            <input bind:value={replaceWith} aria-label="Replace with" placeholder="Replace with" />
+            <button onclick={() => table && applyStep(`Replaced ${replaceFind} in ${table.columns[column].name}`, pqReplaceValues(table, column, replaceFind, replaceWith))}>Replace values</button>
+          </div>
+        </fieldset>
+
+        <fieldset disabled={!canEdit || applying}>
+          <legend>Add column</legend>
+          <div class="tool-row">
+            <input bind:value={newColumnName} aria-label="New column name" placeholder="Name" />
+            <input class="expr" bind:value={newColumnExpr} aria-label="Column expression" placeholder="[Sales] * [Qty]" />
+            <button
+              onclick={() => {
+                if (!table) return
+                applyStep(`Added column ${newColumnName.trim()}`, pqAddColumn(table, newColumnName, newColumnExpr))
+                newColumnName = ''
+                newColumnExpr = ''
+              }}>Add column</button>
+          </div>
+          <p class="hint">Expression: a value, [Column], [A] + - * / [B], or [First] &amp; " " &amp; [Last].</p>
+        </fieldset>
+      </div>
+
+      <div class="preview">
+        <div class="grid-wrap">
+          <table>
+            <thead>
+              <tr>
+                {#each table.columns as c, i (c.name)}
+                  <th class:selected={i === column}>
+                    <button onclick={() => { column = i; renameTo = c.name }}>{c.name}<span>{typeLabel(c.type)}</span></button>
+                  </th>
+                {/each}
+              </tr>
+            </thead>
+            <tbody>
+              {#each table.rows.slice(0, 100) as row, r (r)}
+                <tr>
+                  {#each table.columns as c, i (c.name)}
+                    <td class:selected={i === column}>{row[i] ?? ''}</td>
+                  {/each}
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+          {#if table.rows.length > 100}
+            <p class="hint">Showing first 100 of {table.rows.length} rows.</p>
+          {/if}
+        </div>
+        <aside class="steps" aria-label="Applied steps">
+          <h3>Applied steps</h3>
+          {#if steps.length === 0}
+            <p class="muted">No changes yet{currentName ? ` for ${currentName}` : ''}.</p>
+          {:else}
+            <ol>
+              {#each steps as step, i (i)}
+                <li>{step}</li>
+              {/each}
+            </ol>
+          {/if}
+          <button class="apply wide" disabled={!canEdit || applying || !dirty} onclick={closeApply}>
+            {applying ? 'Applying…' : 'Close & Apply'}
+          </button>
+          {#if !canEdit}
+            <p class="muted">This document is read-only.</p>
+          {/if}
+        </aside>
+      </div>
+    {/if}
+  {/if}
 </div>
 
 <style>
@@ -56,7 +347,6 @@
     box-shadow: 0 16px 48px rgb(0 0 0 / 0.28);
     outline: none;
   }
-
   header {
     display: flex;
     align-items: center;
@@ -66,13 +356,26 @@
     background: var(--color-chrome);
     border-radius: 6px 6px 0 0;
   }
-
   h2 {
     margin: 0;
     font-size: 15px;
     font-weight: 600;
+    white-space: nowrap;
   }
-
+  .modes {
+    display: flex;
+    gap: 2px;
+  }
+  .modes button {
+    padding: 4px 10px;
+    border: 1px solid var(--color-border);
+    background: transparent;
+    cursor: pointer;
+  }
+  .modes button.active {
+    background: var(--color-selected);
+    font-weight: 600;
+  }
   .note {
     flex: 1;
     overflow: hidden;
@@ -81,7 +384,6 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-
   .close {
     display: grid;
     place-items: center;
@@ -92,13 +394,164 @@
     background: transparent;
     cursor: pointer;
   }
-
   .close:hover {
     background: var(--color-hover);
   }
-
   .body {
     flex: 1;
     min-height: 0;
+  }
+  .empty {
+    padding: 24px;
+  }
+  .toolbar {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--color-border);
+    flex-wrap: wrap;
+  }
+  .toolbar label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .rows {
+    color: var(--color-text-muted);
+    font-size: 12px;
+  }
+  .spacer {
+    flex: 1;
+  }
+  .tools {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    gap: 10px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--color-border);
+  }
+  fieldset {
+    border: 1px solid var(--color-border);
+    border-radius: 4px;
+    padding: 8px 10px 10px;
+    min-width: 0;
+  }
+  legend {
+    padding: 0 4px;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .tool-row {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    flex-wrap: wrap;
+    margin-top: 6px;
+  }
+  .tool-row input {
+    min-width: 0;
+    flex: 1;
+  }
+  .tool-row .expr {
+    flex: 2;
+  }
+  button,
+  input,
+  select {
+    font: inherit;
+  }
+  .toolbar button,
+  .tool-row button,
+  .apply {
+    padding: 4px 10px;
+    border: 1px solid var(--color-border-strong);
+    border-radius: 2px;
+    background: var(--color-pane);
+    cursor: pointer;
+  }
+  .apply {
+    border-color: var(--color-brand);
+    background: var(--color-brand);
+    color: #fff;
+    font-weight: 600;
+  }
+  .apply:disabled,
+  button:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+  .apply.wide {
+    width: 100%;
+    margin-top: 10px;
+  }
+  .hint {
+    margin: 6px 0 0;
+    color: var(--color-text-muted);
+    font-size: 12px;
+  }
+  .error {
+    margin: 10px 14px 0;
+    color: var(--color-danger);
+    overflow-wrap: anywhere;
+  }
+  .preview {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 230px;
+    flex: 1;
+    min-height: 0;
+  }
+  .grid-wrap {
+    overflow: auto;
+    padding: 10px 14px;
+  }
+  table {
+    border-collapse: collapse;
+    min-width: 100%;
+  }
+  th,
+  td {
+    border: 1px solid var(--color-border);
+    padding: 4px 8px;
+    text-align: left;
+    white-space: nowrap;
+  }
+  th {
+    background: var(--color-chrome);
+  }
+  th button {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    border: none;
+    background: transparent;
+    cursor: pointer;
+    font-weight: 600;
+    padding: 0;
+  }
+  th button span {
+    color: var(--color-text-muted);
+    font-size: 11px;
+    font-weight: 400;
+  }
+  th.selected,
+  td.selected {
+    background: var(--color-selected);
+  }
+  .steps {
+    border-left: 1px solid var(--color-border);
+    padding: 10px 14px;
+    overflow: auto;
+  }
+  .steps h3 {
+    margin: 0 0 8px;
+    font-size: 13px;
+  }
+  .steps ol {
+    margin: 0;
+    padding-left: 20px;
+  }
+  .steps li {
+    margin: 4px 0;
   }
 </style>

@@ -50,7 +50,7 @@ function BarYAxisLabel({
           opacity: 0.7,
           color: "var(--chart-label, var(--color-zinc-500))",
         }}
-        style={{ maxWidth: 70 }}
+        style={{ maxWidth: 140, fontSize: 11 }}
         transition={{ duration: 0.15 }}
       >
         {label}
@@ -96,14 +96,32 @@ const BarYAxisInner = memo(function BarYAxisInner({
       return { label, y, bandHeight: bandWidth, index: i };
     });
 
-    // If showAllLabels is true or we have fewer than maxLabels, show all
-    if (showAllLabels || allLabels.length <= maxLabels) {
-      return allLabels;
+    // Consecutive duplicates (store x segment rows) label once,
+    // centred over the run; bands under 13px thin evenly so
+    // labels never stack on each other.
+    const clean = (v: string) => v.replace(/\u200b/g, "");
+    const deduped: typeof allLabels = [];
+    for (const item of allLabels) {
+      const prev = deduped[deduped.length - 1] as
+        | (typeof item & { run?: number })
+        | undefined;
+      if (prev && clean(prev.label) === clean(item.label)) {
+        prev.run = (prev.run ?? 1) + 1;
+        prev.y += (item.y - prev.y) / prev.run;
+        prev.bandHeight += item.bandHeight;
+      } else {
+        deduped.push({ ...item });
+      }
     }
-
-    // Otherwise, skip some labels to avoid crowding
-    const step = Math.ceil(allLabels.length / maxLabels);
-    return allLabels.filter((_, i) => i % step === 0);
+    const cap =
+      bandWidth && bandWidth < 13 && deduped.length > 1
+        ? Math.min(maxLabels, Math.max(2, Math.floor(deduped.length * bandWidth / 13)))
+        : maxLabels;
+    if (deduped.length <= cap) {
+      return deduped;
+    }
+    const step = Math.ceil(deduped.length / Math.max(1, cap));
+    return deduped.filter((_, i) => i % step === 0);
   }, [
     barScale,
     bandWidth,
@@ -127,7 +145,7 @@ const BarYAxisInner = memo(function BarYAxisInner({
           bandHeight={item.bandHeight}
           isHovered={hoveredBarIndex === item.index}
           key={`${item.label}-${item.y}`}
-          label={item.label}
+          label={item.label.replace(/\u200b/g, "")}
           y={item.y}
         />
       ))}

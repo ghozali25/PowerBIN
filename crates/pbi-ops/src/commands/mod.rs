@@ -222,6 +222,7 @@ pub fn catalog() -> Registry {
         .with::<data::DataLoadCsv>()
         .with::<data::DataInspectXlsx>()
         .with::<data::DataLoadXlsx>()
+        .with::<data::DataImportTable>()
         .with::<data::DataAddDerivedColumn>()
         .with::<data::DataRemoveDerivedColumn>()
         .with::<security::SecurityViewAs>()

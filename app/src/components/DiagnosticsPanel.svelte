@@ -148,11 +148,19 @@
 
 <style>
   .diagnostics-panel {
+    /* Overlay above the status bar: in-flow it shrank the canvas
+       and forced a fit-zoom recalculation (layout/zoom broke). */
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: var(--statusbar-height, 28px);
+    z-index: 180;
     display: flex;
     flex-direction: column;
-    height: 220px;
+    height: min(220px, 42vh);
     border-top: 1px solid var(--color-border-strong);
     background: var(--color-pane);
+    box-shadow: 0 -8px 28px rgb(0 0 0 / 0.18);
   }
 
   header {

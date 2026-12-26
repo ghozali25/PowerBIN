@@ -42,7 +42,7 @@ plan to close them is in [DESKTOP-PLAN.md](DESKTOP-PLAN.md).
 - Power BI Desktop's layout: ribbon, view rail (Report, Table, Model, DAX query, TMDL), Filters / Visualizations / Data / Selection / Properties panes, page tabs, status bar, recent files. Commands DashCraft does not support yet are shown disabled.
 - Interactive report canvas: slicers (single and multi-select, dropdowns, search), cross-filtering per `visualInteractions`, tooltips, table and matrix scrolling, matrix expand/collapse, Back and page-navigation buttons.
 - Modeling (M10): new calculated tables, columns and measures, Enter data tables, column and measure properties (data type with the loaded data converted, format presets and dynamic format strings, KPIs, sort by column, summarize by, display folders), hierarchies, the relationships editor with ambiguity checks, groups and bins, auto date/time, Model view editing (drag to relate, layout tabs) and Table view editing, all undoable and saved to PBIP.
-- DAX query view, read-only Transform data editor, Model view diagram, local data cache banner with Refresh from source, Modeling → View as, File → Export (PBIP or PBIT), Options → AI.
+- DAX query view, Transform data editor (basic transforms for imported/Enter data tables; M queries read-only), Get data Excel/CSV and Google Sheets/Excel online links, Model view diagram, local data cache banner with Refresh from source, Modeling → View as, File → Export (PBIP or PBIT), Options → AI.
 - Open by dialog, drag and drop, command line or file association (`.pbix`, `.pbit`, `.pbip`, `.bim`, `.vpax`).
 
 ## Supported formats

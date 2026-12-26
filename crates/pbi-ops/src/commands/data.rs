@@ -7,17 +7,20 @@ use arrow::array::Array;
 use arrow::record_batch::RecordBatch;
 use arrow::util::display::{ArrayFormatter, FormatOptions};
 use pbi_engine::PageRequest;
-use pbi_model::{Model, TableKind};
+use pbi_model::{ChangeEvent, Model, TableKind};
 use pbi_session::{
     CsvOptions, CsvSource, DerivedColumn, Session, SessionLimits, WorkbookItemInfo,
-    WorkbookItemKind, XlsxOptions, XlsxSource, inspect_xlsx, value_to_json,
+    WorkbookItemKind, XlsxOptions, XlsxSource, inspect_xlsx, parse_imported_csv, read_import_file,
+    value_to_json,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::edit::DocumentEditOut;
+use super::enter_data::{EnterDataColumnParam, EnterDataOut, content, create_command, find_table};
 use super::workspace::{SourceParam, source_name};
-use super::{BASE, DocParams, SINCE_0_4_0, bounded, doc, loaded_doc};
+use super::{BASE, DocParams, SINCE_0_4_0, SINCE_0_7_0, bounded, doc, loaded_doc};
 use crate::command::{Category, Command, CommandMeta};
 use crate::ctx::Ctx;
 use crate::dto::{DerivedColumnOut, RefreshOut, ResultColumnOut, TableRefreshOut};
@@ -745,6 +748,154 @@ impl Command for DataLoadXlsx {
             .await?;
         entry.mark_loaded().await;
         Ok(RefreshOut::of(&report, "manual", entry.generation()))
+    }
+}
+
+// ---------------------------------------------------------------------------
+
+/// `data.importTable`: Get data from an Excel workbook, a CSV file, or CSV
+/// text fetched from a spreadsheet URL. The rows become a new Enter-data
+/// table (types detected, numeric columns summarize by sum), so they are
+/// stored in the document and survive Save / publish.
+#[derive(Debug)]
+pub struct DataImportTable;
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DataImportTableParams {
+    /// The document id from `doc.open` (`d1`, …).
+    pub doc_id: String,
+    /// Name for the new table (a numeric suffix is added when taken).
+    pub name: String,
+    /// The `.xlsx` or CSV file (instead of `csvText`).
+    #[serde(default)]
+    pub path: Option<PathBuf>,
+    /// CSV text already fetched by the caller (a Google Sheets / Excel
+    /// online export URL), instead of `path`.
+    #[serde(default)]
+    pub csv_text: Option<String>,
+    /// `xlsx` or `csv`; default: from the file extension, else `csv`.
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// Worksheet or named Excel table (default: first visible item).
+    #[serde(default)]
+    pub item: Option<String>,
+    /// First row holds column names (default `true`).
+    #[serde(default)]
+    pub use_headers: Option<bool>,
+    /// CSV options (delimiter, header, encoding).
+    #[serde(default)]
+    pub csv: CsvParams,
+}
+
+impl Command for DataImportTable {
+    type Params = DataImportTableParams;
+    type Output = EnterDataOut;
+
+    fn meta() -> CommandMeta {
+        CommandMeta {
+            id: "data.importTable",
+            title: "Import a spreadsheet table",
+            summary: "Creates a table from an .xlsx sheet, CSV file, or CSV text with detected types; rows are stored in the document.",
+            category: Category::Data,
+            mutates_document: true,
+            long_running: true,
+            examples: &[(
+                "Sales sheet as a new table",
+                r#"{"docId": "d1", "name": "Sales", "path": "data/sales.xlsx", "item": "Orders"}"#,
+            )],
+            since: SINCE_0_7_0,
+            ..BASE
+        }
+    }
+
+    async fn run(ws: &Workspace, p: Self::Params, ctx: &Ctx) -> Result<Self::Output, OpError> {
+        let entry = doc(ws, &p.doc_id)?;
+        resolve::require_model(&entry)?;
+        let session = entry.session();
+        let use_headers = p.use_headers.unwrap_or(true);
+        let csv_options = CsvOptions {
+            delimiter: p.csv.delimiter.unwrap_or(','),
+            has_header: p.csv.has_header.unwrap_or(use_headers),
+            encoding: p.csv.encoding.clone(),
+        };
+        let imported = match (&p.path, &p.csv_text) {
+            (Some(path), None) => {
+                let checked = ws.policy().check_read(path)?;
+                let kind = p.kind.clone().unwrap_or_else(|| {
+                    match path.extension().and_then(|e| e.to_str()) {
+                        Some(e) if e.eq_ignore_ascii_case("xlsx") => "xlsx".into(),
+                        _ => "csv".into(),
+                    }
+                });
+                ctx.progress(format!("Importing {}", path.display()), None);
+                read_import_file(
+                    checked,
+                    &kind,
+                    p.item.clone(),
+                    use_headers,
+                    csv_options,
+                    session.limits(),
+                )
+                .await?
+            }
+            (None, Some(text)) => parse_imported_csv(text.as_bytes(), &csv_options)?,
+            _ => {
+                return Err(OpError::invalid_params(
+                    "give exactly one of path or csvText",
+                ));
+            }
+        };
+        let columns: Vec<EnterDataColumnParam> = imported
+            .columns
+            .iter()
+            .map(|name| EnterDataColumnParam {
+                name: name.clone(),
+                data_type: None,
+            })
+            .collect();
+        let data = content(columns, imported.rows)?;
+        // First free table name: the requested one, else "Name 2", …
+        let base = {
+            let trimmed = p.name.trim();
+            if trimmed.is_empty() { "Table" } else { trimmed }
+        };
+        let model = session.base_model();
+        let taken = |name: &str| {
+            model
+                .tables
+                .iter()
+                .any(|t| t.name.eq_ignore_ascii_case(name))
+                || model
+                    .expressions
+                    .iter()
+                    .any(|e| e.name.eq_ignore_ascii_case(name))
+        };
+        let mut name = base.to_owned();
+        let mut n = 2usize;
+        while taken(&name) {
+            name = format!("{base} {n}");
+            n += 1;
+        }
+        let source = p
+            .path
+            .as_ref()
+            .and_then(|path| path.file_name())
+            .map(|f| format!("Imported from {}", f.to_string_lossy()));
+        let command = create_command(session, &name, source, &data)?;
+        let result = session.execute_document_command(command).await?;
+        let id = result
+            .events
+            .iter()
+            .find_map(|e| match e {
+                ChangeEvent::ObjectAdded { id } => Some(*id),
+                _ => None,
+            })
+            .ok_or_else(|| OpError::internal("the new table has no id"))?;
+        let table = find_table(session, id)?;
+        entry.mark_loaded().await;
+        let edit = DocumentEditOut::committed(ctx, &entry, &result);
+        Ok(EnterDataOut::new(edit, &table, &data))
     }
 }
 

@@ -19,6 +19,9 @@
 //!   `/d/acme-outfitters` when present.
 //! - `POST /api/upload` stores a visitor's file in the data dir and returns
 //!   its server path for `doc.open`.
+//! - `POST /api/import-url` downloads a Google Sheets / Excel online share
+//!   link (those hosts only, redirects re-checked) into the uploads dir so
+//!   Get data can import it; browsers cannot fetch Excel online (CORS).
 //!
 //! Portfolio-demo security posture (no auth yet): the workspace path policy
 //! restricts reads to the data dir + sample dir and writes to the data dir,
@@ -950,6 +953,152 @@ async fn upload(State(state): State<Arc<AppState>>, multipart: Multipart) -> Jso
     Json(match result {
         Ok(data) => ok(data),
         Err(e) => e,
+    })
+}
+
+/// Hosts a spreadsheet share link may live on (Get data connector). The
+/// server fetches only these, over https, re-checking every redirect, so
+/// the endpoint cannot be used as a general SSRF proxy.
+fn spreadsheet_host_allowed(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://") else {
+        return false;
+    };
+    let host = rest
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or_default()
+        .split('@')
+        .next_back()
+        .unwrap_or_default()
+        .split(':')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    matches!(
+        host.as_str(),
+        "docs.google.com" | "drive.google.com" | "onedrive.live.com" | "view.officeapps.live.com"
+    ) || host.ends_with(".sharepoint.com")
+        || host.ends_with(".googleusercontent.com")
+        || host.ends_with(".live.com")
+        || host.ends_with(".microsoftonline.com")
+}
+
+/// Downloads `url` (spreadsheet hosts only) following at most 5 redirects,
+/// each re-validated. Returns the bytes and the final content type.
+fn fetch_spreadsheet(url: &str, max_bytes: usize) -> Result<(Vec<u8>, String), String> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .max_redirects(0)
+        .user_agent("PowerBIN/0.6")
+        .timeout_global(Some(std::time::Duration::from_secs(60)))
+        .build()
+        .into();
+    let mut current = url.to_owned();
+    for _ in 0..=5 {
+        if !spreadsheet_host_allowed(&current) {
+            return Err(
+                "only Google Sheets and Excel online (Microsoft) share links can be imported"
+                    .into(),
+            );
+        }
+        let mut response = agent
+            .get(&current)
+            .call()
+            .map_err(|e| format!("download failed: {e}"))?;
+        let status = response.status().as_u16();
+        if (300..400).contains(&status) {
+            let location = response
+                .headers()
+                .get("location")
+                .and_then(|v| v.to_str().ok())
+                .ok_or_else(|| "download redirected without a location".to_owned())?
+                .to_owned();
+            current = if location.starts_with("https://") {
+                location
+            } else if let Some(path) = location.strip_prefix('/') {
+                let host = current
+                    .strip_prefix("https://")
+                    .and_then(|r| r.split('/').next())
+                    .unwrap_or_default()
+                    .to_owned();
+                format!("https://{host}/{path}")
+            } else {
+                return Err("download redirected to an unsupported address".into());
+            };
+            continue;
+        }
+        if status != 200 {
+            return Err(format!(
+                "download failed ({status}). Check the link is shared as anyone with the link."
+            ));
+        }
+        let content_type = response
+            .headers()
+            .get("content-type")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+            .to_owned();
+        let bytes = response
+            .body_mut()
+            .with_config()
+            .limit(u64::try_from(max_bytes).unwrap_or(u64::MAX))
+            .read_to_vec()
+            .map_err(|e| format!("download failed: {e}"))?;
+        return Ok((bytes, content_type));
+    }
+    Err("download redirected too many times".into())
+}
+
+#[derive(Debug, Deserialize)]
+struct ImportUrlRequest {
+    url: String,
+}
+
+/// `POST /api/import-url`: download a Google Sheets / Excel online link
+/// into the uploads dir; the UI then imports it with `data.importTable`.
+async fn import_url(
+    State(state): State<Arc<AppState>>,
+    Json(request): Json<ImportUrlRequest>,
+) -> Json<Value> {
+    let max_bytes = state.config.max_upload_bytes;
+    let data_dir = state.config.data_dir.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        let (bytes, content_type) = fetch_spreadsheet(&request.url, max_bytes)
+            .map_err(|message| app_error("unsupported", message))?;
+        // XLSX is a ZIP; anything else must be CSV text, not a web page.
+        let is_xlsx = bytes.starts_with(b"PK\x03\x04")
+            || content_type.contains("spreadsheetml");
+        if !is_xlsx && bytes.iter().take(512).any(|b| *b == b'<') && content_type.contains("html")
+        {
+            return Err(app_error(
+                "unsupported",
+                "that link returned a web page, not spreadsheet data. Share it as anyone with the link, or download the file and use Get data → File.",
+            ));
+        }
+        let (name, kind) = if is_xlsx {
+            ("spreadsheet.xlsx", "xlsx")
+        } else {
+            ("spreadsheet.csv", "csv")
+        };
+        let dir = data_dir.join("uploads");
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| app_error("io", format!("{}: {e}", dir.display())))?;
+        let unique = format!(
+            "{}-{name}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis())
+        );
+        let path = dir.join(unique);
+        std::fs::write(&path, &bytes)
+            .map_err(|e| app_error("io", format!("{}: {e}", path.display())))?;
+        Ok(json!({"path": path.to_string_lossy(), "kind": kind}))
+    })
+    .await;
+    Json(match result {
+        Ok(Ok(data)) => ok(data),
+        Ok(Err(e)) => e,
+        Err(e) => app_error("internal", format!("import failed: {e}")),
     })
 }
 
@@ -1924,6 +2073,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/ops/cancel", post(ops_cancel))
         .route("/api/app", post(app_command))
         .route("/api/upload", post(upload))
+        .route("/api/import-url", post(import_url))
         .route("/api/sample", get(sample))
         .route(
             "/api/dashboards",
@@ -2122,5 +2272,26 @@ mod tests {
         let names: Vec<&str> = files.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(names, ["Sales.Report/report.json", "Sales.pbip"]);
         let _ = std::fs::remove_dir_all(&root);
+    }
+    #[test]
+    fn spreadsheet_import_hosts_are_google_and_microsoft_only() {
+        for ok in [
+            "https://docs.google.com/spreadsheets/d/x/export?format=csv",
+            "https://drive.google.com/file/d/x/view",
+            "https://onedrive.live.com/view.aspx?resid=1&download=1",
+            "https://contoso-my.sharepoint.com/personal/x/file.xlsx",
+            "https://doc-0s-sheets.googleusercontent.com/export/x",
+        ] {
+            assert!(spreadsheet_host_allowed(ok), "{ok}");
+        }
+        for no in [
+            "http://docs.google.com/spreadsheets/d/x/export",
+            "https://example.com/sheet.csv",
+            "https://docs.google.com.evil.example/sheet.csv",
+            "https://evil.example@docs.google.com.evil.example/x",
+            "https://127.0.0.1/admin",
+        ] {
+            assert!(!spreadsheet_host_allowed(no), "{no}");
+        }
     }
 }

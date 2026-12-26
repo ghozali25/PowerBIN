@@ -34,19 +34,30 @@ test('nudgeDeltaForKey distinguishes 1px and 10px steps', () => {
   assert.equal(nudgeDeltaForKey('Enter', false), null)
 })
 
-test('nextVisualPlacement staggers new visuals inside page bounds', () => {
+test('nextVisualPlacement finds a free slot without overlap', () => {
   assert.deepEqual(nextVisualPlacement({ width: 1280, height: 720, count: 0 }), {
     x: 24,
     y: 24,
     width: 360,
     height: 240,
   })
-  assert.deepEqual(nextVisualPlacement({ width: 400, height: 260, count: 5 }), {
-    x: 40,
-    y: 20,
-    width: 360,
-    height: 240,
+  const second = nextVisualPlacement({
+    width: 1280,
+    height: 720,
+    count: 1,
+    existing: [{ x: 24, y: 24, width: 360, height: 240 }],
   })
+  assert.deepEqual(second, { x: 400, y: 24, width: 360, height: 240 })
+  const crowded = nextVisualPlacement({
+    width: 800,
+    height: 600,
+    count: 2,
+    existing: [
+      { x: 24, y: 24, width: 360, height: 240 },
+      { x: 400, y: 24, width: 360, height: 240 },
+    ],
+  })
+  assert.equal(crowded.y, 280)
 })
 
 test('buildWellRows indexes role items for remove and move actions', () => {

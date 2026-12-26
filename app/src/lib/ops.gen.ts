@@ -1792,6 +1792,28 @@ export type DataCategoryParam = 'address' | 'city' | 'continent' | 'country' | '
  */
 export type DataExposure = 'metadata' | 'sample' | 'full'
 
+export interface DataImportTableParams {
+  /** The document id from `doc.open` (`d1`, …). */
+  docId: string
+  /** Name for the new table (a numeric suffix is added when taken). */
+  name: string
+  /** The `.xlsx` or CSV file (instead of `csvText`). */
+  path?: string | null
+  /**
+   * CSV text already fetched by the caller (a Google Sheets / Excel
+   * online export URL), instead of `path`.
+   */
+  csvText?: string | null
+  /** `xlsx` or `csv`; default: from the file extension, else `csv`. */
+  kind?: string | null
+  /** Worksheet or named Excel table (default: first visible item). */
+  item?: string | null
+  /** First row holds column names (default `true`). */
+  useHeaders?: boolean | null
+  /** CSV options (delimiter, header, encoding). */
+  csv?: CsvParams
+}
+
 export interface DataInspectXlsxOut {
   items: WorkbookItemOut[]
 }
@@ -8733,6 +8755,8 @@ export interface OpsCommands {
   'data.inspectXlsx': { params: DataInspectXlsxParams; output: DataInspectXlsxOut }
   /** Replaces a table's data with a sheet or table from an .xlsx workbook and recomputes what depends on it. */
   'data.loadXlsx': { params: DataLoadXlsxParams; output: RefreshOut }
+  /** Creates a table from an .xlsx sheet, CSV file, or CSV text with detected types; rows are stored in the document. */
+  'data.importTable': { params: DataImportTableParams; output: EnterDataOut }
   /** Adds a session-only column (people parsing or a DAX expression), re-applied after every refresh; never saved to the model. */
   'data.addDerivedColumn': { params: DataAddDerivedColumnParams; output: DerivedColumnOut }
   /** Removes a session derived column from the table data and the session model. */
@@ -9008,6 +9032,7 @@ export const OPS_META = {
   'data.loadCsv': { category: 'data', mutatesDocument: true, longRunning: true, agentSafe: true, writesFiles: false },
   'data.inspectXlsx': { category: 'data', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
   'data.loadXlsx': { category: 'data', mutatesDocument: true, longRunning: true, agentSafe: true, writesFiles: false },
+  'data.importTable': { category: 'data', mutatesDocument: true, longRunning: true, agentSafe: true, writesFiles: false },
   'data.addDerivedColumn': { category: 'data', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'data.removeDerivedColumn': { category: 'data', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'security.viewAs': { category: 'data', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
@@ -9355,6 +9380,8 @@ export function makeOps<O = undefined>(run: OpsRunner<O>) {
     dataInspectXlsx: (params: DataInspectXlsxParams, options?: O) => run('data.inspectXlsx', params, options),
     /** Replaces a table's data with a sheet or table from an .xlsx workbook and recomputes what depends on it. */
     dataLoadXlsx: (params: DataLoadXlsxParams, options?: O) => run('data.loadXlsx', params, options),
+    /** Creates a table from an .xlsx sheet, CSV file, or CSV text with detected types; rows are stored in the document. */
+    dataImportTable: (params: DataImportTableParams, options?: O) => run('data.importTable', params, options),
     /** Adds a session-only column (people parsing or a DAX expression), re-applied after every refresh; never saved to the model. */
     dataAddDerivedColumn: (params: DataAddDerivedColumnParams, options?: O) => run('data.addDerivedColumn', params, options),
     /** Removes a session derived column from the table data and the session model. */

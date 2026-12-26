@@ -1524,7 +1524,8 @@ impl Session {
         Arc::clone(&self.inner.clock)
     }
 
-    pub(crate) fn limits(&self) -> SessionLimits {
+    /// Resource limits this session was opened with.
+    pub fn limits(&self) -> SessionLimits {
         self.inner.limits
     }
 

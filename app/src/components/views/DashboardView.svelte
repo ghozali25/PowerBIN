@@ -441,11 +441,10 @@
           : isHeaderText(v)
             ? `left:0;top:${pct(v.position.y, page.height)};width:100%;height:${pct(v.position.height, page.height)};animation-delay:${Math.min(i * 70, 560)}ms`
             : isSlicer(v)
-              ? /* min-height, not height: the card grows past the visual's
-                   rectangle so every chip row is readable instead of
-                   clipped behind a scrollbar (options cap their own
-                   height when there are genuinely many values). */
-                `left:${pct(v.position.x, page.width)};top:${pct(v.position.y, page.height)};width:${pct(v.position.width, page.width)};min-height:${pct(v.position.height, page.height)};animation-delay:${Math.min(i * 70, 560)}ms`
+              ? /* Exact rectangle: growing past it overlapped the
+                   neighbouring slicer and covered its Clear all
+                   (FMCG). Chips scroll inside the card instead. */
+                `left:${pct(v.position.x, page.width)};top:${pct(v.position.y, page.height)};width:${pct(v.position.width, page.width)};height:${pct(v.position.height, page.height)};animation-delay:${Math.min(i * 70, 560)}ms`
               : `left:${pct(v.position.x, page.width)};top:${pct(v.position.y, page.height)};width:${pct(v.position.width, page.width)};height:${pct(v.position.height, page.height)};animation-delay:${Math.min(i * 70, 560)}ms`}
       >
         {#if v.title && !isText(v) && !isSlicer(v) && !isCardLike(v)}<h2 style="font-size:{textFont}px">{v.title}</h2>{/if}
@@ -593,7 +592,7 @@
      scroll clipped over the header band. Grow to a readable width;
      the board is centred with surface margin, so the card stays on
      screen, and z-index keeps it above the band it overlaps. */
-  .card.slicer-card { z-index: 3; padding: 6px 8px; min-width: min(280px, 92vw); }
+  .card.slicer-card { z-index: 3; padding: 6px 8px; min-width: 0; }
   .card.slicer-card.stacked-card { height: auto; }
   /* Page header textbox sits on the report's dark header shape in
      fidelity; render the band dark with white text, not white-on-white. */
@@ -611,7 +610,7 @@
      value list scrolls, capped at two chip rows so the grown card
      stays in the gap above the next row, with a visible track/thumb
      and right padding so no chip hides under it. */
-  .slicer-options { display: flex; flex-direction: row; flex-wrap: wrap; align-content: flex-start; gap: 3px; flex: none; max-height: 72px; overflow-y: auto; padding: 1px 6px 3px 1px; text-transform: none; letter-spacing: 0; scrollbar-width: thin; scrollbar-color: #8fa9c2 #eef3f9; }
+  .slicer-options { display: flex; flex-direction: row; flex-wrap: wrap; align-content: flex-start; gap: 3px; flex: 1; min-height: 0; overflow-y: auto; padding: 1px 6px 3px 1px; text-transform: none; letter-spacing: 0; scrollbar-width: thin; scrollbar-color: #8fa9c2 #eef3f9; }
   .slicer-options::-webkit-scrollbar { width: 8px; }
   .slicer-options::-webkit-scrollbar-track { background: #eef3f9; border-radius: 4px; }
   .slicer-options::-webkit-scrollbar-thumb { background: #8fa9c2; border-radius: 4px; }

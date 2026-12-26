@@ -1,0 +1,289 @@
+<script lang="ts">
+  import { untrack } from 'svelte'
+  import Icon from './Icon.svelte'
+  import Modal from './Modal.svelte'
+  import * as backend from '../lib/backend'
+  import { baseName } from '../lib/format'
+  import { isWeb } from '../lib/web'
+  import { spreadsheetDownloadUrl } from '../lib/getData'
+  import { ops, type EnterDataOut, type WorkbookItemOut } from '../lib/ops'
+
+  // Home → Get data / Excel workbook: import an .xlsx sheet, a CSV file,
+  // or a Google Sheets / Excel online link as a new table. Rows are stored
+  // in the document (Enter-data table), types are detected, and numeric
+  // columns summarize by sum, so a Card shows the total right away.
+  let {
+    docId,
+    initial = 'file',
+    onclose,
+    onimported,
+  }: {
+    docId: string
+    initial?: 'file' | 'url'
+    onclose: () => void
+    onimported: (result: EnterDataOut) => void
+  } = $props()
+
+  let tab = $state<'file' | 'url'>(untrack(() => initial))
+  let path = $state('')
+  let items = $state<WorkbookItemOut[]>([])
+  let item = $state('')
+  let tableName = $state('')
+  let useHeaders = $state(true)
+  let url = $state('')
+  let busy = $state(false)
+  let error = $state<string | null>(null)
+
+  const isXlsx = $derived(/\.xlsx$/i.test(path))
+  const selectedItem = $derived(items.find((i) => i.item === item) ?? null)
+
+  function nameFrom(file: string, sheet?: string): string {
+    const stem = baseName(file).replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim()
+    return sheet && sheet !== stem ? sheet : stem || 'Table'
+  }
+
+  async function choose() {
+    error = null
+    try {
+      const picked = await backend.pickFile('Excel workbook or CSV', [
+        { name: 'Excel workbook', extensions: ['xlsx'] },
+        { name: 'CSV / text', extensions: ['csv', 'tsv', 'txt'] },
+      ])
+      if (!picked) return
+      path = picked
+      items = []
+      item = ''
+      tableName = nameFrom(picked)
+      if (/\.xlsx$/i.test(picked)) {
+        busy = true
+        const result = await ops.dataInspectXlsx({ path: picked })
+        busy = false
+        if (!result.ok) {
+          error = result.error
+          return
+        }
+        items = result.value.items
+        const first = items.find((i) => !i.hidden) ?? items[0]
+        if (first) {
+          item = first.item
+          tableName = nameFrom(picked, first.name)
+        }
+      }
+    } catch (e) {
+      busy = false
+      error = `Open dialog failed: ${String(e)}`
+    }
+  }
+
+  function pickItem(next: string) {
+    item = next
+    const found = items.find((i) => i.item === next)
+    if (found) tableName = nameFrom(path, found.name)
+  }
+
+  async function importFile() {
+    if (!path || busy) return
+    busy = true
+    error = null
+    const result = await ops.dataImportTable({
+      docId,
+      name: tableName.trim() || nameFrom(path),
+      path,
+      kind: isXlsx ? 'xlsx' : 'csv',
+      item: isXlsx && item ? item : null,
+      useHeaders,
+      csv: { delimiter: path.toLowerCase().endsWith('.tsv') ? '\t' : null, hasHeader: useHeaders, encoding: null },
+    })
+    busy = false
+    if (result.ok) onimported(result.value)
+    else error = result.error
+  }
+
+  async function importUrl() {
+    const target = spreadsheetDownloadUrl(url)
+    if (!/^https:\/\//.test(target) || busy) {
+      error = 'Paste an https Google Sheets or Excel online share link.'
+      return
+    }
+    busy = true
+    error = null
+    try {
+      // On the web the server fetches it (browsers block Excel online by
+      // CORS); it only allows Google/Microsoft spreadsheet hosts and
+      // returns a server path. On desktop the browser fetch is tried.
+      if (isWeb) {
+        const response = await fetch('/api/import-url', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ url: target }),
+        })
+        const payload = (await response.json()) as
+          | { status: 'ok'; data: { path: string; kind: string } }
+          | { status: 'error'; error: { message: string } }
+        if (payload.status !== 'ok') throw new Error(payload.error.message)
+        const result = await ops.dataImportTable({
+          docId,
+          name: tableName.trim() || 'Spreadsheet',
+          path: payload.data.path,
+          kind: payload.data.kind,
+          useHeaders,
+          csv: { delimiter: null, hasHeader: useHeaders, encoding: null },
+        })
+        if (!result.ok) throw new Error(result.error)
+        onimported(result.value)
+        return
+      }
+      const response = await fetch(target)
+      if (!response.ok) throw new Error(`Download failed (${response.status}). Check the link is shared as anyone with the link.`)
+      const text = await response.text()
+      if (/^\s*</.test(text)) throw new Error('That link returned a web page, not spreadsheet data. Share it as anyone with the link, or download the file and use the File tab.')
+      const result = await ops.dataImportTable({
+        docId,
+        name: tableName.trim() || 'Spreadsheet',
+        csvText: text,
+        useHeaders,
+        csv: { delimiter: null, hasHeader: useHeaders, encoding: null },
+      })
+      if (!result.ok) throw new Error(result.error)
+      onimported(result.value)
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e)
+    } finally {
+      busy = false
+    }
+  }
+</script>
+
+<Modal title="Get data" width={640} {onclose}>
+  <div class="tabs" role="tablist" aria-label="Data source">
+    <button role="tab" aria-selected={tab === 'file'} class:active={tab === 'file'} onclick={() => (tab = 'file')}>Excel / CSV file</button>
+    <button role="tab" aria-selected={tab === 'url'} class:active={tab === 'url'} onclick={() => (tab = 'url')}>Google Sheets / Excel online link</button>
+  </div>
+
+  {#if tab === 'file'}
+    <div class="form">
+      <span class="label">File</span>
+      <div class="file">
+        <span class="path mono" title={path}>{path ? baseName(path) : 'No file chosen'}</span>
+        <button onclick={choose} disabled={!backend.hasBackend || busy}><Icon name="excel" size={14} /> Choose…</button>
+      </div>
+      {#if isXlsx && items.length > 0}
+        <label class="label" for="getdata-sheet">Sheet / table</label>
+        <select id="getdata-sheet" value={item} onchange={(e) => pickItem((e.currentTarget as HTMLSelectElement).value)}>
+          {#each items as entry (entry.item)}
+            <option value={entry.item}>{entry.name}{entry.kind === 'table' ? ' (table)' : ''}{entry.hidden ? ' (hidden)' : ''}{entry.rowCountHint != null ? ` — ${entry.rowCountHint} rows` : ''}</option>
+          {/each}
+        </select>
+        {#if selectedItem && selectedItem.columnNames.length > 0}
+          <span class="label">Columns</span>
+          <span class="columns">{selectedItem.columnNames.join(', ')}</span>
+        {/if}
+      {/if}
+      <label class="label" for="getdata-name">Table name</label>
+      <input id="getdata-name" bind:value={tableName} placeholder="Table" />
+      <span class="label">Header</span>
+      <label class="check"><input type="checkbox" bind:checked={useHeaders} /> First row holds column names</label>
+    </div>
+    <p class="muted note">Column types are detected from the values. Numeric columns summarize by sum. The rows are stored in this document, so Save and Publish keep them.</p>
+  {:else}
+    <div class="form">
+      <label class="label" for="getdata-url">Link</label>
+      <input id="getdata-url" bind:value={url} placeholder="https://docs.google.com/spreadsheets/d/… or Excel online share link" />
+      <label class="label" for="getdata-url-name">Table name</label>
+      <input id="getdata-url-name" bind:value={tableName} placeholder="Spreadsheet" />
+      <span class="label">Header</span>
+      <label class="check"><input type="checkbox" bind:checked={useHeaders} /> First row holds column names</label>
+    </div>
+    <p class="muted note">The sheet must be shared as anyone with the link. Google Sheets imports the first sheet (or the sheet in the link); Excel online imports the first sheet. The rows are stored in this document.</p>
+  {/if}
+
+  {#if error}
+    <p class="error" role="alert">{error}</p>
+  {/if}
+  {#snippet footer()}
+    <button onclick={onclose}>Cancel</button>
+    {#if tab === 'file'}
+      <button class="primary" onclick={importFile} disabled={!path || busy}>{busy ? 'Importing…' : 'Load'}</button>
+    {:else}
+      <button class="primary" onclick={importUrl} disabled={!url.trim() || busy}>{busy ? 'Importing…' : 'Load'}</button>
+    {/if}
+  {/snippet}
+</Modal>
+
+<style>
+  .tabs {
+    display: flex;
+    gap: 4px;
+    margin-bottom: 14px;
+    border-bottom: 1px solid var(--color-border);
+  }
+  .tabs button {
+    padding: 6px 10px;
+    border: none;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+    cursor: pointer;
+  }
+  .tabs button.active {
+    border-bottom-color: var(--color-brand);
+    font-weight: 600;
+  }
+  .form {
+    display: grid;
+    grid-template-columns: 110px minmax(0, 1fr);
+    align-items: center;
+    gap: 10px 12px;
+  }
+  .label {
+    color: var(--color-text-muted);
+  }
+  .file {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .path {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .file button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border: 1px solid var(--color-border-strong);
+    border-radius: 2px;
+    background: var(--color-pane);
+    cursor: pointer;
+  }
+  input,
+  select {
+    font: inherit;
+    min-width: 0;
+  }
+  .columns {
+    overflow-wrap: anywhere;
+    font-size: 12px;
+  }
+  .check {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .note {
+    margin: 12px 0 0;
+    font-size: 12px;
+  }
+  .error {
+    margin: 12px 0 0;
+    color: var(--color-danger);
+    overflow-wrap: anywhere;
+  }
+  .mono {
+    font-family: var(--font-mono);
+  }
+</style>

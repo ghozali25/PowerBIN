@@ -108,7 +108,7 @@ pub struct EnterDataColumnOut {
 
 /// The checked content of an Enter-data edit: names trimmed, absent types
 /// detected from the values, blank cells of typed columns made null.
-fn content(
+pub(crate) fn content(
     columns: Vec<EnterDataColumnParam>,
     rows: Vec<Vec<Option<String>>>,
 ) -> Result<EnterData, OpError> {
@@ -196,7 +196,7 @@ fn columns_out(table: &Table, data: &EnterData) -> Vec<EnterDataColumnOut> {
 }
 
 /// Table `id` of the session's document.
-fn find_table(session: &Session, id: ObjectId) -> Result<Table, OpError> {
+pub(crate) fn find_table(session: &Session, id: ObjectId) -> Result<Table, OpError> {
     let document = session.document();
     match document.locate(id) {
         Some(ObjectPath::Table { table }) => document
@@ -248,7 +248,7 @@ pub struct EnterDataOut {
 }
 
 impl EnterDataOut {
-    fn new(edit: DocumentEditOut, table: &Table, data: &EnterData) -> Self {
+    pub(crate) fn new(edit: DocumentEditOut, table: &Table, data: &EnterData) -> Self {
         EnterDataOut {
             changed: edit.changed,
             revision: edit.revision,
@@ -289,7 +289,7 @@ pub struct EnterDataParams {
 
 /// The command that creates Enter-data table `name` with `data`
 /// ([`EnterData::table`]).
-fn create_command(
+pub(crate) fn create_command(
     session: &Session,
     name: &str,
     description: Option<String>,

@@ -7,6 +7,51 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 
 ## 2026-12-26
 
+### Get data Excel/CSV, Power Query transforms, draft save (live audit a5d470f)
+- **What**: audit fixes (Facing Viewer panel sorted by value,
+  pixel-capped height, compact rows; legend wrap; catalog
+  panel sort/no fade, Rose first-frame visibility and legend
+  reserve; bar axis duplicate/zero label thinning) plus the
+  new-document workflow: `data.importTable` creates a table
+  from an `.xlsx` sheet/table or CSV with header/type
+  detection (numeric summarize-by-sum), Google Sheets /
+  Excel online links via web `/api/import-url` (Google/
+  Microsoft hosts only, redirects re-checked), Power Query
+  basic transforms with Close & Apply for imported/Enter
+  data tables, free-slot visual placement with auto-select
+  and visible field wells, and unpublished-web draft
+  auto-save/reopen so Enter data survives Save/reload.
+  FMCG fixes in the same commit: count-up/entrance on first
+  load only (filter updates instant, no false values),
+  slicer cards keep their rectangle (Clear all uncovered),
+  combo secondary axis zoomed to its range, map no-data
+  neutral hatched grey with tighter legend, editor donut
+  centre/legend click selects the visual, Problems panel
+  overlays instead of shrinking canvas/zoom.
+- **Why**: king's New → Excel upload → dashboard test found
+  no import path, overlapping visuals, read-only Power
+  Query, and lost Enter data; FMCG PBIX audit found the
+  filter/slicer/combo/map/donut/Problems faults above.
+- **Reference**: with king's permission, BIcraft
+  (digorpeptra/BIcraft, Apache-2.0, already credited in
+  NOTICE) was used as a feature/workflow reference only:
+  per-source Get data entries, Power Query editor with
+  applied-steps list + preview grid + Close & Apply,
+  connector host allow-listing, live Problems pane. No
+  BIcraft source was copied; all code here is original.
+- **Numbers**: app check 327/327, svelte-check 0 errors,
+  app build ok; Rust import_table 2/2, data.importTable
+  registry test 1/1, powerbin-web 8/8, clippy touched
+  crates clean, layers ok. Local browser proof: Excel
+  sheet picker → Load, Card Sum 4,500, bar by store,
+  viewer cross-filter Alpha 4,500 → 1,800, draft reload
+  keeps table/card, Power Query grid, Problems overlay.
+  Card Sum root cause: animated/export path converts the
+  card to a table and grouped by raw values; plan now
+  treats explicit summarizeBy aggregations as values.
+  Draft auto-save root cause: blank PBIP-format document
+  with no path tried save-in-place; now save-as draft.
+
 ### Catalog counters, donut hover, facing panel (live audit 7b47bd0)
 - **What**: catalog `animate()` waits for >=15% visibility
   before starting (anchor jump/rejump finished entrances

@@ -250,6 +250,10 @@ export function BarValueLabels({ keys, format, stackGap = 0 }: {
     <g pointerEvents="none" aria-hidden="true">
       <style>{`@keyframes bklit-val-in{from{opacity:0}to{opacity:1}}`}</style>
       {rects.map((r) => {
+        // Zero segments (sparse store x category rows) drew a
+        // "$0.00" over every neighbour; tiny segments cannot hold
+        // their label either. Tooltip still carries the value.
+        if (!r.value) return null;
         const text = format(r.j, r.value);
         const fontSize = Math.max(8, Math.min(11, (horizontal ? r.h : r.w) * 0.62 + 4));
         const est = text.length * fontSize * 0.58;
@@ -268,6 +272,8 @@ export function BarValueLabels({ keys, format, stackGap = 0 }: {
           else y = r.value >= 0 ? r.y - 5 : r.y + r.h + 12;
         }
         const inside = stacked;
+        if (stacked && horizontal && r.w < est + 4) return null;
+        if (stacked && !horizontal && r.h < fontSize + 2 && r.w < est + 4) return null;
         return (
           <text key={`${r.i}-${r.j}`} x={x} y={y} textAnchor={anchor} dominantBaseline="middle"
             transform={rotate ? `rotate(${rotate} ${x} ${y})` : undefined}
@@ -714,8 +720,15 @@ function renderComposed(d: Data, design: string): React.ReactNode {
         {
           left: ([, max]: [number, number]) =>
             [0, max * 1.08] as [number, number],
-          right: ([, max]: [number, number]) =>
-            [0, max * 1.35] as [number, number],
+          // Right axis zooms to the invoice range: a zero baseline
+          // flattened its variation into a straight line (FMCG).
+          right: () => {
+            const vs = rows.map((r) => r.invoice).filter((v) => Number.isFinite(v));
+            const lo = Math.min(...vs, 0);
+            const hi = Math.max(...vs, 1);
+            const range = Math.max(hi - lo, hi * 0.05, 1);
+            return [Math.max(0, lo - range * 0.35), hi + range * 0.35] as [number, number];
+          },
         } as any
       }
     >

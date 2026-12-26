@@ -24,6 +24,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true, features = ["net", "signal"] }
 tokio-util = { workspace = true }
+ureq = { workspace = true }
 
 [lints]
 workspace = true

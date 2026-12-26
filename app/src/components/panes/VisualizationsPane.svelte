@@ -63,6 +63,8 @@
   let insertMode = $state(false)
   let wellSeq = 0
   let galleryEl = $state<HTMLDivElement | null>(null)
+  let wellsEl = $state<HTMLDivElement | null>(null)
+  let lastVisualId: number | null = null
   let galleryFocus = $state(0)
 
   let styleVersion = $state(0)
@@ -92,6 +94,17 @@
   const entry = $derived(visual ? galleryEntry(visual.visualType) : null)
   const kind = $derived(visual ? visualKind(visual.visualType) : null)
   const wellRows = $derived(visual ? buildWellRows(visual.fields, wellSpecs) : [])
+
+  // A newly added visual has no fields yet: show Build with its field
+  // wells in view instead of leaving them below the animated gallery.
+  $effect(() => {
+    const id = visual?.id ?? null
+    const fresh = id !== null && id !== lastVisualId && (visual?.fields.length ?? 0) === 0
+    lastVisualId = id
+    if (!fresh) return
+    tab = 'build'
+    requestAnimationFrame(() => wellsEl?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }))
+  })
 
   $effect(() => {
     const idx = entry ? GALLERY.indexOf(entry) : -1
@@ -161,7 +174,7 @@
         `Changed visual to ${label}`,
       )
     } else {
-      const rect = nextVisualPlacement({ width: page.width, height: page.height, count: page.visuals.length })
+      const rect = nextVisualPlacement({ width: page.width, height: page.height, count: page.visuals.length, existing: page.visuals.map((v) => v.position) })
       insertMode = false
       void runOp(
         () => ops.reportVisualAdd({ docId, report: reportName ?? undefined, page: page.name, visualType, ...rect }),
@@ -328,6 +341,86 @@
       <p class="other"><Icon name={kind.icon} size={16} /> <span>{kind.label}{kind.label !== visual.visualType ? ` (${visual.visualType})` : ' (custom or element)'}</span></p>
     {/if}
 
+    <div class="wells" bind:this={wellsEl}>
+      {#if editError}
+        <p class="error" role="alert">{editError}</p>
+      {/if}
+      {#if !visual}
+        <p class="hint">Select a visual on the canvas{canEdit ? ' or pick a visual type above' : ' to see its fields'}.</p>
+      {:else if visual.isGroup}
+        <p class="hint">Visual groups do not hold data fields.</p>
+      {:else if wellsLoading && wellRows.length === 0}
+        <p class="hint">Loading field wells…</p>
+      {:else if wellRows.length === 0}
+        <p class="hint">This visual has no data fields.</p>
+      {:else}
+        {#each wellRows as w (w.role)}
+          <div class="well-head">
+            <h4>{w.displayName}</h4>
+            {#if canEdit}
+              {@const blocked = !selectedField || (selectedField.isMeasure && !w.acceptsMeasures)}
+              <button
+                class="bind-btn"
+                disabled={busy || blocked}
+                title={!selectedField
+                  ? 'Select a column or measure in the Data pane first'
+                  : selectedField.isMeasure && !w.acceptsMeasures
+                    ? `${w.displayName} only accepts columns`
+                    : `Bind ${selectedField.label} to ${w.displayName}`}
+                onclick={() => bindSelected(w.role, w.displayName)}
+              >
+                + {selectedField ? selectedField.label : 'Bind field'}
+              </button>
+            {/if}
+          </div>
+          <div class="well" class:empty={w.items.length === 0}>
+            {#if w.items.length === 0}
+              <span class="well-empty">{w.acceptsMeasures ? 'Columns or measures' : 'Columns only'}</span>
+            {:else}
+              {#each w.items as item (item.roleIndex)}
+                <div class="chip-row">
+                  <button class="chip" class:measure={item.dto.kind === 'measure'} title={fieldTooltip(item.dto)} onclick={() => onselectfield?.(item.dto.table, item.dto.field)}>
+                    <span class="chip-name" class:renamed={item.dto.renamed}>{item.dto.displayName}</span>
+                    {#if item.dto.aggregation}<span class="agg">{item.dto.aggregation}</span>{/if}
+                  </button>
+                  {#if canEdit}
+                    {#if w.items.length > 1}
+                      <button
+                        class="chip-act"
+                        disabled={busy || item.roleIndex === 0}
+                        aria-label={`Move ${item.dto.displayName} up`}
+                        title="Move up"
+                        onclick={() => moveBound(w.role, item.roleIndex, -1, item.dto.displayName)}
+                      >↑</button>
+                      <button
+                        class="chip-act"
+                        disabled={busy || item.roleIndex === w.items.length - 1}
+                        aria-label={`Move ${item.dto.displayName} down`}
+                        title="Move down"
+                        onclick={() => moveBound(w.role, item.roleIndex, 1, item.dto.displayName)}
+                      >↓</button>
+                    {/if}
+                    <button
+                      class="chip-act remove"
+                      disabled={busy}
+                      aria-label={`Remove ${item.dto.displayName} from ${w.displayName}`}
+                      title="Remove field"
+                      onclick={() => removeBound(w.role, item.roleIndex, item.dto.displayName)}
+                    >
+                      <Icon name="close" size={11} />
+                    </button>
+                  {/if}
+                </div>
+              {/each}
+            {/if}
+          </div>
+        {/each}
+      {/if}
+      <h4 class="drill">Drill through</h4>
+      <div class="toggle-row" title={NOT_AVAILABLE}><span>Cross-report</span><span class="toggle">Off</span></div>
+      <div class="toggle-row" title={NOT_AVAILABLE}><span>Keep all filters</span><span class="toggle on">On</span></div>
+      <div class="drop" title={NOT_AVAILABLE}>Add drill-through fields here</div>
+    </div>
     <div class="animated">
       <h4>Animated charts (PowerBA)</h4>
       <p class="hint">
@@ -412,86 +505,6 @@
       {/if}
     </div>
 
-    <div class="wells">
-      {#if editError}
-        <p class="error" role="alert">{editError}</p>
-      {/if}
-      {#if !visual}
-        <p class="hint">Select a visual on the canvas{canEdit ? ' or pick a visual type above' : ' to see its fields'}.</p>
-      {:else if visual.isGroup}
-        <p class="hint">Visual groups do not hold data fields.</p>
-      {:else if wellsLoading && wellRows.length === 0}
-        <p class="hint">Loading field wells…</p>
-      {:else if wellRows.length === 0}
-        <p class="hint">This visual has no data fields.</p>
-      {:else}
-        {#each wellRows as w (w.role)}
-          <div class="well-head">
-            <h4>{w.displayName}</h4>
-            {#if canEdit}
-              {@const blocked = !selectedField || (selectedField.isMeasure && !w.acceptsMeasures)}
-              <button
-                class="bind-btn"
-                disabled={busy || blocked}
-                title={!selectedField
-                  ? 'Select a column or measure in the Data pane first'
-                  : selectedField.isMeasure && !w.acceptsMeasures
-                    ? `${w.displayName} only accepts columns`
-                    : `Bind ${selectedField.label} to ${w.displayName}`}
-                onclick={() => bindSelected(w.role, w.displayName)}
-              >
-                + {selectedField ? selectedField.label : 'Bind field'}
-              </button>
-            {/if}
-          </div>
-          <div class="well" class:empty={w.items.length === 0}>
-            {#if w.items.length === 0}
-              <span class="well-empty">{w.acceptsMeasures ? 'Columns or measures' : 'Columns only'}</span>
-            {:else}
-              {#each w.items as item (item.roleIndex)}
-                <div class="chip-row">
-                  <button class="chip" class:measure={item.dto.kind === 'measure'} title={fieldTooltip(item.dto)} onclick={() => onselectfield?.(item.dto.table, item.dto.field)}>
-                    <span class="chip-name" class:renamed={item.dto.renamed}>{item.dto.displayName}</span>
-                    {#if item.dto.aggregation}<span class="agg">{item.dto.aggregation}</span>{/if}
-                  </button>
-                  {#if canEdit}
-                    {#if w.items.length > 1}
-                      <button
-                        class="chip-act"
-                        disabled={busy || item.roleIndex === 0}
-                        aria-label={`Move ${item.dto.displayName} up`}
-                        title="Move up"
-                        onclick={() => moveBound(w.role, item.roleIndex, -1, item.dto.displayName)}
-                      >↑</button>
-                      <button
-                        class="chip-act"
-                        disabled={busy || item.roleIndex === w.items.length - 1}
-                        aria-label={`Move ${item.dto.displayName} down`}
-                        title="Move down"
-                        onclick={() => moveBound(w.role, item.roleIndex, 1, item.dto.displayName)}
-                      >↓</button>
-                    {/if}
-                    <button
-                      class="chip-act remove"
-                      disabled={busy}
-                      aria-label={`Remove ${item.dto.displayName} from ${w.displayName}`}
-                      title="Remove field"
-                      onclick={() => removeBound(w.role, item.roleIndex, item.dto.displayName)}
-                    >
-                      <Icon name="close" size={11} />
-                    </button>
-                  {/if}
-                </div>
-              {/each}
-            {/if}
-          </div>
-        {/each}
-      {/if}
-      <h4 class="drill">Drill through</h4>
-      <div class="toggle-row" title={NOT_AVAILABLE}><span>Cross-report</span><span class="toggle">Off</span></div>
-      <div class="toggle-row" title={NOT_AVAILABLE}><span>Keep all filters</span><span class="toggle on">On</span></div>
-      <div class="drop" title={NOT_AVAILABLE}>Add drill-through fields here</div>
-    </div>
   {:else}
     <div class="format">
       <div class="search">

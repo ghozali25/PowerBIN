@@ -220,6 +220,7 @@ Flags: **M** mutates an open document (ordered per document) · **L** long-runni
 | [`data.loadCsv`](#dataloadcsv) | Replaces a table's data with a CSV ("Load CSV manually…") and recomputes what depends on it. | M L A |
 | [`data.inspectXlsx`](#datainspectxlsx) | Lists worksheets, defined Excel tables, columns and row estimates inside an .xlsx workbook. | A |
 | [`data.loadXlsx`](#dataloadxlsx) | Replaces a table's data with a sheet or table from an .xlsx workbook and recomputes what depends on it. | M L A |
+| [`data.importTable`](#dataimporttable) | Creates a table from an .xlsx sheet, CSV file, or CSV text with detected types; rows are stored in the document. | M L A |
 | [`data.addDerivedColumn`](#dataaddderivedcolumn) | Adds a session-only column (people parsing or a DAX expression), re-applied after every refresh; never saved to the model. | M A |
 | [`data.removeDerivedColumn`](#dataremovederivedcolumn) | Removes a session derived column from the table data and the session model. | M A |
 | [`security.viewAs`](#securityviewas) | Views the data as roles and/or a user (row-level security), a perspective or a culture (translated captions; neither is security). None stops it. | M A |
@@ -1734,6 +1735,46 @@ Result:
 Examples:
 
 - Load Orders sheet: `{"docId":"d1","table":"Orders","path":"data/sales.xlsx","options":{"item":"Orders"}}`
+
+### `data.importTable`
+
+**Import a spreadsheet table.** Creates a table from an .xlsx sheet, CSV file, or CSV text with detected types; rows are stored in the document.
+
+_mutates the document, long-running, agent-safe; since 0.7.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string | The document id from `doc.open` (`d1`, …). |
+| `name` | string | Name for the new table (a numeric suffix is added when taken). |
+| `path` (optional) | string \| null | The `.xlsx` or CSV file (instead of `csvText`). |
+| `csvText` (optional) | string \| null | CSV text already fetched by the caller (a Google Sheets / Excel online export URL), instead of `path`. |
+| `kind` (optional) | string \| null | `xlsx` or `csv`; default: from the file extension, else `csv`. |
+| `item` (optional) | string \| null | Worksheet or named Excel table (default: first visible item). |
+| `useHeaders` (optional) | boolean \| null | First row holds column names (default `true`). |
+| `csv` (optional) | CsvParams | CSV options (delimiter, header, encoding). |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The table (its query evaluated) and the calculated tables and columns the edit recomputed, in order (absent when none). |
+| `tableId` | integer |  |
+| `name` | string |  |
+| `columns` | EnterDataColumnOut[] | The query's columns with their types and model columns. |
+| `rows` | integer | The number of rows. |
+| `addedColumns`? | string[] | `model.enterData.update`: model columns added (absent when none). |
+| `removedColumns`? | string[] | `model.enterData.update`: model columns removed with their query column (absent when none). |
+| `dependents`? | DependentOut[] | `model.enterData.update`: what refers to a removed column and is now broken (DAX, report fields; absent when none). |
+
+Examples:
+
+- Sales sheet as a new table: `{"docId":"d1","name":"Sales","path":"data/sales.xlsx","item":"Orders"}`
 
 ### `data.addDerivedColumn`
 

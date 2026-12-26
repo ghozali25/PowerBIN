@@ -19,7 +19,7 @@ use crate::refresh::runtime;
 use crate::report::RefreshReport;
 use crate::session::Session;
 
-fn xlsx_limits(limits: &SessionLimits) -> XlsxLimits {
+pub(crate) fn xlsx_limits(limits: &SessionLimits) -> XlsxLimits {
     let cap = usize::try_from(limits.m.max_binary_bytes)
         .unwrap_or(usize::MAX)
         .min(DEFAULT_MAX_BYTES);
@@ -31,7 +31,7 @@ fn xlsx_limits(limits: &SessionLimits) -> XlsxLimits {
     }
 }
 
-fn read_xlsx_bytes(
+pub(crate) fn read_xlsx_bytes(
     source: XlsxSource,
     max_file_bytes: u64,
     item_label: Option<&str>,

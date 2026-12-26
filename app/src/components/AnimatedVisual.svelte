@@ -189,6 +189,7 @@
       .filter((i) => i >= 0)
   let svgSeq = $state(0)
   let lastFetchKey = ''
+  let lastStyleKey = ''
   let lastReplayToken = 0
   let lastRenderedChart = ''
   const formats = $derived.by(() => {
@@ -727,12 +728,15 @@
     const fetchKey = animatedRenderKey({ generation, styleVersion, retrySeq, viewportSeq, chart, effect, gaugeVariant: variant, design, theme, utilities: utils, visualName })
     const resizeOnly = fetchKey === lastFetchKey
     lastFetchKey = fetchKey
-    // Every style choice/change and every filter generation is a fresh
-    // Animated render, even when the CSV and SVG bytes are identical.
-    // The token forces the bklit island to remount (its unchanged-data
-    // guard otherwise keeps the finished entrance) and keys the SVG so
-    // Svelte replaces the DOM instead of reusing animated nodes.
-    const replayToken = resizeOnly ? lastReplayToken : mine
+    // Count-up/entrance only on first load and style/chart changes.
+    // A filter generation with the same style updates instantly:
+    // replaying the count-up showed false intermediate values on
+    // every slicer/cross-filter click (FMCG audit). Same replay
+    // token = island re-renders new data without remounting.
+    const styleKey = animatedRenderKey({ generation: 0, styleVersion, retrySeq, viewportSeq, chart, effect, gaugeVariant: variant, design, theme, utilities: utils, visualName })
+    const filterOnly = !resizeOnly && lastRenderedChart === chart && styleKey === lastStyleKey
+    lastStyleKey = styleKey
+    const replayToken = resizeOnly || filterOnly ? lastReplayToken : mine
     lastReplayToken = replayToken
     let timer: ReturnType<typeof setTimeout> | null = null
     const start = () => { void backend.visualDataCsv(reportId, pageId, visualName, generation).then((r) => {
@@ -791,16 +795,20 @@
       const drawSvg = () => {
         unmountIsland()
         clearFx()
-        if (!resizeOnly) svgSeq = replayToken
+        if (!resizeOnly && !filterOnly) svgSeq = replayToken
         svg = svgStr
         requestAnimationFrame(() => {
           if (mine !== seq || !host) return
-          // Style/filter rerenders replay the entrance animation.
-          // Only a pure resize keeps the morph path.
-          if (resizeOnly && sameChart && playMorph(host, prevBoxes)) {
+          // Entrance + count-up on first load / style change only;
+          // filter updates land on the true value at once.
+          if (filterOnly) {
+            if (sameChart) playMorph(host, prevBoxes)
+          } else if (resizeOnly && sameChart && playMorph(host, prevBoxes)) {
             // morph already playing
-          } else playEntrance(host, !!design?.includes('Horizontal'))
-          playCountUp(host, mine)
+          } else {
+            playEntrance(host, !!design?.includes('Horizontal'))
+            playCountUp(host, mine)
+          }
           // Live effect loop: the chosen effect, or the chart itself when
           // it is an effect chart (particle / fx-*), as PowerBA renders.
           const fxId =

@@ -40,7 +40,7 @@ fn encoding_for(label: &str) -> Option<&'static Encoding> {
 }
 
 /// Decodes CSV bytes to text (BOM removed).
-fn decode(bytes: &[u8], label: Option<&str>) -> Result<String, String> {
+pub(crate) fn decode(bytes: &[u8], label: Option<&str>) -> Result<String, String> {
     let encoding = match label {
         Some(l) => encoding_for(l).ok_or_else(|| format!("unknown encoding '{l}'"))?,
         None => match Encoding::for_bom(bytes) {

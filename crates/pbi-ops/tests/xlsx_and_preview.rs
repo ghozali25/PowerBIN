@@ -250,3 +250,73 @@ in
         .unwrap_err();
     assert_eq!(bad.code, OpErrorCode::InvalidParams);
 }
+
+#[tokio::test]
+async fn data_import_table_creates_table_from_xlsx_and_csv() {
+    let dir = tmp_dir("ops_import_table");
+    let pbip = mini_pbip(dir.path());
+    let xlsx_path = dir.path().join("sales.xlsx");
+    write_sales_xlsx(&xlsx_path);
+    let r = Runner::new();
+    let d = r.open(json!({"path": pbip})).await;
+
+    let imported = r
+        .run(
+            "data.importTable",
+            json!({
+                "docId": d,
+                "name": "Imported",
+                "path": xlsx_path,
+                "item": "Q1",
+                "useHeaders": true
+            }),
+        )
+        .await;
+    assert_eq!(imported["name"], "Imported");
+    assert_eq!(imported["rows"], 2);
+
+    // Header row became columns; Amount inferred numeric (decimal).
+    let got = r
+        .run(
+            "model.enterData.get",
+            json!({"docId": d, "table": "Imported"}),
+        )
+        .await;
+    let columns = got["columns"].as_array().unwrap();
+    assert_eq!(columns[0]["name"], "Item");
+    assert_eq!(columns[2]["name"], "Amount");
+    assert_eq!(columns[2]["dataType"], "wholeNumber");
+
+    // The imported rows evaluate: SUM over the numeric column is 100,
+    // the value a Card with summarisation Sum shows.
+    let sum = r
+        .run(
+            "dax.query",
+            json!({"docId": d, "query": "EVALUATE ROW(\"Total\", SUM(Imported[Amount]))"}),
+        )
+        .await;
+    assert_eq!(sum["tables"][0]["rows"][0][0].as_f64(), Some(100.0));
+
+    // CSV text (Google Sheets export shape) needs no existing table;
+    // semicolons auto-detect and a taken name gets a suffix.
+    let csv = r
+        .run(
+            "data.importTable",
+            json!({
+                "docId": d,
+                "name": "Imported",
+                "csvText": "Region;Sales\nEast;10\nWest;20\n"
+            }),
+        )
+        .await;
+    assert_eq!(csv["name"], "Imported 2");
+    assert_eq!(csv["rows"], 2);
+    let page = r
+        .run(
+            "data.page",
+            json!({"docId": d, "table": "Imported 2", "limit": 10}),
+        )
+        .await;
+    assert_eq!(page["totalRows"], 2);
+    assert_eq!(page["rows"][1][0], "West");
+}
