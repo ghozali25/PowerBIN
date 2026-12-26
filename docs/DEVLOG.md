@@ -7,6 +7,27 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 
 ## 2026-12-26
 
+### Catalog counters, donut hover, facing panel (live audit 7b47bd0)
+- **What**: catalog `animate()` waits for >=15% visibility
+  before starting (anchor jump/rejump finished entrances
+  unseen, centres read static); donut/ring/radial/sunburst/
+  gauge run 1400ms with fine-format centre counters ticking
+  through intermediate values, geometry in sync. Pie design
+  gains the centre counter badge; Rose duplicate definition
+  removed (static copy overrode hover) and the single Rose
+  pops/glows/dims with centre counter + tooltip like the
+  viewer donut. Facing panels plain names only (code-prefix
+  strip in catalog + island), wider (224px/min(72%,240px)),
+  height capped clear of zoom/reset. Sunburst outer labels
+  plain destination/month names (was `slice(2)` single
+  letter); radial centre label in a sized pill. Catalog
+  `?v=` cache hash bumped (asset cached 1 day, hash had not
+  changed with the script).
+- **Proof**: harness screenshots counter-mid-5charts
+  (788.56B/788.77B/698.53B/542.89B/30.6% mid-count),
+  counter-final-5charts, donut-pie-rose-hover in
+  globe-3jenis shots; app check/build below.
+
 ### Geo facing panel + donut/centre counters
 - **What**: live audit of 3a221c9 fixes. Panel title is
   FACING VIEWER everywhere, plain names, all facing entries
