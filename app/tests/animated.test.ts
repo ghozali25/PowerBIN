@@ -475,6 +475,34 @@ test('hover: geometry snaps by layout (x slots, y rows, grid, ring)', () => {
   assert.equal(hoverIndexAt('pie', pie, 0.5, 0.5, { width: 600, height: 300, design: 'Donut' }), null, 'donut hole')
   assert.equal(hoverIndexAt('pie', pie, 0.5, 0.97, { width: 600, height: 300 }), null, 'legend band is no datum')
   assert.equal(hoverIndexAt('pie', pie, 0.5, 0.1, { width: 600, height: 300 }), 0)
+  // Island donut (SquareLegend): side legend >=240 wide, bottom below.
+  // The bklit PieChart starts the first slice at 9 o'clock, clockwise:
+  // Online 66.7% covers west->north->east->south-east, Retail the
+  // south-west, Outlet just before west. Clicks must name the slice
+  // under the cursor, not the SVG pie's 12-o'clock slice.
+  const isl = { width: 420, height: 300, design: 'Donut', island: true }
+  // size=min(420-156-6,300)=258, cx=(420-420)/2+129=129, cy=150, R=120
+  assert.equal(hoverIndexAt('pie', pie, (129 + 100) / 420, 150 / 300, isl), 0, 'island right slice Online')
+  assert.equal(hoverIndexAt('pie', pie, (129 - 100) / 420, (150 + 10) / 300, isl), 2, 'island left Outlet')
+  assert.equal(hoverIndexAt('pie', pie, (129 - 25) / 420, (150 - 97) / 300, isl), 0, 'island top-left Online')
+  assert.equal(hoverIndexAt('pie', pie, (129 - 70) / 420, (150 + 70) / 300, isl), 1, 'island bottom-left Retail')
+  assert.equal(hoverIndexAt('pie', pie, 129 / 420, 150 / 300, isl), null, 'island hole')
+  assert.equal(hoverIndexAt('pie', pie, 400 / 420, 150 / 300, isl), null, 'island side legend')
+  const narrow = { width: 220, height: 300, design: 'Donut', island: true }
+  // legendH=min(126,132,2*21+10)=52, size=min(220,248)=220,
+  // cy=(300-278)/2+110=121, cx=110, R=101
+  assert.equal(hoverIndexAt('pie', pie, (110 + 85) / 220, 121 / 300, narrow), 0, 'narrow island right slice')
+  assert.equal(hoverIndexAt('pie', pie, 110 / 220, 290 / 300, narrow), null, 'narrow bottom legend')
+  // FMCG editor donut: 223x244 with title, 10 categories. Title row
+  // 24, body 220, legendH=min(92,132,5*21+10)=92, size=128,
+  // centre (111.5,85), R=55. Points are the drawn slice centres.
+  const fmcg = hoverPoints('pie', chartData(
+    'Category,QTY\nCategory7,1754423\nCategory4,455805\nCategory2,250204\nCategory8,227115\nCategory5,121221\nCategory3,17830\nCategory9,7606\nCategory6,7191\nCategory1,958\nCategory10,220\n'))
+  const ed = { width: 223, height: 244, title: 'Category Product', island: true }
+  assert.equal(fmcg[hoverIndexAt('pie', fmcg, 151 / 223, 53 / 244, ed)!].label, 'Category7', 'editor right slice')
+  assert.equal(fmcg[hoverIndexAt('pie', fmcg, 126 / 223, 128 / 244, ed)!].label, 'Category4', 'editor bottom slice')
+  assert.equal(fmcg[hoverIndexAt('pie', fmcg, 80 / 223, 125 / 244, ed)!].label, 'Category2', 'editor bottom-left slice')
+  assert.equal(fmcg[hoverIndexAt('pie', fmcg, 66 / 223, 113 / 244, ed)!].label, 'Category8', 'editor left slice')
 })
 
 test('bklit gate: islands only when every category and measure is drawn', () => {
@@ -602,6 +630,8 @@ test('rose: equal sectors, linear radius, donut hole, angle hover by sector', ()
   const glow = renderAnimated('rose', d, { width: 420, height: 320, title: 'Rose', design: 'Glow' })
   assert.ok(glow.includes('drop-shadow'), 'Glow design glows the petals')
   assert.ok(!glow.includes('radar'), 'Glow does not morph to radar')
+  assert.ok(!glow.includes('>Glow<'), 'design name is not printed on the visual')
+  assert.ok(hole >= bigR * 0.4, 'hole wide enough for the centre counter')
   const pts = hoverPoints('rose', d, { width: 420, height: 320, title: 'Rose' })
   assert.deepEqual(pts.map((p) => p.label), ['Big', 'Small', 'Mid', 'Tiny'], 'saved order, equal sectors')
   // Second sector (right side) is Small even though Big holds 77% share.
