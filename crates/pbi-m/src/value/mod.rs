@@ -30,6 +30,7 @@ use crate::eval::ir::FnDef;
 use crate::merror::{LimitKind, MError};
 
 pub use crate::eval::thunk::Thunk;
+pub use format::value_to_text;
 pub use table::TableValue;
 pub use types::{
     Facet, FieldType, FunctionType, ParamType, RecordType, TableType, TypeKind, TypeValue,
