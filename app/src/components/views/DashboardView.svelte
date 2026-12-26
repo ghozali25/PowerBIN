@@ -2,7 +2,7 @@
   import AnimatedVisual from '../AnimatedVisual.svelte'
   import { parseCsv } from '../../lib/animated'
   import { oaDateToIso, parseDate, periodFor, relativePeriods } from '../../lib/slicerRange'
-  import { hitIdCandidates, hitIdForPattern, hitPatternOf, mergeSlicerValues, slicerOptionLabel, slicerOptionsFromRows, slicerWireValue, svgOnlyForVisual } from '../../lib/dashboard'
+  import { mergeSlicerValues, slicerOptionLabel, slicerOptionsFromRows, slicerWireValue, svgOnlyForVisual } from '../../lib/dashboard'
   import * as backend from '../../lib/backend'
   import type { PageDto, ReportDto, VisualDto } from '../../lib/bindings'
   import type { ZoomMode } from '../../lib/shell'
@@ -25,6 +25,7 @@
     zoomPercent = 100,
     onzoom,
     mobile = false,
+    defaultFidelity = false,
   }: {
     report: ReportDto
     page: PageDto
@@ -35,6 +36,7 @@
     zoomPercent?: number
     onzoom?: (percent: number) => void
     mobile?: boolean
+    defaultFidelity?: boolean
   } = $props()
 
   const DECORATIVE = ['shape', 'basicShape', 'image', 'actionButton', 'pageNavigator', 'bookmarkNavigator', 'group']
@@ -179,7 +181,7 @@
     const reportId = report.id
     const pageId = page.id
     for (const v of visuals.filter((x) => !isSlicer(x) && !isText(x) && clickableEarly(x))) {
-      const key = `${reportId}|${pageId}|${v.name}`
+      const key = `${reportId}|${pageId}|${v.name}|${gen}`
       if (pointFetched.has(key)) continue
       pointFetched.add(key)
       void backend.visualDataCsv(reportId, pageId, v.name, gen).then((r) => {
@@ -346,8 +348,6 @@
   // click replaces the selection (re-clicking the only point clears it).
   let selected = $state<Record<string, number[]>>({})
   const hasCross = $derived(Object.values(selected).some((idx) => idx.length > 0))
-  /** Hit-id pattern each visual proved (`series-first` / `index-first`). */
-  const hitPatterns = new Map<string, string>()
   // A different page/report starts without a cross-filter: the old page's
   // indices dimmed unrelated bars and left a stale "Clear cross-filter".
   let crossPageKey = ''
@@ -361,7 +361,7 @@
       hydrating = true
     }
   })
-  async function pointClick(v: VisualDto, index: number, mods = { ctrl: false, shift: false }) {
+  async function pointClick(v: VisualDto, index: number, mods = { ctrl: false, shift: false }, label?: string) {
     backend.cancelVisualDataFetches()
     const before = selected
     const mine = before[v.name] ?? []
@@ -377,24 +377,25 @@
     // reaches the engine at once (the prefetch delayed every cross-filter
     // by a full page render, generation after generation).
     const wantCross = (selected[v.name]?.length ?? 0) > 0
-    const candidates = hitIdCandidates(v.name, index, hitIdForPattern(v.name, index, hitPatterns.get(v.name) ?? null))
-    let lastError: string | null = null
-    for (const hitId of candidates) {
-      const r = await enqueue(() => backend.canvasClick(report.id, page.id, hitId, mods))
-      if (r.ok) {
-        const engineCross = (r.value.page?.selections ?? []).some((sel) => sel.kind !== 'slicer' && sel.visual === v.name)
-        if (engineCross !== wantCross) {
-          lastError = 'The cross-filter could not be applied to that data point.'
-          continue
-        }
-        const pattern = hitPatternOf(hitId, v.name, index)
-        if (pattern) hitPatterns.set(v.name, pattern)
+    // One canonical hit id (series 0, category index). Trying the
+    // transposed id selected category 0 and cleared a switch.
+    const hitId = `${v.name}|dataPoint|0|${index}`
+    const r = await enqueue(() => backend.canvasClick(report.id, page.id, hitId, mods))
+    if (r.ok) {
+      const sel = (r.value.page?.selections ?? []).find((s) => s.kind !== 'slicer' && s.visual === v.name)
+      const clickedLabel = label ?? pointOptions[v.name]?.[index]
+      const mismatch = wantCross && clickedLabel && sel?.values?.length && !sel.values.includes(clickedLabel)
+      if (!!sel !== wantCross || mismatch) {
+        await enqueue(() => backend.clearSelections(report.id, page.id, v.name))
+        slicerError = 'The cross-filter could not be applied to that data point.'
+        selected = before
         oninteract?.()
         return
       }
-      lastError = r.error
+      oninteract?.()
+      return
     }
-    slicerError = lastError ?? 'The cross-filter could not be applied.'
+    slicerError = r.error
     selected = before
   }
   async function clearCross() {
@@ -542,9 +543,10 @@
               height={stacked ? stackedHeight(v) : Math.max(v.position.height * scale - (isCardLike(v) ? 20 : 48), 60)}
               {generation}
               fields={v.fields.map((f) => (f.formatString?.includes('%') || /%|percent/i.test(f.displayName ?? '') ? { ...f, formatString: f.formatString?.includes('%') ? f.formatString : '0.0%' } : f))}
-              forceAnimated
+              forceAnimated={!defaultFidelity}
+              {defaultFidelity}
               svgOnly={svgOnlyFor(v)}
-              onpointclick={clickable(v) ? (index, mods) => void pointClick(v, index, mods) : undefined}
+              onpointclick={clickable(v) ? (index, mods, label) => void pointClick(v, index, mods, label) : undefined}
               selectedPoints={selected[v.name] ?? []}
             />
             {#if clickable(v) && (pointOptions[v.name]?.length ?? 0) > 0}

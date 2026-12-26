@@ -2,7 +2,6 @@
   import Icon from '../Icon.svelte'
   import type { FilterDto, PageDto, ReportDto, VisualDto } from '../../lib/bindings'
   import type { SelectionOut } from '../../lib/ops'
-  import { NOT_AVAILABLE } from '../../lib/shell'
   import type { SelectedId } from '../../lib/model'
 
   // Filters pane: search, then "Filters on this visual" (with a visual
@@ -22,6 +21,8 @@
     onselectvisualname,
     canEdit = false,
     onclearfilter,
+    selectedField = null,
+    onaddfilter,
   }: {
     report: ReportDto | null
     page: PageDto | null
@@ -38,6 +39,8 @@
     canEdit?: boolean
     /** Clears a filter card's condition (`report.filter.clear`); the card stays. */
     onclearfilter?: (scope: 'report' | 'page' | 'visual', filter: FilterDto) => void
+    selectedField?: { label: string; ref: string } | null
+    onaddfilter?: (scope: 'report' | 'page' | 'visual') => void
   } = $props()
 
   let search = $state('')
@@ -137,7 +140,11 @@
       {:else}
         {#if q && s.filters.length > 0 && !(s.id === 'page' && shownSelections.length > 0)}<p class="none">No matching filters.</p>{/if}
       {/each}
-      <div class="drop" title={NOT_AVAILABLE}>Add data fields here</div>
+      <button type="button" class="drop" disabled={!canEdit || !selectedField}
+        title={!canEdit ? 'Editing requires a local model' : !selectedField ? 'Select a column or measure in the Data pane first' : `Add ${selectedField.label} filter`}
+        onclick={() => onaddfilter?.(s.id as 'report' | 'page' | 'visual')}>
+        {selectedField ? `+ Add ${selectedField.label}` : 'Add data fields here'}
+      </button>
     </section>
   {/each}
 
@@ -287,6 +294,10 @@
   }
 
   .drop {
+    width: 100%;
+    text-align: left;
+    background: transparent;
+    cursor: pointer;
     padding: 7px 10px;
     border: 1px dashed var(--color-border-strong);
     border-radius: 4px;

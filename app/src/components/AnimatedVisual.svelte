@@ -61,6 +61,7 @@
     height,
     generation,
     forceAnimated = false,
+    defaultFidelity = false,
     svgOnly = false,
     fields = [],
     onpointclick,
@@ -79,11 +80,12 @@
     height: number
     generation: number
     forceAnimated?: boolean
+    defaultFidelity?: boolean
     svgOnly?: boolean
     /** Model fields of the visual (format strings for View/Edit parity). */
     fields?: { displayName: string; field: string | null; formatString: string | null; formatStringDefinition?: string | null }[]
     /** Cross-highlight: a category point was clicked (viewer / editor). */
-    onpointclick?: (index: number, mods?: { ctrl: boolean; shift: boolean }) => void
+    onpointclick?: (index: number, mods?: { ctrl: boolean; shift: boolean }, label?: string) => void
     selectedPoint?: number | null
     /** Ctrl/shift multi-select cross-filter points (data indices). */
     selectedPoints?: number[] | null
@@ -94,7 +96,7 @@
 
   const style = $derived.by(() => {
     void styleVersion
-    return getStyle(reportName, pageName, visualName)
+    return getStyle(reportName, pageName, visualName, defaultFidelity)
   })
   const chartId = $derived(style.chart ?? animatedFor(visualType))
   const HORIZONTAL_BARS = ['barChart', 'clusteredBarChart', 'stackedBarChart', 'hundredPercentStackedBarChart']
@@ -151,6 +153,7 @@
   let retrySeq = $state(0)
   let viewportSeq = $state(0)
   let hoverPoint = $state<number | null>(null)
+  let facingOpen = $state(true)
   /** Cursor in viewport (client) coords: the tooltip is portalled to
    * <body> and fixed-positioned, so no card/editor-canvas overflow or
    * zoom transform can clip it; placement flips/clamps to viewport. */
@@ -479,7 +482,8 @@
       // opaque than the active row and revealed the matrix rect.
       const ownOpacity = Number(el.getAttribute('opacity') ?? 1)
       el.style.opacity = ownOpacity <= 0.2 || !active.length || mine ? '' : '0.28'
-      el.style.filter = active.length && mine ? 'brightness(1.13) saturate(1.18)' : ''
+      const baseFilter = el.getAttribute('style')?.match(/filter:([^;]+)/)?.[1]?.trim() ?? ''
+      el.style.filter = active.length && mine ? `brightness(1.13) saturate(1.18)${baseFilter ? ` ${baseFilter}` : ''}` : baseFilter
       // Outline on the shape itself for a cross-filter selection.
       el.style.stroke = isSelected ? '#f97316' : ''
       el.style.strokeWidth = isSelected ? '2.5' : ''
@@ -503,7 +507,7 @@
           const mid = Number(el.dataset.mid)
           el.style.transformOrigin = 'center'
           el.style.transform = `translate(${Math.cos(mid) * 8}px, ${Math.sin(mid) * 8}px) scale(1.02)`
-          el.style.filter = 'brightness(1.13) saturate(1.18) drop-shadow(0 0 7px rgba(23,63,95,.45))'
+          el.style.filter = `brightness(1.13) saturate(1.18) drop-shadow(0 0 7px rgba(23,63,95,.45))${baseFilter ? ` ${baseFilter}` : ''}`
         } else {
           // Funnel segment / tile: pop from its own centre.
           el.style.transformOrigin = 'center'
@@ -697,7 +701,7 @@
     // shapeMap, leaving every filled map a blank card (Revenue
     // Opportunities / Regional Sales). Maps animate as choropleth/globe.
     const keepFidelity = ['slicer', 'advancedSlicerVisual', 'listSlicer', 'textSlicer', 'textbox', 'shape', 'basicShape', 'image', 'actionButton', 'pageNavigator', 'bookmarkNavigator', 'group'].includes(visualType) || /slicer$/i.test(visualType)
-    if (keepFidelity || (!forceAnimated && style.mode !== 'animated')) {
+    if (keepFidelity || (!forceAnimated && fields.length === 0) || (!forceAnimated && style.mode !== 'animated')) {
       svg = null
       unmountIsland()
       clearFx()
@@ -971,6 +975,7 @@
   <div
     class="animated-visual"
     class:hovering={hoverPoint !== null}
+    class:facing-closed={!facingOpen}
     class:interactive={!!onpointclick}
     class:refreshing={loading && (!!svg || reactMode)}
     bind:this={host}
@@ -988,7 +993,13 @@
       if (Date.now() - brushedAt < 250) return
       // Island chrome (Globe/Map toggle, zoom, facing panel rows)
       // handles its own click; it must not also cross-filter.
-      if ((e.target as Element).closest('button, a, select, input, [role="button"]')) return
+      const legendEl = (e.target as Element).closest('[data-legend-index]')
+      if (legendEl && onpointclick) {
+        const li = Number(legendEl.getAttribute('data-legend-index'))
+        const lpt = points.find((p) => p.index === li)
+        if (Number.isFinite(li)) { e.stopPropagation(); onpointclick(li, { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey }, lpt?.label); return }
+      }
+      if ((e.target as Element).closest('button, a, select, input, [role="button"]')) { e.stopPropagation(); return }
       if (!onpointclick || !points.length || !host) return
       const r = host.getBoundingClientRect()
       const idx = hoverIndexAt(pointsChart || chartId, points,
@@ -1000,7 +1011,7 @@
         // cross-filter by animated geometry); other clicks bubble to
         // the canvas for select / slicer / context menu.
         e.stopPropagation()
-        onpointclick(pt.index, { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey })
+        onpointclick(pt.index, { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey }, pt.label)
       }
     }}
   >
@@ -1098,7 +1109,7 @@
             disabled={pt.index === null}
             aria-label={pt.index === null || !onpointclick ? `${pt.label}: ${pt.detail}` : `Filter by ${pt.label}: ${pt.detail}`}
             aria-pressed={onpointclick && pt.index !== null ? selectedSet.has(pt.index) : undefined}
-            onclick={(e) => { if (pt.index !== null) onpointclick?.(pt.index, { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey }) }}
+            onclick={(e) => { e.stopPropagation(); if (pt.index !== null) onpointclick?.(pt.index, { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey }, pt.label) }}
             onfocus={() => {
               hoverPoint = i
               if (host) {
@@ -1115,6 +1126,10 @@
       </div>
     {/if}
 
+    {#if svg && (chartId === 'globe' || chartId === 'globebklit')}
+      <button type="button" class="facing-toggle" aria-label={facingOpen ? 'Hide facing viewer panel' : 'Show facing viewer panel'}
+        onclick={(e) => { e.stopPropagation(); facingOpen = !facingOpen }}>{facingOpen ? '×' : 'Facing viewer'}</button>
+    {/if}
     {#if loadError && !loading}
       <div class="load-error" role="alert">
         <strong>{title ?? 'No data'}</strong>
@@ -1164,6 +1179,13 @@
     touch-action: pan-y;
   }
   .animated-visual.interactive { cursor: pointer; }
+  .animated-visual.facing-closed :global([data-facing-panel]) { display: none; }
+  .facing-toggle {
+    position: absolute; right: 8px; bottom: 52px; z-index: 7;
+    border: 1px solid #d7e1ea; border-radius: 999px; background: #fff;
+    color: #173f5f; cursor: pointer; font-size: 10px; font-weight: 700;
+    min-width: 20px; height: 20px; padding: 0 7px;
+  }
   .animated-visual.morphing :global(svg .bar),
   .animated-visual.morphing :global(svg .fade),
   .animated-visual.morphing :global(svg .pop),

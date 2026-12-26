@@ -110,6 +110,8 @@ fn known_wells(visual_type: &str) -> Option<&'static [WellSpec]> {
         | "columnChart"
         | "clusteredBarChart"
         | "clusteredColumnChart"
+        | "stackedBarChart"
+        | "stackedColumnChart"
         | "hundredPercentStackedBarChart"
         | "hundredPercentStackedColumnChart"
         | "lineChart"
@@ -437,7 +439,31 @@ pub fn change_visual_type(visual: &mut Visual, visual_type: &str) -> Result<(), 
             .retain(|p| p.role != "Y" || !std::mem::replace(&mut kept_y, true));
     }
     prune_sort(visual);
+    ensure_slicer_defaults(visual);
     Ok(())
+}
+
+/// New/converted slicers match Power BI defaults: Ctrl multi-select
+/// with the Select all checkbox. Existing selection objects stay.
+pub fn ensure_slicer_defaults(visual: &mut Visual) {
+    if !matches!(
+        visual.visual_type.as_str(),
+        "slicer" | "advancedSlicerVisual" | "listSlicer" | "textSlicer"
+    ) {
+        return;
+    }
+    if !visual.objects.is_object() {
+        visual.objects = serde_json::json!({});
+    }
+    let Some(objects) = visual.objects.as_object_mut() else {
+        return;
+    };
+    objects.entry("selection".to_owned()).or_insert_with(|| {
+        serde_json::json!([{"properties": {
+            "singleSelect": {"expr": {"Literal": {"Value": "true"}}},
+            "selectAllCheckboxEnabled": {"expr": {"Literal": {"Value": "true"}}}
+        }}])
+    });
 }
 
 /// The well of the new visual type a field moves to when its old well does

@@ -50,6 +50,7 @@
     contextItems,
     initialShowHidden = false,
     translations = null,
+    ontogglefield,
   }: {
     tree: ModelTreeDto | null
     selected: SelectedId
@@ -74,6 +75,7 @@
     initialShowHidden?: boolean
     /** The translations of the culture View as shows: captions instead of names. */
     translations?: Translations | null
+    ontogglefield?: (table: string, field: string, isMeasure: boolean, isUsed: boolean) => void
   } = $props()
 
   const statusByName = $derived(new Map(statuses.map((s) => [s.name, s])))
@@ -381,7 +383,7 @@
         {:else}
           <button class="label" title={fieldTooltip(table, f)} onclick={(e) => clickField(e, h.id)} ondblclick={() => toggleHierarchy(h)}>
             {#if used}
-              <span class="box" class:checked={isUsed} aria-hidden="true">{#if isUsed}<Icon name="check" size={10} />{/if}</span>
+              <span class="box" class:checked={isUsed} role="checkbox" aria-checked={isUsed} aria-label={`${isUsed ? 'Remove' : 'Add'} ${f.item.name} ${isUsed ? 'from' : 'to'} selected visual`} tabindex="-1" onclick={(e) => { e.stopPropagation(); ontogglefield?.(table.name, f.item.name, false, isUsed) }}>{#if isUsed}<Icon name="check" size={10} />{/if}</span>
             {/if}
             <span class="ficon"><Icon name="hierarchy" size={16} /></span>
             <span class="name">{shown('hierarchy', table.name, h.name)}</span>
@@ -429,7 +431,7 @@
         </button>
         <button class="label" title={fieldTooltip(table, f)} onclick={(e) => clickField(e, c.id)} ondblclick={() => (openVariations[c.id] = !columnOpen)}>
           {#if used}
-            <span class="box" class:checked={isUsed} aria-hidden="true">{#if isUsed}<Icon name="check" size={10} />{/if}</span>
+            <span class="box" class:checked={isUsed} role="checkbox" aria-checked={isUsed} aria-label={`${isUsed ? 'Remove' : 'Add'} ${f.item.name} ${isUsed ? 'from' : 'to'} selected visual`} tabindex="-1" onclick={(e) => { e.stopPropagation(); ontogglefield?.(table.name, f.item.name, false, isUsed) }}>{#if isUsed}<Icon name="check" size={10} />{/if}</span>
           {/if}
           <span class="ficon">{#if icon}<Icon name={icon} size={16} />{/if}</span>
           <span class="name">{shown('column', table.name, c.name)}</span>
@@ -481,7 +483,7 @@
         oncontextmenu={(e) => openMenu(e, { kind: 'field', table, field: f })}
       >
         {#if used}
-          <span class="box" class:checked={isUsed} aria-hidden="true">{#if isUsed}<Icon name="check" size={10} />{/if}</span>
+          <span class="box" class:checked={isUsed} role="checkbox" aria-checked={isUsed} aria-label={`${isUsed ? 'Remove' : 'Add'} ${f.item.name} ${isUsed ? 'from' : 'to'} selected visual`} tabindex="-1" onclick={(e) => { e.stopPropagation(); ontogglefield?.(table.name, f.item.name, f.kind === 'measure', isUsed) }}>{#if isUsed}<Icon name="check" size={10} />{/if}</span>
         {/if}
         <span class="ficon">{#if icon}<Icon name={icon} size={16} />{/if}</span>
         <span class="name">{shown(f.kind, table.name, f.item.name)}</span>

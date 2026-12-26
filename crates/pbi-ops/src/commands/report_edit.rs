@@ -2,9 +2,9 @@
 
 use pbi_model::{
     AddPage, AddVisual, AddVisualField, ChangeVisualType, DeletePage, DeleteVisual, FieldExpr,
-    HistoryResult, MoveVisualField, ObjectId, Page, Position, PropValue, RemoveVisualField,
-    RenamePage, ReplaceObjects, Report, SetPageVisuals, Snapshot, Visual, VisualKind,
-    has_series_y_exclusion, names_eq, well_summarizes_columns, wells_for_visual_type,
+    Filter, FilterKind, HistoryResult, MoveVisualField, ObjectId, Page, Position, PropValue,
+    RemoveVisualField, RenamePage, ReplaceObjects, Report, SetPageVisuals, Snapshot, Visual,
+    VisualKind, has_series_y_exclusion, names_eq, well_summarizes_columns, wells_for_visual_type,
 };
 use pbi_session::Session;
 use schemars::JsonSchema;
@@ -1590,6 +1590,141 @@ impl Command for ReportFilterClear {
             dirty: edit.dirty,
             changed_object_ids: edit.changed_object_ids,
             filter: p.filter,
+            scope: p.scope,
+        })
+    }
+}
+
+/// `report.filter.add` (Filters pane "Add data fields here"): adds an
+/// (All) categorical filter card for a field, as one undoable edit.
+#[derive(Debug)]
+pub struct ReportFilterAdd;
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FilterAddParams {
+    pub doc_id: String,
+    #[serde(default)]
+    pub report: Option<String>,
+    #[serde(default)]
+    pub page: Option<String>,
+    #[serde(default)]
+    pub visual: Option<String>,
+    /// `report`, `page` or `visual`.
+    pub scope: String,
+    /// `Table[Field]` or `[Measure]`.
+    pub field: String,
+}
+
+impl Command for ReportFilterAdd {
+    type Params = FilterAddParams;
+    type Output = FilterClearOut;
+
+    fn meta() -> CommandMeta {
+        CommandMeta {
+            id: "report.filter.add",
+            title: "Add a filter card",
+            summary: "Adds an (All) filter card for a field at report, page or visual scope, as one undoable edit.",
+            category: Category::Edit,
+            mutates_document: true,
+            examples: &[(
+                "Add a page Region filter",
+                r#"{"docId": "d1", "page": "1", "scope": "page", "field": "Sales[Region]"}"#,
+            )],
+            since: SINCE_0_6_0,
+            ..BASE
+        }
+    }
+
+    async fn run(ws: &Workspace, p: Self::Params, ctx: &Ctx) -> Result<Self::Output, OpError> {
+        let entry = doc(ws, &p.doc_id)?;
+        let session = entry.session();
+        let ri = resolve::report_index(session, p.report.as_deref())?;
+        let (rep, _, pg) = page_target(session, p.report.as_deref(), p.page.as_deref())?;
+        let parsed = parse_field_ref(session, ri, &p.field)?;
+        let (field, _) =
+            pbi_model::report_wells::resolve_field_in_document(&session.document(), ri, &parsed)
+                .ok_or_else(|| OpError::not_found(format!("no field '{}'", p.field)))?;
+        let display = field.property().unwrap_or_default().to_owned();
+        let make = |existing: &[Filter]| -> Result<Filter, OpError> {
+            if existing.iter().any(|f| f.field.as_ref() == Some(&field)) {
+                return Err(OpError::invalid_params(format!(
+                    "a filter for '{display}' already exists at this scope"
+                )));
+            }
+            let mut name = display.clone();
+            let mut n = 2;
+            while existing.iter().any(|f| f.name == name) {
+                name = format!("{display} {n}");
+                n += 1;
+            }
+            Ok(Filter {
+                name,
+                display_name: Some(display.clone()),
+                field: Some(field.clone()),
+                kind: FilterKind::Categorical,
+                ..Default::default()
+            })
+        };
+        let (items, filter_name) = match p.scope.as_str() {
+            "report" => {
+                let f = make(&rep.filters)?;
+                let name = f.name.clone();
+                let mut filters = rep.filters.clone();
+                filters.push(f);
+                (
+                    vec![Snapshot::ReportFilters {
+                        report: rep.id,
+                        filters,
+                    }],
+                    name,
+                )
+            }
+            "page" => {
+                let f = make(&pg.filters)?;
+                let name = f.name.clone();
+                let mut filters = pg.filters.clone();
+                filters.push(f);
+                (
+                    vec![Snapshot::PageFilters {
+                        page: pg.id,
+                        filters,
+                    }],
+                    name,
+                )
+            }
+            "visual" => {
+                let visual_name = p.visual.as_deref().ok_or_else(|| {
+                    OpError::invalid_params("scope \"visual\" needs the visual name")
+                })?;
+                let mut v = pg
+                    .visual(visual_name)
+                    .ok_or_else(|| OpError::not_found(format!("no visual '{visual_name}'")))?
+                    .clone();
+                let f = make(&v.filters)?;
+                let name = f.name.clone();
+                v.filters.push(f);
+                (vec![Snapshot::Visual(v)], name)
+            }
+            other => {
+                return Err(OpError::invalid_params(format!(
+                    "scope must be report, page or visual, not '{other}'"
+                )));
+            }
+        };
+        let result = session
+            .execute_document_command(ReplaceObjects {
+                label: format!("Add filter '{display}'"),
+                items,
+            })
+            .await?;
+        let edit = DocumentEditOut::committed(ctx, &entry, &result);
+        Ok(FilterClearOut {
+            changed: edit.changed,
+            revision: edit.revision,
+            dirty: edit.dirty,
+            changed_object_ids: edit.changed_object_ids,
+            filter: filter_name,
             scope: p.scope,
         })
     }

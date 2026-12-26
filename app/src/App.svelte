@@ -94,7 +94,8 @@
   import { uniqueMeasureName, type QuickMeasure } from './lib/quickMeasure'
   import { imageSpec, type InsertSpec } from './lib/insertVisual'
   import { GALLERY } from './lib/visuals'
-  import { nextVisualPlacement } from './lib/canvasEdit'
+  import { defaultWellForField, deleteVisualKey, fallbackWellSpecs, nextVisualPlacement } from './lib/canvasEdit'
+  import { sanitizeMessage } from './lib/errors'
   import { tabButtons, type MenuItem, type ViewId, type ZoomMode } from './lib/shell'
   import { readingNeighbour, readingPage, readingPages } from './lib/dashboard'
 
@@ -427,6 +428,7 @@
 
   /** Edits go through the registry's `model.*` / `doc.*` commands: they need a local model. */
   const canEdit = $derived(backend.hasBackend && localModel && doc !== null && !viewMode && !isSample)
+  const defaultFidelity = $derived(doc?.summary.format === 'pbix' || doc?.summary.format === 'pbit')
   const readOnlyReason = $derived(isSample ? 'Sample is read-only: open your own file to edit, save or publish.' : null)
 
   const selectedField = $derived.by((): SelectedModelField | null => {
@@ -888,10 +890,6 @@
     toasts = toasts.filter((t) => t.id !== id)
   }
 
-  /** Never show a server filesystem path in the UI. */
-  function sanitizeMessage(message: string): string {
-    return message.replace(/(?:\/[\w. -]+)+\//g, '').replace(/[A-Za-z]:\\(?:[^\\\s]+\\)+/g, '')
-  }
   function fail(message: string) {
     const clean = sanitizeMessage(message)
     status = { message: clean, isError: true }
@@ -1037,6 +1035,10 @@
     templateNote = false
     backstage = null
     statuses = []
+    statusesGeneration = -1
+    saveError = ''
+    savedAt = ''
+    if (autosaveTimer) { clearTimeout(autosaveTimer); autosaveTimer = null }
     security = null
     perspectives = null
     cultures = null
@@ -1134,6 +1136,8 @@
     status = { message: `Imported '${result.name}': ${result.rows} rows, ${result.columns.length} columns`, isError: false }
     toast('info', `Imported '${result.name}' (${result.rows} rows). Add a Card or chart and bind its fields.`)
     selected = result.tableId
+    run = null
+    cacheNote = null
     newObject = null
     activeView = 'report'
     await afterEdit()
@@ -1173,10 +1177,13 @@
     recent = await backend.removeRecentFile(path)
   }
 
+  let statusesGeneration = -1
   async function loadStatuses(docId = doc?.summary.docId) {
     const result = await backend.tableStatus()
-    if (docId !== doc?.summary.docId) return
-    if (result.ok) statuses = result.value
+    if (docId !== doc?.summary.docId || !result.ok) return
+    if (result.value.generation < statusesGeneration) return
+    statusesGeneration = result.value.generation
+    statuses = result.value.tables
   }
 
   /** The model's roles, perspectives, cultures, synonyms and the "View as" state (`security.roles`, `model.perspectives`, `model.cultures`, `model.synonyms`; no data needed). */
@@ -1352,13 +1359,15 @@
   }
   async function autosave() {
     if (!doc || saving || isSample) return
+    const docId = doc.summary.docId
     if (history && !history.dirty) return
     if (!publishedSlug) return autosaveDraft()
     saving = true
     let okSaved = false
     let failure = ''
     try {
-      await backend.persistState()
+      const persisted = await backend.persistState()
+      if (!persisted.ok) throw new Error(persisted.error)
       if ((editing.canSaveInPlace(doc.summary.format) || doc.summary.format === 'pbix') && doc.summary.path.includes('/')) {
         // PBIP saves in place; a published PBIX saves back into its own
         // .pbix on the server (report edits only, embedded data kept).
@@ -1389,6 +1398,7 @@
     } finally {
       saving = false
     }
+    if (docId !== doc?.summary.docId) return
     if (okSaved) {
       saveError = ''
       savedAt = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
@@ -1397,19 +1407,23 @@
       // Never fail silently: the indicator must not keep claiming
       // "Auto-save on" when the edit was not written (e.g. a legacy
       // PBIX layout whose visuals cannot be saved yet).
-      saveError = failure || 'unknown error'
+      const clean = sanitizeMessage(failure || 'unknown error')
+      const changed = clean !== saveError
+      saveError = clean
       status = { message: `Auto-save failed: ${saveError}`, isError: true }
-      toast('error', `Auto-save failed: ${saveError}`)
+      if (changed) toast('error', `Auto-save failed: ${saveError}`)
     }
   }
 
   /** Auto-save an unpublished web document into its server draft. */
   async function autosaveDraft() {
     if (!doc || saving) return
+    const docId = doc.summary.docId
     saving = true
     let failure = ''
     try {
-      await backend.persistState()
+      const persisted = await backend.persistState()
+      if (!persisted.ok) throw new Error(persisted.error)
       if ((editing.canSaveInPlace(doc.summary.format) || doc.summary.format === 'pbix') && doc.summary.path.includes('/')) {
         // PBIP in place; PBIX back into its own file (embedded data
         // kept) — converting a PBIX draft to PBIP would drop its data.
@@ -1438,15 +1452,18 @@
     } finally {
       saving = false
     }
+    if (docId !== doc?.summary.docId) return
     if (!failure) {
       saveError = ''
       savedAt = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       status = { message: `Saved draft ${savedAt}`, isError: false }
       await documentSaved()
     } else {
-      saveError = failure
+      const clean = sanitizeMessage(failure)
+      const changed = clean !== saveError
+      saveError = clean
       status = { message: `Auto-save failed: ${saveError}`, isError: true }
-      toast('error', `Auto-save failed: ${saveError}`)
+      if (changed) toast('error', `Auto-save failed: ${saveError}`)
     }
   }
 
@@ -2260,6 +2277,34 @@
     await afterEdit()
   }
 
+  async function toggleField(table: string, field: string, isMeasure: boolean, isUsed: boolean) {
+    if (!canEdit || !doc || !report || !page || !selectedVisual) {
+      status = { message: 'Select a visual first, then check a field to bind it', isError: true }
+      return
+    }
+    const visual = selectedVisual
+    if (isUsed) {
+      const counts = new Map<string, number>()
+      let target: { role: string; index: number } | null = null
+      for (const f of visual.fields) {
+        const idx = counts.get(f.role) ?? 0
+        counts.set(f.role, idx + 1)
+        if (f.table?.toLowerCase() === table.toLowerCase() && f.field?.toLowerCase() === field.toLowerCase()) target = { role: f.role, index: idx }
+      }
+      if (!target) return
+      const r = await ops.reportVisualRemoveField({ docId: doc.summary.docId, report: report.name, page: page.name, visual: visual.name, role: target.role, index: target.index })
+      if (!r.ok) { fail(r.error); return }
+      status = { message: `Removed ${field} from visual`, isError: false }
+    } else {
+      const role = defaultWellForField(fallbackWellSpecs(visual.visualType), visual.fields, isMeasure)
+      if (!role) { fail('This visual has no field well for that field.'); return }
+      const r = await ops.reportVisualAddField({ docId: doc.summary.docId, report: report.name, page: page.name, visual: visual.name, role, field: daxColumnRef(table, field) })
+      if (!r.ok) { fail(r.error); return }
+      status = { message: `Added ${field} to visual`, isError: false }
+    }
+    await afterEdit()
+  }
+
   async function deleteVisual(visualId: number) {
     if (lockObjects) { status = { message: 'Objects are locked (View → Lock objects)', isError: true }; return }
     const v = findVisualById(visualId)
@@ -2470,6 +2515,20 @@
       return
     }
     status = { message: `Cleared filter '${filter.displayName ?? filter.field?.replace(/^'?([^'[]*)'?\[(.*)\]$/, '$2') ?? filter.name}'`, isError: false }
+    canvasInfo = null
+    dataVersion += 1
+    await afterEdit()
+  }
+
+  async function addFilterCard(scope: 'report' | 'page' | 'visual') {
+    if (!canEdit || !doc || !report || !page || !selectedField) return
+    const r = await ops.reportFilterAdd({
+      docId: doc.summary.docId, report: report.name, page: page.name,
+      visual: scope === 'visual' ? (selectedVisual?.name ?? null) : null,
+      scope, field: selectedField.ref,
+    })
+    if (!r.ok) { fail(r.error); return }
+    status = { message: `Added filter '${selectedField.label}'`, isError: false }
     canvasInfo = null
     dataVersion += 1
     await afterEdit()
@@ -3709,6 +3768,15 @@
     } else if (event.key === 'F5' && activeView === 'dax') {
       event.preventDefault()
       void daxView?.run()
+    } else if (!mod && !event.altKey && !event.defaultPrevented && selectedVisualId != null && deleteVisualKey({
+      key: event.key, activeView, hasVisual: true,
+      targetTag: event.target instanceof HTMLElement ? event.target.tagName : '',
+      inTree: event.target instanceof Element && event.target.closest('[role="tree"]') !== null,
+      inModal: !!document.querySelector('[aria-modal="true"]'),
+      editable: canEdit && !lockObjects && !question && !deletion,
+    })) {
+      event.preventDefault()
+      void deleteVisual(selectedVisualId)
     } else if (event.key === 'Delete' && !mod && !event.altKey && !event.shiftKey && !event.defaultPrevented && selected != null && deleteKeyTarget(event.target)) {
       // Delete on the Model view or the Data pane: the selected table, field or relationship.
       const action = deleteAction(selected)
@@ -3861,6 +3929,7 @@
         values={measureValues}
         current={activeView === 'table' ? (dataTable?.name ?? null) : null}
         contextItems={dataContext}
+        ontogglefield={(t, f, m, u) => void toggleField(t, f, m, u)}
         {initialShowHidden}
       />
     {/key}
@@ -4014,7 +4083,7 @@
       {:else}
         {#key doc.summary.docId}
           {#if activeView === 'report' && (viewMode || mobileLayout) && report && page}
-            <DashboardView {report} {page} title={publishedTitle ?? displayDocName(doc.summary.fileName)} generation={dataVersion} oninteract={() => (dataVersion += 1)} {zoomMode} {zoomPercent} onzoom={(p) => (effectiveZoom = p)} mobile={mobileLayout} />
+            <DashboardView {report} {page} title={publishedTitle ?? displayDocName(doc.summary.fileName)} generation={dataVersion} oninteract={() => (dataVersion += 1)} {zoomMode} {zoomPercent} onzoom={(p) => (effectiveZoom = p)} mobile={mobileLayout} {defaultFidelity} />
           {:else if activeView === 'report'}
             <ReportView
               {report}
@@ -4050,6 +4119,7 @@
               onresizevisual={(id, x, y, w, h) => void resizeVisual(id, x, y, w, h)}
               ondeletevisual={(id) => void deleteVisual(id)}
               onungroupvisual={(name) => void ungroupVisual(name)}
+              {defaultFidelity}
             />
           {:else if activeView === 'table'}
             <TableView
@@ -4210,6 +4280,8 @@
               onselectvisualname={selectVisualByName}
               {canEdit}
               onclearfilter={(scope, f) => void clearFilterCard(scope, f)}
+              {selectedField}
+              onaddfilter={(scope) => void addFilterCard(scope)}
             />
           </Pane>
         {/if}
@@ -4225,6 +4297,7 @@
             onedited={reportEdited}
             onstatus={(message, isError = false) => (status = { message, isError })}
             oncollapse={() => (collapsed = { ...collapsed, viz: true })}
+            {defaultFidelity}
           />
         </Pane>
         {@render dataPane(false)}

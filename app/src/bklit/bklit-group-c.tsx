@@ -1395,10 +1395,9 @@ function loadPlaces(): Promise<Map<string, Place>> {
         for (const line of text.split("\n")) {
           const c = line.split("\t");
           if (c.length < 7) continue;
-          const place: Place = {
-            name: c[0], country: c[3], iso2: c[4],
-            coordinates: [Number(c[5]) / 100, Number(c[6]) / 100],
-          };
+          const coordinates: [number, number] = [Number(c[5]) / 100, Number(c[6]) / 100];
+          if (!validCoordinates(coordinates)) continue;
+          const place: Place = { name: c[0], country: c[3], iso2: c[4], coordinates };
           for (const key of [c[0], c[1]]) {
             const k = key.trim().toLowerCase();
             if (k && !map.has(k)) map.set(k, place);
@@ -1466,7 +1465,12 @@ function featureName(d: Data, f: any): string {
   return String(raw).replace(/^[A-Z]{2,3}\s*[·|-]\s*/, "");
 }
 
-/** Centroid of the largest outer ring (same approximation as the old catalog). */
+export function validCoordinates(c: [number, number]): boolean {
+  return Number.isFinite(c[0]) && Number.isFinite(c[1])
+    && c[0] >= -180 && c[0] <= 180 && c[1] >= -90 && c[1] <= 90;
+}
+
+/** Centroid of the largest outer ring, antimeridian-aware. */
 function centroidOf(f: any): [number, number] | null {
   const geom = f?.geometry;
   if (!geom) return null;
@@ -1476,9 +1480,22 @@ function centroidOf(f: any): [number, number] | null {
     if (poly?.[0] && (!best || poly[0].length > best.length)) best = poly[0];
   }
   if (!best?.length) return null;
-  let lon = 0, lat = 0;
-  for (const c of best) { lon += c[0]; lat += c[1]; }
-  return [lon / best.length, lat / best.length];
+  const ref = Number(best[0][0]);
+  let lon = 0, lat = 0, n = 0;
+  for (const c of best) {
+    let x = Number(c[0]);
+    const y = Number(c[1]);
+    if (!Number.isFinite(x) || !Number.isFinite(y) || y < -90 || y > 90) continue;
+    while (x - ref > 180) x -= 360;
+    while (x - ref < -180) x += 360;
+    lon += x; lat += y; n++;
+  }
+  if (!n) return null;
+  let meanLon = lon / n;
+  while (meanLon > 180) meanLon -= 360;
+  while (meanLon < -180) meanLon += 360;
+  const out: [number, number] = [meanLon, lat / n];
+  return validCoordinates(out) ? out : null;
 }
 
 function topMarkers(geo: any, d: Data, vals: Record<string, number>, limit: number) {
@@ -1680,6 +1697,7 @@ function GlobeFacingPanel({ entries, format, compact }: {
   useEffect(() => {
     if (!openTouched.current && height > 0) setOpen(height >= 150);
   }, [height]);
+  entries = entries.filter((e) => validCoordinates(e.coordinates));
   const last = useRef({ key: "", at: 0 });
   useEffect(() => registerDrawer(({ centre, clipAngle }) => {
     const now = performance.now();
@@ -1739,15 +1757,15 @@ function GlobeFacingPanel({ entries, format, compact }: {
   }
   return (
     <div style={{
-      position: "absolute", right: 8, bottom: 8, zIndex: 6,
+      position: "absolute", right: 8, bottom: 52, zIndex: 6,
       // Wide enough for the title + "Salt Lake City: $26.5K" whole
       // (150px/52% truncated both), height capped so the expanded
       // panel never covers the top-right zoom controls.
-      width: small ? 196 : 224, maxWidth: "min(72%, 240px)",
+      width: small ? 196 : 224, maxWidth: "min(calc(100% - 16px), 240px)",
       // Px cap from the measured globe height: the % cap resolved
       // against an indefinite containing block in the viewer card
       // and rows spilled below the card behind the legend strip.
-      maxHeight: height > 0 ? Math.max(72, height - 44) : "calc(100% - 44px)",
+      maxHeight: height > 0 ? Math.max(72, height - 96) : "calc(100% - 96px)",
       overflowY: "auto", overflowX: "hidden",
       overscrollBehavior: "contain",
       background: "color-mix(in oklch, var(--background) 94%, transparent)",

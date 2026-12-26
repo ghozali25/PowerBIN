@@ -4,6 +4,8 @@ import {
   applyMoveDelta,
   applyResizeDelta,
   buildWellRows,
+  defaultWellForField,
+  deleteVisualKey,
   fallbackWellSpecs,
   headerShown,
   keyboardEdit,
@@ -127,4 +129,19 @@ test('fallbackWellSpecs mirrors backend wells for same-render display', () => {
     ['Category', 'Series', 'Y'])
   assert.deepEqual(fallbackWellSpecs('textbox'), [])
   assert.equal(fallbackWellSpecs('card')[0].displayName, 'Fields')
+})
+
+test('stacked wells, checkbox default well, Delete precedence', () => {
+  assert.deepEqual(fallbackWellSpecs('stackedBarChart').map((w) => w.role), ['Category', 'Series', 'Y'])
+  assert.deepEqual(fallbackWellSpecs('stackedColumnChart').map((w) => w.role), ['Category', 'Series', 'Y'])
+  const specs = fallbackWellSpecs('donutChart')
+  assert.equal(defaultWellForField(specs, [], false), 'Category')
+  assert.equal(defaultWellForField(specs, [{ role: 'Category' }], false), 'Y')
+  assert.equal(defaultWellForField(specs, [], true), 'Y')
+  assert.equal(defaultWellForField(fallbackWellSpecs('slicer'), [], false), 'Values')
+  const base = { key: 'Delete', activeView: 'report', hasVisual: true, targetTag: 'BODY', inTree: false, inModal: false, editable: true }
+  assert.equal(deleteVisualKey(base), true)
+  assert.equal(deleteVisualKey({ ...base, inTree: true }), false)
+  assert.equal(deleteVisualKey({ ...base, targetTag: 'INPUT' }), false)
+  assert.equal(deleteVisualKey({ ...base, activeView: 'model' }), false)
 })

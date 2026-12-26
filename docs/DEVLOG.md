@@ -7,6 +7,24 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 
 ## 2026-12-26
 
+### Round-four retest fixes (live 767aace)
+- **What**: canonical cross-filter hit + clicked-label verification
+  (switch slice switches, first click filters); type switch resets
+  animated chart/design (Map/bar no longer inherit Globe/Rose);
+  PBIX/PBIT default Fidelity; Facing Viewer panel above legend,
+  closable, geo coordinates validated, antimeridian centroid;
+  Rose petal gaps, legend colours match petals incl. Mono, legend
+  click cross-filters, hover respects petal radius, Glow single
+  halo composing with selection; well chips survive type switch,
+  Data checkbox binds/unbinds, opaque empty placeholder, empty
+  type switch, Delete key; slicer Select all semantics (checkbox
+  default, strict = radio, new slicer defaults), dropdown outside
+  close; `report.filter.add` (All) card from Filters pane;
+  auto-save errors sanitized/deduped/doc-scoped; Data status
+  generation guard after Excel load; About shows serving commit.
+  BIcraft behaviour reference only, code original.
+- **Numbers**: app check 330/330, build ok.
+
 ### Round-three retest fixes (live 6f23810)
 - **What**: Rose hole 0.42R + centre font fit, Glow double
   drop-shadow halo, design name no longer printed on visuals,

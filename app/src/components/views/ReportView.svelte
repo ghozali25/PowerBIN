@@ -42,6 +42,7 @@
     snapToGrid = false,
     locked = false,
     mobile = false,
+    defaultFidelity = false,
   }: {
     report: ReportDto | null
     page: PageDto | null
@@ -80,6 +81,7 @@
     locked?: boolean
     /** Mobile layout preview: fit the page into a 420 px phone width. */
     mobile?: boolean
+    defaultFidelity?: boolean
   } = $props()
 
   const PAD = 24
@@ -157,6 +159,7 @@
           {gridlines}
           {snapToGrid}
           {locked}
+          {defaultFidelity}
         />
       </div>
     </div>

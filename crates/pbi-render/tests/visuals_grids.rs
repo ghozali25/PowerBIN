@@ -347,7 +347,7 @@ fn list_slicer_draws_checkboxes_select_all_and_item_hits() {
 }
 
 #[test]
-fn inverted_mode_checks_everything_and_single_select_uses_radios() {
+fn inverted_mode_checks_everything_and_strict_single_select_uses_radios() {
     let objects = json!({
         "data": [{"properties": {"mode": lit("'Basic'"), "isInvertedSelectionMode": lit("true")}}],
         "selection": [{"properties": {"singleSelect": lit("false")}}]
@@ -361,7 +361,27 @@ fn inverted_mode_checks_everything_and_single_select_uses_radios() {
     let boxes = groups_with_class(&g, "pbi-checkbox");
     assert!(boxes.len() == 2 && boxes.iter().all(|b| b.children.len() == 2));
 
+    // No selection objects: Power BI defaults are checkboxes (Ctrl
+    // multi-select), not radios.
     let objects = json!({"data": [{"properties": {"mode": lit("'Basic'")}}]});
+    let sel = SlicerData {
+        selected: vec![1],
+        values: vec![vec![text("B")]],
+        ..SlicerData::default()
+    };
+    let f = Fixture::new(
+        visual("s", "slicer", objects),
+        Rect::new(0.0, 0.0, 200.0, 200.0),
+        slicer_view(&["A", "B"], sel),
+    );
+    let g = render_visual(&f.ctx()).unwrap();
+    assert!(groups_with_class(&g, "pbi-radio").is_empty());
+    assert_eq!(groups_with_class(&g, "pbi-checkbox").len(), 2);
+
+    let objects = json!({
+        "data": [{"properties": {"mode": lit("'Basic'")}}],
+        "selection": [{"properties": {"strictSingleSelect": lit("true")}}]
+    });
     let sel = SlicerData {
         selected: vec![1],
         values: vec![vec![text("B")]],

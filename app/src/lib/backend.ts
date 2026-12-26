@@ -488,7 +488,7 @@ export async function cancelRefresh(): Promise<Outcome<boolean>> {
 }
 
 /** Data status of every model table (`data.tables`). */
-export async function tableStatus(): Promise<Outcome<TableStatus[]>> {
+export async function tableStatus(): Promise<Outcome<{ tables: TableStatus[]; generation: number }>> {
   const doc = current?.docId
   if (!doc) return NO_DOCUMENT
   const result = await ops.dataTables({ docId: doc })
@@ -496,7 +496,7 @@ export async function tableStatus(): Promise<Outcome<TableStatus[]>> {
   derived = result.value.derived
   return {
     ok: true,
-    value: result.value.tables.map((t) => ({
+    value: { generation: result.value.generation, tables: result.value.tables.map((t) => ({
       id: treeTable(t.name)?.id ?? null,
       name: t.name,
       kind: t.kind,
@@ -507,7 +507,7 @@ export async function tableStatus(): Promise<Outcome<TableStatus[]>> {
       canLoadCsv: t.canLoadCsv,
       lastRefresh: t.lastRefresh ?? null,
       derivedColumns: derived.filter((d) => sameName(d.table, t.name)).map((d) => d.name),
-    })),
+    })) },
   }
 }
 
