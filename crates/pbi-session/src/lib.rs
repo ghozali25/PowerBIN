@@ -137,6 +137,7 @@ mod error;
 pub mod export;
 mod filters;
 mod identifiers;
+mod import_table;
 mod lint;
 mod options;
 mod preview;
@@ -176,6 +177,7 @@ pub use filters::{
     filters_from_report,
 };
 pub use identifiers::{IdentifierGenerator, RandomIdentifiers, SequentialIdentifiers};
+pub use import_table::{ImportedTable, parse_imported_csv, read_import_file};
 pub use options::{
     CsvOptions, CsvSource, ProgressFn, RefreshOptions, RefreshSource, SessionLimits,
     SessionOptions, XlsxOptions, XlsxSource,
