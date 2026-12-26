@@ -7,6 +7,25 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 
 ## 2026-12-26
 
+### Round-three retest fixes (live 6f23810)
+- **What**: Rose hole 0.42R + centre font fit, Glow double
+  drop-shadow halo, design name no longer printed on visuals,
+  design/theme/utility picks morph without entrance/count-up
+  replay (centre value preserved across SVG replacement);
+  globe panel close chip visible (island + catalog), pins
+  smaller, no always pulse, quantile thresholds deduped;
+  island Pie/Ring draw largest-first matching hoverPoints;
+  island pie hit geometry mirrors SquareLegend exactly
+  (title row 24px, legend height counts every category,
+  first slice at 9 o'clock) so angle clicks cross-filter
+  the clicked category (FMCG editor Category2 verified);
+  wells render same-frame from mirrored catalog
+  (`fallbackWellSpecs` + pending type on tile click), numeric column bound to a
+  summarizing well binds as implicit Sum (`summarized_field`),
+  never Count. BIcraft behaviour reference only.
+- **Numbers**: app tests 328/328, svelte-check 0 errors
+  (7 old warnings), build ok, pbi-model report_authoring 8/8.
+
 ### Round-two retest fixes (live bb7f667)
 - **What**: B1 Power Query dedupe by selected column + rows-removed
   feedback; B2 Rose Donut annular petals, linear radius, centre in
