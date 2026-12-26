@@ -24,6 +24,7 @@
     brushSummary,
     cleanUtilities,
     utilityOverlaySvg,
+    visualDataReady,
   tooltipPlacement,
     type ChartData,
     type HoverPoint,
@@ -83,7 +84,7 @@
     defaultFidelity?: boolean
     svgOnly?: boolean
     /** Model fields of the visual (format strings for View/Edit parity). */
-    fields?: { displayName: string; field: string | null; formatString: string | null; formatStringDefinition?: string | null }[]
+    fields?: { displayName: string; field: string | null; formatString: string | null; formatStringDefinition?: string | null; role?: string; kind?: string; aggregation?: string | null }[]
     /** Cross-highlight: a category point was clicked (viewer / editor). */
     onpointclick?: (index: number, mods?: { ctrl: boolean; shift: boolean }, label?: string) => void
     selectedPoint?: number | null
@@ -756,8 +757,19 @@
     const replayToken = resizeOnly || filterOnly ? lastReplayToken : mine
     lastReplayToken = replayToken
     let timer: ReturnType<typeof setTimeout> | null = null
-    const start = () => { void backend.visualDataCsv(reportId, pageId, visualName, generation).then((r) => {
+    const start = (attempt = 0) => { void backend.visualDataCsv(reportId, pageId, visualName, generation).then((r) => {
       if (mine !== seq) return
+      // Labels without the bound measure are not ready: hold the skeleton
+      // (or the previous true chart) and refetch, never draw Count=1.
+      if (r.ok && r.value.trim()) {
+        const probe = chartData(r.value)
+        if ((probe.labels.length || probe.series.length) && !visualDataReady(chart, fields, probe)) {
+          if (attempt < 8) { timer = setTimeout(() => { if (mine === seq) start(attempt + 1) }, 400 + attempt * 300); return }
+          loading = false
+          loadError = forceAnimated ? 'Values have not loaded yet.' : null
+          return
+        }
+      }
       loading = false
       if (!r.ok) {
         // Error fallback: editor keeps fidelity; dashboard shows the
@@ -793,7 +805,7 @@
       const sameChart = lastRenderedChart === chart
       let svgStr: string
       try {
-        svgStr = renderAnimated(chart, data, { width, height, title, effect, gaugeVariant: variant, design, theme, formats: fmtMap, utilities: utils, brushRange: untrack(() => brushRange) })
+        svgStr = renderAnimated(chart, data, { width, height, title, effect, gaugeVariant: variant, design, theme, formats: fmtMap, utilities: utils, brushRange: untrack(() => brushRange), expectSeries: !visualDataReady(chart, fields, { labels: data.labels, series: [], headers: data.headers, rows: data.rows }) })
       } catch {
         unmountIsland()
         clearFx()
@@ -935,7 +947,7 @@
             // its own shape (slice/bar/point), no overlay box here.
             const payload: Record<string, unknown> = {
               months, cats, dests: cats, series: seriesNames, formatValue,
-              rows: catalogRows(islandLabels, islandSeries.filter((sr): sr is { name: string; values: number[] } => !!sr)),
+              rows: catalogRows(islandLabels, islandSeries.filter((sr): sr is { name: string; values: number[] } => !!sr), cellFirst ?? order),
               realData: true,
               selectedIndices: islandSel ?? islandSelected(labels),
             }
