@@ -38,14 +38,14 @@ use axum::http::{StatusCode, Uri, header};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use pbi_model::{ObjectId, SourceFormat};
+use pbi_model::ObjectId;
 use pbi_ops::{CallerKind, CommandInfo, Ctx, OpError, PathPolicy, Registry, Workspace};
 use pbi_session::{CacheInfo, Session};
 use pbi_views::dto::{
     AutoRecoveryDto, BlobMapDto, CacheInfoDto, DocumentSummary, DocumentViewsDto, EntryKind,
     ModelAvailability, OpenLoad, RecentFileDto,
 };
-use pbi_views::mapping::{self, PathInfo};
+use pbi_views::mapping::{self, PathInfo, clean_display_name};
 use pbi_views::views;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -205,9 +205,16 @@ fn canonical_slug<'a>(dashboards: &'a [Dashboard], slug: &str) -> Option<&'a str
 }
 
 /// Strips server filesystem paths from a message shown in the UI: any
-/// absolute Unix/Windows path collapses to its file name, so an error can
-/// never leak where files live on this server (`/srv/powerbin/…`).
+/// absolute Unix/Windows path collapses to its clean file name (no
+/// timestamped storage prefix), so an error can never leak where files
+/// live on this server (`/srv/powerbin/...`) or what its storage names
+/// look like. Internal registry tokens (`doc.saveAs`) are dropped too.
 fn sanitize_message(message: &str) -> String {
+    let message = message
+        .replace(" (doc.saveAs)", "")
+        .replace("(doc.saveAs)", "")
+        .replace("doc.saveAs", "Save as project")
+        .replace("cannot save: ", "");
     let mut out = String::with_capacity(message.len());
     for token in message.split_inclusive(|c: char| c.is_whitespace()) {
         let trimmed = token.trim_end();
@@ -250,7 +257,7 @@ fn sanitize_token(token: &str) -> String {
                 .rsplit('/')
                 .find(|part| !part.is_empty())
                 .unwrap_or("file");
-            return format!("{base}{tail}");
+            return format!("{}{tail}", clean_display_name(base));
         }
     }
     // Windows drive path (`C:\data\…` or `C:/data/…`), possibly prefixed.
@@ -264,7 +271,7 @@ fn sanitize_token(token: &str) -> String {
                 .rsplit(['/', '\\'])
                 .find(|part| !part.is_empty())
                 .unwrap_or("file");
-            return format!("{}{base}{tail}", &core[..i]);
+            return format!("{}{}{tail}", &core[..i], clean_display_name(base));
         }
     }
     // Unix absolute path: a `/` at a separator whose remainder has another
@@ -275,8 +282,13 @@ fn sanitize_token(token: &str) -> String {
                 .rsplit('/')
                 .find(|part| !part.is_empty())
                 .unwrap_or("file");
-            return format!("{}{base}{tail}", &core[..i]);
+            return format!("{}{}{tail}", &core[..i], clean_display_name(base));
         }
+    }
+    // A bare timestamped storage name (`1735689600000-FMCG.pbix:`).
+    let cleaned = clean_display_name(core);
+    if cleaned != core && !core.contains(['/', '\\']) {
+        return format!("{cleaned}{tail}");
     }
     token.to_owned()
 }
@@ -427,16 +439,24 @@ async fn ops_execute(
             )));
         }
     }
-    // A published PBIX auto-saves back into its own `.pbix` file (report
-    // edits only; the embedded `DataModel` is carried over untouched).
-    // It must never go through `doc.saveAs`: a PBIP project has no
-    // embedded data, so converting the dashboard to one — the old
-    // auto-save — left every visual with "No data" and refresh chasing
-    // the author's local `File.Contents` paths.
-    if let Some(slug) = req.slug.as_deref().filter(|_| req.edit) {
+    // A PBIX auto-saves back into its own `.pbix` file (report edits
+    // only; the embedded `DataModel` is carried over untouched): a
+    // published dashboard in Edit mode, and an unpublished upload/draft
+    // in the default workspace. It must never go through `doc.saveAs`:
+    // a PBIP project has no embedded data, so converting to one — the
+    // old auto-save — left every visual with "No data" and refresh
+    // chasing the author's local `File.Contents` paths. The registry's
+    // `doc.save` only writes PBIP projects, so without this intercept an
+    // unpublished PBIX auto-save always failed with its internal
+    // "save it as a new PBIP project instead (doc.saveAs)" refusal,
+    // which the UI then showed raw.
+    {
+        let slug = req.slug.as_deref().filter(|_| req.edit);
         let intercepted = match req.id.as_str() {
-            "doc.save" => save_published_pbix(&state, slug, &workspace, &req.params),
-            "doc.saveAs" => refuse_pbip_conversion(&state, slug, &req.params),
+            "doc.save" if slug.is_some() || req.slug.is_none() => {
+                save_pbix_in_place(&state, slug, &workspace, &req.params)
+            }
+            "doc.saveAs" => slug.and_then(|slug| refuse_pbip_conversion(&state, slug, &req.params)),
             _ => None,
         };
         if let Some(result) = intercepted {
@@ -466,43 +486,70 @@ fn published_pbix(state: &AppState, slug: &str) -> Option<Dashboard> {
     })
 }
 
-/// `doc.save` of a published PBIX dashboard: writes the report edits back
-/// into the published `.pbix` itself ([`pbi_core::pbix_bytes`] keeps the
-/// embedded `DataModel` byte for byte and verifies the result reopens),
-/// atomically replacing the file; the registry keeps pointing at the
-/// `.pbix`, so reopening shows the edits with their data. `None` when
-/// this is not that case (the registry command then runs as usual).
-/// Model edits cannot be written into a PBIX's embedded model, so they
-/// are refused with the file untouched — never silently dropped, and
-/// never "saved" by converting the dashboard to a data-less PBIP.
-fn save_published_pbix(
+/// `doc.save` of a PBIX on this server: writes the report edits back
+/// into the `.pbix` itself ([`pbi_core::pbix_bytes`] keeps the embedded
+/// `DataModel` byte for byte and verifies the result reopens),
+/// atomically replacing the file, so reopening shows the edits with
+/// their data. Covers a published dashboard (`slug`, Edit mode) and an
+/// unpublished upload/draft (`None`) whose file lives in the data dir.
+/// `None` when this is not that case (the registry command then runs as
+/// usual). Model edits cannot be written into a PBIX's embedded model,
+/// so they are refused with the file untouched — never silently
+/// dropped, and never "saved" by converting to a data-less PBIP.
+/// Refusals are written for the user: no internal command names, server
+/// paths or storage names.
+fn save_pbix_in_place(
     state: &AppState,
-    slug: &str,
+    slug: Option<&str>,
     workspace: &Workspace,
     params: &Value,
 ) -> Option<Value> {
-    let dashboard = published_pbix(state, slug)?;
     let doc_id = params.get("docId").and_then(Value::as_str)?;
     let entry = workspace.find(doc_id)?;
     let session = entry.session();
     if !session.is_pbix() {
         return None;
     }
-    let path = PathBuf::from(&dashboard.path);
-    let same_file = entry
-        .path()
-        .canonicalize()
-        .ok()
-        .zip(path.canonicalize().ok())
-        .is_some_and(|(a, b)| a == b);
-    if !same_file {
-        return None;
-    }
+    let path = match slug {
+        Some(slug) => {
+            let dashboard = published_pbix(state, slug)?;
+            let path = PathBuf::from(&dashboard.path);
+            let same_file = entry
+                .path()
+                .canonicalize()
+                .ok()
+                .zip(path.canonicalize().ok())
+                .is_some_and(|(a, b)| a == b);
+            if !same_file {
+                return None;
+            }
+            path
+        }
+        None => {
+            // Unpublished draft: only a server-owned upload in the data
+            // dir may be written back; anything else keeps the registry
+            // command's behaviour.
+            let path = entry.path();
+            let inside = path
+                .canonicalize()
+                .ok()
+                .zip(state.config.data_dir.canonicalize().ok())
+                .is_some_and(|(file, root)| file.starts_with(&root));
+            if !inside
+                || !path
+                    .extension()
+                    .is_some_and(|x| x.eq_ignore_ascii_case("pbix"))
+            {
+                return None;
+            }
+            path
+        }
+    };
     let refuse = |message: &str| Some(op_error_json(&OpError::unsupported(message)));
     if session.saved_document().model != session.document().model {
         return refuse(
             "auto-save cannot write model edits into a PBIX: its embedded data model is \
-             read-only here, so the published file was not changed. Undo the model edit to \
+             read-only here, so the file was not changed. Undo the model edit to \
              keep auto-saving report edits, or use Save as project to keep the model edit \
              (a project does not carry the imported data)",
         );
@@ -510,27 +557,33 @@ fn save_published_pbix(
     if session.document().reports.len() != 1 {
         return refuse(
             "auto-save cannot write a document with more than one report back into a PBIX; \
-             the published file was not changed",
+             the file was not changed",
         );
     }
     let edited = match session.edited_opened() {
         Ok(edited) => edited,
-        Err(e) => return Some(op_error_json(&OpError::from(e))),
+        // The core error names layout internals; the user gets the
+        // remedy, not the plumbing.
+        Err(_) => {
+            return refuse(
+                "auto-save cannot write this PBIX layout back in place; the file was \
+                 not changed. Use Save as project to keep these edits",
+            );
+        }
     };
     let original = match std::fs::read(&path) {
         Ok(bytes) => bytes,
-        Err(e) => {
-            return Some(op_error_json(&OpError::unsupported(format!(
-                "cannot read the published file to save into it: {e}"
-            ))));
+        Err(_) => {
+            return refuse("auto-save could not read the file to save into it; it was not changed");
         }
     };
     let bytes = match pbi_core::pbix_bytes(&edited, &original) {
         Ok(bytes) => bytes,
-        Err(e) => {
-            return Some(op_error_json(&OpError::unsupported(format!(
-                "auto-save did not change the published file: {e}"
-            ))));
+        Err(_) => {
+            return refuse(
+                "auto-save cannot write this PBIX layout back in place; the file was \
+                 not changed. Use Save as project to keep these edits",
+            );
         }
     };
     // Replace atomically: a crash mid-write must not truncate the only
@@ -543,23 +596,23 @@ fn save_published_pbix(
         .map_or(0, |d| d.as_nanos());
     let tmp = dir.join(format!(".autosave-{}-{stamp}.tmp", std::process::id()));
     let written = std::fs::write(&tmp, &bytes).and_then(|()| std::fs::rename(&tmp, &path));
-    if let Err(e) = written {
+    if written.is_err() {
         let _ = std::fs::remove_file(&tmp);
-        return Some(op_error_json(&OpError::unsupported(format!(
-            "auto-save could not replace the published file: {e}"
-        ))));
+        return refuse("auto-save could not write the file; it was not changed");
     }
     session.mark_document_saved();
-    {
-        let mut list = lock(&state.dashboards);
-        if let Some(d) = list.iter_mut().find(|d| d.slug == slug) {
-            d.updated = Some(now_iso());
+    if let Some(slug) = slug {
+        {
+            let mut list = lock(&state.dashboards);
+            if let Some(d) = list.iter_mut().find(|d| d.slug == slug) {
+                d.updated = Some(now_iso());
+            }
         }
+        let _ = state.save_dashboards();
     }
-    let _ = state.save_dashboards();
     Some(ok(json!({
-        "projectDir": dir.to_string_lossy(),
-        "written": [path.file_name().map_or_else(|| "dashboard.pbix".into(), |n| n.to_string_lossy().into_owned())],
+        "projectDir": clean_display_name(&dir.to_string_lossy()),
+        "written": [clean_display_name(&path.to_string_lossy())],
         "deleted": [],
         "overwritten": [],
         "revision": session.document_revision(),
@@ -682,18 +735,13 @@ fn cache_info(info: CacheInfo) -> CacheInfoDto {
 }
 
 fn open_load(session: &Session, summary: &DocumentSummary) -> OpenLoad {
-    let format = &session.opened().document.source.format;
-    if summary.model_status.availability != ModelAvailability::Local || summary.counts.tables == 0 {
-        OpenLoad::None
-    } else if session.is_pbix() {
-        OpenLoad::Embedded
-    } else if summary.cache.is_some() {
-        OpenLoad::Cache
-    } else if *format == SourceFormat::Pbit {
-        OpenLoad::Query
-    } else {
-        OpenLoad::None
-    }
+    OpenLoad::for_document(
+        &session.opened().document.source.format,
+        session.is_pbix(),
+        summary.cache.is_some(),
+        summary.model_status.availability == ModelAvailability::Local,
+        summary.counts.tables,
+    )
 }
 
 fn document_views(workspace: &Workspace, doc_id: &str) -> Result<Value, Value> {
@@ -1106,7 +1154,7 @@ async fn list_dashboards(State(state): State<Arc<AppState>>) -> Json<Value> {
     let list: Vec<Value> = state
         .list_dashboards()
         .iter()
-        .map(|d| json!({"slug": d.slug, "title": d.title, "source": d.source, "updated": d.updated.clone().or_else(|| file_mtime_iso(Path::new(&d.path))), "readOnly": d.slug == SAMPLE_SLUG, "url": format!("/d/{}", d.slug)}))
+        .map(|d| json!({"slug": d.slug, "title": d.title, "source": d.source.as_deref().map(clean_display_name), "updated": d.updated.clone().or_else(|| file_mtime_iso(Path::new(&d.path))), "readOnly": d.slug == SAMPLE_SLUG, "url": format!("/d/{}", d.slug)}))
         .collect();
     Json(ok(json!(list)))
 }
@@ -1117,7 +1165,7 @@ async fn get_dashboard(
 ) -> Response {
     match state.list_dashboards().iter().find(|d| d.slug == slug) {
         Some(d) => Json(ok(
-            json!({"slug": d.slug, "title": d.title, "path": d.path, "source": d.source, "updated": d.updated.clone().or_else(|| file_mtime_iso(Path::new(&d.path))), "readOnly": d.slug == SAMPLE_SLUG}),
+            json!({"slug": d.slug, "title": d.title, "path": d.path, "source": d.source.as_deref().map(clean_display_name), "updated": d.updated.clone().or_else(|| file_mtime_iso(Path::new(&d.path))), "readOnly": d.slug == SAMPLE_SLUG}),
         ))
         .into_response(),
         None => (
@@ -1166,7 +1214,9 @@ async fn export_dashboard(
             // a header: quotes or CRLF would break (or inject into) the
             // Content-Disposition.
             Ok(bytes) => download(
-                safe_file_name(&d.source.clone().unwrap_or_else(|| format!("{slug}.pbix"))),
+                safe_file_name(&clean_display_name(
+                    &d.source.clone().unwrap_or_else(|| format!("{slug}.pbix")),
+                )),
                 bytes,
             ),
             Err(e) => (
@@ -1551,10 +1601,13 @@ async fn publish_from_path(
                  writes back into it",
             ));
         }
-        let file_name = safe_file_name(&canon.file_name().map_or_else(
+        // The published copy takes the clean name: an upload's
+        // timestamped storage name must not become the dashboard's
+        // file name, source label or download name.
+        let file_name = safe_file_name(&clean_display_name(&canon.file_name().map_or_else(
             || "dashboard.pbix".into(),
             |n| n.to_string_lossy().into_owned(),
-        ));
+        )));
         if dir
             .symlink_metadata()
             .is_ok_and(|m| m.file_type().is_symlink())
@@ -2163,6 +2216,18 @@ mod tests {
             "failed report.pbix today"
         );
         assert_eq!(sanitize_message("no dashboard 'x'"), "no dashboard 'x'");
+        // Timestamped storage names and internal command tokens never leak.
+        assert_eq!(
+            sanitize_message(
+                "cannot save /srv/data/uploads/1735689600000-FMCG.pbix in place. \
+                 Save it as a new PBIP project instead (doc.saveAs)."
+            ),
+            "cannot save FMCG.pbix in place. Save it as a new PBIP project instead."
+        );
+        assert_eq!(
+            sanitize_message("failed 1735689600000-FMCG.pbix today"),
+            "failed FMCG.pbix today"
+        );
         assert_eq!(iso_from_unix(0), "1970-01-01T00:00:00Z");
         assert_eq!(iso_from_unix(1_767_225_600), "2026-01-01T00:00:00Z");
     }
