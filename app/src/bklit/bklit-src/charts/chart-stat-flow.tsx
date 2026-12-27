@@ -3,6 +3,7 @@
 import NumberFlow from "@number-flow/react";
 import { type ReactNode, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { cn } from "@/lib/utils";
+import { compactStatDisplay } from "../../../lib/displayValue";
 
 /** Subset of `Intl.NumberFormatOptions` supported by NumberFlow */
 export interface ChartStatFlowFormat {
@@ -31,6 +32,17 @@ function formatStatValue(
   prefix?: string,
   suffix?: string
 ): string {
+  // Compact centres use the shared Power BI display unit (K/M/bn/T,
+  // one decimal), never Intl compact ("2.5B", bare "1M") beside an
+  // axis/legend reading "2.5bn" / "1.0M" for the same value.
+  if (formatOptions.notation === "compact") {
+    const d = compactStatDisplay(value);
+    const formatted = new Intl.NumberFormat("en-US", {
+      minimumFractionDigits: d.decimals,
+      maximumFractionDigits: d.decimals,
+    }).format(d.value);
+    return `${prefix ?? ""}${formatted}${d.suffix}${suffix ?? ""}`;
+  }
   const formatted = new Intl.NumberFormat(undefined, formatOptions).format(
     value
   );
@@ -114,6 +126,24 @@ export function ChartStatFlow({
     () => formatStatValue(countedValue, formatOptions, prefix, suffix),
     [countedValue, formatOptions, prefix, suffix]
   );
+  // NumberFlow cannot render "bn": animate the scaled value with the
+  // unit as suffix, derived from the final value so the unit stays
+  // put while counting (0.0bn -> 2.5bn, never 999.9M -> 1.0bn flip).
+  const compactDisplay =
+    formatOptions.notation === "compact" ? compactStatDisplay(value) : null;
+  const flowValue = compactDisplay
+    ? countedValue / (value !== 0 ? value / compactDisplay.value : 1)
+    : countedValue;
+  const flowFormat: ChartStatFlowFormat = compactDisplay
+    ? {
+        notation: "standard",
+        minimumFractionDigits: compactDisplay.decimals,
+        maximumFractionDigits: compactDisplay.decimals,
+      }
+    : formatOptions;
+  const flowSuffix = compactDisplay
+    ? `${compactDisplay.suffix}${suffix ?? ""}`
+    : suffix;
 
   return (
     <>
@@ -125,11 +155,11 @@ export function ChartStatFlow({
       <span className={cn("text-foreground tabular-nums", valueClassName)}>
         {numberFlowReady ? (
           <NumberFlow
-            format={formatOptions}
+            format={flowFormat}
             isolate
             prefix={prefix}
-            suffix={suffix}
-            value={countedValue}
+            suffix={flowSuffix}
+            value={flowValue}
             willChange
           />
         ) : (

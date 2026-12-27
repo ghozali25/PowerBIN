@@ -4,6 +4,7 @@ import { m } from "motion/react";
 import { memo, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "@/lib/utils";
+import { axisFormatterFor } from "../../../lib/displayValue";
 import {
   useChart,
   useChartPortalContainer,
@@ -173,8 +174,10 @@ const BarXAxisInner = memo(function BarXAxisInner({
   // Generate labels for each bar
   const labelsToShow = useMemo(() => {
     if (isHorizontal) {
-      const ticks = valueScale.ticks(numTicks).map((value) => ({
-        label: formatValueLabel(value, formatLargeNumbers, formatValue),
+      const tickValues = valueScale.ticks(numTicks);
+      const axisFormat = axisFormatterFor(formatValue, tickValues);
+      const ticks = tickValues.map((value) => ({
+        label: formatValueLabel(value, formatLargeNumbers, axisFormat),
         x: valueScale(value) + margin.left,
       }));
       // scale.ticks(5) can return 9 ticks; in a narrow card their

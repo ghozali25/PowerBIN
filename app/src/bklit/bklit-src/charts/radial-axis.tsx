@@ -1,6 +1,7 @@
 "use client";
 
 import { scaleUtc } from "d3-scale";
+import { compactValue } from "../../../lib/displayValue";
 import { m, type Transition } from "motion/react";
 import { type ReactNode, useId, useMemo } from "react";
 import {
@@ -101,7 +102,9 @@ const monthFormat = new Intl.DateTimeFormat("en-US", {
   month: "short",
   timeZone: "UTC",
 });
-const numberFormat = new Intl.NumberFormat("en-US");
+// Axis values use the shared display unit, never separated
+// 5,483,383 beside a compact legend/centre.
+const numberFormat = { format: compactValue };
 
 /** Font size for radial labels — scales with the chart, 10–18px. */
 export function radialLabelFontSize(radius: number): number {
