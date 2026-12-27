@@ -629,7 +629,7 @@ function centreDisplay(d: Data, si: number, v: number) {
   const num = Number(numText.replace(/,/g, ""));
   const scale = suffix.includes("%") && v !== 0 && Number.isFinite(num) && Math.abs(num / v) > 50 ? 100 : 1;
   const value = v * scale;
-  if (/^[KMBT]$/.test(suffix)) suffix = "";
+  if (/^(K|M|bn|B|T)$/.test(suffix)) suffix = "";
   if (prefix.length > 3) prefix = "";
   const decimals = numText.includes(".") ? Math.min(2, numText.split(".")[1].length) : 0;
   const formatOptions = Math.abs(value) >= 1000
