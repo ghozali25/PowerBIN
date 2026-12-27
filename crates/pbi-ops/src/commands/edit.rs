@@ -791,7 +791,7 @@ impl Command for ReportStatePersist {
         CommandMeta {
             id: "report.state.persist",
             title: "Save reading state",
-            summary: "Writes the applied slicer selections and changed filters into the report without an undo step, so a save keeps them and one undo still reverts the last real edit; refused when persistent filters are off.",
+            summary: "Writes applied slicer selections and changed filters into the report without an undo step, so a save keeps them and undo reverts the last real edit; refused when persistent filters are off.",
             category: Category::Edit,
             mutates_document: true,
             examples: &[("Keep the slicer selections", r#"{"docId": "d1"}"#)],
