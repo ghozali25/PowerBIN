@@ -3,6 +3,7 @@
    design-variant string from designs.html. Every chart fills its parent
    (width/height 100%); colours come from var(--chart-1..5). */
 import React from "react";
+import { compactValue } from "../lib/displayValue";
 import { curveLinear, curveMonotoneX, curveNatural, curveStep } from "d3-shape";
 import { AreaChart } from "./bklit-src/charts/area-chart";
 import { Area } from "./bklit-src/charts/area";
@@ -53,6 +54,8 @@ export interface Data {
   /** Real measure names behind revenue/invoice (PowerBIN visual data);
    * absent in the PowerBA catalog, where the generic names are right. */
   series?: string[];
+  /** Series are legend-field values: legend items cross-filter. */
+  legendSeries?: boolean;
   /** Format a measure value with its model format string. */
   formatValue?: (series: number, value: number) => string;
   /** Real visual rows: every category, values aligned with `series`. */
@@ -106,16 +109,7 @@ const marginR = (rightAxis: boolean) => ({
 const TICKS = { base: 4, sm: 6, md: 12 } as const;
 const LAST_MONTHS = 18;
 
-const compact = (v: number) =>
-  Math.abs(v) >= 1e12
-    ? (v / 1e12).toFixed(2) + "T"
-    : Math.abs(v) >= 1e9
-      ? (v / 1e9).toFixed(2) + "B"
-      : Math.abs(v) >= 1e6
-        ? (v / 1e6).toFixed(2) + "M"
-        : Math.abs(v) >= 1e3
-          ? (v / 1e3).toFixed(1).replace(/\.0$/, "") + "k"
-          : String(Math.round(v));
+const compact = compactValue;
 
 let uid = 0;
 const nextId = (p: string) => `${p}-ga${++uid}`;
@@ -478,8 +472,9 @@ function BarReal({ d, design }: { d: Data; design: string }) {
         <div style={{ flex: "none", display: "flex", flexWrap: "wrap", gap: "2px 14px", justifyContent: "center", padding: "2px 8px 4px", maxHeight: 46, overflowY: "auto", fontSize: 11, color: "var(--chart-label,#52616d)" }}>
           {names.map((name, j) => (
             <span key={name + j}
+              {...(d.legendSeries ? { "data-legend-series": j, "data-legend-label": name, title: `Filter by ${name}` } : {})}
               onMouseEnter={() => setLegendHover(j)} onMouseLeave={() => setLegendHover(null)}
-              style={{ display: "inline-flex", alignItems: "center", gap: 5, cursor: "default", opacity: legendHover === null || legendHover === j ? 1 : 0.4, fontWeight: legendHover === j ? 700 : 400, transition: "opacity .15s" }}>
+              style={{ display: "inline-flex", alignItems: "center", gap: 5, cursor: d.legendSeries ? "pointer" : "default", opacity: legendHover === null || legendHover === j ? 1 : 0.4, fontWeight: legendHover === j ? 700 : 400, transition: "opacity .15s" }}>
               <span style={{ width: 10, height: 10, borderRadius: 3, background: seriesColor(j), display: "inline-block", flexShrink: 0 }} />
               {name}
             </span>
@@ -968,7 +963,7 @@ function ScatterReal({ d, design }: { d: Data; design: string }) {
           value={Number.isFinite(headValue) ? headValue : 0}
           label={headLabel.length > 64 ? headLabel.slice(0, 63) + "…" : headLabel}
           prefix={prefix}
-          formatOptions={{ notation: "compact", maximumFractionDigits: 2 } as any}
+          formatOptions={{ notation: "compact", maximumFractionDigits: 1 } as any}
           valueClassName="text-xl font-bold" labelClassName="text-[11px]" />
       </div>
       <div style={{ flex: 1, minHeight: 0, position: "relative" }}
@@ -1363,7 +1358,7 @@ function SparkFill({
           <ChartStatFlow
             value={activeIdx !== null && rows[activeIdx] ? rows[activeIdx].v : total}
             label={activeIdx !== null && labels[activeIdx] ? labels[activeIdx] : seriesName || "Total"}
-            formatOptions={{ notation: "compact", maximumFractionDigits: 2 } as any}
+            formatOptions={{ notation: "compact", maximumFractionDigits: 1 } as any}
             valueClassName="text-xl font-bold" labelClassName="text-[11px]" />
         </div>
       ) : null}

@@ -3,6 +3,7 @@
    real props of the upstream components; approximations are noted inline
    where upstream has no prop for the effect. */
 import React, { useEffect, useId, useRef, useState } from "react";
+import { compactValue } from "../lib/displayValue";
 import { PieChart } from "./bklit-src/charts/pie-chart";
 import { PieSlice } from "./bklit-src/charts/pie-slice";
 import { PieCenter } from "./bklit-src/charts/pie-center";
@@ -50,6 +51,8 @@ export interface Data {
   destNames?: Record<string, string>;
   /** Real measure names behind the values (PowerBIN visual data). */
   series?: string[];
+  /** Series are legend-field values: legend items cross-filter. */
+  legendSeries?: boolean;
   formatValue?: (series: number, value: number) => string;
   /** Real visual rows: every category, values aligned with `series`. */
   rows?: { label: string; values: number[]; sourceIndex?: number }[];
@@ -66,12 +69,7 @@ const col = (i: number) => PAL[i % PAL.length];
 /** Beyond the 5 theme vars: same hue, darkened per cycle. */
 const colCycle = (i: number) =>
   i < PAL.length ? PAL[i] : `color-mix(in oklch, ${PAL[i % PAL.length]} ${Math.max(45, 100 - 18 * Math.floor(i / PAL.length))}%, black)`;
-const compact = (v: number) =>
-  Math.abs(v) >= 1e12 ? (v / 1e12).toFixed(2) + "T"
-  : Math.abs(v) >= 1e9 ? (v / 1e9).toFixed(2) + "B"
-  : Math.abs(v) >= 1e6 ? (v / 1e6).toFixed(2) + "M"
-  : Math.abs(v) >= 1e3 ? (v / 1e3).toFixed(1) + "K"
-  : String(Math.round(v));
+const compact = compactValue;
 const trunc = (s: string, n = 16) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
 const sorted = (rows: [string, number][]) => [...rows].filter((r) => r[1] > 0).sort((a, b) => b[1] - a[1]);
 /** Top n rows, remainder folded into "Other" so shares still sum to the total. */
@@ -313,7 +311,7 @@ function Pie({ d, design }: { d: Data; design: string }) {
               />
             ))}
             {hole > 0 ? (
-              <PieCenter defaultLabel={d.series?.[0] || "Total"} prefix="" formatOptions={{ notation: "compact", maximumFractionDigits: 2 } as any} />
+              <PieCenter defaultLabel={d.series?.[0] || "Total"} prefix="" formatOptions={{ notation: "compact", maximumFractionDigits: 1 } as any} />
             ) : null}
             {selSlices.length ? <PieSelection selected={selSlices} /> : null}
           </PieChart>
@@ -371,7 +369,7 @@ function RingView({ d, design }: { d: Data; design: string }) {
               ))}
               {/* RingCenter counts the total at rest and the hovered ring's
                   value + label on hover (NumberFlow). */}
-              <RingCenter defaultLabel={d.series?.[0] || "Total"} formatOptions={{ notation: "compact", maximumFractionDigits: 2 } as any} />
+              <RingCenter defaultLabel={d.series?.[0] || "Total"} formatOptions={{ notation: "compact", maximumFractionDigits: 1 } as any} />
             </RingChart>
           </div>
         );
@@ -438,7 +436,7 @@ function Radial({ d, design }: { d: Data; design: string }) {
                   ) : null}
               {/* Centre counts the grand total at rest, the hovered bin's
                   sum + label while scrubbing (NumberFlow). */}
-              <RadialCenter defaultLabel={d.series?.[0] || "Total"} formatOptions={{ notation: "compact", maximumFractionDigits: 2 } as any} />
+              <RadialCenter defaultLabel={d.series?.[0] || "Total"} formatOptions={{ notation: "compact", maximumFractionDigits: 1 } as any} />
               <RadialLegend formatValue={(v: number) => d.formatValue ? d.formatValue(0, v) : compact(v)} />
             </RadialChart>
           </div>
@@ -634,9 +632,9 @@ function centreDisplay(d: Data, si: number, v: number) {
   if (/^[KMBT]$/.test(suffix)) suffix = "";
   if (prefix.length > 3) prefix = "";
   const decimals = numText.includes(".") ? Math.min(2, numText.split(".")[1].length) : 0;
-  const formatOptions = Math.abs(value) >= 10000
-    ? { notation: "compact", maximumFractionDigits: 2 }
-    : { maximumFractionDigits: Math.abs(value) >= 1000 ? 0 : decimals };
+  const formatOptions = Math.abs(value) >= 1000
+    ? { notation: "compact", maximumFractionDigits: 1 }
+    : { maximumFractionDigits: decimals };
   return { value, prefix: prefix || undefined, suffix: suffix || undefined, formatOptions: formatOptions as any };
 }
 
