@@ -8738,7 +8738,7 @@ export interface OpsCommands {
   'report.bookmark.add': { params: BookmarkAddParams; output: BookmarkAddOut }
   /** Sets a page's size, background color and wallpaper color as one undoable edit. */
   'report.page.update': { params: UpdatePageParams; output: PageUpdateOut }
-  /** Writes the applied slicer selections and changed filters into the report without an undo step, so a save keeps them and one undo still reverts the last real edit; refused when persistent filters are off. */
+  /** Writes applied slicer selections and changed filters into the report without an undo step, so a save keeps them and undo reverts the last real edit; refused when persistent filters are off. */
   'report.state.persist': { params: PersistStateParams; output: PersistStateOut }
   /** Applies a group of document edits atomically as one undoable history step. */
   'doc.applyEdits': { params: ApplyEditsParams; output: DocumentEditOut }
@@ -9366,7 +9366,7 @@ export function makeOps<O = undefined>(run: OpsRunner<O>) {
     reportBookmarkAdd: (params: BookmarkAddParams, options?: O) => run('report.bookmark.add', params, options),
     /** Sets a page's size, background color and wallpaper color as one undoable edit. */
     reportPageUpdate: (params: UpdatePageParams, options?: O) => run('report.page.update', params, options),
-    /** Writes the applied slicer selections and changed filters into the report without an undo step, so a save keeps them and one undo still reverts the last real edit; refused when persistent filters are off. */
+    /** Writes applied slicer selections and changed filters into the report without an undo step, so a save keeps them and undo reverts the last real edit; refused when persistent filters are off. */
     reportStatePersist: (params: PersistStateParams, options?: O) => run('report.state.persist', params, options),
     /** Applies a group of document edits atomically as one undoable history step. */
     docApplyEdits: (params: ApplyEditsParams, options?: O) => run('doc.applyEdits', params, options),
