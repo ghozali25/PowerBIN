@@ -30,7 +30,7 @@
     type HoverPoint,
   } from '../lib/animated'
   import { FX_IDS, startEffect } from '../lib/fx'
-  import { shownAfterFetch } from '../lib/canvasEdit'
+  import { shownAfterFetch, visualFieldsKey } from '../lib/canvasEdit'
 
   // One visual drawn in Animated style over its fidelity rectangle. Data is
   // the engine's summarized visual data (filters/slicers applied), refetched
@@ -746,7 +746,7 @@
     const fmtMap = formats
     // A pure resize (dragging a visual, rotating the phone) debounces the
     // refetch instead of firing one per pixel; data changes fetch at once.
-    const fieldsKey = fields.map((f) => `${f.role ?? ''}:${f.field ?? f.displayName}:${f.kind ?? ''}`).join(',')
+    const fieldsKey = visualFieldsKey(fields)
     const fetchKey = animatedRenderKey({ generation, styleVersion, retrySeq, viewportSeq, chart, effect, gaugeVariant: variant, design, theme, utilities: utils, visualName, fieldsKey, preserveOrder: sortChanged })
     const resizeOnly = fetchKey === lastFetchKey
     lastFetchKey = fetchKey
@@ -765,7 +765,7 @@
     const replayToken = resizeOnly || filterOnly ? lastReplayToken : mine
     lastReplayToken = replayToken
     let timer: ReturnType<typeof setTimeout> | null = null
-    const start = (attempt = 0) => { void backend.visualDataCsv(reportId, pageId, visualName, generation).then((r) => {
+    const start = (attempt = 0) => { void backend.visualDataCsv(reportId, pageId, visualName, generation, `${fieldsKey}|${sortChanged ? 'sorted' : ''}`).then((r) => {
       if (mine !== seq) return
       // Labels without the bound measure are not ready: hold the skeleton
       // (or the previous true chart) and refetch, never draw Count=1.
@@ -875,7 +875,12 @@
           if (fxId && fxCanvas) stopFx = startEffect(fxCanvas, fxId, data, { width, height, title, pal, pointer: () => fxPointer })
         })
       }
-      if (!svgForced && !fxChart && !effect && bklitFits(chart, data)) {
+      // Warm Glow is overlay-only (lib/fx.ts draws no geometry or
+      // labels), so it rides over the bklit island and the island
+      // legend stays; the other effects redraw aligned geometry and
+      // still need the SVG path.
+      const overlayEffect = effect === 'fx-glow'
+      if (!svgForced && !fxChart && (!effect || overlayEffect) && bklitFits(chart, data)) {
         void (async () => {
           try {
             await import('../bklit/bklit.css')
@@ -978,6 +983,8 @@
             const catalogOpts = { title, theme, palette: pal, background: themeDef2.bg }
             lastCatalog = { chart, data: payload, design: design ?? 'Default', replayToken, opts: catalogOpts, labels, cellFirst }
             if (api?.renderCatalog(reactHost, chart, payload, design ?? 'Default', replayToken, catalogOpts)) {
+              if (overlayEffect && fxCanvas)
+                stopFx = startEffect(fxCanvas, 'fx-glow', data, { width, height, title, pal, pointer: () => fxPointer })
               return
             }
             lastCatalog = null
@@ -1171,7 +1178,7 @@
       </div>
     {/if}
 
-    {#if svg && (chartId === 'globe' || chartId === 'globebklit')}
+    {#if svg && svg.includes('data-facing-panel')}
       <button type="button" class="facing-toggle" aria-label={facingOpen ? 'Hide facing viewer panel' : 'Show facing viewer panel'}
         onclick={(e) => { e.stopPropagation(); facingOpen = !facingOpen }}>{facingOpen ? '×' : 'Facing viewer'}</button>
     {/if}

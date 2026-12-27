@@ -1,7 +1,7 @@
 <script lang="ts">
   import Modal from './Modal.svelte'
   import type { RecoveryJournal } from '../lib/backend'
-  import { baseName, formatTimestamp, plural } from '../lib/format'
+  import { cleanFileName, cleanPathForDisplay, formatTimestamp, plural } from '../lib/format'
 
   // Document recovery: unsaved edits left by a session that ended without saving (PowerBIN
   // stopped unexpectedly), as Power BI Desktop offers after a crash. Restore reopens the file
@@ -24,7 +24,7 @@
     onclose: () => void
   } = $props()
 
-  const fileName = (path: string | null | undefined) => (path ? baseName(path) : 'Unknown file')
+  const fileName = (path: string | null | undefined) => (path ? cleanFileName(path) : 'Unknown file')
 
   function blocker(j: RecoveryJournal): string | null {
     if (j.problem) return j.problem
@@ -42,7 +42,7 @@
       <li>
         <div class="info">
           <strong>{fileName(j.path)}</strong>
-          <span class="path" title={j.path ?? ''}>{j.path ?? ''}</span>
+          <span class="path" title={j.path ? cleanPathForDisplay(j.path) : ''}>{j.path ? cleanPathForDisplay(j.path) : ''}</span>
           <span class="meta">
             {plural(j.edits, 'unsaved edit')}{#if j.lastEdit}; last: {j.lastEdit}{/if}{#if updated}; {updated}{/if}
           </span>
