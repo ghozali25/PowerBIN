@@ -1928,8 +1928,8 @@ async fn query_reduction_and_page_measure_filters() {
 }
 
 /// `report.state.persist` writes the applied slicer selection into the
-/// report: one undoable edit that a save keeps; refused when the report
-/// disables persistent filters.
+/// report without an undo step, so a save keeps it and undo stays reserved
+/// for real edits; refused when the report disables persistent filters.
 #[tokio::test(flavor = "multi_thread")]
 async fn reading_state_is_saved_with_the_report() {
     let dir = tmp_dir("pbi-ops-persist-");
@@ -1937,7 +1937,6 @@ async fn reading_state_is_saved_with_the_report() {
     let r = Runner::new();
     let doc = r.open(json!({"path": pbip})).await;
     let has = |page: &Value, text: &str| page["svg"].as_str().unwrap().contains(text);
-    let all = format!(">{MINI_TOTAL}<");
 
     // Nothing to save yet.
     r.run("canvas.render", json!({"docId": doc})).await;
@@ -1965,14 +1964,16 @@ async fn reading_state_is_saved_with_the_report() {
         "the selection is the saved one now"
     );
 
-    // Undo: the saved selection is the old one again; the reader's stays.
-    r.run("doc.undo", json!({"docId": doc})).await;
+    // Persisting is not an undo step: with no real edit before it, undo has
+    // nothing to revert and the saved selection stays the default.
+    let err = r
+        .try_run("doc.undo", json!({"docId": doc}))
+        .await
+        .unwrap_err();
+    assert!(err.message.contains("nothing to undo"), "{err:?}");
     let page = r.run("canvas.render", json!({"docId": doc})).await;
     assert!(has(&page, ">610<"));
-    assert_eq!(page["isDefault"], false);
-    let reset = r.run("canvas.reset", json!({"docId": doc})).await;
-    assert!(has(&reset, &all));
-    r.run("doc.redo", json!({"docId": doc})).await;
+    assert_eq!(page["isDefault"], true);
     let reset = r.run("canvas.reset", json!({"docId": doc})).await;
     assert!(has(&reset, ">610<"), "reset goes to the saved selection");
 
