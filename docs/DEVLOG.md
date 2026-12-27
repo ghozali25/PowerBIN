@@ -5,6 +5,25 @@ every wave or merged change ([AGENTS.md §9](../AGENTS.md#9-dev-log)); details l
 the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by short hash
 (`git show <hash>`) once it is known; the entries below predate the current history and carry none.
 
+## 2026-12-28
+
+### Round-nine retest fixes (live 75b718c), areas A+B+C merged
+- **What**: measure display format re-applied client-side when the
+  backend returns raw text after reload; Enter-data paste handled
+  at dialog level (TSV from any focus); data-status reads sequenced
+  newest-wins and rows>0 counts as loaded. Geo utility overlay
+  filtered to legend/tooltip/callout/axes/brush, geo-island
+  watchdog falls back to SVG map, choropleth non-geo ranked list;
+  Warm Glow softer, no ring, preserved across chart changes;
+  selected gallery tile soft tint. HistoryGate holds fresh undo
+  labels through a failing newer refresh (wired in App, parallel
+  with view reload); canvas load gate kills the double paint and
+  new slicers get focus/selection immediately; dropdown reopen
+  deduped so Updating no longer closes it.
+- **Numbers**: app tests 401/401, svelte-check 0 errors.
+- **Open**: PBIX write-back still drops model edits (measure
+  format) on reload — DataModel is kept as-is; needs save-area work.
+
 ## 2026-12-27
 
 ### Round-eight retest fixes (live 533aa3e), areas A+B+C merged
