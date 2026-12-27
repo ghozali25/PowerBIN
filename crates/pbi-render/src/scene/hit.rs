@@ -24,6 +24,9 @@ pub enum HitKind {
     Visual,
     /// A data point (bar, slice, marker, table cell row, …).
     DataPoint { series: usize, index: usize },
+    /// A legend item: series `series` of a legend-field visual, clicked
+    /// without a category (cross-filters that legend value alone).
+    Legend { series: usize },
     /// A slicer item (list row, dropdown entry, tile).
     SlicerItem { index: usize },
     /// An action button (`actionButton`).
@@ -57,6 +60,9 @@ impl<'de> Deserialize<'de> for HitId {
                 series: index("series")?,
                 index: index("index")?,
             },
+            "legend" => HitKind::Legend {
+                series: index("series")?,
+            },
             "slicerItem" => HitKind::SlicerItem {
                 index: index("index")?,
             },
@@ -67,7 +73,14 @@ impl<'de> Deserialize<'de> for HitId {
             other => {
                 return Err(D::Error::unknown_variant(
                     other,
-                    &["visual", "dataPoint", "slicerItem", "button", "navItem"],
+                    &[
+                        "visual",
+                        "dataPoint",
+                        "legend",
+                        "slicerItem",
+                        "button",
+                        "navItem",
+                    ],
                 ));
             }
         };
@@ -90,6 +103,13 @@ impl HitId {
         Self {
             visual: visual.into(),
             kind: HitKind::DataPoint { series, index },
+        }
+    }
+
+    pub fn legend(visual: impl Into<String>, series: usize) -> Self {
+        Self {
+            visual: visual.into(),
+            kind: HitKind::Legend { series },
         }
     }
 
@@ -116,7 +136,8 @@ impl HitId {
 
     /// Compact form used for the SVG `data-hit` attribute:
     /// `<visual>|visual`, `<visual>|dataPoint|<series>|<index>`,
-    /// `<visual>|slicerItem|<index>`, `<visual>|button`,
+    /// `<visual>|legend|<series>`, `<visual>|slicerItem|<index>`,
+    /// `<visual>|button`,
     /// `<visual>|navItem|<index>`. `%` and `|` in the
     /// visual name are percent-encoded.
     pub fn encode(&self) -> String {
@@ -124,6 +145,7 @@ impl HitId {
         match &self.kind {
             HitKind::Visual => format!("{visual}|visual"),
             HitKind::DataPoint { series, index } => format!("{visual}|dataPoint|{series}|{index}"),
+            HitKind::Legend { series } => format!("{visual}|legend|{series}"),
             HitKind::SlicerItem { index } => format!("{visual}|slicerItem|{index}"),
             HitKind::Button => format!("{visual}|button"),
             HitKind::NavItem { index } => format!("{visual}|navItem|{index}"),
@@ -143,6 +165,9 @@ impl HitId {
             "dataPoint" => HitKind::DataPoint {
                 series: parts.next()?.parse().ok()?,
                 index: parts.next()?.parse().ok()?,
+            },
+            "legend" => HitKind::Legend {
+                series: parts.next()?.parse().ok()?,
             },
             "slicerItem" => HitKind::SlicerItem {
                 index: parts.next()?.parse().ok()?,
@@ -178,6 +203,7 @@ mod tests {
         let ids = [
             HitId::visual("abc"),
             HitId::data_point("a|b%c", 2, 7),
+            HitId::legend("v", 1),
             HitId::slicer_item("s", 3),
             HitId::button("btn"),
             HitId::nav_item("nav", 4),
@@ -189,6 +215,7 @@ mod tests {
         assert_eq!(HitId::data_point("v", 1, 2).encode(), "v|dataPoint|1|2");
         assert_eq!(HitId::decode("v|nope"), None);
         assert_eq!(HitId::decode("v|dataPoint|x|1"), None);
+        assert_eq!(HitId::legend("v", 1).encode(), "v|legend|1");
         assert_eq!(HitId::decode("v|button|extra"), None);
         let json = serde_json::to_string(&HitId::data_point("v", 1, 2)).unwrap();
         assert_eq!(
