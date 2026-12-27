@@ -68,6 +68,7 @@
     onpointclick,
     selectedPoint = null,
     selectedPoints = null,
+    sortChanged = false,
   }: {
     reportId: number
     pageId: number
@@ -90,6 +91,8 @@
     selectedPoint?: number | null
     /** Ctrl/shift multi-select cross-filter points (data indices). */
     selectedPoints?: number[] | null
+    /** A user sort override is active: keep the backend row order. */
+    sortChanged?: boolean
   } = $props()
 
   let styleVersion = $state(0)
@@ -739,7 +742,8 @@
     const fmtMap = formats
     // A pure resize (dragging a visual, rotating the phone) debounces the
     // refetch instead of firing one per pixel; data changes fetch at once.
-    const fetchKey = animatedRenderKey({ generation, styleVersion, retrySeq, viewportSeq, chart, effect, gaugeVariant: variant, design, theme, utilities: utils, visualName })
+    const fieldsKey = fields.map((f) => `${f.role ?? ''}:${f.field ?? f.displayName}:${f.kind ?? ''}`).join(',')
+    const fetchKey = animatedRenderKey({ generation, styleVersion, retrySeq, viewportSeq, chart, effect, gaugeVariant: variant, design, theme, utilities: utils, visualName, fieldsKey, preserveOrder: sortChanged })
     const resizeOnly = fetchKey === lastFetchKey
     lastFetchKey = fetchKey
     // Count-up/entrance only on first load and style/chart changes.
@@ -797,7 +801,7 @@
       }
       const pal = (ANIMATED_THEMES[theme ?? 'Default'] ?? ANIMATED_THEMES.Default).pal
       lastData = data
-      points = hoverPoints(chart, data, { design, height, width, title, formats: fmtMap, palette: pal })
+      points = hoverPoints(chart, data, { design, height, width, title, formats: fmtMap, palette: pal, preserveOrder: sortChanged })
       clearHover()
       pointsChart = chart
       pointsDesign = design
@@ -805,7 +809,7 @@
       const sameChart = lastRenderedChart === chart
       let svgStr: string
       try {
-        svgStr = renderAnimated(chart, data, { width, height, title, effect, gaugeVariant: variant, design, theme, formats: fmtMap, utilities: utils, brushRange: untrack(() => brushRange), expectSeries: !visualDataReady(chart, fields, { labels: data.labels, series: [], headers: data.headers, rows: data.rows }) })
+        svgStr = renderAnimated(chart, data, { width, height, title, effect, gaugeVariant: variant, design, theme, formats: fmtMap, utilities: utils, brushRange: untrack(() => brushRange), expectSeries: !visualDataReady(chart, fields, { labels: data.labels, series: [], headers: data.headers, rows: data.rows }), preserveOrder: sortChanged })
       } catch {
         unmountIsland()
         clearFx()
@@ -884,7 +888,7 @@
               return mon >= 0 ? (yr ? Number(yr[1]) : 0) * 12 + mon + 1 : null
             }
             const keys = data.labels.map((l) => tkey(String(l)))
-            const order = keys.length > 1 && keys.every((k) => k !== null)
+            const order = !sortChanged && keys.length > 1 && keys.every((k) => k !== null)
               ? data.labels.map((_, i) => i).sort((a, b) => (keys[a]! - keys[b]!) || a - b)
               : data.labels.map((_, i) => i)
             const labels = order.map((i) => data.labels[i])
@@ -1009,7 +1013,8 @@
       if (legendEl && onpointclick) {
         const li = Number(legendEl.getAttribute('data-legend-index'))
         const lpt = points.find((p) => p.index === li)
-        if (Number.isFinite(li)) { e.stopPropagation(); onpointclick(li, { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey }, lpt?.label); return }
+        const legendLabel = legendEl.getAttribute('data-legend-label') ?? lpt?.label
+        if (Number.isFinite(li) && li >= 0) { e.stopPropagation(); onpointclick(li, { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey }, legendLabel); return }
       }
       if ((e.target as Element).closest('button, a, select, input, [role="button"]')) { e.stopPropagation(); return }
       if (!onpointclick || !points.length || !host) return
