@@ -3298,10 +3298,34 @@ fn apply_click(
             };
             let mut state = entry.state.clone();
             state.selected_points = match point {
-                Some(point) => {
-                    next_points(state.selected_points.take(), &visual.name, point, mods.ctrl)
-                }
+                Some(point) => next_points(
+                    state.selected_points.take(),
+                    &visual.name,
+                    point,
+                    mods.ctrl || mods.shift,
+                ),
                 // Totals and cells without a group clear the selection.
+                None => state
+                    .selected_points
+                    .take()
+                    .filter(|p| p.source != visual.name),
+            };
+            changed |= entry.set_state(state);
+        }
+        HitKind::Legend { series } => {
+            // Legend item click: cross-filter the legend value alone
+            // (no category), toggle on re-click, Ctrl/Shift adds.
+            let Some(point) = legend_point(entry, visual, *series)? else {
+                return Ok((changed, action));
+            };
+            let mut state = entry.state.clone();
+            state.selected_points = match point {
+                Some(point) => next_points(
+                    state.selected_points.take(),
+                    &visual.name,
+                    point,
+                    mods.ctrl || mods.shift,
+                ),
                 None => state
                     .selected_points
                     .take()
@@ -3660,6 +3684,43 @@ fn data_point(
         }
     }
     Ok(Some(point))
+}
+
+/// The legend value of series `series` as a point (legend field only,
+/// no category), in today's field names. `None` when the visual has no
+/// data, `Some(None)` when the series is a measure, not a legend value.
+fn legend_point(
+    entry: &PageEntry,
+    visual: &Visual,
+    series: usize,
+) -> Result<Option<Option<Vec<PointField>>>, OpError> {
+    let last = entry.last()?;
+    let Some(dv) = last.dataview(&visual.name) else {
+        return Ok(None);
+    };
+    let seen = last.page.visual(&visual.name).unwrap_or(visual);
+    let mut point = legend_fields(seen, dv, series);
+    if let Some(fields) = &mut point
+        && !Arc::ptr_eq(&last.model, &entry.names)
+    {
+        for rename in renames_between(&last.model, &entry.names) {
+            for f in fields.iter_mut() {
+                rename.apply_to_field(&mut f.field);
+            }
+        }
+    }
+    Ok(Some(point))
+}
+
+fn legend_fields(visual: &Visual, dv: &DataView, series: usize) -> Option<Vec<PointField>> {
+    if !charts::handles(&visual.visual_type) {
+        return None;
+    }
+    let chart = ChartData::from_dataview(dv);
+    let meta = chart.series_meta.as_ref()?;
+    let value = chart.series.get(series)?.series_value.clone()?;
+    let field = field_of(visual, meta)?;
+    Some(vec![PointField { field, value }])
 }
 
 /// The points a drillthrough from data point hit `hit` uses: the visual's
