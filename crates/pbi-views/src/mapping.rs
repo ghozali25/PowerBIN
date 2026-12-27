@@ -485,6 +485,7 @@ fn page(p: &pbi_model::Page, model: Option<&Model>) -> PageDto {
 }
 
 fn visual(v: &Visual, model: Option<&Model>) -> VisualDto {
+    let selection = slicer_selection(v);
     VisualDto {
         id: id(v.id),
         name: v.name.clone(),
@@ -516,7 +517,52 @@ fn visual(v: &Visual, model: Option<&Model>) -> VisualDto {
             .collect(),
         slicer_mode: slicer_mode(v),
         sync_group: sync_group(v),
+        slicer_selection: selection.as_ref().map(|(values, _)| values.clone()),
+        slicer_selection_inverted: selection.is_some_and(|(_, inverted)| inverted),
     }
+}
+
+/// The saved categorical selection of a slicer: `(values, inverted)` from
+/// `objects.general[].properties.filter.filter.Where[].Condition`, an `In`
+/// (selected) or `Not(In)` (excluded) over literal tuples. Values are the
+/// first field of each tuple as display text (`2025`, `North`, `(Blank)`);
+/// range/relative conditions and unreadable shapes are `None` (the canvas
+/// render remains the authority and hydrates those).
+fn slicer_selection(v: &Visual) -> Option<(Vec<String>, bool)> {
+    if !v.visual_type.to_lowercase().contains("slicer") {
+        return None;
+    }
+    let entries = v.objects.get("general")?.as_array()?;
+    let filter = entries
+        .iter()
+        .filter(|e| e.get("selector").is_none())
+        .find_map(|e| e.pointer("/properties/filter/filter"))?;
+    let condition = filter.pointer("/Where/0/Condition")?;
+    let (inner, inverted) = match condition.get("Not") {
+        Some(not) => (not, true),
+        None => (condition, false),
+    };
+    let rows = inner.pointer("/In/Values")?.as_array()?;
+    let mut values = Vec::with_capacity(rows.len());
+    for row in rows {
+        let lit = row.as_array()?.first()?;
+        let raw = lit.pointer("/Literal/Value")?.as_str()?;
+        let text = match Literal::new(raw).value().ok()? {
+            LiteralValue::Text(t) | LiteralValue::DateTime(t) => t,
+            LiteralValue::Integer(n) => n.to_string(),
+            LiteralValue::Double(n) | LiteralValue::Decimal(n) => {
+                if n.fract() == 0.0 && n.abs() < 1e15 {
+                    format!("{}", n as i64)
+                } else {
+                    n.to_string()
+                }
+            }
+            LiteralValue::Boolean(b) => b.to_string(),
+            LiteralValue::Null => "(Blank)".to_owned(),
+        };
+        values.push(truncate(&text, MAX_TITLE_CHARS));
+    }
+    Some((values, inverted))
 }
 
 /// The slicer mode literal (`objects.data[0].properties.mode`), e.g.
@@ -1748,5 +1794,46 @@ mod tests {
         );
         v.objects = Value::Null;
         assert_eq!(visual_title(&v), None);
+    }
+
+    #[test]
+    fn slicer_selection_reads_saved_filter_values() {
+        let objects = |condition: Value| {
+            serde_json::json!({
+                "general": [{"properties": {"filter": {"filter": {
+                    "Version": 2,
+                    "From": [{"Name": "s", "Entity": "Sales", "Type": 0}],
+                    "Where": [{"Condition": condition}]
+                }}}}]
+            })
+        };
+        let lit = |raw: &str| serde_json::json!({"Literal": {"Value": raw}});
+        let mut v = Visual {
+            visual_type: "slicer".into(),
+            objects: objects(serde_json::json!({"In": {
+                "Expressions": [],
+                "Values": [[lit("2025")], [lit("'North'")], [lit("null")]]
+            }})),
+            ..Visual::default()
+        };
+        assert_eq!(
+            slicer_selection(&v),
+            Some((vec!["2025".into(), "North".into(), "(Blank)".into()], false))
+        );
+        // Inverted ("select all" minus …) and non-categorical conditions.
+        v.objects = objects(serde_json::json!({"Not": {"In": {
+            "Expressions": [], "Values": [[lit("2024")]]
+        }}}));
+        assert_eq!(slicer_selection(&v), Some((vec!["2024".into()], true)));
+        v.objects = objects(serde_json::json!({"Between": {}}));
+        assert_eq!(slicer_selection(&v), None);
+        v.objects = Value::Null;
+        assert_eq!(slicer_selection(&v), None);
+        // Non-slicers never seed a selection.
+        v.visual_type = "card".into();
+        v.objects = objects(serde_json::json!({"In": {
+            "Expressions": [], "Values": [[lit("2025")]]
+        }}));
+        assert_eq!(slicer_selection(&v), None);
     }
 }

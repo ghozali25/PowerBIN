@@ -571,6 +571,13 @@ pub struct VisualDto {
     pub slicer_mode: Option<String>,
     /// Sync group name (`syncGroup.groupName`) of a synced slicer, else `None`.
     pub sync_group: Option<String>,
+    /// Saved slicer selection values (display text, one per selected tuple's
+    /// first field) from `objects.general.filter`, so the viewer shows the
+    /// restored selection at once instead of flashing unselected/All while
+    /// the page hydrates. `None`: no saved categorical selection.
+    pub slicer_selection: Option<Vec<String>>,
+    /// The saved selection is inverted ("select all" minus these values).
+    pub slicer_selection_inverted: bool,
 }
 
 /// What a projected field refers to.
