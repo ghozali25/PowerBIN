@@ -321,6 +321,25 @@ pub struct ChartData {
     pub truncated: bool,
 }
 
+/// Display label of a value field. A distinct-count implicit measure
+/// keeps Power BI's native `Count of X` label (and an editor-created
+/// one may carry only the column name); both read as a plain count, so
+/// name the aggregation the data actually performs. A user-renamed
+/// label is left alone.
+fn measure_label(meta: &ColumnMeta) -> String {
+    if meta.source.aggregation == Some(pbi_model::AggregationFunction::DistinctCount) {
+        if let Some(rest) = meta.display_name.strip_prefix("Count of ") {
+            return format!("Distinct count of {rest}");
+        }
+        if meta.source.property.as_deref() == Some(meta.display_name.as_str())
+            || meta.display_name.is_empty()
+        {
+            return format!("Distinct count of {}", meta.display_name);
+        }
+    }
+    meta.display_name.clone()
+}
+
 fn cell_label(c: Option<&CellValue>) -> String {
     match c {
         Some(c) if !c.formatted.is_empty() => c.formatted.clone(),
@@ -382,10 +401,13 @@ impl ChartData {
         };
         let mut series = Vec::new();
         for (column, vc) in cat.values.iter().enumerate().take(MAX_SERIES) {
-            let is_secondary =
-                has_role(vc.meta_idx, &secondary) && !has_role(vc.meta_idx, &primary);
+            // The same field bound to both `Y` and `Y2` (columns and
+            // the line of a combo) is planned as one column carrying
+            // both roles; it must still draw twice, once per axis.
+            let in_primary = has_role(vc.meta_idx, &primary);
+            let in_secondary = has_role(vc.meta_idx, &secondary);
             let wanted = if any_known {
-                has_role(vc.meta_idx, &primary) || is_secondary
+                in_primary || in_secondary
             } else {
                 !has_role(vc.meta_idx, &["Tooltips"])
             };
@@ -395,12 +417,13 @@ impl ChartData {
             let Some(meta) = dv.meta(vc.meta_idx) else {
                 continue;
             };
+            let label = measure_label(meta);
             let name = match &vc.series {
                 Some(s) if multi_measure => {
-                    format!("{} {}", cell_label(Some(s)), meta.display_name)
+                    format!("{} {}", cell_label(Some(s)), label)
                 }
                 Some(s) => cell_label(Some(s)),
-                None => meta.display_name.clone(),
+                None => label.clone(),
             };
             let number = |cells: &[CellValue]| -> Vec<Option<f64>> {
                 (0..n)
@@ -415,7 +438,7 @@ impl ChartData {
             };
             let values = number(&vc.values);
             let highlights = vc.highlights.as_deref().map(number).unwrap_or_default();
-            let highlight_formatted = vc
+            let highlight_formatted: Vec<String> = vc
                 .highlights
                 .as_deref()
                 .map(|h| {
@@ -424,7 +447,7 @@ impl ChartData {
                         .collect()
                 })
                 .unwrap_or_default();
-            let formatted = (0..n)
+            let formatted: Vec<String> = (0..n)
                 .map(|i| {
                     vc.values
                         .get(i)
@@ -432,29 +455,36 @@ impl ChartData {
                         .unwrap_or_default()
                 })
                 .collect();
-            let formats = if vc.values.iter().any(|c| c.format.is_some()) {
+            let formats: Vec<Option<String>> = if vc.values.iter().any(|c| c.format.is_some()) {
                 (0..n)
                     .map(|i| vc.values.get(i).and_then(|c| c.format.clone()))
                     .collect()
             } else {
                 Vec::new()
             };
-            series.push(SeriesData {
-                name,
-                measure_name: meta.display_name.clone(),
-                query_ref: meta.query_ref.clone(),
-                format_string: meta.format_string.clone(),
-                series_value: vc.series.as_ref().map(|s| s.raw.clone()),
-                series_label: vc.series.as_ref().map(|s| cell_label(Some(s))),
-                column,
-                secondary: is_secondary,
-                values,
-                formatted,
-                formats,
-                fills: Vec::new(),
-                highlights,
-                highlight_formatted,
-            });
+            let axes: &[bool] = match (in_primary, in_secondary) {
+                (true, true) => &[false, true],
+                (false, true) => &[true],
+                _ => &[false],
+            };
+            for &is_secondary in axes {
+                series.push(SeriesData {
+                    name: name.clone(),
+                    measure_name: label.clone(),
+                    query_ref: meta.query_ref.clone(),
+                    format_string: meta.format_string.clone(),
+                    series_value: vc.series.as_ref().map(|s| s.raw.clone()),
+                    series_label: vc.series.as_ref().map(|s| cell_label(Some(s))),
+                    column,
+                    secondary: is_secondary,
+                    values: values.clone(),
+                    formatted: formatted.clone(),
+                    formats: formats.clone(),
+                    fills: Vec::new(),
+                    highlights: highlights.clone(),
+                    highlight_formatted: highlight_formatted.clone(),
+                });
+            }
         }
         Self {
             categories,
@@ -682,6 +712,17 @@ pub fn render(ctx: &VisualCtx<'_>) -> Option<Group> {
         _ => return None,
     };
     let mut data = ChartData::from_dataview(dv);
+    // Combo converted from a two-measure column chart: both measures
+    // sit in `Y`, so mark the second as the line series (see
+    // `bar::split_series`); the secondary axis title follows.
+    if matches!(kind, ChartKind::Combo(_))
+        && data.series_meta.is_none()
+        && data.series.len() == 2
+        && data.series.iter().all(|s| !s.secondary)
+        && data.series[0].query_ref != data.series[1].query_ref
+    {
+        data.series[1].secondary = true;
+    }
     data.apply_conditional(ctx.visual, dv, ctx.theme);
     let cc = ChartCtx {
         visual: ctx,

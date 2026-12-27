@@ -47,6 +47,22 @@ pub fn split_series(data: &ChartData, combo: bool) -> (Vec<usize>, Vec<usize>) {
             bars.push(i);
         }
     }
+    // A combo converted from a two-measure column chart keeps both
+    // measures in `Y` (no `Y2` projection was ever created), so the
+    // line series never drew in Fidelity while the Animated composed
+    // chart showed it. With exactly two measures and no legend field,
+    // the second is the line, as in the Animated surface. A legend
+    // split (one measure, several series values) stays columns.
+    if combo && lines.is_empty() && bars.len() == 2 && data.series_meta.is_none() {
+        let (a, b) = (bars[0], bars[1]);
+        let distinct = match (data.series.get(a), data.series.get(b)) {
+            (Some(x), Some(y)) => x.query_ref != y.query_ref,
+            _ => false,
+        };
+        if distinct {
+            lines.push(bars.pop().unwrap_or(b));
+        }
+    }
     (bars, lines)
 }
 
