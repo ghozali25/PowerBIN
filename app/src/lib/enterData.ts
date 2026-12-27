@@ -257,6 +257,35 @@ export function paste(grid: EnterDataGrid, row: number, column: number, cells: s
   return { ...next, rows }
 }
 
+/** Whether clipboard text is a table (tabs or line breaks), not one cell's text. */
+export function isTabularText(text: string): boolean {
+  return /[\t\r\n]/.test(text)
+}
+
+/**
+ * The text of a paste/drop payload. Some browsers and synthetic paste
+ * paths only fill `text`, never `text/plain`; reading only the latter
+ * made a pasted TSV table vanish (or arrive tab-stripped through the
+ * cell input, which merges every cell into one).
+ */
+export function clipboardPasteText(data: { getData(type: string): string } | null | undefined): string {
+  if (!data) return ''
+  return data.getData('text/plain') || data.getData('text')
+}
+
+/**
+ * Pastes clipboard `text` into the grid at (`row`, `column`) when it is
+ * tabular; `null` for plain single-cell text (the cell input keeps it).
+ * This is the one entry every paste path uses (the dialog-level `paste`
+ * event, `beforeinput` insertFromPaste, the input fallback), so a TSV
+ * paste parses the same wherever focus sits in the dialog.
+ */
+export function pasteTextInto(grid: EnterDataGrid, row: number, column: number, text: string): EnterDataGrid | null {
+  if (!isTabularText(text)) return null
+  const cells = parseClipboard(text)
+  return cells.length === 0 ? null : paste(grid, row, column, cells)
+}
+
 export type Move = 'next' | 'previous' | 'down' | 'up'
 
 /**
