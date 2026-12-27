@@ -463,14 +463,39 @@ pub fn auto_title(visual: &Visual) -> String {
     ];
     let join = |roles: &[&str]| -> String {
         let mut labels: Vec<&str> = Vec::new();
+        let mut owned: Vec<String> = Vec::new();
         for role in roles {
             for p in visual.projections_for(role) {
                 let l = p.label();
-                if !l.is_empty() && !labels.contains(&l) {
-                    labels.push(l);
+                if l.is_empty() {
+                    continue;
+                }
+                // Distinct count must not read as a plain count in the
+                // frame title (same rule as the in-chart measure label).
+                let distinct = matches!(
+                    &p.field,
+                    pbi_model::FieldExpr::Aggregation {
+                        function: pbi_model::AggregationFunction::DistinctCount,
+                        ..
+                    }
+                );
+                let label = if distinct {
+                    if let Some(rest) = l.strip_prefix("Count of ") {
+                        format!("Distinct count of {rest}")
+                    } else if p.display_name.is_none() {
+                        format!("Distinct count of {l}")
+                    } else {
+                        l.to_owned()
+                    }
+                } else {
+                    l.to_owned()
+                };
+                if !owned.contains(&label) {
+                    owned.push(label);
                 }
             }
         }
+        labels.extend(owned.iter().map(String::as_str));
         labels.join(" and ")
     };
     let values = join(VALUE_ROLES);
