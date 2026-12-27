@@ -6,13 +6,13 @@
   import * as backend from '../../lib/backend'
   import type { CanvasAction, FilterSpec, PageDto, RenderedPage, ReportDto, TooltipLine, TooltipPage, VisualDto } from '../../lib/backend'
   import type { CanvasInteractionOut } from '../../lib/ops'
-  import { contains, dropdownIntentAfterClick, dropdownsToReopen, parseHit, sanitizeSvg, scrollableAt, wheelPixels, type Hit } from '../../lib/canvas'
+  import { contains, dropdownIntentAfterClick, dropdownsToReopen, parseHit, sanitizeSvg, scrollableAt, shouldReopenDropdown, wheelPixels, type Hit } from '../../lib/canvas'
   import { DRILL_COMMANDS, canDrill, drillMenu, drillthroughMenu } from '../../lib/drillthrough'
   import type { DrillActionParam } from '../../lib/ops'
   import type { IconName } from '../../lib/icons'
   import type { MenuItem } from '../../lib/shell'
   import { visualKind } from '../../lib/visuals'
-  import { acceptRender, applyMoveDelta, applyResizeDelta, canvasLayers, headerShown, keyboardEdit, nextPointSelection, nudgeDeltaForKey, snapRect, SNAP_STEP, syncPointSelection, type ResizeHandle, type VisualRect } from '../../lib/canvasEdit'
+  import { acceptRender, applyMoveDelta, applyResizeDelta, CanvasLoadGate, canvasLayers, headerShown, keyboardEdit, nextPointSelection, nudgeDeltaForKey, snapRect, SNAP_STEP, syncPointSelection, type CanvasLoadKey, type ResizeHandle, type VisualRect } from '../../lib/canvasEdit'
   import { handleX, parseRangeInput, periodFor, rangeBound, rangeText, relativePeriods, snap, step, valueAt } from '../../lib/slicerRange'
   import type { RangeBound, RangeOut, RelativeAnchorArg, RelativeOut, RelativePeriodArg } from '../../lib/ops'
 
@@ -278,7 +278,10 @@
   // serialized toggle. Only Esc, the toggle button and a click outside the
   // slicer clear the intent.
   let dropdownIntent = new Set<string>()
-  let reopenAttempts = 0
+  /** Reopen toggles queued or in flight, per visual: never planned twice. */
+  const reopening = new Set<string>()
+  /** Consecutive reopen toggles that landed still closed, per visual. */
+  const reopenFailures = new Map<string, number>()
   /** Canvas mutations run one at a time, in the order the user made
    * them: a sort/clear/slicer/range/drill action that bypassed this
    * queue could execute before an earlier queued click and then be
@@ -292,25 +295,32 @@
   }
   function reconcileDropdowns(dto: RenderedPage) {
     if (readOnly || dropdownIntent.size === 0) return
-    const reopen = dropdownsToReopen(dropdownIntent, dto.interactions)
-    if (reopen.length === 0) {
-      reopenAttempts = 0
-      return
-    }
-    if (reopenAttempts >= 2) return
-    reopenAttempts += 1
+    // A render showing the intended dropdown open ends the failure run.
+    for (const visual of dropdownIntent)
+      if (dto.interactions.some((i) => i.visual === visual && i.dropdownOpen)) reopenFailures.delete(visual)
+    const reopen = dropdownsToReopen(dropdownIntent, dto.interactions, reopening)
     for (const visual of reopen) {
+      if ((reopenFailures.get(visual) ?? 0) >= 3) continue
+      reopening.add(visual)
       void enqueueCanvas(async () => {
-        if (!dropdownIntent.has(visual)) return
-        const result = await run(() => backend.canvasClick(report.id, page.id, `${visual}|button`, { ctrl: false, shift: false }))
-        if (result) accept(result.page)
+        try {
+          // Re-check at execution time: an earlier toggle (or the reader)
+          // may already have opened it, and toggling again would close it.
+          if (!rendered || !shouldReopenDropdown(dropdownIntent, rendered.interactions, visual)) return
+          const result = await run(() => backend.canvasClick(report.id, page.id, `${visual}|button`, { ctrl: false, shift: false }))
+          if (result) accept(result.page)
+          if (rendered && shouldReopenDropdown(dropdownIntent, rendered.interactions, visual))
+            reopenFailures.set(visual, (reopenFailures.get(visual) ?? 0) + 1)
+        } finally {
+          reopening.delete(visual)
+        }
       })
     }
   }
   /** Explicit close (Esc, click outside): intent first, so no reconcile reopens it. */
   function closeDropdowns() {
     dropdownIntent = new Set()
-    reopenAttempts = 0
+    reopenFailures.clear()
     return enqueueCanvas(async () => {
         accept(await run(() => backend.closePopups(report.id, page.id)))
     })
@@ -340,36 +350,74 @@
     }
   }
 
-  async function load(reportId: number, pageId: number, attempt = 0) {
+  const loadGate = new CanvasLoadGate()
+  let lastLoadStamp: string | null = null
+
+  async function load(key: CanvasLoadKey, attempt = 0) {
     const mine = ++loadSeq
-    const dto = await run(() => backend.renderPage(reportId, pageId), true)
-    if (mine !== loadSeq) return
-    if (!dto && attempt === 0) {
-      // Superseded by a render that itself returned no page (an unchanged
-      // click): nothing newer will repaint, so render once more instead
-      // of leaving the pre-edit canvas stale until the next interaction.
-      await load(reportId, pageId, 1)
-      return
+    try {
+      const dto = await run(() => backend.renderPage(key.reportId, key.pageId), true)
+      if (mine !== loadSeq) return
+      if (!dto && attempt === 0) {
+        // Superseded by a render that itself returned no page (an unchanged
+        // click): nothing newer will repaint, so render once more instead
+        // of leaving the pre-edit canvas stale until the next interaction.
+        await load(key, 1)
+        return
+      }
+      accept(dto)
+    } finally {
+      if (attempt === 0) {
+        const trailing = loadGate.finish(key)
+        if (trailing) void load(trailing)
+      }
     }
-    accept(dto)
   }
 
-  // Render on page change and whenever table data changes.
+  /** The failure banner's Try again: a fresh load of the shown page. */
+  function retryLoad() {
+    const key: CanvasLoadKey = {
+      pageKey: `${report.name}\0${page.name}`,
+      reportId: report.id,
+      pageId: page.id,
+      stamp: page.visuals.map((v) => v.name).join('\0'),
+      dataVersion,
+      stampChanged: false,
+    }
+    if (loadGate.request(key) === 'run') void load(key)
+  }
+
+  // Render on page change and whenever table data changes. Triggers are
+  // coalesced through the gate: one edit (views reload, then the data
+  // version bump) paints once instead of rendering in parallel twice.
   $effect(() => {
     const r = report.id
     const p = page.id
-    void dataVersion
+    const dv = dataVersion
+    const stamp = page.visuals.map((v) => v.name).join('\0')
+    const pageKey = `${report.name}\0${page.name}`
     if (wireframe) return
     untrack(() => {
       if (rendered && !isShown(rendered)) {
         dropdownIntent = new Set()
+        reopenFailures.clear()
         rendered = null
         tip = null
         searchEdit = null
         scrollQueue.clear()
+        lastLoadStamp = null
       }
       failure = null
-      void load(r, p)
+      const key: CanvasLoadKey = {
+        pageKey,
+        reportId: r,
+        pageId: p,
+        stamp,
+        dataVersion: dv,
+        stampChanged: lastLoadStamp !== null && lastLoadStamp !== stamp,
+      }
+      lastLoadStamp = stamp
+      if (loadGate.request(key) === 'run') void load(key)
     })
   })
 
@@ -377,7 +425,13 @@
     const dto = incoming
     if (dto)
       untrack(() => {
-        dropdownIntent = new Set()
+        // A render made elsewhere (Filters pane, reset) for this page must
+        // not close a dropdown the reader has open: intent survives and
+        // accept() reconciles it. Another page's render clears it.
+        if (!isShown(dto)) {
+          dropdownIntent = new Set()
+          reopenFailures.clear()
+        }
         accept(dto)
       })
   })
@@ -588,7 +642,7 @@
         slicerHit,
         new Set(rendered.interactions.filter((i) => i.dropdownOpen).map((i) => i.visual)),
       )
-    reopenAttempts = 0
+    reopenFailures.clear()
     void click(hit?.id ?? null, modifiers(event))
   }
 
@@ -1186,7 +1240,7 @@
     tip = null
     const { id: reportId } = report
     const { id: pageId } = page
-    if (rendered.interactions.some((i) => i.dropdownOpen)) {
+    if (dropdownIntent.size > 0 || rendered.interactions.some((i) => i.dropdownOpen)) {
       await closeDropdowns()
     } else if (rendered.selections.some((s) => s.kind === 'crossFilter')) {
       await enqueueCanvas(async () => accept(await run(() => backend.clearSelections(reportId, pageId, null))))
@@ -1218,12 +1272,26 @@
     }
   }
 
-  // Focusable visuals (keyboard navigation): visible, non-group, in tab order.
+  // Focusable visuals (keyboard navigation): visible, non-group, in tab
+  // order. Built from the page's visuals, not the render's: a visual just
+  // added (a new slicer) is selectable and keyboard-editable at once,
+  // before the render that first contains it lands.
   const focusables = $derived(
-    (rendered?.visuals ?? [])
-      .filter((v) => !v.hidden && v.rect && v.rect.width > 0 && !byName.get(v.name)?.isGroup)
-      .map((v) => ({ info: v, dto: byName.get(v.name) }))
-      .filter((v): v is { info: (typeof v)['info']; dto: VisualDto } => !!v.dto),
+    page.visuals
+      .filter((v) => !v.hidden && !v.isGroup && !v.parentGroup && v.position.width > 0 && v.position.height > 0)
+      .map((dto) => {
+        const info = visualInfo.get(dto.name)
+        return {
+          info: {
+            name: dto.name,
+            rect: info?.rect ?? dtoRect(dto),
+            title: info?.title ?? dto.title,
+            visualType: dto.visualType,
+            error: info?.error ?? null,
+          },
+          dto,
+        }
+      }),
   )
   const selectedRect = $derived(
     dragState && dragState.visualId === selectedVisualId
@@ -1238,7 +1306,7 @@
 </script>
 
 <svelte:window {onkeydown} onpointerdown={(e) => {
-  if (!rendered?.interactions.some((i) => i.dropdownOpen)) return
+  if (dropdownIntent.size === 0 && !rendered?.interactions.some((i) => i.dropdownOpen)) return
   if (pageEl && e.target instanceof Node && pageEl.contains(e.target)) return
   void closeDropdowns()
 }} />
@@ -1612,7 +1680,7 @@
         <button
           onclick={(e) => {
             e.stopPropagation()
-            void load(report.id, page.id)
+            retryLoad()
           }}>Try again</button
         >
       </div>
