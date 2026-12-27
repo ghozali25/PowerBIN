@@ -12,6 +12,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use pbi_views::dto::RecentFileDto;
+use pbi_views::mapping::clean_display_name;
 
 /// Entries kept in the list.
 pub const MAX_RECENT: usize = 20;
@@ -97,9 +98,9 @@ impl RecentFiles {
             .map(|e| {
                 let path = Path::new(&e.path);
                 RecentFileDto {
-                    file_name: path
-                        .file_name()
-                        .map_or_else(|| e.path.clone(), |n| n.to_string_lossy().into_owned()),
+                    // Clean display name: an internal timestamped storage
+                    // name must not reach File -> Recent.
+                    file_name: clean_display_name(&e.path),
                     exists: path.exists(),
                     opened_at_ms: if e.opened_at_ms.is_finite() {
                         e.opened_at_ms
@@ -181,6 +182,10 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["One.pbix", "Two.pbip"]
         );
+        // Internal timestamped storage names never reach Recent.
+        recent.add("/srv/uploads/1735689600000-FMCG.pbix");
+        assert_eq!(recent.list()[0].file_name, "FMCG.pbix");
+        recent.remove(Some("/srv/uploads/1735689600000-FMCG.pbix"));
         assert!(!list[0].exists);
         assert!(list[0].opened_at_ms > 0.0);
 

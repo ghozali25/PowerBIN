@@ -32,6 +32,34 @@ pub fn id(id: ObjectId) -> ObjectIdDto {
     u32::try_from(id.get()).unwrap_or(u32::MAX)
 }
 
+/// The name a person gave a file, without the web server's internal
+/// storage prefix. Uploads land as `<millis>-<name>` so two uploads of
+/// one name never collide; that stamp must never reach a title, Recent
+/// list, tooltip or error. Only a long digit run followed by a separator
+/// is stripped (`2026-report.pbix` keeps its prefix); a bare stamp (a
+/// draft folder) becomes `Draft`.
+#[must_use]
+pub fn clean_display_name(name_or_path: &str) -> String {
+    let base = name_or_path
+        .rsplit(['/', '\\'])
+        .find(|part| !part.is_empty())
+        .unwrap_or(name_or_path);
+    let digits = base.bytes().take_while(u8::is_ascii_digit).count();
+    if digits >= 10 {
+        let rest = &base[digits..];
+        if rest.is_empty() {
+            return "Draft".to_owned();
+        }
+        if let Some(stripped) = rest.strip_prefix(['-', '_']) {
+            let stripped = stripped.trim_start_matches(['-', '_']);
+            if !stripped.is_empty() {
+                return stripped.to_owned();
+            }
+        }
+    }
+    base.to_owned()
+}
+
 pub fn count(n: usize) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
 }
@@ -128,7 +156,9 @@ pub fn summary(opened: &OpenedDocument, doc_id: &str, info: &PathInfo) -> Docume
     DocumentSummary {
         doc_id: doc_id.to_owned(),
         path: info.path.clone(),
-        file_name: info.file_name.clone(),
+        // Display name only: `path` keeps the real (possibly timestamped
+        // storage) location the backend opens and saves through.
+        file_name: clean_display_name(&info.file_name),
         entry_kind: info.entry_kind,
         size_bytes: info.size_bytes,
         format: doc.source.format.as_str().to_owned(),
@@ -1677,6 +1707,22 @@ fn page_label(p: &pbi_model::Page) -> &str {
 mod tests {
     use super::*;
     use pbi_model::{AggregationFunction, ComparisonKind, FilterKind};
+
+    #[test]
+    fn clean_display_name_strips_only_internal_timestamp_prefixes() {
+        assert_eq!(clean_display_name("1735689600000-FMCG.pbix"), "FMCG.pbix");
+        assert_eq!(
+            clean_display_name("/srv/data/uploads/1735689600000-My Report.pbix"),
+            "My Report.pbix"
+        );
+        assert_eq!(clean_display_name("1735689600000"), "Draft");
+        assert_eq!(clean_display_name("2026-report.pbix"), "2026-report.pbix");
+        assert_eq!(
+            clean_display_name("123456789-report.pbix"),
+            "123456789-report.pbix"
+        );
+        assert_eq!(clean_display_name("FMCG.pbix"), "FMCG.pbix");
+    }
 
     fn channel() -> FieldExpr {
         FieldExpr::column("Stores", "Channel")

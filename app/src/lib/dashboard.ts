@@ -1,5 +1,6 @@
 // Pure helpers of the published viewer (DashboardView) and the reading-view
 // page tabs. No backend calls, so they are unit-tested with `node --test`.
+import { compactValue } from './displayValue.ts'
 
 /** Visual types the SVG renderer draws with a full legend / target marks.
  * Pie/donut/funnel are NOT here: their bklit island takes the full real
@@ -122,7 +123,7 @@ export function slicerOptionLabel(label: string): string {
   if (!/^-?\d+\.\d{4,}$/.test(t)) return label
   const v = Number(t)
   if (!Number.isFinite(v)) return label
-  return new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 2 }).format(v)
+  return compactValue(v)
 }
 
 export function slicerWireValue(label: string): string | number {
@@ -139,8 +140,18 @@ export function slicerWireValue(label: string): string | number {
  * them). Same-generation duplicates (mount + scroll-replay + resize)
  * still share one request.
  */
-export function visualDataKey(reportId: number, pageId: number, visual: string, generation: number): string {
-  return `${reportId}\0${pageId}\0${visual}\0${generation}`
+export function visualDataKey(
+  reportId: number,
+  pageId: number,
+  visual: string,
+  generation: number,
+  identity = '',
+): string {
+  // `identity` carries the bound-fields/sort identity: a bind, clear or
+  // sort changes the data before (or without) a generation bump the
+  // caller can see, and deduping onto the pre-action fetch painted the
+  // previous step until the next action forced a refetch.
+  return `${reportId}\0${pageId}\0${visual}\0${generation}\0${identity}`
 }
 
 /** Cancellation lane of a visual's data fetches, across generations:

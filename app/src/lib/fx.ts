@@ -229,72 +229,38 @@ function sparks(f: Frame, t: number) {
   })
 }
 
-/** Warm Glow: pulsing ember glow from the centre to each radar point. */
+/** Warm Glow: a pulsing ember glow behind the chart's own marks.
+ * Overlay only — it must never redraw chart geometry or labels: the
+ * old radar polygon over e.g. a 3-category donut read as an orange
+ * triangle, its category labels doubled the chart's, and forcing the
+ * SVG path for the effect dropped the island legend. The chart under
+ * it (island or SVG) keeps its marks, labels and legend; this only
+ * warms the centre. */
+export function drawWarmGlow(
+  ctx: Ctx, w: number, h: number, top: number, t: number,
+) {
+  const cx = w / 2
+  const cy = top + (h - top) / 2
+  const R = Math.max(24, Math.min(w, h - top) / 2 - 18)
+  const pulse = 1 + Math.sin(t * 0.002) * 0.08
+  const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, R * pulse)
+  g.addColorStop(0, 'rgba(251,191,36,.30)')
+  g.addColorStop(0.55, 'rgba(249,115,22,.14)')
+  g.addColorStop(1, 'rgba(249,115,22,0)')
+  ctx.fillStyle = g
+  ctx.beginPath()
+  ctx.arc(cx, cy, R * pulse, 0, 7)
+  ctx.fill()
+  // Soft ember ring at the glow's edge, still no geometry of its own.
+  ctx.beginPath()
+  ctx.arc(cx, cy, R * 0.82 * pulse, 0, 7)
+  ctx.strokeStyle = 'rgba(249,115,22,.18)'
+  ctx.lineWidth = 10
+  ctx.stroke()
+}
+
 function glow(f: Frame, t: number) {
-  const cats = f.vals.slice(0, 6)
-  const labels = f.labels.slice(0, 6)
-  const max = Math.max(...cats, 1)
-  const cx = f.w / 2
-  const cy = f.top + (f.h - f.top) / 2
-  const R = Math.min(f.w, f.h - f.top) / 2 - 42
-  const pt = (i: number, fr: number): [number, number] => {
-    const a = -Math.PI / 2 + (i / cats.length) * Math.PI * 2
-    return [cx + Math.cos(a) * R * fr, cy + Math.sin(a) * R * fr]
-  }
-  const pulse = 1 + Math.sin(t * 0.002) * 0.15
-  const g0 = f.ctx.createRadialGradient(cx, cy, 0, cx, cy, R * 1.05 * pulse)
-  g0.addColorStop(0, 'rgba(251,191,36,.5)')
-  g0.addColorStop(0.55, 'rgba(249,115,22,.18)')
-  g0.addColorStop(1, 'rgba(249,115,22,0)')
-  f.ctx.fillStyle = g0
-  f.ctx.beginPath()
-  f.ctx.arc(cx, cy, R * 1.05 * pulse, 0, 7)
-  f.ctx.fill()
-  ;[0.33, 0.66, 1].forEach((fr) => {
-    f.ctx.beginPath()
-    cats.forEach((_, i) => {
-      const [x, y] = pt(i, fr)
-      if (i) f.ctx.lineTo(x, y)
-      else f.ctx.moveTo(x, y)
-    })
-    f.ctx.closePath()
-    f.ctx.strokeStyle = 'rgba(23,63,95,.12)'
-    f.ctx.stroke()
-  })
-  f.ctx.beginPath()
-  cats.forEach((v, i) => {
-    const [x, y] = pt(i, 0.25 + (0.75 * v) / max)
-    if (i) f.ctx.lineTo(x, y)
-    else f.ctx.moveTo(x, y)
-  })
-  f.ctx.closePath()
-  f.ctx.fillStyle = 'rgba(249,115,22,.28)'
-  f.ctx.fill()
-  f.ctx.strokeStyle = '#f97316'
-  f.ctx.lineWidth = 2.5
-  f.ctx.shadowColor = '#f59e0b'
-  f.ctx.shadowBlur = 14
-  f.ctx.stroke()
-  f.ctx.shadowBlur = 0
-  cats.forEach((v, i) => {
-    const [x, y] = pt(i, 0.25 + (0.75 * v) / max)
-    const g = f.ctx.createRadialGradient(x, y, 0, x, y, 26 * pulse)
-    g.addColorStop(0, 'rgba(251,191,36,.85)')
-    g.addColorStop(1, 'rgba(249,115,22,0)')
-    f.ctx.fillStyle = g
-    f.ctx.beginPath()
-    f.ctx.arc(x, y, 26 * pulse, 0, 7)
-    f.ctx.fill()
-    f.ctx.fillStyle = '#f59e0b'
-    f.ctx.beginPath()
-    f.ctx.arc(x, y, 4, 0, 7)
-    f.ctx.fill()
-    const [lx, ly] = pt(i, 1.16)
-    f.ctx.fillStyle = '#64748b'
-    f.ctx.font = '11px system-ui'
-    f.ctx.textAlign = 'center'
-    f.ctx.fillText(String(labels[i] ?? ''), lx, ly + 4)
-  })
+  drawWarmGlow(f.ctx, f.w, f.h, f.top, t)
 }
 
 const DRAW: Record<string, (f: Frame, t: number) => void> = {

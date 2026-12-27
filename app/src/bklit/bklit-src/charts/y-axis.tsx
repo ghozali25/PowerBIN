@@ -15,6 +15,7 @@ import {
   useYScale,
 } from "./chart-context";
 import { crosshairTickOpacity, subscribeCrosshair } from "./crosshair-store";
+import { axisFormatterFor } from "../../../lib/displayValue";
 import { resolveReferenceDataRange } from "./reference-area-geometry";
 import type { YAxisOrientation } from "./y-axis-scales";
 import { normalizeYAxisId } from "./y-axis-scales";
@@ -174,12 +175,13 @@ const YAxisInner = memo(function YAxisInner({
   );
 
   const ticks = useMemo(() => {
+    const axisFormat = axisFormatterFor(formatValue, tickValues);
     return tickValues.map((value) => {
       const y = (yScale(value) ?? 0) + margin.top;
       return {
         value,
         y,
-        label: formatLabel(value, formatLargeNumbers, formatValue),
+        label: formatLabel(value, formatLargeNumbers, axisFormat),
         labelColor: resolveTickLabelColor(
           y - margin.top,
           axisId,

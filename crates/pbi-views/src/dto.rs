@@ -131,6 +131,42 @@ pub enum OpenLoad {
     Query,
 }
 
+impl OpenLoad {
+    /// What to load on open, as Power BI Desktop does: a PBIX/ABF its saved
+    /// (embedded) data, a PBIP its local data cache, a PBIT a refresh; a
+    /// PBIP without a cache and a document without a local model stay
+    /// empty. The format decides for embedded files, not only whether the
+    /// model came from the ABF archive: a PBIX whose schema was read from
+    /// another entry still carries its data in the file, and reporting
+    /// `None` for it stranded the UI on "No data" until a manual Refresh.
+    #[must_use]
+    pub fn for_document(
+        format: &pbi_model::SourceFormat,
+        embedded: bool,
+        has_cache: bool,
+        local_model: bool,
+        tables: u32,
+    ) -> Self {
+        use pbi_model::SourceFormat;
+        if !local_model || tables == 0 {
+            Self::None
+        } else if embedded
+            || matches!(
+                format,
+                SourceFormat::Pbix | SourceFormat::Abf | SourceFormat::PowerPivot
+            )
+        {
+            Self::Embedded
+        } else if has_cache {
+            Self::Cache
+        } else if *format == SourceFormat::Pbit {
+            Self::Query
+        } else {
+            Self::None
+        }
+    }
+}
+
 /// The local data cache of a PBIP: Power BI Desktop's last refreshed data.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -962,4 +998,42 @@ pub struct OpsCommandDto {
     pub long_running: bool,
     pub agent_safe: bool,
     pub writes_files: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::OpenLoad;
+    use pbi_model::SourceFormat;
+
+    #[test]
+    fn open_load_pbix_is_embedded_even_without_abf_model_source() {
+        assert_eq!(
+            OpenLoad::for_document(&SourceFormat::Pbix, false, false, true, 3),
+            OpenLoad::Embedded
+        );
+        assert_eq!(
+            OpenLoad::for_document(&SourceFormat::Abf, false, false, true, 1),
+            OpenLoad::Embedded
+        );
+        assert_eq!(
+            OpenLoad::for_document(&SourceFormat::Pbip, false, true, true, 2),
+            OpenLoad::Cache
+        );
+        assert_eq!(
+            OpenLoad::for_document(&SourceFormat::Pbip, false, false, true, 2),
+            OpenLoad::None
+        );
+        assert_eq!(
+            OpenLoad::for_document(&SourceFormat::Pbit, false, false, true, 2),
+            OpenLoad::Query
+        );
+        assert_eq!(
+            OpenLoad::for_document(&SourceFormat::Pbix, true, false, false, 3),
+            OpenLoad::None
+        );
+        assert_eq!(
+            OpenLoad::for_document(&SourceFormat::Pbix, true, false, true, 0),
+            OpenLoad::None
+        );
+    }
 }

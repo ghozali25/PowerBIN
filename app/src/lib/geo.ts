@@ -132,3 +132,37 @@ export function declutterLabels<T extends { x: number; y: number; value: number;
 export function geoCoverage(total: number, matched: number): boolean {
   return total > 0 && matched > 0 && matched * 2 >= total
 }
+
+export interface GeoFallbackRow {
+  label: string
+  value: number
+  /** Source row index for cross-filter (data-legend-index). */
+  sourceIndex: number
+  /** Share of the total magnitude, 0..1. */
+  share: number
+  /** Bar length as a fraction of the largest magnitude, 0..1. */
+  bar: number
+}
+
+/**
+ * Rows for the honest non-geographic globe/choropleth fallback:
+ * ranked largest-first with share + bar fractions, source index kept
+ * per row so a click cross-filters the real category. Shared by the
+ * island list and the SVG fallback so both render the same list —
+ * never an empty sphere/tile with invented pins.
+ */
+export function geoFallbackRows(
+  entries: { label: string; value: number; sourceIndex: number }[],
+): GeoFallbackRow[] {
+  const total = entries.reduce((s, e) => s + Math.abs(e.value), 0)
+  const max = Math.max(...entries.map((e) => Math.abs(e.value)), 0)
+  return [...entries]
+    .sort((a, b) => Math.abs(b.value) - Math.abs(a.value) || a.sourceIndex - b.sourceIndex)
+    .map((e) => ({
+      label: e.label,
+      value: e.value,
+      sourceIndex: e.sourceIndex,
+      share: total > 0 ? Math.abs(e.value) / total : 0,
+      bar: max > 0 ? Math.abs(e.value) / max : 0,
+    }))
+}

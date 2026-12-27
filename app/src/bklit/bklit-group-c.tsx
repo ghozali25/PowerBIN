@@ -5,7 +5,7 @@
    Each renderer fills its parent; labels stay inside via chart margins. */
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { compactValue } from "../lib/displayValue";
-import { geoCoverage, geocodePlace, normalizePlace, parsePlaceLabel, sphericalCentre, type PlaceCandidate } from "../lib/geo";
+import { geoCoverage, geoFallbackRows, geocodePlace, normalizePlace, parsePlaceLabel, sphericalCentre, type PlaceCandidate } from "../lib/geo";
 import { BarChart } from "./bklit-src/charts/bar-chart";
 import { Bar } from "./bklit-src/charts/bar";
 import { BarTick, BarWhisker } from "./bklit-src/charts/bar-whisker";
@@ -1655,6 +1655,56 @@ function UnmatchedNote({ d, unmatched }: {
     </div>
   );
 }
+/** Honest list for non-geographic globe/choropleth categories:
+ * ranked bars filling the tile (never an empty map/sphere), share +
+ * value per row, selected row highlighted, click cross-filters the
+ * real category via data-legend-index. */
+function NonGeoList({ d, note }: { d: Data; note: string }) {
+  const rows = geoFallbackRows((d.rows ?? []).map((r, i) => ({
+    label: r.label, value: r.values[0] ?? 0, sourceIndex: i,
+  })));
+  const sel = selSet(d);
+  const total = (d.rows ?? []).reduce((sum, r) => sum + (r.values[0] ?? 0), 0);
+  return (
+    <div data-geo-fallback="list" style={{ ...fillBox, display: "flex", flexDirection: "column", padding: "10px 12px", boxSizing: "border-box" }}>
+      <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
+        <span style={{ flex: 1, minWidth: 0, fontWeight: 700, fontSize: 12, color: "var(--foreground,#173f5f)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{seriesName(d, 0)}</span>
+        <b style={{ fontSize: 12, color: "var(--foreground,#173f5f)" }}>{fmtShort(d, 0, total)}</b>
+      </div>
+      <div style={{ fontSize: 11, color: "var(--chart-label)", margin: "2px 0 8px" }}>{note}</div>
+      <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", gap: 4, overflowY: "auto" }}>
+        {rows.map((r, i) => {
+          const src = d.rows?.[r.sourceIndex]?.sourceIndex ?? r.sourceIndex;
+          const selected = sel.has(r.sourceIndex);
+          const dimmed = sel.size > 0 && !selected;
+          return (
+            <div key={r.label + r.sourceIndex}
+              data-legend-index={src} data-legend-label={r.label}
+              data-selected={selected ? "1" : undefined}
+              title={`Filter by ${r.label}`}
+              style={{
+                position: "relative", flex: "1 0 22px", minHeight: 22, maxHeight: 44,
+                display: "flex", alignItems: "center", gap: 8, padding: "0 8px",
+                borderRadius: 6, cursor: "pointer", overflow: "hidden",
+                color: "var(--foreground,#173f5f)", opacity: dimmed ? 0.45 : 1,
+                outline: selected ? "2px solid var(--foreground,#173f5f)" : "none",
+                outlineOffset: -2,
+              }}>
+              <span aria-hidden="true" style={{
+                position: "absolute", inset: 0, width: `${Math.max(2, r.bar * 100)}%`,
+                background: PAL[i % PAL.length], opacity: 0.28, borderRadius: 6,
+              }} />
+              <span style={{ position: "relative", flex: 1, minWidth: 0, fontSize: 11.5, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.label}</span>
+              <b style={{ position: "relative", fontSize: 11.5, whiteSpace: "nowrap" }}>
+                {fmtShort(d, 0, r.value)} · {(r.share * 100).toFixed(1)}%
+              </b>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
 /** Hovered country -> counting header (choropleth). */
 function ChoroplethHoverReporter({ geo, onHover }: {
   geo: any; onHover: (code: string | null) => void;
@@ -1841,8 +1891,11 @@ function ChoroplethReal({ d, design }: { d: Data; design: string }) {
   const { thresholds, colorOf } = useMemo(() => quantileScale(vals, ramp), [vals, ramp]);
   const markers = useMemo(
     () => (geo ? topMarkers(geo, d, vals, 3) : []), [geo, d, vals]);
-  if (error) return <div style={centerNote}>Map data failed to load ({error})</div>;
+  if (error) return <NonGeoList d={d} note={`Map data failed to load (${error}).`} />;
   if (!geo || !matched) return <div style={centerNote}>Loading map…</div>;
+  const countryRows = [...matched.agg.values()].reduce((n, a) => n + a.indices.length, 0);
+  if (!geoCoverage(d.rows?.length ?? 0, countryRows))
+    return <NonGeoList d={d} note="Categories are not geographic, so no map is drawn." />;
   const sel = selSet(d);
   const selCodes = new Set<string>();
   matched.agg.forEach((a, code) => {
@@ -2095,7 +2148,7 @@ function GlobeReal({ d, design, variant = "bklit" }: {
     const centre = sphericalCentre(pts);
     return centre ? [-centre[0], -centre[1]] : [-18, -24];
   }, [markers, placeRows]);
-  if (error) return <div style={centerNote}>Map data failed to load ({error})</div>;
+  if (error) return <NonGeoList d={d} note={`Map data failed to load (${error}).`} />;
   if (!geo || !matched) return <div style={centerNote}>Loading map…</div>;
   // Non-geo guard: pins, the facing panel and the quantile legend
   // only exist for geographic categories. A product/channel field
@@ -2106,25 +2159,8 @@ function GlobeReal({ d, design, variant = "bklit" }: {
   const placeCount = placeRows.reduce((n, r) => n + (r.count ?? 1), 0);
   if (places === null && matched.unmatched.length && !geoCoverage(totalRows, countryRows))
     return <div style={centerNote}>Loading map…</div>;
-  if (!geoCoverage(totalRows, countryRows + placeCount)) {
-    return (
-      <div style={{ ...fillBox, display: "flex", flexDirection: "column", padding: "10px 12px", boxSizing: "border-box", overflowY: "auto" }}>
-        <div style={{ fontWeight: 700, fontSize: 12, color: "var(--foreground,#173f5f)" }}>{seriesName(d, 0)}</div>
-        <div style={{ fontSize: 11, color: "var(--chart-label)", margin: "2px 0 8px" }}>
-          Categories are not geographic, so no pins are drawn.
-        </div>
-        {(d.rows ?? []).map((r, i) => (
-          <div key={r.label + i}
-            data-legend-index={r.sourceIndex ?? i} data-legend-label={r.label}
-            title={`Filter by ${r.label}`}
-            style={{ display: "flex", gap: 8, fontSize: 11.5, padding: "3px 4px", cursor: "pointer", color: "var(--foreground,#173f5f)" }}>
-            <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.label}</span>
-            <b>{fmtShort(d, 0, r.values[0] ?? 0)}</b>
-          </div>
-        ))}
-      </div>
-    );
-  }
+  if (!geoCoverage(totalRows, countryRows + placeCount))
+    return <NonGeoList d={d} note="Categories are not geographic, so no pins are drawn." />;
   const sel = selSet(d);
   const selCodes = new Set<string>();
   matched.agg.forEach((a, code) => {

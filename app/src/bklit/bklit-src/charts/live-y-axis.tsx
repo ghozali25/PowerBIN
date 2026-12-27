@@ -4,6 +4,7 @@ import { AnimatePresence, m } from "motion/react";
 import { memo, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { useChartPortalContainer, useChartStable } from "./chart-context";
+import { axisFormatterFor } from "../../../lib/displayValue";
 
 // ---------------------------------------------------------------------------
 // Interval picker (inspired by liveline's pickInterval)
@@ -183,19 +184,21 @@ const LiveYAxisInner = memo(function LiveYAxisInner({
 
   // Pixel positions update every frame for smooth movement
   const tickData = useMemo(
-    () =>
-      stableTickValues
+    () => {
+      const axisFormat = axisFormatterFor(formatValue, stableTickValues) ?? formatValue;
+      return stableTickValues
         .map((value) => {
           const y = yScale(value) ?? 0;
           return {
             value,
             y,
-            label: formatValue(value),
+            label: axisFormat(value),
             key: value.toPrecision(10),
             edgeAlpha: edgeOpacity(y, innerHeight),
           };
         })
-        .filter((t) => t.y >= -10 && t.y <= innerHeight + 10),
+        .filter((t) => t.y >= -10 && t.y <= innerHeight + 10);
+    },
     [stableTickValues, yScale, innerHeight, formatValue]
   );
 

@@ -72,7 +72,7 @@
     TmdlViewDto,
     ViewAsResult,
   } from './lib/backend'
-  import { applyProgress, applyReport, newRun, runProgress, stopRun, type RefreshRun } from './lib/data'
+  import { applyProgress, applyReport, newRun, openLoadAction, openLoadSource, runProgress, stopRun, type RefreshRun } from './lib/data'
   import * as editing from './lib/editing'
   import * as modeling from './lib/modeling'
   import * as enterData from './lib/enterData'
@@ -87,7 +87,7 @@
   import { perspectiveTree, viewAsLabel } from './lib/perspectives'
   import { viewTranslations } from './lib/translations'
   import * as formats from './lib/formatString'
-  import { baseName, formatTimestamp, plural } from './lib/format'
+  import { cleanFileName, cleanPathForDisplay, displayDocName, formatTimestamp, plural } from './lib/format'
   import { daxColumnRef, daxTableRef, findHierarchy, ownerTables, type LoadedDocument, type SelectedId } from './lib/model'
   import { ops, type AiPreviewParams, type AiStatusOut, type CalcGroupOut, type CreateWhatIfParams, type CultureEditOut, type DateTableValidationOut, type EnterDataOut, type DependentOut, type DiagramOperation, type FieldParameterFieldParam, type FieldParameterOut, type GroupGetOut, type KpiGetOut, type KpiSetParams, type ModelCulturesOut, type ModelDiagramOut, type ModelSynonymsOut, type PerspectiveEditOut, type PerspectiveOut, type RelationshipEditParam, type RoleEditOut } from './lib/ops'
   import { buildRibbon, type FormatTarget, type RibbonSelection } from './lib/ribbon'
@@ -95,8 +95,8 @@
   import { uniqueMeasureName, type QuickMeasure } from './lib/quickMeasure'
   import { imageSpec, type InsertSpec } from './lib/insertVisual'
   import { GALLERY } from './lib/visuals'
-  import { canvasStateKey, dataLoadState, defaultWellForField, deleteVisualKey, fallbackWellSpecs, idByName, nextVisualPlacement, parseViewRestore, resolveViewRestore, shouldClearCanvasState } from './lib/canvasEdit'
-  import { sanitizeMessage } from './lib/errors'
+  import { LatestWins, canvasStateKey, dataLoadState, defaultWellForField, deleteVisualKey, fallbackWellSpecs, idByName, nextVisualPlacement, parseViewRestore, resolveViewRestore, shouldClearCanvasState } from './lib/canvasEdit'
+  import { autosaveErrorMessage, sanitizeMessage } from './lib/errors'
   import { tabButtons, type MenuItem, type ViewId, type ZoomMode } from './lib/shell'
   import { readingNeighbour, readingPage, readingPages } from './lib/dashboard'
 
@@ -754,10 +754,6 @@
     )
     return rows.map((r) => ({ ...r, partners: rows.filter((o) => o !== r && o.field === r.field && o.page.name !== r.page.name) }))
   })
-  /** Uploaded files land on the server as `<timestamp>-<name>`; never show that prefix. */
-  function displayDocName(fileName: string): string {
-    return fileName.replace(/^\d{10,}-/, '').replace(/\.[^.]+$/, '')
-  }
   const windowTitle = $derived(editing.windowTitle(publishedTitle ?? (doc ? displayDocName(doc.summary.fileName) : null), !isSample && (history?.dirty ?? false)))
   $effect(() => {
     void backend.setWindowTitle(windowTitle)
@@ -1085,11 +1081,11 @@
     void refreshRecent()
     const c = summary.counts
     status = {
-      message: `Opened ${summary.fileName}: ${plural(c.tables, 'table')}, ${plural(c.measures, 'measure')}, ${plural(c.reports, 'report')}`,
+      message: `Opened ${cleanFileName(summary.fileName)}: ${plural(c.tables, 'table')}, ${plural(c.measures, 'measure')}, ${plural(c.reports, 'report')}`,
       isError: false,
     }
     if (summary.diagnostics.errors > 0) {
-      toast('warning', `${plural(summary.diagnostics.errors, 'error')} while reading ${summary.fileName}. See the diagnostics panel.`)
+      toast('warning', `${plural(summary.diagnostics.errors, 'error')} while reading ${cleanFileName(summary.fileName)}. See the diagnostics panel.`)
     }
     if (c.reports === 0 && activeView === 'report') activeView = 'model'
     // Load what Power BI Desktop shows on open: a PBIX's saved data and a PBIP's local data cache
@@ -1098,12 +1094,17 @@
     // reload already has its data, and refreshing it again could only
     // replace correct values (or fail over them).
     void (async () => {
-      await loadStatuses(summary.docId)
-      if (summary.docId !== doc?.summary.docId) return
-      if (backend.hasBackend && summary.onOpen !== 'none' && !dataLoaded) {
-        templateNote = summary.format === 'pbit' && summary.onOpen === 'query' && views.tree.expressions.some((e) => e.isParameter)
-        void startRefresh(null, summary.onOpen === 'query' ? 'query' : 'cache')
-      }
+      // The status answer for THIS document decides, never the derived
+      // `dataLoaded` (which can still describe the previous document, or
+      // stay unknown when the read failed): a PBIX must show its saved
+      // data without a manual Refresh. Unknown still loads; a refresh
+      // already running queues the load instead of dropping it.
+      const loaded = await loadStatuses(summary.docId)
+      if (summary.docId !== doc?.summary.docId || !backend.hasBackend) return
+      const source = openLoadSource(summary)
+      if (!source || openLoadAction(summary, loaded, refreshing) === 'skip') return
+      templateNote = summary.format === 'pbit' && source === 'query' && views.tree.expressions.some((e) => e.isParameter)
+      void startRefresh(null, source, true)
     })()
   }
 
@@ -1112,7 +1113,7 @@
     if (!confirmed && !(await confirmDiscard())) return
     const seq = ++openSeq
     busy = true
-    busyLabel = `Opening ${baseName(path)}…`
+    busyLabel = `Opening ${cleanFileName(path)}…`
     status = { message: busyLabel, isError: false }
     try {
       const opened = await backend.openDocument(path)
@@ -1219,9 +1220,11 @@
   }
 
   let statusesGeneration = -1
-  async function loadStatuses(docId = doc?.summary.docId, attempt = 0): Promise<void> {
+  /** Reloads table statuses; resolves whether any table has data
+   * (`null`: the read failed, so the caller must not assume either way). */
+  async function loadStatuses(docId = doc?.summary.docId, attempt = 0): Promise<boolean | null> {
     const result = await backend.tableStatus()
-    if (docId !== doc?.summary.docId) return
+    if (docId !== doc?.summary.docId) return null
     if (!result.ok) {
       // One retry: a failed status read must not leave "No data
       // loaded" standing over data that is already there.
@@ -1229,12 +1232,13 @@
         await new Promise((r) => setTimeout(r, 800))
         if (docId === doc?.summary.docId) return loadStatuses(docId, 1)
       }
-      return
+      return null
     }
-    if (result.value.generation < statusesGeneration) return
+    if (result.value.generation < statusesGeneration) return statuses.some((t) => t.loaded)
     statusesGeneration = result.value.generation
     statuses = result.value.tables
     statusesKnown = true
+    return statuses.some((t) => t.loaded)
   }
 
   /** The model's roles, perspectives, cultures, synonyms and the "View as" state (`security.roles`, `model.perspectives`, `model.cultures`, `model.synonyms`; no data needed). */
@@ -1351,16 +1355,27 @@
   // Editing: formula bar, Properties pane, undo / redo, File → Save / Save as
   // ---------------------------------------------------------------------------------------------
 
+  // Overlapping history/view reloads: only the newest started one may
+  // apply (see LatestWins) — an older read resolving late repainted the
+  // previous step's fields and undo/redo labels until the next action.
+  const historyReloads = new LatestWins()
+  const viewReloads = new LatestWins()
+
   async function refreshHistory() {
     const docId = doc?.summary.docId
     if (!docId || !backend.hasBackend) return
+    const mine = historyReloads.next()
     const result = await backend.history()
-    if (docId === doc?.summary.docId) history = result.ok ? result.value : null
+    if (docId !== doc?.summary.docId || !historyReloads.isCurrent(mine)) return
+    // A failed read keeps the last known labels; the next refresh fixes
+    // them. An answer older than the shown revision never replaces it.
+    if (result.ok && editing.acceptHistory(history, result.value)) history = result.value
   }
 
   /** The document changed (edit, undo, redo, Save as): reload its views and keep the selection. */
   async function afterEdit() {
     if (!doc) return
+    const mine = viewReloads.next()
     const docId = doc.summary.docId
     const selectedVisualName = selectedVisual?.name ?? null
     const reportName = report?.name ?? null
@@ -1369,6 +1384,10 @@
     const selectedModelObject = selected != null && owners.has(selected)
     const views = await backend.loadViews(docId)
     if (docId !== doc?.summary.docId) return
+    // A newer edit's reload started while this one read: its views are
+    // the latest, and applying these would repaint the previous step
+    // (bound fields, wells, canvas) until the next action.
+    if (!viewReloads.isCurrent(mine)) return
     if (!views.ok) {
       fail(views.error)
       return
@@ -1498,11 +1517,11 @@
       // Never fail silently: the indicator must not keep claiming
       // "Auto-save on" when the edit was not written (e.g. a legacy
       // PBIX layout whose visuals cannot be saved yet).
-      const clean = sanitizeMessage(failure || 'unknown error')
+      const clean = autosaveErrorMessage(failure || 'unknown error')
       const changed = clean !== saveError
       saveError = clean
-      status = { message: `Auto-save failed: ${saveError}`, isError: true }
-      if (changed) toast('error', `Auto-save failed: ${saveError}`)
+      status = { message: saveError, isError: true }
+      if (changed) toast('error', saveError)
     }
   }
 
@@ -1553,11 +1572,11 @@
       status = { message: `Saved draft ${savedAt}`, isError: false }
       await documentSaved()
     } else {
-      const clean = sanitizeMessage(failure)
+      const clean = autosaveErrorMessage(failure)
       const changed = clean !== saveError
       saveError = clean
-      status = { message: `Auto-save failed: ${saveError}`, isError: true }
-      if (changed) toast('error', `Auto-save failed: ${saveError}`)
+      status = { message: saveError, isError: true }
+      if (changed) toast('error', saveError)
     }
   }
 
@@ -2371,7 +2390,7 @@
     await afterEdit()
   }
 
-  async function toggleField(table: string, field: string, isMeasure: boolean, isUsed: boolean) {
+  async function toggleField(table: string, field: string, isValue: boolean, isUsed: boolean) {
     if (!canEdit || !doc || !report || !page || !selectedVisual) {
       status = { message: 'Select a visual first, then check a field to bind it', isError: true }
       return
@@ -2390,7 +2409,7 @@
       if (!r.ok) { fail(r.error); return }
       status = { message: `Removed ${field} from visual`, isError: false }
     } else {
-      const role = defaultWellForField(fallbackWellSpecs(visual.visualType), visual.fields, isMeasure)
+      const role = defaultWellForField(fallbackWellSpecs(visual.visualType), visual.fields, isValue)
       if (!role) { fail('This visual has no field well for that field.'); return }
       const r = await ops.reportVisualAddField({ docId: doc.summary.docId, report: report.name, page: page.name, visual: visual.name, role, field: daxColumnRef(table, field) })
       if (!r.ok) { fail(r.error); return }
@@ -2742,8 +2761,8 @@
     const docId = doc.summary.docId
     const result = await backend.history()
     if (!result.ok || !result.value.dirty || docId !== doc?.summary.docId) return true
-    history = result.value
-    const choice = await ask('Unsaved changes', [`Do you want to save your changes to ${doc.summary.fileName}?`, "Don't save discards every edit since the last save."], [
+    if (editing.acceptHistory(history, result.value)) history = result.value
+    const choice = await ask('Unsaved changes', [`Do you want to save your changes to ${cleanFileName(doc.summary.fileName)}?`, "Don't save discards every edit since the last save."], [
       { id: 'save', label: 'Save', primary: true },
       { id: 'discard', label: "Don't save" },
       { id: 'cancel', label: 'Cancel' },
@@ -2788,7 +2807,7 @@
       return !saveError
     }
     if (!editing.canSaveInPlace(doc.summary.format) && !publishedPbix) return saveAsProject(true)
-    const fileName = doc.summary.fileName
+    const fileName = cleanFileName(doc.summary.fileName)
     saving = true
     status = { message: `Saving ${fileName}…`, isError: false }
     // Like Desktop, the file keeps the slicer and filter state it is saved with.
@@ -2839,7 +2858,7 @@
       const choice = await ask(
         'Save as a Power BI project',
         [
-          `PowerBIN saves edits as a Power BI project (PBIP) folder; ${summary.fileName} stays unchanged.`,
+          `PowerBIN saves edits as a Power BI project (PBIP) folder; ${cleanFileName(summary.fileName)} stays unchanged.`,
           'Embedded PBIX data is not carried over; Enter data and imported Excel/CSV tables are stored in the project and kept.',
         ],
         [
@@ -2858,7 +2877,7 @@
     }
     if (!folder) return false
     saving = true
-    status = { message: `Saving as a project in ${folder}…`, isError: false }
+    status = { message: isWeb ? 'Saving as a project…' : `Saving as a project in ${cleanPathForDisplay(folder)}…`, isError: false }
     const state = await backend.persistState()
     if (!state.ok) {
       saving = false
@@ -2869,7 +2888,7 @@
     if (!result.ok && editing.folderNotEmpty(result)) {
       const choice = await ask(
         'Folder not empty',
-        [`${folder} is not empty.`, 'Saving into it replaces the files the project writes and keeps the other files.'],
+        [`${cleanPathForDisplay(folder)} is not empty.`, 'Saving into it replaces the files the project writes and keeps the other files.'],
         [
           { id: 'overwrite', label: 'Save into it' },
           { id: 'cancel', label: 'Cancel', primary: true },
@@ -2896,8 +2915,8 @@
     externalUntracked = null
     await afterEdit()
     void refreshRecent()
-    status = { message: `Saved as ${saved.pbipFile} in ${saved.projectDir}`, isError: false }
-    toast(saved.warnings.length > 0 ? 'warning' : 'info', `Saved as ${saved.pbipFile}.${saved.warnings.map((w) => ` Note: ${w}.`).join('')}`)
+    status = { message: isWeb ? `Saved as ${cleanFileName(saved.pbipFile)}` : `Saved as ${cleanFileName(saved.pbipFile)} in ${cleanPathForDisplay(saved.projectDir)}`, isError: false }
+    toast(saved.warnings.length > 0 ? 'warning' : 'info', sanitizeMessage(`Saved as ${cleanFileName(saved.pbipFile)}.${saved.warnings.map((w) => ` Note: ${w}.`).join('')}`))
     return true
   }
 
@@ -2960,8 +2979,24 @@
   // Refresh, blob map, CSV
   // ---------------------------------------------------------------------------------------------
 
-  async function startRefresh(tables: string[] | null, source: RefreshSource = 'query') {
-    if (!doc || refreshing) return
+  /** An automatic open-load that arrived while another refresh ran: it
+   * queues here instead of being dropped (dropping it stranded the new
+   * document on "No data" until a manual Refresh). */
+  let pendingOpenLoad: { docId: string; source: RefreshSource } | null = null
+  function drainPendingOpenLoad() {
+    const pending = pendingOpenLoad
+    pendingOpenLoad = null
+    if (!pending || pending.docId !== doc?.summary.docId || refreshing) return
+    if (statuses.some((t) => t.loaded)) return
+    void startRefresh(null, pending.source, true)
+  }
+
+  async function startRefresh(tables: string[] | null, source: RefreshSource = 'query', auto = false) {
+    if (!doc) return
+    if (refreshing) {
+      if (auto && tables === null) pendingOpenLoad = { docId: doc.summary.docId, source }
+      return
+    }
     const docId = doc.summary.docId
     const fromCache = source === 'cache'
     // `cache` without a PBIP cache is the data saved in a PBIX: Desktop shows it without a note.
@@ -2979,7 +3014,10 @@
     const result = await backend.refresh(tables, source, (event) => {
       if (run && run.outcome === 'running' && run.docId === docId) run = applyProgress(run, event)
     })
-    if (!run || run.docId !== docId || doc?.summary.docId !== docId) return
+    if (!run || run.docId !== docId || doc?.summary.docId !== docId) {
+      drainPendingOpenLoad()
+      return
+    }
     if (result.ok) {
       const report = result.value
       run = applyReport(run, report)
@@ -3016,6 +3054,7 @@
       fail(result.error)
     }
     await dataChanged()
+    drainPendingOpenLoad()
   }
 
   async function cancelRefresh() {
@@ -3035,7 +3074,7 @@
         return
       }
       blobMap = result.value
-      toast('info', `Blob map ${baseName(path)} will be used by the next refresh.`)
+      toast('info', `Blob map ${cleanFileName(path)} will be used by the next refresh.`)
     } catch (e) {
       fail(`Open dialog failed: ${String(e)}`)
     }
@@ -3650,7 +3689,7 @@
       }
       const { views, failed, replayed, edits } = restored.value
       showDocument(views)
-      const name = views.summary.fileName
+      const name = cleanFileName(views.summary.fileName)
       if (failed) {
         toast('warning', `Restored ${replayed} of ${plural(edits, 'edit')} of ${name}: ${failed.command} failed (${failed.message}). Its recovery file is kept until you discard it.`)
       } else {
@@ -3669,7 +3708,7 @@
   }
 
   async function discardRecovery(journal: backend.RecoveryJournal) {
-    const name = journal.path ? baseName(journal.path) : 'this file'
+    const name = journal.path ? cleanFileName(journal.path) : 'this file'
     const choice = await ask('Discard unsaved edits', [`Delete the ${plural(journal.edits, 'unsaved edit')} of ${name}?`, 'They cannot be restored afterwards.'], [
       { id: 'discard', label: 'Discard', primary: true },
       { id: 'cancel', label: 'Cancel' },
@@ -3734,7 +3773,7 @@
   async function reloadFromDisk() {
     if (!doc || reloading || saving) return
     const docId = doc.summary.docId
-    const fileName = doc.summary.fileName
+    const fileName = cleanFileName(doc.summary.fileName)
     compare = null
     const h = await backend.history()
     if (docId !== doc?.summary.docId) return
@@ -3826,8 +3865,8 @@
     backstage = null
     // The other side's label: its name, with its folder when it is named as this document.
     const parts = path.split(/[\\/]/).filter((s) => s)
-    const base = parts.at(-1) ?? path
-    const name = base === doc.summary.fileName && parts.length > 1 ? `${parts.at(-2)}/${base}` : base
+    const base = cleanFileName(parts.at(-1) ?? path)
+    const name = base === cleanFileName(doc.summary.fileName) && parts.length > 1 ? `${cleanFileName(parts.at(-2) ?? '')}/${base}` : base
     const request = { docId, against: name, diff: null, error: null }
     compare = request
     const result = await backend.diffWithPath(path)
@@ -3859,19 +3898,19 @@
   /** File → Export: the document as a PBIP project or a PBIT template (`convert.*`). */
   async function exportDocument(kind: 'pbip' | 'pbit') {
     if (!doc) return
-    const stem = doc.summary.fileName.replace(/\.[^.]+$/, '')
+    const stem = displayDocName(doc.summary.fileName)
     try {
       if (kind === 'pbip') {
         const folder = await backend.pickFolder('Export as a Power BI project: choose an empty folder')
         if (!folder) return
         const result = await backend.exportPbip(folder)
-        if (result.ok) toast('info', `Exported ${plural(result.value.files.length, 'file')} to ${folder}.`)
+        if (result.ok) toast('info', `Exported ${plural(result.value.files.length, 'file')} to ${cleanPathForDisplay(folder)}.`)
         else fail(result.error)
       } else {
         const path = await backend.pickSavePath('Export as a Power BI template', `${stem}.pbit`, [{ name: 'Power BI template', extensions: ['pbit'] }])
         if (!path) return
         const result = await backend.exportPbit(path, report?.id ?? null)
-        if (result.ok) toast('info', `Exported the template of ${result.value.report} to ${baseName(path)}.`)
+        if (result.ok) toast('info', `Exported the template of ${result.value.report} to ${cleanFileName(path)}.`)
         else fail(result.error)
       }
       backstage = null
@@ -4692,7 +4731,7 @@
     {@const c = compare}
     {#await import('./components/CompareDialog.svelte') then { default: CompareDialog }}
       <CompareDialog
-        fileName={doc.summary.fileName}
+        fileName={cleanFileName(doc.summary.fileName)}
         against={c.against}
         changes={c.against === null && external?.docId === c.docId ? external.changes : []}
         diff={c.diff}

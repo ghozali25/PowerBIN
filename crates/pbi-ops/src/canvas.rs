@@ -32,6 +32,7 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -647,6 +648,13 @@ pub struct Modifiers {
 #[derive(Default)]
 pub struct CanvasStore {
     pages: Mutex<HashMap<PageKey, PageEntry>>,
+    /// Render generation source for every page of the document. It is
+    /// store-global and survives `reset()` (document reload): a per-page
+    /// counter restarted at 0, and the caller — correctly dropping
+    /// generations older than the one it shows — dropped every render
+    /// of the reloaded page until the counter caught up, leaving the
+    /// canvas one (or many) steps behind.
+    next_generation: AtomicU32,
     /// Theme of each report (by index), resolved once.
     themes: Mutex<HashMap<usize, Arc<ThemeResolver>>>,
     /// The bookmark applied last in each report (by index): the selected
@@ -699,6 +707,7 @@ struct PageEntry {
 struct Running {
     generation: u32,
     state_version: u64,
+    revision: u64,
     cancel: CancellationToken,
 }
 
@@ -912,7 +921,9 @@ impl CanvasStore {
     }
 
     /// Starts a render: a newer generation; cancels the running renders of
-    /// an older interaction state (and the oldest beyond [`MAX_RUNNING`]).
+    /// an older interaction state or document revision — a pre-edit render
+    /// (bind/delete/clear) finishing after the edit painted the previous
+    /// step over the new fields — (and the oldest beyond [`MAX_RUNNING`]).
     fn begin(
         &self,
         key: PageKey,
@@ -922,11 +933,15 @@ impl CanvasStore {
         revision: u64,
     ) -> Job {
         let active_bookmark = self.active_bookmark(key.0);
+        let generation = self
+            .next_generation
+            .fetch_add(1, Ordering::Relaxed)
+            .wrapping_add(1);
         self.update(key, page, &env.model, |entry| {
-            entry.generation = entry.generation.wrapping_add(1);
+            entry.generation = generation;
             let version = entry.state_version;
             entry.running.retain(|r| {
-                let current = r.state_version == version;
+                let current = r.state_version == version && r.revision == revision;
                 if !current {
                     r.cancel.cancel();
                 }
@@ -940,6 +955,7 @@ impl CanvasStore {
             entry.running.push(Running {
                 generation: entry.generation,
                 state_version: version,
+                revision,
                 cancel: cancel.clone(),
             });
             let cached = entry
@@ -4448,6 +4464,30 @@ mod tests {
         assert!(g.cancel.is_cancelled());
         assert!(running.iter().all(|j| j.cancel.is_cancelled()));
         assert!(is_newer(0, u32::MAX) && !is_newer(u32::MAX, 0) && !is_newer(3, 3));
+    }
+
+    #[test]
+    fn generation_never_restarts_and_pre_edit_renders_are_cancelled() {
+        let (store, env, page, key) = (CanvasStore::default(), env(), Page::default(), (0, 0));
+        let a = store.begin(key, &page, &env, None, 1);
+        assert!(store.finish(&a, done(&a, &env)).is_ok());
+        // A render of the next document revision (bind/delete/clear)
+        // cancels the still-running pre-edit render instead of letting
+        // it paint the previous step when it finishes.
+        let stale = store.begin(key, &page, &env, None, 1);
+        let fresh = store.begin(key, &page, &env, None, 2);
+        assert!(stale.cancel.is_cancelled() && !fresh.cancel.is_cancelled());
+        assert!(store.finish(&stale, done(&stale, &env)).is_err());
+        assert!(store.finish(&fresh, done(&fresh, &env)).is_ok());
+        // Reload (`reset`) forgets the page entries but not the
+        // generation counter: the first render afterwards is newer
+        // than every render before it, so callers dropping older
+        // generations accept it at once.
+        store.reset();
+        let after = store.begin(key, &page, &env, None, 3);
+        assert!(is_newer(after.generation, fresh.generation));
+        assert!(store.finish(&after, done(&after, &env)).is_ok());
+        assert_eq!(shown(&store, key), Some(after.generation));
     }
 
     #[test]

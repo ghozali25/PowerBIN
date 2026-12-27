@@ -13,7 +13,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use pbi_model::{ObjectId, SourceFormat};
+use pbi_model::ObjectId;
 use pbi_ops::DocEntry;
 use pbi_session::{CacheInfo, Session};
 use tauri::State;
@@ -87,18 +87,13 @@ fn cache_info(info: CacheInfo) -> CacheInfoDto {
 /// What to load on open, as Power BI Desktop does: a PBIX shows the data saved in it, a PBIP
 /// its local data cache and a PBIT refreshes; a PBIP without a cache stays empty.
 fn open_load(session: &Session, summary: &DocumentSummary) -> OpenLoad {
-    let format = &session.opened().document.source.format;
-    if summary.model_status.availability != ModelAvailability::Local || summary.counts.tables == 0 {
-        OpenLoad::None
-    } else if session.is_pbix() {
-        OpenLoad::Embedded
-    } else if summary.cache.is_some() {
-        OpenLoad::Cache
-    } else if *format == SourceFormat::Pbit {
-        OpenLoad::Query
-    } else {
-        OpenLoad::None
-    }
+    OpenLoad::for_document(
+        &session.opened().document.source.format,
+        session.is_pbix(),
+        summary.cache.is_some(),
+        summary.model_status.availability == ModelAvailability::Local,
+        summary.counts.tables,
+    )
 }
 
 /// Everything the panes need about the open document `doc_id` (opened with `doc.open`): its

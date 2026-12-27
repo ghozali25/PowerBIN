@@ -89,6 +89,7 @@ export function folderNotEmpty(error: { kind: string; error: string }): boolean 
 
 /** Undo / redo availability as `doc.history` returns it. */
 export interface HistoryState {
+  revision?: number
   dirty: boolean
   canUndo: boolean
   canRedo: boolean
@@ -97,6 +98,20 @@ export interface HistoryState {
 }
 
 /** Quick Access Toolbar tooltips: `Undo Change measure 'Total' (Ctrl+Z)`. */
+/**
+ * Whether a `doc.history` answer may replace the shown one. History
+ * reads race edits and each other (auto-save, after-edit and undo all
+ * refresh it): an answer read before the latest edit carries the
+ * previous undo/redo labels, and applying it after the fresh answer
+ * left the buttons describing the step before last. Revisions only
+ * move forward within a document, so an older answer is dropped; an
+ * equal revision (save, persist) may still update `dirty`.
+ */
+export function acceptHistory(shown: HistoryState | null, next: HistoryState): boolean {
+  if (!shown || shown.revision == null || next.revision == null) return true
+  return next.revision >= shown.revision
+}
+
 export function historyTitles(history: HistoryState | null, mac = false): { undo: string; redo: string } {
   const mod = mac ? '⌘' : 'Ctrl+'
   const undo = history?.canUndo ? `Undo ${history.undoLabel ?? 'the last edit'}` : 'Nothing to undo'

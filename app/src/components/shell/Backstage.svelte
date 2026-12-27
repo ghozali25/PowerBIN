@@ -5,7 +5,7 @@
 <script lang="ts">
   import Icon, { type IconName } from '../Icon.svelte'
   import type { BlobMapDto, RecentFileDto } from '../../lib/bindings'
-  import { baseName } from '../../lib/format'
+  import { cleanFileName, cleanPathForDisplay } from '../../lib/format'
   import { modal } from '../../lib/modal'
   import { NOT_AVAILABLE } from '../../lib/shell'
   import { dashboardSlug, isWeb } from '../../lib/web'
@@ -124,15 +124,15 @@
     <ul class="recent">
       {#each recent.slice(0, limit) as r (r.path)}
         <li class:missing={!r.exists}>
-          <button class="recent-item" disabled={!r.exists || !hasBackend} onclick={() => onopenpath(r.path)} title={isWeb ? r.fileName : r.exists ? r.path : `${r.path}\n(not found)`}>
-            <Icon name={/\.[a-z]+$/i.test(r.fileName) ? 'document' : 'folder'} size={20} />
+          <button class="recent-item" disabled={!r.exists || !hasBackend} onclick={() => onopenpath(r.path)} title={isWeb ? cleanFileName(r.fileName) : r.exists ? cleanPathForDisplay(r.path) : `${cleanPathForDisplay(r.path)}\n(not found)`}>
+            <Icon name={/\.[a-z]+$/i.test(cleanFileName(r.fileName)) ? 'document' : 'folder'} size={20} />
             <span class="recent-text">
-              <span class="name">{r.fileName}</span>
-              <span class="path">{isWeb ? 'On this server' : dirName(r.path)}</span>
+              <span class="name">{cleanFileName(r.fileName)}</span>
+              <span class="path">{isWeb ? 'On this server' : cleanPathForDisplay(dirName(r.path))}</span>
             </span>
             <span class="date">{r.exists ? when(r.openedAtMs) : 'Not found'}</span>
           </button>
-          <button class="remove" onclick={() => onremoverecent(r.path)} title="Remove from the list" aria-label={`Remove ${r.fileName} from the list`}>
+          <button class="remove" onclick={() => onremoverecent(r.path)} title="Remove from the list" aria-label={`Remove ${cleanFileName(r.fileName)} from the list`}>
             <Icon name="close" size={12} />
           </button>
         </li>
@@ -273,7 +273,7 @@
             <strong>Data source settings — Blob map…</strong>
             <span class="muted">
               {blobMap?.path
-                ? `Azure blob URLs resolve to local files through ${baseName(blobMap.path)}${blobMap.fromEnvironment ? ` (${blobMap.environmentVariable ?? 'DASHCRAFT_BLOB_MAP'})` : ''}.`
+                ? `Azure blob URLs resolve to local files through ${cleanFileName(blobMap.path)}${blobMap.fromEnvironment ? ` (${blobMap.environmentVariable ?? 'DASHCRAFT_BLOB_MAP'})` : ''}.`
                 : 'Choose a blob-map.json: AzureStorage.Blobs URLs → local CSV files (no network).'}
             </span>
           </span>

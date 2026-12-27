@@ -5,6 +5,8 @@ import type { ColumnFilter, GridColumn, RefreshReport, TableStatus } from './bac
 import { daxColumnRef } from './model.ts'
 import type { DiagnosticOut } from './ops'
 
+export { openLoadAction, openLoadSource, type OpenLoadSummary } from './openLoad.ts'
+
 /** Data state of a table, for chips and icons. */
 export type TableState = 'notLoaded' | 'ok' | 'partial' | 'error' | 'skipped'
 

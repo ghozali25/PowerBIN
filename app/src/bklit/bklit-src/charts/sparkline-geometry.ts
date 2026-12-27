@@ -7,6 +7,7 @@ import {
   area as d3Area,
   line as d3Line,
 } from "d3-shape";
+import { compactValue } from "../../../lib/displayValue";
 
 export type SparklineCurve = "linear" | "monotone" | "natural" | "step";
 
@@ -259,12 +260,7 @@ export function sparklineIndexAtX(
   return Math.min(count - 1, Math.max(0, raw));
 }
 
-function formatCompact(value: number): string {
-  return new Intl.NumberFormat("en", {
-    notation: "compact",
-    maximumFractionDigits: 1,
-  }).format(value);
-}
+const formatCompact = compactValue;
 
 /** Screen-reader summary, e.g. "12 points, from 3.1K to 4.2K, up 35%". */
 export function describeSparkline(values: readonly number[]): string {

@@ -279,7 +279,11 @@
   // slicer clear the intent.
   let dropdownIntent = new Set<string>()
   let reopenAttempts = 0
-  /** Canvas mutations run one at a time: a toggle never races a selection click. */
+  /** Canvas mutations run one at a time, in the order the user made
+   * them: a sort/clear/slicer/range/drill action that bypassed this
+   * queue could execute before an earlier queued click and then be
+   * overwritten by it, leaving the canvas one step behind the last
+   * action until the next one. Every mutation below goes through it. */
   let clickChain: Promise<unknown> = Promise.resolve()
   function enqueueCanvas<T>(task: () => Promise<T>): Promise<T> {
     const next = clickChain.then(task, task)
@@ -308,7 +312,7 @@
     dropdownIntent = new Set()
     reopenAttempts = 0
     return enqueueCanvas(async () => {
-      accept(await run(() => backend.closePopups(report.id, page.id)))
+        accept(await run(() => backend.closePopups(report.id, page.id)))
     })
   }
 
@@ -458,14 +462,14 @@
 
   function click(hitId: string | null, mods: { ctrl: boolean; shift: boolean }): Promise<void> {
     return enqueueCanvas(async () => {
-      if (!rendered) return
-      if (readOnly && hitId && parseHit(hitId)?.kind === 'slicerItem') return
-      const { id: reportId } = report
-      const { id: pageId } = page
-      const result = await run(() => backend.canvasClick(reportId, pageId, hitId, mods))
-      if (!result) return
-      if (!accept(result.page) && rendered) reconcileDropdowns(rendered)
-      if (result.action) onaction?.(result.action)
+        if (!rendered) return
+        if (readOnly && hitId && parseHit(hitId)?.kind === 'slicerItem') return
+        const { id: reportId } = report
+        const { id: pageId } = page
+        const result = await run(() => backend.canvasClick(reportId, pageId, hitId, mods))
+        if (!result) return
+        if (!accept(result.page) && rendered) reconcileDropdowns(rendered)
+        if (result.action) onaction?.(result.action)
     })
   }
 
@@ -473,55 +477,59 @@
    * and cross-filter by that data point (the fidelity hit overlay
    * sits under the animated layer, so its geometry never matched
    * e.g. a Rose petal or a sorted bar). */
-  async function animatedPointClick(visualName: string, index: number, mods: { ctrl: boolean; shift: boolean }, label?: string) {
-    if (!rendered || readOnly) return
-    dropdownIntent = new Set()
-    selectVisual(visualName)
-    if (drillMode.includes(visualName) && visualInfo.get(visualName)?.drill?.canDrillDown) {
-      void drillAct(report.id, page.id, visualName, 'down', `${visualName}|dataPoint|0|${index}`)
-      return
-    }
-    const before = animatedSelected
-    // Power BI isolate: plain click = only this item, Ctrl/Cmd/Shift adds.
-    const next = nextPointSelection(before[visualName] ?? [], index, mods.ctrl || mods.shift)
-    animatedSelected = next.length ? { [visualName]: next } : {}
-    // One canonical hit id; the transposed id selects category 0.
-    const result = await run(() => backend.canvasClick(report.id, page.id, `${visualName}|dataPoint|0|${index}`, mods))
-    if (!result) { animatedSelected = before; return }
-    accept(result.page)
-    if (result.action) onaction?.(result.action)
-    const sel = (result.page?.selections ?? []).find((x) => x.kind === 'crossFilter' && x.visual === visualName)
-    const mismatch = next.length > 0 && label && sel?.values?.length && !sel.values.includes(label)
-    if (result.page && (!!sel !== (next.length > 0) || mismatch)) {
-      // A legend/datum click is a cross-highlight, never a clear: keep
-      // the backend selection as shown and restore the local highlight
-      // to match it instead of clearing the page's selections.
-      animatedSelected = sel ? before : {}
-      onerror?.('The cross-filter could not be applied to that data point.')
-    } else if (next.length) {
-      animatedSelected = { [visualName]: next }
-    }
+  function animatedPointClick(visualName: string, index: number, mods: { ctrl: boolean; shift: boolean }, label?: string) {
+    return enqueueCanvas(async () => {
+      if (!rendered || readOnly) return
+      dropdownIntent = new Set()
+      selectVisual(visualName)
+      if (drillMode.includes(visualName) && visualInfo.get(visualName)?.drill?.canDrillDown) {
+        void drillAct(report.id, page.id, visualName, 'down', `${visualName}|dataPoint|0|${index}`)
+        return
+      }
+      const before = animatedSelected
+      // Power BI isolate: plain click = only this item, Ctrl/Cmd/Shift adds.
+      const next = nextPointSelection(before[visualName] ?? [], index, mods.ctrl || mods.shift)
+      animatedSelected = next.length ? { [visualName]: next } : {}
+      // One canonical hit id; the transposed id selects category 0.
+      const result = await run(() => backend.canvasClick(report.id, page.id, `${visualName}|dataPoint|0|${index}`, mods))
+      if (!result) { animatedSelected = before; return }
+      accept(result.page)
+      if (result.action) onaction?.(result.action)
+      const sel = (result.page?.selections ?? []).find((x) => x.kind === 'crossFilter' && x.visual === visualName)
+      const mismatch = next.length > 0 && label && sel?.values?.length && !sel.values.includes(label)
+      if (result.page && (!!sel !== (next.length > 0) || mismatch)) {
+        // A legend/datum click is a cross-highlight, never a clear: keep
+        // the backend selection as shown and restore the local highlight
+        // to match it instead of clearing the page's selections.
+        animatedSelected = sel ? before : {}
+        onerror?.('The cross-filter could not be applied to that data point.')
+      } else if (next.length) {
+        animatedSelected = { [visualName]: next }
+      }
+    })
   }
 
   /** Legend-field value click: cross-filter that value alone via the
    * backend legend hit; re-click clears, Ctrl/Shift adds. */
-  async function animatedLegendClick(visualName: string, series: number, mods: { ctrl: boolean; shift: boolean }, label?: string) {
-    if (!rendered || readOnly) return
-    selectVisual(visualName)
-    const before = animatedSelected
-    const result = await run(() => backend.canvasClick(report.id, page.id, `${visualName}|legend|${series}`, mods))
-    if (!result) return
-    accept(result.page)
-    if (result.action) onaction?.(result.action)
-    const sel = (result.page?.selections ?? []).find((x) => x.kind === 'crossFilter' && x.visual === visualName)
-    if (label && sel?.values?.length && !sel.values.includes(label) && !(mods.ctrl || mods.shift)) {
-      animatedSelected = before
-      onerror?.('The cross-filter could not be applied to that legend value.')
-    } else if (sel) {
-      // Source highlight is the legend value, not a category index:
-      // clear the category isolate so no wrong datum stays lit.
-      animatedSelected = {}
-    }
+  function animatedLegendClick(visualName: string, series: number, mods: { ctrl: boolean; shift: boolean }, label?: string) {
+    return enqueueCanvas(async () => {
+      if (!rendered || readOnly) return
+      selectVisual(visualName)
+      const before = animatedSelected
+      const result = await run(() => backend.canvasClick(report.id, page.id, `${visualName}|legend|${series}`, mods))
+      if (!result) return
+      accept(result.page)
+      if (result.action) onaction?.(result.action)
+      const sel = (result.page?.selections ?? []).find((x) => x.kind === 'crossFilter' && x.visual === visualName)
+      if (label && sel?.values?.length && !sel.values.includes(label) && !(mods.ctrl || mods.shift)) {
+        animatedSelected = before
+        onerror?.('The cross-filter could not be applied to that legend value.')
+      } else if (sel) {
+        // Source highlight is the legend value, not a category index:
+        // clear the category isolate so no wrong datum stays lit.
+        animatedSelected = {}
+      }
+    })
   }
 
   function onclick(event: MouseEvent) {
@@ -716,10 +724,12 @@
     return items
   }
 
-  async function pageOp(op: () => Promise<backend.Outcome<RenderedPage>>) {
-    if (!rendered) return
-    tip = null
-    accept(await run(op))
+  function pageOp(op: () => Promise<backend.Outcome<RenderedPage>>) {
+    return enqueueCanvas(async () => {
+      if (!rendered) return
+      tip = null
+      accept(await run(op))
+    })
   }
 
   async function exportData(visual: string, mode: 'summarized' | 'underlying') {
@@ -749,9 +759,11 @@
   /** Visuals in drill mode: a click on a data point drills down. */
   let drillMode = $state<string[]>([])
 
-  async function drillAct(reportId: number, pageId: number, visual: string, action: DrillActionParam, hitId: string | null = null) {
-    if (!rendered) return
-    accept(await run(() => backend.drillVisual(reportId, pageId, visual, action, hitId)))
+  function drillAct(reportId: number, pageId: number, visual: string, action: DrillActionParam, hitId: string | null = null) {
+    return enqueueCanvas(async () => {
+      if (!rendered) return
+      accept(await run(() => backend.drillVisual(reportId, pageId, visual, action, hitId)))
+    })
   }
 
   /**
@@ -797,11 +809,13 @@
     if (hit?.kind === 'dataPoint' && (type === 'pivotTable' || type === 'matrix') && !(event.target as Element).closest('.pbi-expander')) void toggleRow(hit.id)
   }
 
-  async function toggleRow(hitId: string) {
-    if (!rendered) return
-    const { id: reportId } = report
-    const { id: pageId } = page
-    accept(await run(() => backend.toggleMatrixRow(reportId, pageId, hitId)))
+  function toggleRow(hitId: string) {
+    return enqueueCanvas(async () => {
+      if (!rendered) return
+      const { id: reportId } = report
+      const { id: pageId } = page
+      accept(await run(() => backend.toggleMatrixRow(reportId, pageId, hitId)))
+    })
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -1000,7 +1014,7 @@
     const { id: reportId } = report
     const { id: pageId } = page
     searchTimer = setTimeout(() => {
-      void run(() => backend.setSlicerSearch(reportId, pageId, edit.visual, edit.text)).then(accept)
+      void enqueueCanvas(async () => accept(await run(() => backend.setSlicerSearch(reportId, pageId, edit.visual, edit.text))))
     }, delay)
   }
 
@@ -1033,18 +1047,22 @@
       }),
   )
 
-  async function applySlicer(visual: string) {
-    if (!rendered || readOnly) return
-    const { id: reportId } = report
-    const { id: pageId } = page
-    accept(await run(() => backend.applySlicers(reportId, pageId, visual)))
+  function applySlicer(visual: string) {
+    return enqueueCanvas(async () => {
+      if (!rendered || readOnly) return
+      const { id: reportId } = report
+      const { id: pageId } = page
+      accept(await run(() => backend.applySlicers(reportId, pageId, visual)))
+    })
   }
 
-  async function clearSlicer(visual: string) {
-    if (!rendered || readOnly) return
-    const { id: reportId } = report
-    const { id: pageId } = page
-    accept(await run(() => backend.clearSelections(reportId, pageId, visual)))
+  function clearSlicer(visual: string) {
+    return enqueueCanvas(async () => {
+      if (!rendered || readOnly) return
+      const { id: reportId } = report
+      const { id: pageId } = page
+      accept(await run(() => backend.clearSelections(reportId, pageId, visual)))
+    })
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -1059,11 +1077,13 @@
   const bound = (r: RangeOut, which: 'low' | 'high') => (which === 'low' ? (r.low ?? r.min) : (r.high ?? r.max))
   const handleValue = (visual: string, r: RangeOut, which: 'low' | 'high') => (drag?.visual === visual && drag.which === which ? drag.value : bound(r, which))
 
-  async function setRange(visual: string, low: RangeBound | null, high: RangeBound | null) {
-    if (!rendered || readOnly) return
-    const { id: reportId } = report
-    const { id: pageId } = page
-    accept(await run(() => backend.setRange(reportId, pageId, visual, low, high)))
+  function setRange(visual: string, low: RangeBound | null, high: RangeBound | null) {
+    return enqueueCanvas(async () => {
+      if (!rendered || readOnly) return
+      const { id: reportId } = report
+      const { id: pageId } = page
+      accept(await run(() => backend.setRange(reportId, pageId, visual, low, high)))
+    })
   }
 
   function commitRange(visual: string, r: RangeOut, which: 'low' | 'high', value: number) {
@@ -1141,14 +1161,16 @@
     void setRange(visual, which === 'low' ? v : otherBound, which === 'low' ? otherBound : v)
   }
 
-  async function setRelative(visual: string, rel: RelativeOut, change: { anchor?: RelativeAnchorArg; duration?: number; period?: RelativePeriodArg }) {
-    if (!rendered || readOnly) return
-    const anchor = change.anchor ?? rel.anchor
-    const duration = Math.max(1, Math.min(100_000, Math.round(change.duration ?? rel.duration ?? 1)))
-    const period = periodFor(anchor, rel.time, change.period ?? rel.period)
-    const { id: reportId } = report
-    const { id: pageId } = page
-    accept(await run(() => backend.setRelativeDate(reportId, pageId, visual, { anchor, duration, period, includeToday: rel.includeToday })))
+  function setRelative(visual: string, rel: RelativeOut, change: { anchor?: RelativeAnchorArg; duration?: number; period?: RelativePeriodArg }) {
+    return enqueueCanvas(async () => {
+      if (!rendered || readOnly) return
+      const anchor = change.anchor ?? rel.anchor
+      const duration = Math.max(1, Math.min(100_000, Math.round(change.duration ?? rel.duration ?? 1)))
+      const period = periodFor(anchor, rel.time, change.period ?? rel.period)
+      const { id: reportId } = report
+      const { id: pageId } = page
+      accept(await run(() => backend.setRelativeDate(reportId, pageId, visual, { anchor, duration, period, includeToday: rel.includeToday })))
+    })
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -1167,7 +1189,7 @@
     if (rendered.interactions.some((i) => i.dropdownOpen)) {
       await closeDropdowns()
     } else if (rendered.selections.some((s) => s.kind === 'crossFilter')) {
-      accept(await run(() => backend.clearSelections(reportId, pageId, null)))
+      await enqueueCanvas(async () => accept(await run(() => backend.clearSelections(reportId, pageId, null))))
     }
   }
 

@@ -20,6 +20,7 @@
   import Menu from '../shell/Menu.svelte'
   import type { ModelTreeDto, TableStatus } from '../../lib/backend'
   import { variationTooltip } from '../../lib/autoDate'
+  import { isValueField } from '../../lib/canvasEdit'
   import { compactCount, dataTypeLabel, tableState, tableTooltip } from '../../lib/data'
   import { nameTooltip, rangeIds, toggleId, treeTables, visibleFieldIds, type SelectedId, type TreeNode } from '../../lib/model'
   import type { MenuItem } from '../../lib/shell'
@@ -75,7 +76,8 @@
     initialShowHidden?: boolean
     /** The translations of the culture View as shows: captions instead of names. */
     translations?: Translations | null
-    ontogglefield?: (table: string, field: string, isMeasure: boolean, isUsed: boolean) => void
+    /** Checkbox bind: `isValue` = measure or summarizing numeric column (auto-binds to Values). */
+    ontogglefield?: (table: string, field: string, isValue: boolean, isUsed: boolean) => void
   } = $props()
 
   const statusByName = $derived(new Map(statuses.map((s) => [s.name, s])))
@@ -483,7 +485,7 @@
         oncontextmenu={(e) => openMenu(e, { kind: 'field', table, field: f })}
       >
         {#if used}
-          <span class="box" class:checked={isUsed} role="checkbox" aria-checked={isUsed} aria-label={`${isUsed ? 'Remove' : 'Add'} ${f.item.name} ${isUsed ? 'from' : 'to'} selected visual`} tabindex="-1" onclick={(e) => { e.stopPropagation(); ontogglefield?.(table.name, f.item.name, f.kind === 'measure', isUsed) }}>{#if isUsed}<Icon name="check" size={10} />{/if}</span>
+          <span class="box" class:checked={isUsed} role="checkbox" aria-checked={isUsed} aria-label={`${isUsed ? 'Remove' : 'Add'} ${f.item.name} ${isUsed ? 'from' : 'to'} selected visual`} tabindex="-1" onclick={(e) => { e.stopPropagation(); ontogglefield?.(table.name, f.item.name, isValueField(f.kind === 'column' ? { kind: f.kind, dataType: f.item.dataType, summarizeBy: f.item.summarizeBy } : { kind: f.kind }), isUsed) }}>{#if isUsed}<Icon name="check" size={10} />{/if}</span>
         {/if}
         <span class="ficon">{#if icon}<Icon name={icon} size={16} />{/if}</span>
         <span class="name">{shown(f.kind, table.name, f.item.name)}</span>
