@@ -398,7 +398,7 @@ test('hover: every chart type exposes category + series + formatted value', () =
   }
   const bar = hoverPoints('bar', d, { formats: { Sales: '$#,0' } })
   assert.equal(bar[0].label, 'Alpha')
-  assert.deepEqual(bar[0].rows.map((r) => [r.name, r.value]), [['Sales', '$1,234,567'], ['Qty', '10']])
+  assert.deepEqual(bar[0].rows.map((r) => [r.name, r.value]), [['Sales', '$1.2M'], ['Qty', '10']]) // tooltip: same display unit as axis/legend
   // Percent measures format as percent, never 100x.
   const pct = hoverPoints('bar', chartData('Cat,Margin %\nA,0.453\nB,0.2\n'), { formats: { 'Margin %': '0.0%' } })
   assert.equal(pct[0].rows[0].value, '45.3%')
@@ -1200,7 +1200,7 @@ test('audit 14: table/matrix never leak raw float cells', () => {
   for (const id of ['table', 'matrix']) {
     const svg = renderAnimated(id, d, { width: 460, height: 260, title: 'T' })
     assert.ok(!svg.includes('25598.64999999999'), `${id} raw float gone`)
-    assert.ok(svg.includes('25.6K'), `${id} formatted value`)
+    assert.ok(svg.includes('25,598.65'), `${id} table cell exact separated value`)
   }
 })
 
@@ -1223,7 +1223,7 @@ test('audit24 1: table data-bar proportional + translucent, value once, year not
   // Visible cell text (after </title>) appears once per cell.
   const visible = [...svg.matchAll(/<\/title>([^<]+)<\/text>/g)].map((m) => m[1])
   assert.ok(visible.includes('2024') && !visible.includes('20242024'), JSON.stringify(visible))
-  assert.ok(visible.filter((t) => t === '19.9K').length === 1, JSON.stringify(visible))
+  assert.ok(visible.filter((t) => t === '19,900').length === 1, JSON.stringify(visible))
   // Year cell is not a count-up bar-label; the measure cell is.
   assert.ok(!/class="bar-label"[^>]*data-value="2024"/.test(svg), 'year not counted')
   assert.ok(/class="bar-label"[^>]*data-value="19900"/.test(svg), 'measure counted')
