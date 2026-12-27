@@ -86,15 +86,15 @@ test('glow scope: page default never paints design/effect onto other visuals', (
   assert.equal(own.design, 'Glow', 'own pick stays on its visual')
 })
 
-test('glow scope: changing chart type resets design/effect to the new default', () => {
+test('glow scope: changing chart type keeps Glow when the new chart owns it (round9)', () => {
   const roseGlow: VisualStyle = {
     mode: 'animated', chart: 'rose', design: 'Glow', effect: 'fx-glow',
     gaugeVariant: null, theme: 'Ocean', utilities: ['legend'],
   }
   const bar = styleForChartChange(roseGlow, 'bar')
   assert.equal(bar.chart, 'bar')
-  assert.equal(bar.design, null, 'Glow not inherited by bar')
-  assert.equal(bar.effect, null, 'Warm Glow effect not inherited')
+  assert.equal(bar.design, 'Glow', 'Glow design kept on bar')
+  assert.equal(bar.effect, 'fx-glow', 'Warm Glow effect kept on bar')
   assert.equal(bar.theme, 'Ocean')
   const same = styleForChartChange(roseGlow, 'rose')
   assert.equal(same.design, 'Glow', 're-picking same chart keeps its design')
