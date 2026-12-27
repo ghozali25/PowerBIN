@@ -46,7 +46,7 @@
   import TmdlView from './components/views/TmdlView.svelte'
   import * as ai from './lib/ai'
   import * as backend from './lib/backend'
-  import { AutosaveGate } from './lib/autosave'
+  import { AutosaveGate, ReadingStateTracker, readingStateSignature, selectionSignature } from './lib/autosave'
   import { dashboardSlug, isWeb, newDraftDir, publishDashboard, renameDashboard, setEditMode } from './lib/web'
   import { swalConfirm, swalInfo, swalPrompt, swalToast } from './lib/swal'
   import type {
@@ -95,7 +95,7 @@
   import { uniqueMeasureName, type QuickMeasure } from './lib/quickMeasure'
   import { imageSpec, type InsertSpec } from './lib/insertVisual'
   import { GALLERY } from './lib/visuals'
-  import { defaultWellForField, deleteVisualKey, fallbackWellSpecs, nextVisualPlacement } from './lib/canvasEdit'
+  import { canvasStateKey, dataLoadState, defaultWellForField, deleteVisualKey, fallbackWellSpecs, idByName, nextVisualPlacement, parseViewRestore, resolveViewRestore, shouldClearCanvasState } from './lib/canvasEdit'
   import { sanitizeMessage } from './lib/errors'
   import { tabButtons, type MenuItem, type ViewId, type ZoomMode } from './lib/shell'
   import { readingNeighbour, readingPage, readingPages } from './lib/dashboard'
@@ -184,6 +184,9 @@
 
   // Data session: table statuses, a version bumped on every data change, the refresh run.
   let statuses = $state.raw<TableStatus[]>([])
+  /** The first table-status answer for this document has landed: until
+   * then the data status is unknown, never "No data loaded". */
+  let statusesKnown = $state(false)
   let dataVersion = $state(0)
   let run = $state.raw<RefreshRun | null>(null)
   let refreshPanelOpen = $state(false)
@@ -876,6 +879,9 @@
       const loaded = statuses.filter((s) => s.loaded)
       return { label: 'Data loaded', title: loaded.map((s) => `${s.name}: ${s.rows.toLocaleString()} rows`).join('\n'), tone: 'ok' }
     }
+    if (dataLoadState(statusesKnown, dataLoaded, refreshing) === 'unknown') {
+      return { label: 'Loading data…', title: 'Checking the loaded data', tone: 'warn' }
+    }
     return { label: 'No data loaded', title: 'Use Home → Refresh to load the data offline', tone: 'none' }
   })
 
@@ -1015,15 +1021,36 @@
     suggestOpen = false
   }
 
+  const viewRestoreKey = (path: string) => `powerbin.view.${publishedSlug ?? path}`
+
   /** Shows an opened document; the previously shown one is closed in the backend. */
   function showDocument(views: LoadedDocument) {
     const summary = views.summary
     const previous = doc?.summary.docId
+    const sameDoc = previous === summary.docId
+    // Where the user was (report/page/visual by name), kept across a
+    // page reload so the reopened document lands on the same visual
+    // with its saved selections, not the start page.
+    const wasOn = sameDoc && report && page
+      ? { report: report.name, page: page.name, visual: selectedVisual?.name ?? null }
+      : parseViewRestore(sessionStorage.getItem(viewRestoreKey(summary.path)))
     backend.setCurrent(views)
     doc = views
     // The user already chose to save or discard the previous document's edits (`confirmDiscard`).
     if (previous && previous !== summary.docId) void backend.closeDocument(previous, true)
+    const keptCanvas = sameDoc ? { info: canvasInfo, filters: canvasFilters } : null
     resetViews()
+    if (keptCanvas) {
+      canvasInfo = keptCanvas.info
+      canvasFilters = keptCanvas.filters
+    }
+    const restored = resolveViewRestore(wasOn, views.reports)
+    if (restored) {
+      reportId = restored.reportId
+      pageId = restored.pageId
+      selectedVisualId = restored.visualId
+    }
+    if (!sameDoc) readingTracker.reset()
     clearExternal()
     externalUntracked = null
     compare = null
@@ -1035,10 +1062,16 @@
     cacheNote = null
     templateNote = false
     backstage = null
-    statuses = []
-    statusesGeneration = -1
+    if (!sameDoc) {
+      statuses = []
+      statusesKnown = false
+      statusesGeneration = -1
+    }
     saveError = ''
     savedAt = ''
+    selectionBaseline.clear()
+    selectionDirty = false
+    selectionSig = ''
     if (autosaveTimer) { clearTimeout(autosaveTimer); autosaveTimer = null }
     security = null
     perspectives = null
@@ -1047,7 +1080,6 @@
     dataVersion += 1
     clearProblems()
     lintSoon.schedule()
-    void loadStatuses(summary.docId)
     void loadSecurity(summary.docId)
     void loadDiagram(summary.docId)
     void refreshRecent()
@@ -1062,10 +1094,17 @@
     if (c.reports === 0 && activeView === 'report') activeView = 'model'
     // Load what Power BI Desktop shows on open: a PBIX's saved data and a PBIP's local data cache
     // (no M), or a template's refresh (a PBIT saves no data). A PBIP without a cache stays empty.
-    if (backend.hasBackend && summary.onOpen !== 'none') {
-      templateNote = summary.format === 'pbit' && summary.onOpen === 'query' && views.tree.expressions.some((e) => e.isParameter)
-      void startRefresh(null, summary.onOpen === 'query' ? 'query' : 'cache')
-    }
+    // The status answer comes first: a document adopted after a webview
+    // reload already has its data, and refreshing it again could only
+    // replace correct values (or fail over them).
+    void (async () => {
+      await loadStatuses(summary.docId)
+      if (summary.docId !== doc?.summary.docId) return
+      if (backend.hasBackend && summary.onOpen !== 'none' && !dataLoaded) {
+        templateNote = summary.format === 'pbit' && summary.onOpen === 'query' && views.tree.expressions.some((e) => e.isParameter)
+        void startRefresh(null, summary.onOpen === 'query' ? 'query' : 'cache')
+      }
+    })()
   }
 
   /** Opens `path`; asks first about unsaved edits unless the caller did (`confirmed`). */
@@ -1158,6 +1197,7 @@
     diagnosticsOpen = false
     clearProblems()
     statuses = []
+    statusesKnown = false
     security = null
     perspectives = null
     cultures = null
@@ -1179,12 +1219,22 @@
   }
 
   let statusesGeneration = -1
-  async function loadStatuses(docId = doc?.summary.docId) {
+  async function loadStatuses(docId = doc?.summary.docId, attempt = 0): Promise<void> {
     const result = await backend.tableStatus()
-    if (docId !== doc?.summary.docId || !result.ok) return
+    if (docId !== doc?.summary.docId) return
+    if (!result.ok) {
+      // One retry: a failed status read must not leave "No data
+      // loaded" standing over data that is already there.
+      if (attempt === 0) {
+        await new Promise((r) => setTimeout(r, 800))
+        if (docId === doc?.summary.docId) return loadStatuses(docId, 1)
+      }
+      return
+    }
     if (result.value.generation < statusesGeneration) return
     statusesGeneration = result.value.generation
     statuses = result.value.tables
+    statusesKnown = true
   }
 
   /** The model's roles, perspectives, cultures, synonyms and the "View as" state (`security.roles`, `model.perspectives`, `model.cultures`, `model.synonyms`; no data needed). */
@@ -1313,6 +1363,8 @@
     if (!doc) return
     const docId = doc.summary.docId
     const selectedVisualName = selectedVisual?.name ?? null
+    const reportName = report?.name ?? null
+    const pageName = page?.name ?? null
     // A selected model object the edit removed (a deleted hierarchy, a removed level) is unselected.
     const selectedModelObject = selected != null && owners.has(selected)
     const views = await backend.loadViews(docId)
@@ -1335,6 +1387,15 @@
       detailsError = null
       ++detailsSeq
     } else if (selected != null) void select(selected)
+    // Report/page/visual ids can change across an edit or undo (a
+    // restored page or visual is a new object): remap by name so the
+    // canvas stays on the same page instead of falling back to the
+    // start page with the selections wiped.
+    const nextReportId = idByName(views.value.reports, reportName)
+    if (nextReportId != null) reportId = nextReportId
+    const nextPage = views.value.reports.find((r) => r.id === reportId)?.pages ?? []
+    const nextPageId = idByName(nextPage, pageName)
+    if (nextPageId != null) pageId = nextPageId
     if (selectedVisualName) {
       const restored = page?.visuals.find((v) => v.name === selectedVisualName)
       if (restored && restored.id !== selectedVisualId) selectedVisualId = restored.id
@@ -1351,6 +1412,23 @@
   // tables are not lost. Edits are written after a short debounce.
   let autosaveTimer: ReturnType<typeof setTimeout> | null = null
   const autosaveGate = new AutosaveGate()
+  /** Reading state (slicer selections, changed filters) not yet saved
+   * with the file: a selection-only change auto-saves too. */
+  const readingTracker = new ReadingStateTracker()
+  // Reader state (slicer/filter selections) per page: the first render is
+  // the saved baseline; a later change is unsaved reader state that
+  // auto-save must persist even though the document itself is not dirty,
+  // or a reload restores the slicers to All.
+  const selectionBaseline = new Map<string, string>()
+  let selectionKey = ''
+  let selectionSig = ''
+  let selectionDirty = false
+  function noteSelectionSaved(sigAtStart: string) {
+    selectionBaseline.clear()
+    if (selectionKey) selectionBaseline.set(selectionKey, sigAtStart)
+    selectionDirty = selectionSig !== sigAtStart
+    if (selectionDirty) scheduleAutosave()
+  }
   let savedAt = $state('')
   let saveError = $state('')
   const DRAFT_DIR_KEY = 'powerbin.draftDir'
@@ -1369,9 +1447,10 @@
   async function autosave() {
     if (!doc || saving || isSample) return
     const docId = doc.summary.docId
-    if (history && !history.dirty) return
+    if (history && !history.dirty && !readingTracker.isDirty && !selectionDirty) return
     if (!publishedSlug) return autosaveDraft()
     saving = true
+    const sigAtStart = selectionSig
     let okSaved = false
     let failure = ''
     try {
@@ -1409,9 +1488,12 @@
     }
     if (docId !== doc?.summary.docId) return
     if (okSaved) {
+      readingTracker.markSaved()
+      noteSelectionSaved(sigAtStart)
       saveError = ''
       savedAt = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       status = { message: `Saved ${savedAt}`, isError: false }
+      void refreshHistory()
     } else {
       // Never fail silently: the indicator must not keep claiming
       // "Auto-save on" when the edit was not written (e.g. a legacy
@@ -1428,6 +1510,7 @@
   async function autosaveDraft() {
     if (!doc || saving) return
     const docId = doc.summary.docId
+    const sigAtStart = selectionSig
     saving = true
     let failure = ''
     try {
@@ -1463,6 +1546,8 @@
     }
     if (docId !== doc?.summary.docId) return
     if (!failure) {
+      readingTracker.markSaved()
+      noteSelectionSaved(sigAtStart)
       saveError = ''
       savedAt = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       status = { message: `Saved draft ${savedAt}`, isError: false }
@@ -2524,8 +2609,9 @@
       return
     }
     status = { message: `Cleared filter '${filter.displayName ?? filter.field?.replace(/^'?([^'[]*)'?\[(.*)\]$/, '$2') ?? filter.name}'`, isError: false }
-    canvasInfo = null
-    dataVersion += 1
+    // Keep the shown selections/filters until the post-edit render
+    // lands (afterEdit bumps the data version once): clearing them
+    // here blanked the Filters pane and repainted against the old page.
     await afterEdit()
   }
 
@@ -2538,8 +2624,6 @@
     })
     if (!r.ok) { fail(r.error); return }
     status = { message: `Added filter '${selectedField.label}'`, isError: false }
-    canvasInfo = null
-    dataVersion += 1
     await afterEdit()
   }
 
@@ -2594,10 +2678,29 @@
   }
 
   /** Undo / Redo (Quick Access Toolbar, Ctrl+Z, Ctrl+Y) of the newest step. */
+  const stepQueue: Array<'undo' | 'redo'> = []
   async function stepHistory(direction: 'undo' | 'redo') {
-    const h = history
-    if (!canEdit || saving || stepping || !(direction === 'undo' ? h?.canUndo : h?.canRedo)) return
+    if (!canEdit) return
+    if (stepping) {
+      stepQueue.push(direction)
+      return
+    }
     stepping = true
+    // An auto-save in flight (persist + write, ~seconds) must not
+    // swallow the Ctrl+Z: wait for it, then undo the real edit. The
+    // persist itself is not an undo step (backend), so one press
+    // restores a just-deleted visual.
+    if (saving) {
+      await autosaveGate.settle()
+      while (saving) await new Promise((r) => setTimeout(r, 50))
+      await refreshHistory()
+    }
+    const h = history
+    if (!canEdit || !(direction === 'undo' ? h?.canUndo : h?.canRedo)) {
+      stepping = false
+      stepQueue.length = 0
+      return
+    }
     const label = (direction === 'undo' ? h?.undoLabel : h?.redoLabel) ?? 'the last edit'
     const result = direction === 'undo' ? await backend.undo() : await backend.redo()
     if (result.ok) {
@@ -2605,6 +2708,8 @@
       await afterEdit()
     } else fail(result.error)
     stepping = false
+    const next = stepQueue.shift()
+    if (next) void stepHistory(next)
   }
 
   /** Shows a question dialog; resolves the chosen id, or `null` when it is dismissed (Esc, ✕). */
@@ -2654,6 +2759,7 @@
 
   /** Edits were written to disk: the TMDL view shows the files again, the title loses its `*`. */
   async function documentSaved() {
+    readingTracker.markSaved()
     clearExternal()
     tmdl = null
     tmdlError = null
@@ -3074,14 +3180,35 @@
   // ---------------------------------------------------------------------------------------------
 
   // A new page starts without canvas state until its first render.
+  // Keyed by report/page NAME: ids change across edit/undo/reload of
+  // the same page, and clearing on id churn wiped the saved
+  // selections and filters the panes were showing.
+  let canvasKey: string | null = null
   $effect(() => {
-    void page?.id
-    void report?.id
+    const key = canvasStateKey(report?.name ?? null, page?.name ?? null)
     untrack(() => {
-      canvasInfo = null
-      canvasIncoming = null
-      canvasFilters = null
+      if (shouldClearCanvasState(canvasKey, key)) {
+        canvasKey = key
+        canvasInfo = null
+        canvasIncoming = null
+        canvasFilters = null
+      }
     })
+  })
+
+  // Remember where the user is, for the next page reload.
+  $effect(() => {
+    const path = doc?.summary.path
+    const restore = report && page
+      ? { report: report.name, page: page.name, visual: selectedVisual?.name ?? null }
+      : null
+    if (path && restore) {
+      try {
+        sessionStorage.setItem(viewRestoreKey(path), JSON.stringify(restore))
+      } catch {
+        // Storage blocked: reload falls back to the start page.
+      }
+    }
   })
 
   function canvasRendered(dto: RenderedPage) {
@@ -3093,8 +3220,23 @@
     }
     if (!canvasInfo && dto.warnings.length > 0) toast('warning', `Saved slicer selection not applied: ${dto.warnings[0]}`)
     canvasInfo = dto
+    // A selection/filter change with no document edit still has to
+    // reach the file, or a reload loses it.
+    if (readingTracker.observe(readingStateSignature(dto.selections), dto.isDefault) && doc) {
+      autosaveGate.edited(doc.summary.docId)
+      scheduleAutosave()
+    }
     // Only a changed filter context re-evaluates the Measures panel (not every scroll).
     if (JSON.stringify(dto.effectiveFilters) !== JSON.stringify(canvasFilters)) canvasFilters = dto.effectiveFilters
+    // Reader state changed since the saved baseline: persist it (auto-save
+    // writes the slicer/filter state into the file) so reload restores it.
+    selectionKey = `${doc?.summary.docId ?? ''}|${dto.report}|${dto.page}`
+    selectionSig = selectionSignature(dto.selections, dto.effectiveFilters)
+    if (!selectionBaseline.has(selectionKey)) selectionBaseline.set(selectionKey, selectionSig)
+    else if (selectionBaseline.get(selectionKey) !== selectionSig && !selectionDirty) {
+      selectionDirty = true
+      scheduleAutosave()
+    }
   }
 
   function canvasAction(action: CanvasAction) {
@@ -3276,11 +3418,18 @@
   $effect(() => {
     const r = report?.id ?? null
     const p = page?.id ?? null
+    void report?.name
+    void page?.name
     const mine = ++filterSeq
-    pageFilters = null
-    if (r == null || !localModel || !backend.hasBackend) return
+    // Keep the shown filters until the new answer lands (atomic swap);
+    // blanking them repainted the canvas filterless for a frame.
+    if (r == null || !localModel || !backend.hasBackend) {
+      pageFilters = null
+      return
+    }
     void backend.reportFilters(r, p).then((result) => {
-      if (mine === filterSeq && result.ok) pageFilters = result.value
+      if (mine !== filterSeq) return
+      pageFilters = result.ok ? result.value : null
     })
   })
 
@@ -4103,7 +4252,7 @@
       {:else}
         {#key doc.summary.docId}
           {#if activeView === 'report' && (viewMode || mobileLayout) && report && page}
-            <DashboardView {report} {page} title={publishedTitle ?? displayDocName(doc.summary.fileName)} generation={dataVersion} oninteract={() => (dataVersion += 1)} {zoomMode} {zoomPercent} onzoom={(p) => (effectiveZoom = p)} mobile={mobileLayout} {defaultFidelity} />
+            <DashboardView {report} {page} title={publishedTitle ?? displayDocName(doc.summary.fileName)} generation={dataVersion} oninteract={() => { dataVersion += 1; if (readingTracker.markDirty() && doc) { autosaveGate.edited(doc.summary.docId); scheduleAutosave() } }} {zoomMode} {zoomPercent} onzoom={(p) => (effectiveZoom = p)} mobile={mobileLayout} {defaultFidelity} />
           {:else if activeView === 'report'}
             <ReportView
               {report}
@@ -4125,7 +4274,7 @@
               {snapToGrid}
               locked={lockObjects}
               mobile={mobileLayout}
-              {dataLoaded}
+              dataLoaded={dataLoaded ? true : statusesKnown && !refreshing ? false : null}
               {hasMeasures}
               onmeasures={onMeasures}
               {canvasIncoming}
