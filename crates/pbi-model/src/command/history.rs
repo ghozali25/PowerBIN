@@ -153,6 +153,55 @@ impl History {
         ))
     }
 
+    /// Applies `command` without recording an undo step: a reading-state
+    /// write (saved slicer selections and filter conditions, as
+    /// `report.state.persist` makes before a save) is not a user edit, so
+    /// one undo after it must still revert the last real edit (a deleted
+    /// visual comes straight back), never this invisible step. The redo
+    /// stack is kept for the same reason. The revision advances and the
+    /// document is dirty until the next save: the saved-state identity is
+    /// dropped, because undoing the previous edit afterwards lands on a
+    /// state whose content now also carries this write, so claiming it
+    /// clean could silently lose the reading state on close.
+    pub fn apply_without_history(
+        &mut self,
+        doc: &mut Document,
+        command: impl Command + 'static,
+    ) -> Result<HistoryResult, CommandError> {
+        self.apply_without_history_checked(doc, Box::new(command), |_| Ok(()))
+            .map(|(result, _)| result)
+    }
+
+    /// [`History::apply_without_history`] for a boxed command, with a
+    /// `check` that can refuse the result (see
+    /// [`History::execute_boxed_checked`]).
+    pub fn apply_without_history_checked<T>(
+        &mut self,
+        doc: &mut Document,
+        command: Box<dyn Command>,
+        check: impl FnOnce(&Document) -> Result<T, CommandError>,
+    ) -> Result<(HistoryResult, Option<T>), CommandError> {
+        let mut working = doc.clone();
+        let applied = command.apply(&mut working)?;
+        if *doc == working {
+            return Ok((self.unchanged(), None));
+        }
+        let checked = check(&working)?;
+        self.current_state = self.next_state;
+        self.next_state = self.next_state.saturating_add(1);
+        self.revision = self.revision.saturating_add(1);
+        self.saved_state = None;
+        *doc = working;
+        Ok((
+            HistoryResult {
+                changed: true,
+                revision: self.revision,
+                events: applied.events,
+            },
+            Some(checked),
+        ))
+    }
+
     /// Reverts the most recent command.
     pub fn undo(&mut self, doc: &mut Document) -> Result<Vec<ChangeEvent>, CommandError> {
         self.undo_with_status(doc).map(|result| result.events)
