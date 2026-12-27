@@ -336,14 +336,32 @@ impl DocEntry {
         Ok((revision, was_loaded))
     }
 
-    /// Refreshes the document once if it has a model, was never loaded and
-    /// was opened with `autoRefresh`. Returns the refresh report when it
-    /// refreshed.
+    /// Refreshes the document once if it has a model and was never loaded.
+    /// Returns the refresh report when it refreshed.
+    ///
+    /// `autoRefresh` gates running the model's queries on first use. Saved
+    /// data is different: a PBIX's embedded data and a PBIP's local cache
+    /// are what Power BI Desktop shows on open, so they load on first use
+    /// even when the caller opened with `autoRefresh: false` (the app
+    /// does, to drive the open-load itself). Without this, any dropped or
+    /// cancelled open-load stranded the document on "No data" until a
+    /// manual Refresh, even though the data was in the file all along.
     ///
     /// # Errors
     /// `cancelled`, or a refresh that fails as a whole.
     pub async fn ensure_loaded(&self, ctx: &Ctx) -> Result<Option<RefreshReport>, OpError> {
-        if !self.session.has_model() || !self.options.auto_refresh {
+        if !self.session.has_model() {
+            return Ok(None);
+        }
+        let saved_source = if self.session.is_pbix() {
+            // `Query` decodes the embedded VertiPaq data of a PBIX.
+            Some(RefreshSource::Query)
+        } else if self.session.has_cached_data() {
+            Some(RefreshSource::Cache)
+        } else {
+            None
+        };
+        if !self.options.auto_refresh && saved_source.is_none() {
             return Ok(None);
         }
         let mut loaded = tokio::select! {
@@ -358,9 +376,16 @@ impl DocEntry {
             format!("loading the data of {} (first use)", self.id),
             Some(0.0),
         );
-        let report = self
-            .refresh_unlocked(None, self.options.source, ctx)
-            .await?;
+        // With `autoRefresh` the caller's source stands (`Auto` already
+        // prefers the cache). Without it only saved data loads, from its
+        // own source: refreshing a PBIP from its queries would chase the
+        // author's local paths when the cache Desktop saved is right there.
+        let source = if self.options.auto_refresh {
+            self.options.source
+        } else {
+            saved_source.unwrap_or(self.options.source)
+        };
+        let report = self.refresh_unlocked(None, source, ctx).await?;
         *loaded = true;
         Ok(Some(report))
     }
