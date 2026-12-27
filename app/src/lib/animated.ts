@@ -375,10 +375,14 @@ export function animatedRenderKey(parts: {
   theme: string | null
   utilities?: string[]
   visualName: string
+  /** Bound fields identity: a bind/unbind repaints at once, never as a resize. */
+  fieldsKey?: string
+  /** A user sort override is active: backend row order is the drawn order. */
+  preserveOrder?: boolean
 }): string {
   return [parts.generation, parts.styleVersion, parts.retrySeq ?? 0, parts.viewportSeq ?? 0, parts.chart,
     parts.effect, parts.gaugeVariant, parts.design, parts.theme, cleanUtilities(parts.utilities).join(','),
-    parts.visualName].join('|')
+    parts.visualName, parts.fieldsKey ?? '', parts.preserveOrder ? 'sorted' : ''].join('|')
 }
 
 /** Tooltip panel placement inside a box (the card, or the viewport for
@@ -516,7 +520,8 @@ export function visualDataReady(chart: string, fields: VisualFieldLike[], data: 
   if (data.series.length && data.series[0].values.length) return true
   if (['card', 'kpi', 'table', 'matrix', 'multirow', 'slicerpanel', 'datepicker', 'textbox'].includes(chart)) return true
   const expects = fields.some((f) => f.kind === 'measure' || f.kind === 'aggregation' || !!f.aggregation
-    || ['Values', 'Y', 'Value', 'Measure'].includes(f.role ?? ''))
+    || ['Values', 'Y', 'Y2', 'X', 'Size', 'Data', 'Indicator', 'Goal', 'Value', 'Measure',
+      'MinValue', 'MaxValue', 'TargetValue', 'TrendLine'].includes(f.role ?? ''))
   return !expects
 }
 
@@ -1059,7 +1064,7 @@ export function utilityOverlaySvg(
 export function renderAnimated(
   chartId: string,
   data: ChartData,
-  opts: { width: number; height: number; title?: string | null; effect?: string | null; gaugeVariant?: string | null; design?: string | null; theme?: string | null; formats?: Record<string, string | null>; utilities?: string[] | null; brushRange?: { start: number; end: number } | null; expectSeries?: boolean },
+  opts: { width: number; height: number; title?: string | null; effect?: string | null; gaugeVariant?: string | null; design?: string | null; theme?: string | null; formats?: Record<string, string | null>; utilities?: string[] | null; brushRange?: { start: number; end: number } | null; expectSeries?: boolean; preserveOrder?: boolean },
 ): string {
   const { width: w, height: h } = opts
   const theme = ANIMATED_THEMES[opts.theme ?? 'Default'] ?? ANIMATED_THEMES.Default
@@ -1084,8 +1089,11 @@ export function renderAnimated(
   const keys = data.labels.map((l) => timeKey(String(l)))
   // Cross-tab charts aggregate/sort in renderBody and hover indexes the
   // original rows: reordering here would break cell/flow indices.
-  const timeLike = keys.length > 1 && keys.every((k) => k !== null) && !['heatmap', 'sankey', 'sunburst'].includes(chartId)
-  const shareSort = ['pie', 'ring', 'funnel', 'chord', 'network', 'decomposition', 'pictogram', 'fx-glyph', 'fx-sparks'].includes(chartId)
+  // A user sort override (Sort axis / sort by field) already ordered the
+  // rows in the backend: chronological/share re-sorting here silently
+  // undid it, so the sort looked broken in Animated style.
+  const timeLike = !opts.preserveOrder && keys.length > 1 && keys.every((k) => k !== null) && !['heatmap', 'sankey', 'sunburst'].includes(chartId)
+  const shareSort = !opts.preserveOrder && ['pie', 'ring', 'funnel', 'chord', 'network', 'decomposition', 'pictogram', 'fx-glyph', 'fx-sparks'].includes(chartId)
   if (data.series.length >= 1 && data.labels.length > 1 && (timeLike || shareSort)) {
     const order = data.labels.map((_, i) => i).sort((a, b) =>
       timeLike ? (keys[a]! - keys[b]!) || a - b
@@ -1105,7 +1113,7 @@ export function renderAnimated(
   const title = opts.title && !titleAsLabel ? `<text x="12" y="20" class="t">${esc(fitText(opts.title, w - 24, 13))}</text>` : ''
   const top = opts.title && !titleAsLabel ? 30 : 10
   const grads = PAL.slice(0, 10).map((c, i) => `<linearGradient id="${GRAD}${i}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${c}"/><stop offset="1" stop-color="${c}" stop-opacity=".55"/></linearGradient>`).join('')
-  const body = renderBody(chartId, data, w, h, top, opts.gaugeVariant ?? null, opts.expectSeries ?? false)
+  const body = renderBody(chartId, data, w, h, top, opts.gaugeVariant ?? null, opts.expectSeries ?? false, opts.preserveOrder ?? false)
   const utility = utilityOverlayGroup(chartId, data, {
     width: w, height: h, title: opts.title, utilities: opts.utilities,
     palette: PAL, ink, dark, brushRange: opts.brushRange, uid: GRAD,
@@ -1450,7 +1458,7 @@ function calendarLayout(labels: string[], w: number, h: number, top: number) {
   }
 }
 
-function renderBody(id: string, d: ChartData, w: number, h: number, top: number, variant: string | null, expectSeries = false): string {
+function renderBody(id: string, d: ChartData, w: number, h: number, top: number, variant: string | null, expectSeries = false, preserveOrder = false): string {
   const labels = d.labels
   // Text-only visuals (slicer values, narrative, text table): render the
   // real labels/rows. Magnitude charts count one per label; card/table
@@ -1469,7 +1477,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       // holds until real values arrive; this is the last line of defence.
       if (expectSeries)
         return `<text x="${w / 2}" y="${h / 2}" text-anchor="middle" class="l">Loading…</text>`
-      return renderBody(id, { ...d, series: [{ name: 'Count', values: labels.map(() => 1) }] }, w, h, top, variant)
+      return renderBody(id, { ...d, series: [{ name: 'Count', values: labels.map(() => 1) }] }, w, h, top, variant, expectSeries, preserveOrder)
     }
   }
   const vals = d.series[0]?.values ?? []
@@ -1737,7 +1745,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         }).join('')
         return s
           + `<text x="${cx}" y="${cy - 2}" text-anchor="middle" class="pie-center" data-value="${total}" data-format="${esc(fmtStringFor(d.series[0]?.name, total))}" data-label="${esc(d.series[0]?.name ?? 'Total')}" font-size="15">${fmtSeries(d.series[0]?.name, total)}</text><text x="${cx}" y="${cy + 14}" text-anchor="middle" class="pie-center-label">${esc(fitText(d.series[0]?.name ?? 'Total', R * 0.72, 10))}</text>`
-          + legend(order.map((i) => labels[i]), order.map((i) => vals[i]), w, h, d.series[0]?.name, true)
+          + legend(order.map((i) => labels[i]), order.map((i) => vals[i]), w, h, d.series[0]?.name, true, undefined, { indices: order.map((i) => src(i)) })
       }
       const weights = new Map([...ct.cells].map(([k, v]) => [k, Math.abs(v)]))
       const wTotal = [...weights.values()].reduce((x, y) => x + y, 0) || 1
@@ -1766,7 +1774,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       }).join('')
       return s
         + `<text x="${cx}" y="${cy - 2}" text-anchor="middle" class="pie-center" data-value="${ct.total}" data-format="${esc(fmtStringFor(ct.valueName, ct.total))}" data-label="${esc(ct.rowName)} · ${esc(ct.colName)}" font-size="14">${fmtSeries(ct.valueName, ct.total)}</text><text x="${cx}" y="${cy + 13}" text-anchor="middle" class="pie-center-label">${esc(fitText(`${ct.rowName} · ${ct.colName}`, R * 0.56, 9))}</text>`
-        + legend(ct.rows, ct.rows.map((r) => ct.rowTotals.get(r) ?? 0), w, h, ct.valueName, true)
+        + legend(ct.rows, ct.rows.map((r) => ct.rowTotals.get(r) ?? 0), w, h, ct.valueName, true, undefined, { indices: ct.rows.map((r) => ct.cols.map((c) => ct.cellRows.get(cellKey(r, c))?.first).find((f) => f !== undefined) ?? -1) })
     }
     case 'gauge': {
       // Gauge CSV is one row: Y, MinValue, MaxValue, TargetValue columns.
@@ -1782,7 +1790,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       // the same order — it used to hover time order over value order.
       const timeStages = labels.length > 1 && labels.every((l) => timeKey(String(l)) !== null)
       const stages = vals.map((v, i) => ({ v, lab: labels[i], i }))
-      if (!timeStages) stages.sort((a, b) => Math.abs(b.v) - Math.abs(a.v) || a.i - b.i)
+      if (!timeStages && !preserveOrder) stages.sort((a, b) => Math.abs(b.v) - Math.abs(a.v) || a.i - b.i)
       const shownStages = stages.slice(0, fitRows(18))
       const fh = (h - top - 30) / Math.max(shownStages.length, 1)
       const first = Math.abs(shownStages[0]?.v ?? 0) || 1
@@ -2327,7 +2335,7 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
       // Chronological months: summarized rows arrive alphabetically
       // (Apr, Aug, Dec, Feb…); sort by year then month when present.
       const monthCol = headers.findIndex((hd, c) => /month/i.test(hd) || (rows.length > 0 && rows.filter((r) => monthIndex(r[c] ?? '') >= 0).length * 2 >= rows.length))
-      if (monthCol >= 0 && rows.some((r) => monthIndex(r[monthCol] ?? '') >= 0)) {
+      if (!preserveOrder && monthCol >= 0 && rows.some((r) => monthIndex(r[monthCol] ?? '') >= 0)) {
         const yearCol = headers.findIndex((hd) => /^year$/i.test(hd.trim()))
         const paired = rows.map((r, i) => [r, rowSrc[i]] as const).sort(([a], [b]) =>
           (yearCol >= 0 ? (num(a[yearCol]) || 0) - (num(b[yearCol]) || 0) : 0)
@@ -2677,7 +2685,10 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
         + (() => {
           const centreText = fmtSeries(d.series[0]?.name, total)
           const centreFs = Math.max(8, Math.min(15, (hole * 1.8) / Math.max(1, centreText.length * 0.62)))
-          return `<text class="pie-center" data-value="${total}" data-format="${esc(fmtStringFor(d.series[0]?.name, total))}" data-label="${esc(d.series[0]?.name ?? 'Total')}" x="${cx}" y="${cy}" text-anchor="middle" font-size="${centreFs.toFixed(1)}"><title>${esc(centreText)}</title>${esc(fitText(centreText, hole * 1.85, centreFs))}</text><text class="pie-center-label" x="${cx}" y="${cy + Math.max(11, centreFs)}" text-anchor="middle">${esc(fitText(d.series[0]?.name ?? 'Total', hole * 1.8, 10))}</text>`
+          const labelText = d.series[0]?.name ?? 'Total'
+          const labelFs = Math.max(7, Math.min(10, (hole * 1.8) / Math.max(1, labelText.length * 0.58)))
+          const label = hole >= 20 ? `<text class="pie-center-label" x="${cx}" y="${cy + Math.max(11, centreFs)}" text-anchor="middle" font-size="${labelFs.toFixed(1)}">${esc(fitText(labelText, hole * 1.85, labelFs))}</text>` : ''
+          return `<text class="pie-center" data-value="${total}" data-format="${esc(fmtStringFor(d.series[0]?.name, total))}" data-label="${esc(labelText)}" x="${cx}" y="${cy}" text-anchor="middle" font-size="${centreFs.toFixed(1)}"><title>${esc(centreText)}</title>${esc(fitText(centreText, hole * 1.85, centreFs))}</text>${label}`
         })()
         + legend(labels, vals, w, h, d.series[0]?.name, true, labels.map((_, i) => DESIGN === 'Mono' ? monoFor(i) : PAL[i % 10]), { indices: labels.map((_, i) => src(i)) })
     }
@@ -3210,7 +3221,7 @@ const fmtHover = (name: string, v: number, formats: Record<string, string | null
 export function hoverPoints(
   chart: string,
   data: ChartData,
-  opts: { design?: string | null; height?: number; width?: number; title?: string | null; formats?: Record<string, string | null>; palette?: string[] } = {},
+  opts: { design?: string | null; height?: number; width?: number; title?: string | null; formats?: Record<string, string | null>; palette?: string[]; preserveOrder?: boolean } = {},
 ): HoverPoint[] {
   const pal = opts.palette ?? ANIMATED_THEMES.Default.pal
   const formats = opts.formats ?? {}
@@ -3295,7 +3306,7 @@ export function hoverPoints(
   if ((chart === 'table' || chart === 'matrix') && data.rows?.length && data.headers?.length) {
     const headers = data.headers
     let order = data.rows.map((_, i) => i)
-    if (chart === 'table' && !/month|date|year/i.test(headers.join(' '))) {
+    if (!opts.preserveOrder && chart === 'table' && !/month|date|year/i.test(headers.join(' '))) {
       const meta = /^(rank|id|code|year|month|day|week|quarter|index|row|#)$|%|yoy|growth|margin|\brate\b|\bratio\b/i
       const salesCol = headers.findIndex((hd) => /sales|revenue|amount|value|total/i.test(hd) && !meta.test(hd.trim()))
       const numeric = headers.map((_, c) => data.rows!.some((r) => !Number.isNaN(num(r[c] ?? ''))))
@@ -3303,7 +3314,7 @@ export function hoverPoints(
       if (sortCol > 0) order = order.slice().sort((a, b) => (num(data.rows![b][sortCol]) || 0) - (num(data.rows![a][sortCol]) || 0))
     }
     const monthCol = headers.findIndex((hd, c) => /month/i.test(hd) || data.rows!.filter((r) => monthIndex(r[c] ?? '') >= 0).length >= Math.min(3, data.rows!.length))
-    if (monthCol >= 0 && data.rows.some((r) => monthIndex(r[monthCol] ?? '') >= 0)) {
+    if (!opts.preserveOrder && monthCol >= 0 && data.rows.some((r) => monthIndex(r[monthCol] ?? '') >= 0)) {
       const yearCol = headers.findIndex((hd) => /^year$/i.test(hd.trim()))
       order = order.slice().sort((a, b) =>
         (yearCol >= 0 ? (num(data.rows![a][yearCol]) || 0) - (num(data.rows![b][yearCol]) || 0) : 0) ||
@@ -3340,7 +3351,7 @@ export function hoverPoints(
   if ((chart === 'scatter' || chart === 'fx-glow') && data.series.length) {
     const { points } = scatterLayout(data, width, height, top)
     const keys0 = data.labels.map((l) => timeKey(String(l)))
-    const drawn = keys0.length > 1 && keys0.every((k) => k !== null)
+    const drawn = !opts.preserveOrder && keys0.length > 1 && keys0.every((k) => k !== null)
       ? data.labels.map((_, i) => i).sort((a, b) => (keys0[a]! - keys0[b]!) || a - b)
       : data.labels.map((_, i) => i)
     return drawn.map((i, pos) => ({
@@ -3627,8 +3638,8 @@ export function hoverPoints(
 
   // Drawn order, mirroring renderAnimated.
   const keys = data.labels.map((l) => timeKey(String(l)))
-  const timeLike = keys.length > 1 && keys.every((k) => k !== null)
-  const shareSort = SHARE_CHARTS.includes(chart) && data.series.length >= 1
+  const timeLike = !opts.preserveOrder && keys.length > 1 && keys.every((k) => k !== null)
+  const shareSort = !opts.preserveOrder && SHARE_CHARTS.includes(chart) && data.series.length >= 1
   let order = data.labels.map((_, i) => i)
   if (timeLike) order = order.slice().sort((a, b) => (keys[a]! - keys[b]!) || a - b)
   else if (shareSort) order = order.slice().sort((a, b) =>

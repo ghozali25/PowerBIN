@@ -330,3 +330,50 @@ export function deleteVisualKey(opts: {
     && !opts.inTree && !opts.inModal
     && !['INPUT', 'TEXTAREA', 'SELECT'].includes(opts.targetTag)
 }
+
+/** A canvas render's identity: page generation + document revision. */
+export interface RenderIdentity {
+  generation: number
+  documentRevision: number
+}
+
+/**
+ * Whether `next` replaces the shown render. Document revision decides
+ * first: a pre-edit render finishing late (bind/delete/undo raced it)
+ * is stale however new its generation, and a post-edit render from a
+ * restarted page entry (generation back near 0) still wins. Within one
+ * revision the generation decides (wrapping counter, as the backend).
+ */
+export function acceptRender(shown: RenderIdentity | null, next: RenderIdentity): boolean {
+  if (!shown) return true
+  if (next.documentRevision !== shown.documentRevision)
+    return next.documentRevision > shown.documentRevision
+  const diff = (next.generation - shown.generation) >>> 0
+  return diff === 0 || diff < 0x80000000
+}
+
+/**
+ * Cross-highlight selection after clicking datum `index`, Power BI
+ * style: a plain click isolates that item (re-clicking the only
+ * selected item clears), Ctrl/Cmd/Shift adds or removes it.
+ */
+export function nextPointSelection(current: number[], index: number, additive: boolean): number[] {
+  if (additive)
+    return current.includes(index) ? current.filter((i) => i !== index) : [...current, index]
+  return current.length === 1 && current[0] === index ? [] : [index]
+}
+
+/**
+ * The local animated highlight that matches the backend selections of
+ * the newest render: cleared when the cross-filter is gone (Esc,
+ * eraser, filter change, undo) or belongs to another visual, so the
+ * next click isolates instead of toggling a stale selection off.
+ */
+export function syncPointSelection(
+  local: Record<string, number[]>,
+  selections: Array<{ kind: string; visual: string }>,
+): Record<string, number[]> {
+  const source = selections.find((s) => s.kind === 'crossFilter')?.visual
+  if (!source || !local[source]?.length) return {}
+  return { [source]: local[source] }
+}

@@ -23,8 +23,15 @@ function severityOf(s: string): Problem['severity'] {
   return lower === 'error' || lower === 'warning' ? lower : 'info'
 }
 
-/** The findings as problems: errors first, then warnings and notes, each in the linter's order. */
+/**
+ * The findings as problems: errors first, then warnings and notes, each
+ * in the linter's order. Exact duplicates (same rule, severity, message,
+ * origin and object — the linter can report one broken reference from
+ * several checks) collapse to one problem, so the count is the number
+ * of distinct problems to fix.
+ */
 export function toProblems(findings: FindingOut[]): Problem[] {
+  const seen = new Set<string>()
   return findings
     .map((f, i) => {
       const origin = f.origin ? `${f.origin.path}${f.origin.line != null ? `:${f.origin.line}` : ''}` : null
@@ -32,6 +39,12 @@ export function toProblems(findings: FindingOut[]): Problem[] {
         i,
         p: { rule: f.rule, severity: severityOf(f.severity), message: f.message, suggestion: f.suggestion ?? null, objectId: f.object ?? null, origin },
       }
+    })
+    .filter(({ p }) => {
+      const key = [p.rule, p.severity, p.message, p.origin ?? '', p.objectId ?? ''].join('\0')
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
     })
     .sort((a, b) => RANK[a.p.severity] - RANK[b.p.severity] || a.i - b.i)
     .map((x) => x.p)

@@ -145,51 +145,288 @@ export function pqValueFits(type: EnterDataTypeParam, value: string): boolean {
 }
 
 /**
- * Add a column from a simple expression: a literal (`42`, `"text"`), a
- * column reference (`[Sales]`), or one operation between references /
- * numbers (`[Sales] * [Qty]`, `[First] & " " & [Last]` chains of `&`).
+ * Add a custom column from an expression (`[Profit] / [Sales]`,
+ * `[Sales] * [Qty]`, `([A] + [B]) / [C]`, `[First] & " " & [Last]`):
+ * column references, numbers and text literals combined with
+ * `+ - * /`, parentheses, unary minus and `&` concatenation, with the
+ * usual precedence. The values are computed per row here and written
+ * with the table on Close & Apply, so the column and its values are in
+ * the saved M query and model column after a reload. A blank or
+ * duplicate name, an unknown column or a malformed expression returns
+ * the table unchanged; `pqAddColumnProblem` says why.
  */
 export function pqAddColumn(t: PqTable, name: string, expression: string): PqTable {
+  if (pqAddColumnProblem(t, name, expression) !== null) return t
   const trimmed = name.trim()
-  if (!trimmed || t.columns.some((c) => c.name.toLowerCase() === trimmed.toLowerCase())) return t
+  const ast = parsePqExpression(expression.trim())
+  if (ast === null) return t
   const next = clone(t)
-  const values = next.rows.map((row) => evalPqExpression(expression.trim(), next.columns, row))
-  const numeric = values.every((v) => v === null || /^[+-]?(\d+\.?\d*|\.\d+)$/.test(v))
+  const values = next.rows.map((row) => {
+    const value = evalPqNode(ast, next.columns, row)
+    return value === null ? null : typeof value === 'number' ? formatPqNumber(value) : value
+  })
+  const numeric = values.every((v) => v === null || /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(v))
   const whole = numeric && values.every((v) => v === null || /^[+-]?\d+$/.test(v))
   next.columns.push({ name: trimmed, type: whole ? 'wholeNumber' : numeric ? 'decimalNumber' : 'text' })
   next.rows.forEach((row, i) => row.push(values[i]))
   return next
 }
 
-function pqOperand(token: string, columns: PqColumn[], row: (string | null)[]): string | null {
-  const ref = /^\[(.+)\]$/.exec(token.trim())
-  if (ref) {
-    const i = columns.findIndex((c) => c.name.toLowerCase() === ref[1].trim().toLowerCase())
-    return i >= 0 ? row[i] : null
+/** Why `pqAddColumn` would not add the column, or `null` when it will. */
+export function pqAddColumnProblem(t: PqTable, name: string, expression: string): string | null {
+  const trimmed = name.trim()
+  if (!trimmed) return 'Enter a name for the new column.'
+  if (t.columns.some((c) => c.name.toLowerCase() === trimmed.toLowerCase())) {
+    return `A column named '${trimmed}' already exists.`
   }
-  const quoted = /^"((?:[^"]|"")*)"$/.exec(token.trim())
-  if (quoted) return quoted[1].replaceAll('""', '"')
-  return token.trim() === '' ? null : token.trim()
+  if (expression.trim() === '') return 'Enter an expression for the new column, for example [Profit] / [Sales].'
+  const ast = parsePqExpression(expression.trim())
+  if (ast === null) return `The expression '${expression.trim()}' could not be read. Use column references like [Sales], numbers, "text", + - * / and &.`
+  for (const ref of pqColumnRefs(ast)) {
+    if (!t.columns.some((c) => c.name.toLowerCase() === ref.toLowerCase())) {
+      return `There is no column named '${ref}' in this table.`
+    }
+  }
+  return null
 }
 
-function evalPqExpression(expr: string, columns: PqColumn[], row: (string | null)[]): string | null {
-  if (expr === '') return null
-  if (expr.includes('&')) {
-    const parts = expr.split('&').map((p) => pqOperand(p, columns, row))
-    return parts.some((p) => p === null) ? null : parts.join('')
+type PqNode =
+  | { kind: 'column'; name: string }
+  | { kind: 'number'; value: number }
+  | { kind: 'text'; value: string }
+  | { kind: 'negate'; inner: PqNode }
+  | { kind: 'binary'; op: '+' | '-' | '*' | '/' | '&'; left: PqNode; right: PqNode }
+
+function pqColumnRefs(node: PqNode, out: string[] = []): string[] {
+  if (node.kind === 'column') out.push(node.name)
+  else if (node.kind === 'negate') pqColumnRefs(node.inner, out)
+  else if (node.kind === 'binary') {
+    pqColumnRefs(node.left, out)
+    pqColumnRefs(node.right, out)
   }
-  const binary = /^(.+?)\s*([+\-*/])\s*(.+)$/.exec(expr)
-  if (binary) {
-    const a = pqOperand(binary[1], columns, row)
-    const b = pqOperand(binary[3], columns, row)
-    const x = a === null ? NaN : Number(a)
-    const y = b === null ? NaN : Number(b)
-    if (!Number.isFinite(x) || !Number.isFinite(y)) return null
-    const result =
-      binary[2] === '+' ? x + y : binary[2] === '-' ? x - y : binary[2] === '*' ? x * y : y === 0 ? NaN : x / y
-    return Number.isFinite(result) ? String(Math.round(result * 1e10) / 1e10) : null
+  return out
+}
+
+type PqToken =
+  | { kind: 'column'; name: string }
+  | { kind: 'number'; value: number }
+  | { kind: 'text'; value: string }
+  | { kind: 'op'; op: string }
+
+function tokenizePqExpression(expr: string): PqToken[] | null {
+  const tokens: PqToken[] = []
+  let i = 0
+  while (i < expr.length) {
+    const ch = expr[i]
+    if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r') {
+      i++
+    } else if (ch === '[') {
+      // Column reference; `]]` inside is an escaped `]`.
+      let name = ''
+      i++
+      let closed = false
+      while (i < expr.length) {
+        if (expr[i] === ']' && expr[i + 1] === ']') {
+          name += ']'
+          i += 2
+        } else if (expr[i] === ']') {
+          closed = true
+          i++
+          break
+        } else {
+          name += expr[i]
+          i++
+        }
+      }
+      if (!closed || name.trim() === '') return null
+      tokens.push({ kind: 'column', name: name.trim() })
+    } else if (ch === '"') {
+      let value = ''
+      i++
+      let closed = false
+      while (i < expr.length) {
+        if (expr[i] === '"' && expr[i + 1] === '"') {
+          value += '"'
+          i += 2
+        } else if (expr[i] === '"') {
+          closed = true
+          i++
+          break
+        } else {
+          value += expr[i]
+          i++
+        }
+      }
+      if (!closed) return null
+      tokens.push({ kind: 'text', value })
+    } else if (/[0-9.]/.test(ch)) {
+      const match = /^(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?%?/.exec(expr.slice(i))
+      if (!match) return null
+      const percent = match[0].endsWith('%')
+      const value = Number(match[0].replace(/%$/, '')) / (percent ? 100 : 1)
+      if (!Number.isFinite(value)) return null
+      tokens.push({ kind: 'number', value })
+      i += match[0].length
+    } else if ('+-*/&()'.includes(ch)) {
+      tokens.push({ kind: 'op', op: ch })
+      i++
+    } else {
+      return null
+    }
   }
-  return pqOperand(expr, columns, row)
+  return tokens
+}
+
+function parsePqExpression(expr: string): PqNode | null {
+  const tokens = tokenizePqExpression(expr)
+  if (tokens === null || tokens.length === 0) return null
+  let at = 0
+  const peekOp = (...ops: string[]) => {
+    const token = tokens[at]
+    return token?.kind === 'op' && ops.includes(token.op) ? token.op : null
+  }
+  const parseConcat = (): PqNode | null => {
+    let left = parseAdditive()
+    if (left === null) return null
+    while (peekOp('&') !== null) {
+      at++
+      const right = parseAdditive()
+      if (right === null) return null
+      left = { kind: 'binary', op: '&', left, right }
+    }
+    return left
+  }
+  const parseAdditive = (): PqNode | null => {
+    let left = parseTerm()
+    if (left === null) return null
+    for (let op = peekOp('+', '-'); op !== null; op = peekOp('+', '-')) {
+      at++
+      const right = parseTerm()
+      if (right === null) return null
+      left = { kind: 'binary', op: op as '+' | '-', left, right }
+    }
+    return left
+  }
+  const parseTerm = (): PqNode | null => {
+    let left = parseFactor()
+    if (left === null) return null
+    for (let op = peekOp('*', '/'); op !== null; op = peekOp('*', '/')) {
+      at++
+      const right = parseFactor()
+      if (right === null) return null
+      left = { kind: 'binary', op: op as '*' | '/', left, right }
+    }
+    return left
+  }
+  const parseFactor = (): PqNode | null => {
+    if (peekOp('-') !== null) {
+      at++
+      const inner = parseFactor()
+      return inner === null ? null : { kind: 'negate', inner }
+    }
+    if (peekOp('+') !== null) {
+      at++
+      return parseFactor()
+    }
+    const token = tokens[at]
+    if (token === undefined) return null
+    if (token.kind === 'op' && token.op === '(') {
+      at++
+      const inner = parseConcat()
+      if (inner === null || peekOp(')') === null) return null
+      at++
+      return inner
+    }
+    if (token.kind === 'column' || token.kind === 'number' || token.kind === 'text') {
+      at++
+      return token.kind === 'column'
+        ? { kind: 'column', name: token.name }
+        : token.kind === 'number'
+          ? { kind: 'number', value: token.value }
+          : { kind: 'text', value: token.value }
+    }
+    return null
+  }
+  const ast = parseConcat()
+  return ast !== null && at === tokens.length ? ast : null
+}
+
+function evalPqNode(node: PqNode, columns: PqColumn[], row: (string | null)[]): string | number | null {
+  switch (node.kind) {
+    case 'column': {
+      const i = columns.findIndex((c) => c.name.toLowerCase() === node.name.toLowerCase())
+      return i >= 0 ? (row[i] ?? null) : null
+    }
+    case 'number':
+      return node.value
+    case 'text':
+      return node.value
+    case 'negate': {
+      const value = pqNumber(evalPqNode(node.inner, columns, row))
+      return value === null ? null : -value
+    }
+    case 'binary': {
+      const left = evalPqNode(node.left, columns, row)
+      const right = evalPqNode(node.right, columns, row)
+      if (node.op === '&') {
+        if (left === null || right === null) return null
+        const text = (v: string | number) => (typeof v === 'number' ? formatPqNumber(v) : v)
+        return text(left) + text(right)
+      }
+      const x = pqNumber(left)
+      const y = pqNumber(right)
+      if (x === null || y === null) return null
+      const result = node.op === '+' ? x + y : node.op === '-' ? x - y : node.op === '*' ? x * y : y === 0 ? NaN : x / y
+      return Number.isFinite(result) ? result : null
+    }
+  }
+}
+
+/**
+ * A cell as a number: plain values as stored, plus the formatted shapes
+ * an imported text column can carry (`$1,200.50`, `1.200,50`, `25%`,
+ * `(1,200)`). `null` when the cell is blank or not a number.
+ */
+function pqNumber(value: string | number | null): number | null {
+  if (value === null) return null
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null
+  let text = value.trim()
+  if (text === '') return null
+  let sign = 1
+  if (text.startsWith('(') && text.endsWith(')')) {
+    sign = -1
+    text = text.slice(1, -1).trim()
+  }
+  let percent = false
+  if (text.endsWith('%')) {
+    percent = true
+    text = text.slice(0, -1).trim()
+  }
+  text = text.replace(/^(?:[$€£]|Rp)\s*/i, '').replace(/\s/g, '')
+  if (/^[+-]/.test(text)) {
+    if (text.startsWith('-')) sign = -sign
+    text = text.slice(1)
+  }
+  const hasDot = text.includes('.')
+  const hasComma = text.includes(',')
+  if (hasDot && hasComma) {
+    // The last separator is the decimal one: 1,200.50 or 1.200,50.
+    text =
+      text.lastIndexOf(',') > text.lastIndexOf('.')
+        ? text.replaceAll('.', '').replace(',', '.')
+        : text.replaceAll(',', '')
+  } else if (hasComma) {
+    text = /^\d{1,3}(,\d{3})+$/.test(text) ? text.replaceAll(',', '') : text.replace(',', '.')
+  } else if (hasDot && /^\d{1,3}(\.\d{3}){2,}$/.test(text)) {
+    text = text.replaceAll('.', '')
+  }
+  if (!/^(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(text)) return null
+  const parsed = sign * Number(text) * (percent ? 0.01 : 1)
+  return Number.isFinite(parsed) ? parsed : null
+}
+
+function formatPqNumber(value: number): string {
+  return String(Math.round(value * 1e10) / 1e10)
 }
 
 export type PqFilterOp = 'equals' | 'notEquals' | 'contains' | 'gt' | 'gte' | 'lt' | 'lte' | 'empty' | 'notEmpty'
