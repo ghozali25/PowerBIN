@@ -13,8 +13,8 @@ use pbi_core::{
 };
 use pbi_model::{
     AddPage, AddVisual, AddVisualField, ChangeVisualType, Command, Condition, DeletePage,
-    DeleteVisual, DiagramLayout, DiagramNode, Document, FieldExpr, Literal, Page, Position,
-    RemoveVisualField, Rename, RenamePage, SourceFormat, Visual,
+    DeleteVisual, DiagramLayout, DiagramNode, Document, FieldExpr, Filter, FilterKind, Literal,
+    Page, Position, RemoveVisualField, Rename, RenamePage, SourceFormat, Visual,
 };
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
@@ -819,6 +819,154 @@ fn slicer_state_and_filter_definitions_are_written() {
     );
 }
 
+/// A filter card added in the Filters pane (`report.filter.add`: a typed
+/// filter with no source JSON yet) saves at every scope and reopens with
+/// its field and condition; a deleted card stays deleted. Auto-save after
+/// adding a page filter used to fail here.
+#[test]
+fn added_and_deleted_filter_cards_are_written() {
+    let (_dir, root) = project();
+    let opened = open(&root);
+    let mut fingerprint = ProjectFingerprint::scan(&opened).unwrap();
+    let mut edited = opened.document.clone();
+    let report = edited
+        .reports
+        .iter_mut()
+        .find(|r| r.name.contains("Online"))
+        .unwrap();
+    let field = FieldExpr::column("Customers", "Segment");
+    report.filters.push(Filter {
+        name: "Segment (report)".into(),
+        display_name: Some("Segment".into()),
+        field: Some(field.clone()),
+        kind: FilterKind::Categorical,
+        ..Filter::default()
+    });
+    let page = &mut report.pages[0];
+    let removed = page.filters.first().map(|f| f.name.clone());
+    if removed.is_some() {
+        page.filters.remove(0);
+    }
+    page.filters.push(Filter {
+        name: "Segment (page)".into(),
+        display_name: Some("Segment".into()),
+        field: Some(field.clone()),
+        kind: FilterKind::Categorical,
+        condition: Some(Condition::In {
+            exprs: vec![field.clone()],
+            values: vec![vec![Literal::text("Retail")]],
+        }),
+        ..Filter::default()
+    });
+    let visual = page
+        .visuals
+        .iter_mut()
+        .find(|v| !v.is_group())
+        .expect("a visual on the first page");
+    visual.filters.push(Filter {
+        name: "Segment (visual)".into(),
+        display_name: Some("Segment".into()),
+        field: Some(field),
+        kind: FilterKind::Categorical,
+        ..Filter::default()
+    });
+
+    let outcome = save_in_place(&opened, &mut fingerprint, &edited, false).unwrap();
+    assert!(!outcome.written.is_empty(), "the filter cards are written");
+    let reopened = open(&root);
+    let report = reopened
+        .document
+        .reports
+        .iter()
+        .find(|r| r.name.contains("Online"))
+        .unwrap();
+    let page_filter = report.pages[0]
+        .filters
+        .iter()
+        .find(|f| f.name == "Segment (page)")
+        .expect("the added page filter reopens");
+    assert_eq!(
+        page_filter.field,
+        Some(FieldExpr::column("Customers", "Segment"))
+    );
+    assert!(page_filter.condition.is_some(), "{page_filter:?}");
+    assert!(
+        report.filters.iter().any(|f| f.name == "Segment (report)"),
+        "the added report filter reopens: {:?}",
+        report.filters
+    );
+    assert!(
+        report.pages[0]
+            .visuals
+            .iter()
+            .flat_map(|v| &v.filters)
+            .any(|f| f.name == "Segment (visual)"),
+        "the added visual filter reopens"
+    );
+    if let Some(removed) = removed {
+        assert!(
+            !report.pages[0].filters.iter().any(|f| f.name == removed),
+            "the deleted page filter {removed} stays deleted"
+        );
+    }
+    // Saving again without edits writes nothing (the synthesized filter
+    // JSON is the new baseline, not a perpetual diff).
+    let saved = &outcome.saved;
+    let noop = save_in_place(saved, &mut fingerprint, &saved.document, false).unwrap();
+    assert!(noop.written.is_empty(), "{:?}", noop.written);
+}
+
+/// The same added page filter on a legacy-layout PBIX: the write-back
+/// into the `.pbix` (the published-dashboard auto-save) keeps the card
+/// and the embedded data.
+#[test]
+fn added_page_filter_writes_back_into_a_pbix() {
+    let path = std::env::var_os("DASHCRAFT_REFERENCE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../reference"))
+        .join("samples/microsoft/Regional Sales Sample.pbix");
+    if !path.exists() {
+        println!("SKIP: {} missing", path.display());
+        return;
+    }
+    let original = std::fs::read(&path).unwrap();
+    let opened = open(&path);
+    let data_model = opened.container.read("DataModel").unwrap();
+    let field = opened.document.reports[0]
+        .pages
+        .iter()
+        .flat_map(|p| &p.visuals)
+        .flat_map(|v| &v.projections)
+        .find_map(|p| match &p.field {
+            FieldExpr::Column { .. } => Some(p.field.clone()),
+            _ => None,
+        })
+        .expect("a column projection to filter on");
+    let mut edited = opened.document.clone();
+    edited.reports[0].pages[0].filters.push(Filter {
+        name: "Added page filter".into(),
+        display_name: field.property().map(str::to_owned),
+        field: Some(field.clone()),
+        kind: FilterKind::Categorical,
+        condition: Some(Condition::In {
+            exprs: vec![field.clone()],
+            values: vec![vec![Literal::text("x")]],
+        }),
+        ..Filter::default()
+    });
+    let synced = edited_document(&opened, &edited).unwrap();
+    let bytes = pbix_bytes(&synced, &original).unwrap();
+    let reopened = open_bytes("sample.pbix", bytes, &OpenOptions::default()).unwrap();
+    assert_eq!(reopened.container.read("DataModel").unwrap(), data_model);
+    let filter = reopened.document.reports[0].pages[0]
+        .filters
+        .iter()
+        .find(|f| f.name == "Added page filter")
+        .expect("the added page filter reopens from the PBIX");
+    assert_eq!(filter.field, Some(field));
+    assert!(filter.condition.is_some(), "{filter:?}");
+}
+
 #[test]
 fn report_changes_it_cannot_write_are_refused() {
     let (_dir, root) = project();
@@ -835,7 +983,7 @@ fn report_changes_it_cannot_write_are_refused() {
     report.pages[0].width = 999.0;
     let err = save_in_place(&opened, &mut fingerprint, &edited, false).unwrap_err();
     assert!(
-        matches!(&err, CoreError::Save(m) if m.contains("cannot write yet")),
+        matches!(&err, CoreError::Save(m) if m.contains("can't be saved yet") && !m.contains("DashCraft")),
         "{err}"
     );
     assert_eq!(changed(&original, &files(&root)), Vec::<String>::new());
