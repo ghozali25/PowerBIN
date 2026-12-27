@@ -23,6 +23,7 @@
     renderAnimated,
     brushSummary,
     cleanUtilities,
+    geoIslandFailed,
     utilityOverlaySvg,
     visualDataReady,
   tooltipPlacement,
@@ -765,6 +766,7 @@
     const replayToken = resizeOnly || filterOnly ? lastReplayToken : mine
     lastReplayToken = replayToken
     let timer: ReturnType<typeof setTimeout> | null = null
+    let geoWatch: ReturnType<typeof setTimeout>[] = []
     const start = (attempt = 0) => { void backend.visualDataCsv(reportId, pageId, visualName, generation, `${fieldsKey}|${sortChanged ? 'sorted' : ''}`).then((r) => {
       if (mine !== seq) return
       // Labels without the bound measure are not ready: hold the skeleton
@@ -773,8 +775,21 @@
         const probe = chartData(r.value)
         if ((probe.labels.length || probe.series.length) && !visualDataReady(chart, fields, probe)) {
           if (attempt < 8) { timer = setTimeout(() => { if (mine === seq) start(attempt + 1) }, 400 + attempt * 300); return }
+          // Retries exhausted: never leave the previous chart type
+          // stuck on screen under the new pick (Globe tile over a
+          // bar chart that never swaps). Editor falls back to the
+          // fidelity visual, dashboard to its failure card; the
+          // next generation/fetch re-renders Animated.
           loading = false
-          loadError = forceAnimated && !svg && !reactMode ? 'Values have not loaded yet.' : null
+          unmountIsland()
+          clearFx()
+          points = []
+          pointsChart = ''
+          lastRenderedChart = ''
+          svg = forceAnimated
+            ? renderAnimated('card', { labels: [title ?? 'No data'], series: [], headers: [title ?? 'No data'], rows: [[title ?? 'No data']] }, { width, height, title: null, effect: null, gaugeVariant: null, design, theme })
+            : null
+          loadError = forceAnimated ? 'Values have not loaded yet.' : null
           return
         }
       }
@@ -985,6 +1000,22 @@
             if (api?.renderCatalog(reactHost, chart, payload, design ?? 'Default', replayToken, catalogOpts)) {
               if (overlayEffect && fxCanvas)
                 stopFx = startEffect(fxCanvas, 'fx-glow', data, { width, height, title, pal, pointer: () => fxPointer })
+              // Geo islands fetch world geometry at render time.
+              // Where that asset is not served (desktop shell, dev
+              // server SPA fallback) the island settles on a ranked
+              // bar list with "Map data failed to load" — the globe
+              // pick reads as a stuck bar chart. Watch for that (or
+              // a loading note that never clears) and swap to the
+              // SVG globe/choropleth, which needs no fetched file.
+              if (chart === 'globe' || chart === 'globebklit' || chart === 'choropleth') {
+                const check = (final: boolean) => {
+                  if (mine !== seq || !reactMode || !reactHost) return
+                  const text = reactHost.textContent ?? ''
+                  if (geoIslandFailed(text) || (final && /Loading map/.test(text))) drawSvg()
+                }
+                geoWatch = [900, 2600, 6500].map((ms, i) =>
+                  setTimeout(() => check(i === 2), ms))
+              }
               return
             }
             lastCatalog = null
@@ -1002,6 +1033,8 @@
     else start()
     return () => {
       if (timer) clearTimeout(timer)
+      geoWatch.forEach(clearTimeout)
+      geoWatch = []
       // Supersede: invalidate in-flight work and stop the effect loop.
       // The React island root stays mounted so the next generation
       // morphs through motion instead of remounting (draw-in replay);
