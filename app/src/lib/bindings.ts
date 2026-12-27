@@ -844,6 +844,15 @@ export type VisualDto = {
 	slicerMode: string | null,
 	/**  Sync group name (`syncGroup.groupName`) of a synced slicer, else `None`. */
 	syncGroup: string | null,
+	/**
+	 *  Saved slicer selection values (display text, one per selected tuple's
+	 *  first field) from `objects.general.filter`, so the viewer shows the
+	 *  restored selection at once instead of flashing unselected/All while
+	 *  the page hydrates. `None`: no saved categorical selection.
+	 */
+	slicerSelection: string[] | null,
+	/**  The saved selection is inverted ("select all" minus these values). */
+	slicerSelectionInverted: boolean,
 };
 
 /**

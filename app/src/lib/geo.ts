@@ -122,3 +122,13 @@ export function declutterLabels<T extends { x: number; y: number; value: number;
   }
   return out
 }
+
+/**
+ * Whether category labels are geographic enough to draw pins/panel/
+ * legend: at least half must resolve to a country or a known place.
+ * A coincidental place-name match ("Reading" the product) among
+ * non-geo categories must not become a pin with a facing panel.
+ */
+export function geoCoverage(total: number, matched: number): boolean {
+  return total > 0 && matched > 0 && matched * 2 >= total
+}

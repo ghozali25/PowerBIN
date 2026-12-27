@@ -4,6 +4,7 @@
 // Data comes from the PowerBIN engine (`export.visualData` summarized CSV of
 // the visual, filters/slicers applied) — never dummy data. Convert changes
 // drawing only; fields, filters and cross-filter are untouched.
+import { compactValue } from './displayValue.ts'
 
 export interface AnimatedChart {
   id: string
@@ -300,21 +301,58 @@ export function styleKey(report: string, page: string, visual: string): string {
   return `${report}::${page}::${visual}`
 }
 
+/**
+ * Resolve one visual's style from its own entry and the page default.
+ * Design/effect/chart are per-visual picks: a page default (`*`, from
+ * Convert Page or a legacy entry) must never paint its Glow/Rose onto
+ * every visual that has no entry of its own — only mode/theme/
+ * utilities inherit from the page.
+ */
+export function resolveStyle(
+  own: VisualStyle | undefined,
+  pageDefault: VisualStyle | undefined,
+  defaultFidelity = false,
+): VisualStyle {
+  if (own) return { ...own }
+  if (pageDefault)
+    return { ...pageDefault, chart: null, design: null, effect: null, gaugeVariant: null }
+  return { ...(defaultFidelity ? FIDELITY : AUTO_ANIMATED) }
+}
+
 export function getStyle(report: string, page: string, visual: string, defaultFidelity = false): VisualStyle {
   const map = load()
   // A copy, never the cached object (or the shared FIDELITY constant):
   // a caller mutating the result must not mutate every other visual.
   // PBIX/PBIT open as Power BI shows them (Fidelity); an explicit
   // stored style still wins. New/PBIP documents keep Animated.
-  return { ...(map[styleKey(report, page, visual)] ?? map[styleKey(report, page, '*')] ?? (defaultFidelity ? FIDELITY : AUTO_ANIMATED)) }
+  return resolveStyle(
+    map[styleKey(report, page, visual)],
+    map[styleKey(report, page, '*')],
+    defaultFidelity,
+  )
+}
+
+/**
+ * Switching the animated chart type resets design/effect/gauge variant
+ * to the new type's default: 'Glow' is a valid design for almost every
+ * chart, so keeping it silently carried Glow (or a Rose effect) into
+ * whatever chart was picked next. Theme and utility layers are the
+ * user's page-level look and stay.
+ */
+export function styleForChartChange(current: VisualStyle, chart: string): VisualStyle {
+  if (current.chart === chart && current.mode === 'animated') return { ...current }
+  return { ...current, mode: 'animated', chart, design: null, effect: null, gaugeVariant: null }
 }
 
 /** Fidelity type changed: drop the pinned animated chart/design so
  * the new type inherits its own counterpart (Map -> Globe, bar ->
- * Bar), never the previous visual's chart. Mode/theme/effect stay. */
+ * Bar), never the previous visual's chart/design/effect. Mode/theme
+ * stay. */
 export function resetStyleChart(report: string, page: string, visual: string, defaultFidelity = false): void {
   const cur = getStyle(report, page, visual, defaultFidelity)
-  setStyle(report, page, visual, { ...cur, chart: null, design: null, gaugeVariant: null })
+  // Effect too: a Warm Glow effect picked for the old type painted
+  // over the new type's default design.
+  setStyle(report, page, visual, { ...cur, chart: null, design: null, effect: null, gaugeVariant: null })
 }
 
 export function setStyle(report: string, page: string, visual: string, style: VisualStyle): void {
@@ -541,6 +579,9 @@ let FORMATS: Record<string, string | null> = {}
 /** Visual title for the render in progress; KPI/card use it as their label
  * (e.g. "Total Sales - YoY %" instead of the measure name "Total Sales"). */
 let TITLE: string | null = null
+/** Series are legend-field values (role Series bound): legend items
+ * cross-filter that value. Measure series have no such identity. */
+let LEGEND_SERIES = false
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 const rgbOf = (hex: string): [number, number, number] => {
   const m = /^#([0-9a-f]{6})$/i.exec(hex.trim())
@@ -688,12 +729,7 @@ const timeKey = (s: string): number | null => {
   const p = parseDateLabel(s)
   return p ? p.y * 372 + p.m * 31 + p.d : null
 }
-const compact = (v0: number) => {
-  const v = v0 === 0 ? 0 : v0
-  const out = Math.abs(v) >= 1e12 ? `${(v / 1e12).toFixed(2)}T` : Math.abs(v) >= 1e9 ? `${(v / 1e9).toFixed(1)}B` : Math.abs(v) >= 1e6 ? `${(v / 1e6).toFixed(1)}M`
-    : Math.abs(v) >= 1e3 ? `${(v / 1e3).toFixed(1)}K` : Number.isInteger(v) ? String(v) : String(Math.round(v * 100) / 100)
-  return out === '-0' || out === '-0.0K' || out === '-0.0M' ? out.slice(1) : out
-}
+const compact = compactValue
 /** Category colour past the 10-colour palette: golden-angle hues, so
  * category 11+ never repeats category 1's colour in the same chart. */
 const colorFor = (i: number): string =>
@@ -702,6 +738,14 @@ const MONO_SHADES = ['#18181b', '#3f3f46', '#52525b', '#71717a', '#a1a1aa', '#27
 const monoFor = (i: number): string => MONO_SHADES[i % MONO_SHADES.length]
 /** Design colour: Mono collapses to one grey ramp, else palette/hues. */
 const designColor = (i: number): string => (DESIGN === 'Mono' ? monoFor(i) : colorFor(i))
+/** Rose petals stay saturated and contrasting on every theme: the
+ * Pastel palette (and the pale yellow/grey tail of Default) washed
+ * the rose out to near-white. Mono design keeps its grey ramp. */
+const ROSE_PAL = ['#118dff', '#0ea47a', '#f97316', '#7c3aed', '#e11d78', '#d97706', '#16a34a', '#0284c7', '#9333ea', '#dc2626']
+const roseColor = (i: number): string =>
+  DESIGN === 'Mono' ? monoFor(i)
+    : i < ROSE_PAL.length ? ROSE_PAL[i]
+    : `hsl(${Math.round((i * 137.508) % 360)} 72% 42%)`
 
 /**
  * Formats `v` with a Power BI format string's common shapes (`0.0%`,
@@ -713,7 +757,10 @@ const designColor = (i: number): string => (DESIGN === 'Mono' ? monoFor(i) : col
 export function formatWithString(vIn: number, fmt: string | null | undefined, exact = false): string {
   let v = vIn === 0 ? 0 : vIn
   if (!Number.isFinite(v)) return '—'
-  if (!fmt) return compact(v)
+  if (!fmt)
+    return exact
+      ? v.toLocaleString('en-US', { maximumFractionDigits: 2 })
+      : compact(v)
   // Dynamic format string (formatStringDefinition DAX, e.g. Sales (Scaled):
   // IF(ABS(SELECTEDMEASURE()) >= 1000000, "\$#,0.00,,\M",
   //    IF(ABS(SELECTEDMEASURE()) >= 1000, "\$#,0.0,\K", "\$#,0.00"))).
@@ -749,9 +796,11 @@ export function formatWithString(vIn: number, fmt: string | null | undefined, ex
     if (!exact && Math.abs(scaled) >= 10000) return `${currency}${compact(v)}`
     return `${currency}${scaled.toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })}${suffix}`
   }
-  // Fidelity cards show display units for big values; a plain #,0 measure
-  // of 457,400 reads 457.4K in both surfaces, while 374 stays 374.
-  if (!exact && Math.abs(v) >= 10000) return `${currency}${compact(v)}`
+  // One display unit on every surface (card, axis, label, tooltip,
+  // legend, centre): a plain #,0 measure of 5,483 reads 5.5K exactly
+  // like the axis tick, 5,483,383 reads 5.5M, while 374 stays 374.
+  // `exact` (table cells) keeps the full separated value instead.
+  if (!exact && Math.abs(v) >= 1000) return `${currency}${compact(v)}`
   return `${currency}${v.toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })}`
 }
 
@@ -763,7 +812,7 @@ export function formatWithString(vIn: number, fmt: string | null | undefined, ex
  */
 export function countUpText(v: number, target: number, fmt: string | null | undefined): string {
   const clamped = target >= 0 ? Math.min(Math.max(v, 0), target) : Math.max(Math.min(v, 0), target)
-  if (fmt && !fmt.includes('%') && Math.abs(target) >= 10000 && !/,(?=[^0-9]*$|[^0-9]*[A-Za-z"'])/.test(fmt.split(';')[0])) {
+  if (fmt && !fmt.includes('%') && Math.abs(target) >= 1000 && !/,(?=[^0-9]*$|[^0-9]*[A-Za-z"'])/.test(fmt.split(';')[0])) {
     const currency = /[$€£¥]/.exec(fmt)?.[0] ?? ''
     return `${currency}${compact(clamped)}`
   }
@@ -806,6 +855,8 @@ export function utilityOverlayGroup(
     /** Height of the geo chart's own bottom chrome (quantile legend /
      * facing panel / zoom) the utility layers must stay clear of. */
     geoChromeBottom?: number
+    /** Series are legend-field values: utility legend chips cross-filter. */
+    legendSeries?: boolean
   },
 ): string {
   const utils = cleanUtilities(opts.utilities)
@@ -955,8 +1006,8 @@ export function utilityOverlayGroup(
   if (on('legend')) {
     const share = ['pie', 'ring', 'funnel', 'treemap', 'sunburst', 'rose', 'pictogram'].includes(chartId)
     const items = share
-      ? data.labels.slice(0, 6).map((lab, i) => ({ name: String(lab), value: vals[i] ?? 0, color: pal[i % pal.length] }))
-      : data.series.map((sr, i) => ({ name: sr.name, value: sr.values.reduce((a, v) => a + v, 0), color: pal[i % pal.length] }))
+      ? data.labels.slice(0, 6).map((lab, i) => ({ name: String(lab), value: vals[i] ?? 0, color: pal[i % pal.length], index: data.srcIndex?.[i] ?? i, series: -1 }))
+      : data.series.map((sr, i) => ({ name: sr.name, value: sr.values.reduce((a, v) => a + v, 0), color: pal[i % pal.length], index: -1, series: i }))
     const startX = geo ? 148 : L
     const maxX = geo ? w - 48 : w - 8
     let lx = startX, ly = geo ? titleBand + 8 : titleBand + 6, chips = '', rows = 1, rowW = 0
@@ -964,7 +1015,15 @@ export function utilityOverlayGroup(
       const label = `${it.name} ${compact(it.value)}`
       const cw = Math.min(190, 22 + label.length * 6)
       if (lx + cw > maxX && lx > startX) { lx = startX; ly += 18; rows++ }
-      chips += `<circle cx="${lx + 5}" cy="${ly + 5}" r="5" fill="${it.color}"/>` + txt(lx + 14, ly + 9, fitText(label, cw - 16, 10), 'start', ink, 600)
+      const chip = `<circle cx="${lx + 5}" cy="${ly + 5}" r="5" fill="${it.color}"/>` + txt(lx + 14, ly + 9, fitText(label, cw - 16, 10), 'start', ink, 600)
+      // Legend chips cross-filter their category (share) or legend
+      // value (series); the overlay group is pointer-events none, so
+      // the chip re-enables events for itself only.
+      chips += it.index >= 0
+        ? `<g data-legend-index="${it.index}" data-legend-label="${esc(it.name)}" style="cursor:pointer;pointer-events:auto"><rect x="${lx - 2}" y="${ly - 2}" width="${cw}" height="16" fill="transparent"/>${chip}</g>`
+        : opts.legendSeries
+          ? `<g data-legend-series="${it.series}" data-legend-label="${esc(it.name)}" style="cursor:pointer;pointer-events:auto"><rect x="${lx - 2}" y="${ly - 2}" width="${cw}" height="16" fill="transparent"/>${chip}</g>`
+          : chip
       lx += cw + 8; rowW = Math.max(rowW, lx - startX - 8)
     }
     const pill = geo
@@ -1064,7 +1123,7 @@ export function utilityOverlaySvg(
 export function renderAnimated(
   chartId: string,
   data: ChartData,
-  opts: { width: number; height: number; title?: string | null; effect?: string | null; gaugeVariant?: string | null; design?: string | null; theme?: string | null; formats?: Record<string, string | null>; utilities?: string[] | null; brushRange?: { start: number; end: number } | null; expectSeries?: boolean; preserveOrder?: boolean },
+  opts: { width: number; height: number; title?: string | null; effect?: string | null; gaugeVariant?: string | null; design?: string | null; theme?: string | null; formats?: Record<string, string | null>; utilities?: string[] | null; brushRange?: { start: number; end: number } | null; expectSeries?: boolean; preserveOrder?: boolean; legendSeries?: boolean },
 ): string {
   const { width: w, height: h } = opts
   const theme = ANIMATED_THEMES[opts.theme ?? 'Default'] ?? ANIMATED_THEMES.Default
@@ -1074,6 +1133,7 @@ export function renderAnimated(
   DESIGN = opts.design && designsFor(chartId).includes(opts.design) ? opts.design : null
   FORMATS = opts.formats ?? {}
   TITLE = opts.title ?? null
+  LEGEND_SERIES = opts.legendSeries ?? false
   const kpiTheme = (chartId === 'kpi' || chartId === 'card') ? KPI_THEMES[DESIGN ?? 'Light'] : undefined
   const dark = theme.bg === '#09090b' || ['Dark', 'Navy', 'Neon', 'Sunset', 'Forest'].includes(DESIGN ?? '')
   const ink = kpiTheme ? kpiTheme.ink : dark ? '#e4e4e7' : '#173f5f'
@@ -1117,7 +1177,7 @@ export function renderAnimated(
   const utility = utilityOverlayGroup(chartId, data, {
     width: w, height: h, title: opts.title, utilities: opts.utilities,
     palette: PAL, ink, dark, brushRange: opts.brushRange, uid: GRAD,
-    geoChromeBottom: chartId === 'choropleth' ? 44 : 64,
+    geoChromeBottom: chartId === 'choropleth' ? 44 : 64, legendSeries: LEGEND_SERIES,
   })
   // Effects are live canvas loops (lib/fx.ts, ported from PowerBA), drawn
   // over this SVG by AnimatedVisual — no static SVG overlay dots.
@@ -1199,7 +1259,13 @@ function seriesLegend(names: string[], colors: string[], w: number, y: number): 
   const cw = (w - 24) / names.length
   return names.map((name, i) => {
     const x = 12 + i * cw
-    return `<rect x="${x}" y="${y - 8}" width="10" height="10" rx="2" fill="${colors[i % colors.length]}"/><text x="${x + 14}" y="${y}" class="l"><title>${esc(name)}</title>${esc(fitText(name, cw - 20, 10))}</text>`
+    const inner = `<rect x="${x}" y="${y - 8}" width="10" height="10" rx="2" fill="${colors[i % colors.length]}"/><text x="${x + 14}" y="${y}" class="l"><title>${esc(name)}</title>${esc(fitText(name, cw - 20, 10))}</text>`
+    // Legend-field series: the legend item IS a category value, so it
+    // cross-filters like a datum click (AnimatedVisual routes it to
+    // the backend legend hit), never a hover-only no-op.
+    return LEGEND_SERIES
+      ? `<g data-legend-series="${i}" data-legend-label="${esc(name)}" style="cursor:pointer"><rect x="${x - 2}" y="${y - 10}" width="${Math.max(10, cw - 4)}" height="15" fill="transparent"/>${inner}</g>`
+      : inner
   }).join('')
 }
 
@@ -2120,12 +2186,12 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         while (i < 4 && v > sorted[Math.min(sorted.length - 1, Math.floor(((i + 1) / 5) * sorted.length))]) i++
         return ramp[i]
       }
-      let s = `<defs><radialGradient id="globe-sphere" cx="35%" cy="35%" r="80%">` +
+      let s = `<defs><radialGradient id="${GRAD}globe-sphere" cx="35%" cy="35%" r="80%">` +
         (powerba
           ? `<stop offset="0%" stop-color="#dbeafe"/><stop offset="100%" stop-color="#93c5fd"/>`
           : `<stop offset="0%" stop-color="#eef4fb"/><stop offset="100%" stop-color="#d7e6f5"/>`) +
         `</radialGradient></defs>` +
-        `<circle class="fade" cx="${gcx}" cy="${cy}" r="${R}" fill="url(#globe-sphere)" stroke="#c8d6e2"/>`
+        `<circle class="fade" cx="${gcx}" cy="${cy}" r="${R}" fill="url(#${GRAD}globe-sphere)" stroke="#c8d6e2"/>`
       for (let i = -2; i <= 2; i++) {
         s += `<ellipse cx="${gcx}" cy="${cy}" rx="${R * Math.abs(Math.cos((i * Math.PI) / 6))}" ry="${R}" fill="none" stroke="rgba(14,116,144,.16)"/>`
         s += `<ellipse cx="${gcx}" cy="${cy + (R * i) / 3}" rx="${R * Math.sqrt(Math.max(0, 1 - (i / 3) ** 2))}" ry="${R * 0.18}" fill="none" stroke="rgba(14,116,144,.16)"/>`
@@ -2171,9 +2237,9 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
           + `<text x="${px + 8}" y="${py + 16 + r * rowH + rowH - 3}" class="l" style="font-size:9.5px;${r === 0 ? 'font-weight:700' : ''}">${esc(fitText(`${labels[i]}:`, pw2 - 52, 9))}</text>`
           + `<text x="${px + pw2 - 8}" y="${py + 16 + r * rowH + rowH - 3}" text-anchor="end" class="l" style="font-size:10px;font-weight:700">${esc(fmtSeries(d.series[0]?.name, vals[i] ?? 0))}</text>`).join('') + `</g>`
       const legendSvg = powerba
-        ? `<defs><linearGradient id="globe-grad" x1="0" x2="1"><stop offset="0" stop-color="rgba(17,141,255,.25)"/><stop offset="1" stop-color="rgba(17,141,255,1)"/></linearGradient></defs>`
+        ? `<defs><linearGradient id="${GRAD}globe-grad" x1="0" x2="1"><stop offset="0" stop-color="rgba(17,141,255,.25)"/><stop offset="1" stop-color="rgba(17,141,255,1)"/></linearGradient></defs>`
           + `<text x="10" y="${h - 10}" class="l" style="font-size:9.5px">0</text>`
-          + `<rect x="24" y="${h - 17}" width="44" height="7" rx="2" fill="url(#globe-grad)"/>`
+          + `<rect x="24" y="${h - 17}" width="44" height="7" rx="2" fill="url(#${GRAD}globe-grad)"/>`
           + (avail >= 190 ? `<text x="74" y="${h - 10}" class="l" style="font-size:9.5px">${esc(fmtSeries(d.series[0]?.name, max))} ${esc(d.series[0]?.name ?? '')} · darker = more</text>` : '')
         : ramp.map((c, i) => `<rect x="${10 + i * 52}" y="${h - 17}" width="10" height="10" rx="2" fill="${c}"/><text x="${23 + i * 52}" y="${h - 8}" class="l" style="font-size:8.5px">${esc(fmtSeries(d.series[0]?.name, sorted[Math.min(sorted.length - 1, Math.floor(((i + 1) / 5) * sorted.length))] ?? 0))}</text>`).join('')
       return s + panel + legendSvg
@@ -2182,7 +2248,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       // PowerBA KPI Card: 12 themes (designs.html kpiThemes), each with its
       // own background/ink and layer (spark/bar/progress/bullet/donut/none).
       const kt = KPI_THEMES[DESIGN ?? 'Light'] ?? KPI_THEMES.Light
-      const gradId = `kpi-${(DESIGN ?? 'Light').replace(/\W/g, '')}`
+      const gradId = `${GRAD}kpi-${(DESIGN ?? 'Light').replace(/\W/g, '')}`
       const stops = kt.bg.startsWith('linear')
         ? kt.bg.match(/#[0-9a-f]{6}/gi) ?? ['#fff', '#fff'] : null
       const defs = stops
@@ -2327,7 +2393,7 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
       // Drop a numeric column identical to an earlier one (a sparkline
       // value exported as its scalar total duplicates the measure).
       const rawHeaders = d.headers?.length ? d.headers : ['Category', ...d.series.map((sr) => sr.name)]
-      const rawRows = d.rows?.length ? d.rows : labels.map((l, i) => [l, ...d.series.map((sr) => compact(sr.values[i] ?? 0))])
+      const rawRows = d.rows?.length ? d.rows : labels.map((l, i) => [l, ...d.series.map((sr) => formatWithString(sr.values[i] ?? 0, null, true))])
       const keep = rawHeaders.map((_, c) => c === 0 || !(rawHeaders.some((_, p) => p < c && rawRows.length > 0 && rawRows.every((r) => r[p] === r[c])) || (c > 0 && rawHeaders[c].trim().toLowerCase() === rawHeaders[c-1].trim().toLowerCase())))
       const headers = rawHeaders.filter((_, c) => keep[c])
       let rows = rawRows.map((r) => r.filter((_, c) => keep[c]))
@@ -2387,7 +2453,7 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
           // Any numeric-looking cell is formatted (a mixed column used to
           // leak the raw CSV float, e.g. 25598.64999999999, verbatim).
           const shownCell = (c > 0 || numericCol[c]) && !yearLike && !Number.isNaN(num(cell)) && String(cell).trim() !== '' && d.rows?.length
-            ? formatWithString(num(cell), FORMATS[headers[c]]) : cell
+            ? formatWithString(num(cell), FORMATS[headers[c]], true) : cell
           // Inline style, not a fill attribute: the .l class fill wins over
           // presentation attributes and left grey-blue text on blue cells.
           // Numeric cells get full ink; text cells a softer ink — both
@@ -2678,9 +2744,9 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
         const a0 = (i / n) * Math.PI * 2 - Math.PI / 2 + gap, a1 = ((i + 1) / n) * Math.PI * 2 - Math.PI / 2 - gap
         const r = hole + (R - hole) * (Math.abs(v) / max)
         const share = magTotal > 0 ? ((Math.abs(v) / magTotal) * 100).toFixed(1) : '0.0'
-        const fill = DESIGN === 'Mono' ? monoFor(i) : PAL[i % 10]
+        const fill = roseColor(i)
         const glow = DESIGN === 'Glow' ? `;filter:drop-shadow(0 0 7px ${fill})` : ''
-        return `<path class="pop datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" data-radius="${r.toFixed(1)}" data-hole="${hole.toFixed(1)}" style="animation-delay:${i * 60}ms${glow}" d="M${pt(hole, a0)} L${pt(r, a0)} A${r.toFixed(1)},${r.toFixed(1)} 0 0 1 ${pt(r, a1)} L${pt(hole, a1)} A${hole.toFixed(1)},${hole.toFixed(1)} 0 0 0 ${pt(hole, a0)} Z" fill="${fill}" opacity=".88" stroke="#fff" stroke-width="2"><title>${esc(String(labels[i] ?? ''))}: ${fmtSeries(d.series[0]?.name, v)} · ${share}%</title></path>`
+        return `<path class="pop datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" data-radius="${r.toFixed(1)}" data-hole="${hole.toFixed(1)}" style="animation-delay:${i * 60}ms${glow}" d="M${pt(hole, a0)} L${pt(r, a0)} A${r.toFixed(1)},${r.toFixed(1)} 0 0 1 ${pt(r, a1)} L${pt(hole, a1)} A${hole.toFixed(1)},${hole.toFixed(1)} 0 0 0 ${pt(hole, a0)} Z" fill="${fill}" opacity="1" stroke="${BG}" stroke-width="2"><title>${esc(String(labels[i] ?? ''))}: ${fmtSeries(d.series[0]?.name, v)} · ${share}%</title></path>`
       }).join('')
         + (() => {
           const centreText = fmtSeries(d.series[0]?.name, total)
@@ -2690,7 +2756,7 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
           const label = hole >= 20 ? `<text class="pie-center-label" x="${cx}" y="${cy + Math.max(11, centreFs)}" text-anchor="middle" font-size="${labelFs.toFixed(1)}">${esc(fitText(labelText, hole * 1.85, labelFs))}</text>` : ''
           return `<text class="pie-center" data-value="${total}" data-format="${esc(fmtStringFor(d.series[0]?.name, total))}" data-label="${esc(labelText)}" x="${cx}" y="${cy}" text-anchor="middle" font-size="${centreFs.toFixed(1)}"><title>${esc(centreText)}</title>${esc(fitText(centreText, hole * 1.85, centreFs))}</text>${label}`
         })()
-        + legend(labels, vals, w, h, d.series[0]?.name, true, labels.map((_, i) => DESIGN === 'Mono' ? monoFor(i) : PAL[i % 10]), { indices: labels.map((_, i) => src(i)) })
+        + legend(labels, vals, w, h, d.series[0]?.name, true, labels.map((_, i) => roseColor(i)), { indices: labels.map((_, i) => src(i)) })
     }
     case 'activity': {
       const semi = DESIGN === 'Semi', sweep = DESIGN === '270°' ? 0.75 : semi ? 0.5 : 1
@@ -3215,7 +3281,7 @@ const fmtHover = (name: string, v: number, formats: Record<string, string | null
   if (!Number.isFinite(v)) return '—'
   const hint = /%|yoy|growth|margin|\brate\b|\bratio\b/i.test(`${name} ${title ?? ''}`) &&
     Math.abs(v) <= 5 && !formats[name]?.includes('%')
-  return hint ? formatWithString(v, '+0.0%;-0.0%') : formatWithString(v, formats[name], true)
+  return hint ? formatWithString(v, '+0.0%;-0.0%') : formatWithString(v, formats[name])
 }
 
 export function hoverPoints(
