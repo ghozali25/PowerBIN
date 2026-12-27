@@ -85,6 +85,7 @@ import {
 import type { RefreshEvent } from './data'
 import type { DaxService } from './daxEditor'
 import { dashboardSlug, isWeb, pickAndUpload, webGet, webPost } from './web'
+import { cleanFileName } from './format.ts'
 import { shouldRetryVisualData, visualDataKey, visualDataLatestKey } from './dashboard'
 
 export type * from './bindings'
@@ -154,14 +155,16 @@ function webRecent(command: string, args: Record<string, unknown>): RecentFileDt
   let list: RecentFileDto[] = []
   try {
     const parsed: unknown = JSON.parse(localStorage.getItem(RECENT_KEY) ?? '[]')
-    if (Array.isArray(parsed)) list = parsed.filter((r): r is RecentFileDto => !!r && typeof r === 'object' && typeof (r as RecentFileDto).path === 'string')
+    // Entries stored before clean names existed carry the timestamped
+    // storage name; clean on read so Recent never shows it again.
+    if (Array.isArray(parsed)) list = parsed.filter((r): r is RecentFileDto => !!r && typeof r === 'object' && typeof (r as RecentFileDto).path === 'string').map((r) => ({ ...r, fileName: cleanFileName(r.fileName || r.path) }))
   } catch {
     list = []
   }
   if (command === 'addRecentFile' && typeof args.path === 'string' && args.path) {
     const path = args.path
     list = [
-      { path, fileName: path.split(/[\\/]/).filter(Boolean).at(-1) ?? path, exists: true, openedAtMs: Date.now() },
+      { path, fileName: cleanFileName(path), exists: true, openedAtMs: Date.now() },
       ...list.filter((r) => r.path !== path),
     ].slice(0, 20)
   } else if (command === 'removeRecentFile') {
@@ -1027,8 +1030,8 @@ const visualDataInFlight = new Map<string, Promise<Outcome<string>>>()
 const visualDataLanes = new Set<string>()
 const visualDataLaneLatest = new Map<string, string>()
 const visualDataExplicitlyCancelled = new Set<string>()
-export function visualDataCsv(reportId: number, pageId: number, visual: string, generation = 0): Promise<Outcome<string>> {
-  const key = visualDataKey(reportId, pageId, visual, generation)
+export function visualDataCsv(reportId: number, pageId: number, visual: string, generation = 0, identity = ''): Promise<Outcome<string>> {
+  const key = visualDataKey(reportId, pageId, visual, generation, identity)
   const hit = visualDataInFlight.get(key)
   if (hit) return hit
   const lane = visualDataLatestKey(reportId, pageId, visual)

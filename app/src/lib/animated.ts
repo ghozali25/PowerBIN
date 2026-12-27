@@ -4,7 +4,8 @@
 // Data comes from the PowerBIN engine (`export.visualData` summarized CSV of
 // the visual, filters/slicers applied) — never dummy data. Convert changes
 // drawing only; fields, filters and cross-filter are untouched.
-import { compactValue } from './displayValue.ts'
+import { axisCompactFormatter, compactValue } from './displayValue.ts'
+import { geoCoverage, geoFallbackRows } from './geo.ts'
 
 export interface AnimatedChart {
   id: string
@@ -145,7 +146,7 @@ export const ANIMATED_EFFECTS = [
   { id: 'fx-glitch', label: 'Glitch Bars', fig: 'Fig. 04', note: 'Rows tear and colour channels split as bars rise · Siri palette' },
   { id: 'fx-glyph', label: 'Glyph Rain', fig: 'Fig. 05', note: 'Glyph rain falls through each slice · Aurora palette' },
   { id: 'fx-sparks', label: 'Slice Sparks', fig: 'Fig. 06', note: 'Sparks trace the edge of each slice · Ember palette' },
-  { id: 'fx-glow', label: 'Warm Glow', fig: 'Fig. 07', note: 'A warm glow spreads from the centre to each point · Ember palette' },
+  { id: 'fx-glow', label: 'Warm Glow', fig: 'Fig. 07', note: 'A warm glow pulses behind the chart · Ember palette' },
 ] as const
 
 /** Bklit Utility set (bklit.com Utility menu): composable chart layers the
@@ -774,7 +775,7 @@ export function formatWithString(vIn: number, fmt: string | null | undefined, ex
     if (literals.length && thresholds.length >= literals.length - 1) {
       const branch = thresholds.findIndex((t) => Math.abs(v) >= t)
       const chosen = branch >= 0 ? literals[branch] : literals[literals.length - 1]
-      if (chosen) return formatWithString(v, chosen, true)
+      if (chosen) return formatWithString(v, chosen)
     }
     const currency = /\\?([$€£¥])/.exec(fmt)?.[1] ?? ''
     return `${currency}${compact(v)}`
@@ -792,7 +793,11 @@ export function formatWithString(vIn: number, fmt: string | null | undefined, ex
   const currency = /[$€£¥]/.exec(section)?.[0] ?? ''
   if (scale > 0) {
     const scaled = v / 1000 ** scale
-    // A scaled format must not read 1,564,812,898K: promote the unit.
+    // A scaled display-unit format ($#,0,,"M") must read in the same
+    // unit as the axis/donut centre: 2.5bn, never 2,500M beside a
+    // 2.5bn axis or 5,483K beside a 5.5M legend. Exact (table) cells
+    // keep the author's scaled spelling.
+    if (!exact && /^(K|M|bn|B|T)$/i.test(suffix)) return `${currency}${compact(v)}`
     if (!exact && Math.abs(scaled) >= 10000) return `${currency}${compact(v)}`
     return `${currency}${scaled.toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })}${suffix}`
   }
@@ -828,6 +833,16 @@ const fmtSeries = (name: string | undefined, v: number): string => {
     return `${v > 0 ? '+' : ''}${(v * 100).toFixed(1)}%`
   }
   return formatWithString(v, name ? FORMATS[name] : null)
+}
+/** Axis tick formatter: one display unit for the whole axis (the
+ * fidelity axis picks Auto from the domain max), currency kept,
+ * percent formats untouched. Ticks never read 625.0M beside 1.3bn. */
+const fmtAxisSeries = (name: string | undefined, domainMaxAbs: number) => {
+  const fmt = name ? FORMATS[name] : null
+  if (fmt?.includes('%')) return (v: number) => fmtSeries(name, v)
+  const currency = fmt ? (/[$€£¥]/.exec(fmt)?.[0] ?? '') : ''
+  const axisFmt = axisCompactFormatter(domainMaxAbs)
+  return (v: number) => `${currency}${axisFmt(v)}`
 }
 /** KPI value format string for count-up (percent cards animate as %).
  * The % hint must not leak across a multi-measure card: its auto title
@@ -1223,7 +1238,7 @@ function axes(w: number, h: number, top: number, max: number, labels: string[], 
   let s = ''
   for (let i = 0; i <= 4; i++) {
     const yy = plotT + ph - (ph * i) / 4
-    const tick = seriesName ? fmtSeries(seriesName, min + (span * i) / 4) : compact(min + (span * i) / 4)
+    const tick = fmtAxisSeries(seriesName, Math.max(Math.abs(min), Math.abs(max)))(min + (span * i) / 4)
     s += `<line x1="${L}" y1="${yy}" x2="${w - R}" y2="${yy}" stroke="rgba(23,63,95,.1)"/><text x="${L - 5}" y="${yy + 3}" text-anchor="end" class="l"><title>${esc(tick)}</title>${esc(fitText(tick, L - 8, 10))}</text>`
   }
   const step = Math.max(1, Math.ceil(labels.length / 8))
@@ -1581,7 +1596,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
           const v = blo + ((bhi - blo) * i) / (tickN - 1)
           const x = lx + (tw * (v - blo)) / (bhi - blo || 1)
           const anchor = i === 0 ? 'start' : i === tickN - 1 ? 'end' : 'middle'
-          return `<line x1="${x}" y1="${startY}" x2="${x}" y2="${startY + shown * rh}" stroke="rgba(23,63,95,.1)"/><text x="${x}" y="${h - 7}" text-anchor="${anchor}" class="l">${esc(fmtSeries(d.series[0]?.name, v))}</text>`
+          return `<line x1="${x}" y1="${startY}" x2="${x}" y2="${startY + shown * rh}" stroke="rgba(23,63,95,.1)"/><text x="${x}" y="${h - 7}" text-anchor="${anchor}" class="l">${esc(fmtAxisSeries(d.series[0]?.name, Math.max(Math.abs(blo), Math.abs(bhi)))(v))}</text>`
         }).join('')
         return seriesLegend(d.series.map((sr) => sr.name), PAL, w, top + 10) + ticks + labels.slice(0, shown).map((lab, i) => {
           const y = startY + i * rh
@@ -1600,7 +1615,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
           return `<text x="${lx - 6}" y="${y + rh / 2 + 3}" text-anchor="end" class="l"><title>${esc(String(lab))}</title>${esc(fitText(String(lab), lx - 12, 10))}</text>${bars}`
         }).join('') + moreNote(shown)
       }
-      const a = axes(w, h, d.series.length > 1 ? top + 16 : top, bhi, labels, blo, true)
+      const a = axes(w, h, d.series.length > 1 ? top + 16 : top, bhi, labels, blo, true, d.series[0]?.name)
       const groupW = a.pw / vals.length
       const bw = Math.max(2, (groupW * 0.62) / d.series.length)
       return seriesLegend(d.series.map((sr) => sr.name), PAL, w, top + 10) + a.s + d.series.map((sr, si) => sr.values.map((v, i) => {
@@ -1635,7 +1650,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         ? (DESIGN === '100% Stacked' ? 100 : Math.max(...cumTotals, 1))
         : Math.max(0, ...allL) || 1
       const multi = (id === 'line' || id === 'area' || id === 'composed') && d.series.length > 1
-      const a = axes(w, h, multi ? top + 16 : top, lhi, labels, llo)
+      const a = axes(w, h, multi ? top + 16 : top, lhi, labels, llo, false, d.series[0]?.name)
       const p = pts(vals, a.L, a.pw, a.T, a.ph, lhi, llo)
       let s = (multi ? seriesLegend(d.series.map((sr) => sr.name), id === 'composed' ? [PAL[0], PAL[2]] : PAL, w, top + 10) : '') + a.s
       if (id === 'composed') {
@@ -1667,7 +1682,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
           if (dual) {
             for (let i = 0; i <= 4; i++) {
               const yy = a.T + a.ph - (a.ph * i) / 4
-              const tick = fmtSeries(d.series[1]?.name, lo2 + ((hi2 - lo2) * i) / 4)
+              const tick = fmtAxisSeries(d.series[1]?.name, Math.max(Math.abs(lo2), Math.abs(hi2)))(lo2 + ((hi2 - lo2) * i) / 4)
               s += `<text x="${w - 2}" y="${yy + 3}" text-anchor="end" class="l" fill="${PAL[2]}" style="paint-order:stroke;stroke:#fff;stroke-width:3px"><title>${esc(d.series[1]?.name ?? '')}: ${esc(tick)}</title>${esc(fitText(tick, 44, 10))}</text>`
             }
           }
@@ -1931,7 +1946,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       const xTicks = Array.from({ length: 5 }, (_, i) => {
         const v = xlo + ((xhi - xlo) * i) / 4
         const x = a.L + (a.pw * i) / 4
-        const tick = fmtSeries(xName, v)
+        const tick = fmtAxisSeries(xName, Math.max(Math.abs(xlo), Math.abs(xhi)))(v)
         return `<line x1="${x}" y1="${a.T}" x2="${x}" y2="${a.T + a.ph}" stroke="rgba(23,63,95,.07)"/><text x="${Math.min(Math.max(x, 4), w - 4)}" y="${h - 7}" text-anchor="${i === 0 ? 'start' : i === 4 ? 'end' : 'middle'}" class="l"><title>${esc(tick)}</title>${esc(fitText(tick, a.pw / 4, 10))}</text>`
       }).join('')
       const axisNames = `<text x="${a.L}" y="${top + 8}" class="l">${esc(fitText(yName ?? '', w * 0.45, 10))}</text><text x="${w - 12}" y="${top + 8}" text-anchor="end" class="l">${esc(fitText(xName ?? '', w * 0.45, 10))}</text>`
@@ -2159,6 +2174,13 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       }).join('')
     }
     case 'globe': case 'globebklit': {
+      // Non-geographic categories (products, channels, months) get
+      // the honest ranked list, never an empty sphere with invented
+      // pin positions. City labels also list here: only the island
+      // geocodes places, and a list beats fake coordinates.
+      const countryMatched = labels.filter((l) => isCountryLabel(String(l))).length
+      if (!geoCoverage(labels.length, countryMatched))
+        return geoListSvg(labels, vals, labels.map((_, i) => src(i)), d.series[0]?.name, w, h, top)
       // Globe fallback (island unavailable). The two globes stay
       // distinct even here: PowerBA = blue ocean sphere + orange
       // pins with stems; Bklit = pale sphere + quantile bucket
@@ -2889,6 +2911,49 @@ function globeLegendLayout(labels: string[], vals: number[], w: number, h: numbe
   const shownCount = Math.min(labels.length, 8, perRow * maxRows)
   const rows = Math.ceil(shownCount / perRow)
   return { order, perRow, shownCount, rows, legendH: rows * 15 + 10 }
+}
+
+/** Non-geographic globe fallback layout, shared by the SVG list and
+ * hover centres so a click/hover lands on the row actually drawn. */
+export function geoListLayout(count: number, w: number, h: number, top: number) {
+  const compact = h - top < 110
+  const y0 = top + (compact ? 18 : 40)
+  const avail = Math.max(11, h - y0 - 6)
+  const shown = Math.max(1, Math.min(count, Math.floor(avail / 13) || 1))
+  const rowH = Math.min(36, avail / Math.max(shown, 1))
+  return { shown, rowH, y0, compact, w }
+}
+
+/** Honest list for globe categories that are not places: ranked bars
+ * filling the tile, every shown row cross-filters its category
+ * (data-legend-index), no sphere, pins or facing panel invented. */
+function geoListSvg(
+  labels: string[], vals: number[], indices: number[],
+  seriesName: string | undefined, w: number, h: number, top: number,
+): string {
+  const rows = geoFallbackRows(labels.map((label, i) => ({
+    label: String(label), value: vals[i] ?? 0, sourceIndex: indices[i] ?? i,
+  })))
+  const lay = geoListLayout(rows.length, w, h, top)
+  const shown = rows.slice(0, lay.shown)
+  const total = vals.reduce((a, v) => a + v, 0)
+  const head = `<g data-geo-fallback="list">`
+    + `<text x="12" y="${top + 14}" class="v">${esc(fitText(seriesName ?? 'Value', w - 120, 12))}</text>`
+    + `<text x="${w - 12}" y="${top + 14}" text-anchor="end" class="v">${esc(fmtSeries(seriesName, total))}</text>`
+    + (lay.compact ? '' : `<text x="12" y="${top + 30}" class="l">${esc(fitText('Categories are not geographic, so no pins are drawn.', w - 24, 10))}</text>`)
+  const body = shown.map((r, i) => {
+    const y = lay.y0 + i * lay.rowH
+    const bh = Math.max(10, lay.rowH - 6)
+    const value = `${fmtSeries(seriesName, r.value)} · ${(r.share * 100).toFixed(1)}%`
+    return `<g data-legend-index="${r.sourceIndex}" data-legend-label="${esc(r.label)}" style="cursor:pointer">`
+      + `<rect x="10" y="${y}" width="${w - 20}" height="${bh}" rx="5" fill="rgba(127,127,127,.14)"/>`
+      + `<rect class="fade datum" data-index="${i}" data-pos="${i}" data-src-index="${r.sourceIndex}" data-value="${r.value}" x="10" y="${y}" width="${Math.max(3, (w - 20) * r.bar)}" height="${bh}" rx="5" fill="${colorFor(i)}" opacity=".82"><title>${esc(r.label)}: ${esc(value)}</title></rect>`
+      + `<text x="18" y="${y + bh / 2 + 3.5}" font-size="11" font-weight="600" fill="#173f5f" style="paint-order:stroke;stroke:#fff;stroke-width:3px"><title>${esc(r.label)}</title>${esc(fitText(r.label, w * 0.52, 11))}</text>`
+      + `<text x="${w - 18}" y="${y + bh / 2 + 3.5}" text-anchor="end" font-size="11" font-weight="700" fill="#173f5f" style="paint-order:stroke;stroke:#fff;stroke-width:3px">${esc(value)}</text></g>`
+  }).join('')
+  const more = rows.length > shown.length
+    ? `<text x="${w - 12}" y="${h - 6}" text-anchor="end" class="l">+${rows.length - shown.length} more</text>` : ''
+  return head + body + more + `</g>`
 }
 
 function legend(labels: string[], vals: number[], w: number, h: number, seriesName?: string, share: boolean | 'max' = false, colors?: string[], opts?: { shownCount?: number; perRow?: number; indices?: number[] }): string {
@@ -3777,9 +3842,21 @@ export function hoverPoints(
 
   // Datum centres for the SVG-only charts: hover picks the mark under
   // the cursor (node/tile/row/cell), never a generic slot guess.
-  const centreFor = (pos: number, count: number): { x: number; y: number } | undefined => {
+  const centreFor = (pos: number, count: number, srcIdx = pos): { x: number; y: number } | undefined => {
     const cx = width / 2
     if (chart === 'globe' || chart === 'globebklit') {
+      // Non-geo list fallback: centre is the ranked row drawn for
+      // this category, not an invented sphere position.
+      const matched = data.labels.filter((l) => isCountryLabel(String(l))).length
+      if (!geoCoverage(data.labels.length, matched)) {
+        const rows = geoFallbackRows(data.labels.map((label, i) => ({
+          label: String(label), value: data.series[0]?.values[i] ?? 0, sourceIndex: i,
+        })))
+        const rank = rows.findIndex((r) => r.sourceIndex === srcIdx)
+        const lay = geoListLayout(rows.length, width, height, top)
+        if (rank < 0 || rank >= lay.shown) return undefined
+        return { x: 0.5, y: (lay.y0 + rank * lay.rowH + lay.rowH / 2) / height }
+      }
       const { legendH } = globeLegendLayout(
         data.labels.map(String), data.series[0]?.values ?? [], width, height)
       const avail = Math.max(40, width - Math.min(196, Math.max(64, width * 0.52), width - 16) - 16)
@@ -3838,8 +3915,8 @@ export function hoverPoints(
     }
     return undefined
   }
-  const withCentre = (pt: HoverPoint, pos: number, count: number): HoverPoint => {
-    const at = centreFor(pos, count)
+  const withCentre = (pt: HoverPoint, pos: number, count: number, srcIdx = pos): HoverPoint => {
+    const at = centreFor(pos, count, srcIdx)
     return at ? { ...pt, at } : pt
   }
 
@@ -3884,8 +3961,15 @@ export function hoverPoints(
       },
     ]
   }
-  const drawn = cap !== undefined ? order.slice(0, cap) : order
-  return drawn.map((i, pos) => withCentre(pointFor(i, pos), pos, drawn.length))
+  const geoList = (chart === 'globe' || chart === 'globebklit')
+    && !geoCoverage(data.labels.length, data.labels.filter((l) => isCountryLabel(String(l))).length)
+  const drawn = geoList
+    ? geoFallbackRows(data.labels.map((label, i) => ({
+        label: String(label), value: data.series[0]?.values[i] ?? 0, sourceIndex: i,
+      }))).slice(0, geoListLayout(data.labels.length, width, height, top).shown)
+        .map((r) => r.sourceIndex)
+    : cap !== undefined ? order.slice(0, cap) : order
+  return drawn.map((i, pos) => withCentre(pointFor(i, pos), pos, drawn.length, i))
 }
 
 /** Which hover point sits under a cursor fraction of the visual box.

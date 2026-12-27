@@ -298,20 +298,75 @@ export function snapRect(rect: VisualRect, page?: PageBounds, step: number = SNA
   }
 }
 
-/** Default well for a Data-pane checkbox bind (Power BI): measure to
- * the first measure well, column to the first empty column well. */
+/**
+ * Whether a Data-pane field auto-binds as a value (Power BI): a measure,
+ * or a numeric column that summarizes (Sales, Quantity) — an implicit
+ * measure. A numeric column with `summarizeBy: none` (Year, an id) and
+ * text/date columns are categories. Treating every column as a category
+ * put Sales in Legend whenever Axis was already bound.
+ */
+export function isValueField(field: {
+  kind: string
+  dataType?: string | null
+  summarizeBy?: string | null
+}): boolean {
+  if (field.kind === 'measure') return true
+  if (field.kind !== 'column') return false
+  return ['int64', 'double', 'decimal'].includes((field.dataType ?? '').toLowerCase())
+    && (field.summarizeBy ?? '').toLowerCase() !== 'none'
+}
+
+/** Default well for a Data-pane checkbox bind (Power BI): a value field
+ * (measure or summarizing numeric column) to the first measure well
+ * (Values), a category column to the first empty column well. A visual
+ * with no measure well (a slicer) takes the value field in its field
+ * well instead of refusing it. */
 export function defaultWellForField(
   specs: WellMetadata[],
   fields: Array<{ role: string }>,
-  isMeasure: boolean,
+  isValue: boolean,
 ): string | null {
   if (!specs.length) return null
-  if (isMeasure) return specs.find((w) => w.acceptsMeasures)?.role ?? null
   const counts = new Map<string, number>()
   for (const f of fields) counts.set(f.role, (counts.get(f.role) ?? 0) + 1)
+  if (isValue) {
+    return specs.find((w) => w.acceptsMeasures)?.role
+      ?? specs.find((w) => (counts.get(w.role) ?? 0) === 0)?.role
+      ?? specs[0].role
+  }
   return specs.find((w) => !w.acceptsMeasures && (counts.get(w.role) ?? 0) === 0)?.role
     ?? specs.find((w) => w.acceptsMeasures)?.role
     ?? specs[0].role
+}
+
+/** Identity of a visual's bound fields, for data-fetch dedup: a bind,
+ * unbind or clear changes it in the same frame the document views land,
+ * before the canvas generation bumps, so the refetch never dedupes onto
+ * the pre-edit fetch still in flight under the old generation. */
+export function visualFieldsKey(
+  fields: Array<{ role?: string; field?: string | null; displayName: string; kind?: string }>,
+): string {
+  return fields.map((f) => `${f.role ?? ''}:${f.field ?? f.displayName}:${f.kind ?? ''}`).join(',')
+}
+
+/**
+ * Latest-wins sequencing for overlapping reloads of the same state
+ * (document views after an edit, undo history): reads are not serialized
+ * with mutations, so an older read can resolve after a newer one and
+ * repaint the previous step (stale fields, stale undo label) until the
+ * next action. Only the newest started reload may apply its result;
+ * the newest reload always runs, so the final state is the latest.
+ */
+export class LatestWins {
+  #seq = 0
+  /** Starts a reload; returns its token. */
+  next(): number {
+    return ++this.#seq
+  }
+  /** Whether `token` is still the newest started reload. */
+  isCurrent(token: number): boolean {
+    return token === this.#seq
+  }
 }
 
 /** Delete key deletes the selected visual in Report view, unless the
