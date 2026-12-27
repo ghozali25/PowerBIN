@@ -2006,3 +2006,136 @@ async fn reading_state_is_saved_with_the_report() {
     assert_eq!(err.code, OpErrorCode::Unsupported, "{err:?}");
     assert!(err.message.contains("persistent filters"), "{err:?}");
 }
+
+/// Dropdown slicer: first button click opens, item clicks (isolate, then
+/// Ctrl-add, then Select all) and plain re-renders keep it open; only
+/// closePopups (Esc / click outside in the app) closes it.
+#[tokio::test(flavor = "multi_thread")]
+async fn dropdown_slicer_stays_open_across_selection_and_rerender() {
+    let dir = tmp_dir("pbi-ops-dropdown-");
+    let pbip = mini_pbip(dir.path());
+    let visual_path = dir
+        .path()
+        .join("Mini.Report/definition/pages/overview/visuals/region/visual.json");
+    let mut visual: Value =
+        serde_json::from_str(&std::fs::read_to_string(&visual_path).unwrap()).unwrap();
+    let lit = |raw: &str| json!({"expr": {"Literal": {"Value": raw}}});
+    visual["visual"]["objects"] = json!({
+        "data": [{"properties": {"mode": lit("'Dropdown'")}}],
+        "selection": [{"properties": {"selectAllCheckboxEnabled": lit("true")}}]
+    });
+    std::fs::write(&visual_path, serde_json::to_string_pretty(&visual).unwrap()).unwrap();
+
+    let r = Runner::new();
+    let doc = r.open(json!({"path": pbip})).await;
+    let region = |page: &Value| {
+        page["interactions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["visual"] == "region")
+            .unwrap()
+            .clone()
+    };
+    let page = r.run("canvas.render", json!({"docId": doc})).await;
+    assert_eq!(region(&page)["slicerMode"], "dropdown", "{page}");
+    assert_eq!(region(&page)["dropdownOpen"], false);
+
+    // First click opens, with the popup overlay and item hit regions.
+    let opened = r
+        .run(
+            "canvas.click",
+            json!({"docId": doc, "hitId": "region|button"}),
+        )
+        .await;
+    let page = &opened["page"];
+    assert_eq!(region(page)["dropdownOpen"], true, "{page}");
+    assert!(page["overlaySvg"].as_str().is_some_and(|s| !s.is_empty()));
+    let item = page["overlayHitRegions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|h| h["id"].as_str())
+        .find(|id| id.starts_with("region|slicerItem|") && !id.ends_with("4294967295"))
+        .unwrap()
+        .to_owned();
+
+    // Plain item click isolates and the dropdown stays open.
+    let clicked = r
+        .run("canvas.click", json!({"docId": doc, "hitId": item}))
+        .await;
+    let page = &clicked["page"];
+    assert_eq!(
+        region(page)["dropdownOpen"],
+        true,
+        "isolate keeps open: {page}"
+    );
+    assert_eq!(page["selections"][0]["values"].as_array().unwrap().len(), 1);
+
+    // Ctrl-click another item adds; still open.
+    let other = page["overlayHitRegions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|h| h["id"].as_str())
+        .find(|id| {
+            id.starts_with("region|slicerItem|") && *id != item && !id.ends_with("4294967295")
+        })
+        .unwrap()
+        .to_owned();
+    let clicked = r
+        .run(
+            "canvas.click",
+            json!({"docId": doc, "hitId": other, "ctrl": true}),
+        )
+        .await;
+    let page = &clicked["page"];
+    assert_eq!(
+        region(page)["dropdownOpen"],
+        true,
+        "ctrl-add keeps open: {page}"
+    );
+    assert_eq!(page["selections"][0]["values"].as_array().unwrap().len(), 2);
+
+    // A plain re-render (Updating… / data refresh) keeps it open.
+    let page = r.run("canvas.render", json!({"docId": doc})).await;
+    assert_eq!(region(&page)["dropdownOpen"], true, "re-render keeps open");
+    assert!(page["overlaySvg"].as_str().is_some_and(|s| !s.is_empty()));
+
+    // Select all: selection becomes everything (no filter), still open.
+    let clicked = r
+        .run(
+            "canvas.click",
+            json!({"docId": doc, "hitId": "region|slicerItem|4294967295"}),
+        )
+        .await;
+    let page = &clicked["page"];
+    assert_eq!(
+        region(page)["dropdownOpen"],
+        true,
+        "select all keeps open: {page}"
+    );
+    assert!(
+        page["selections"].as_array().unwrap().is_empty(),
+        "select all filters nothing: {page}"
+    );
+
+    // Explicit close (Esc / outside click in the app), then toggle reopens
+    // and toggles shut.
+    let closed = r.run("canvas.closePopups", json!({"docId": doc})).await;
+    assert_eq!(region(&closed["page"])["dropdownOpen"], false);
+    let opened = r
+        .run(
+            "canvas.click",
+            json!({"docId": doc, "hitId": "region|button"}),
+        )
+        .await;
+    assert_eq!(region(&opened["page"])["dropdownOpen"], true);
+    let closed = r
+        .run(
+            "canvas.click",
+            json!({"docId": doc, "hitId": "region|button"}),
+        )
+        .await;
+    assert_eq!(region(&closed["page"])["dropdownOpen"], false);
+}
