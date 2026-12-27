@@ -12,7 +12,7 @@
   import type { IconName } from '../../lib/icons'
   import type { MenuItem } from '../../lib/shell'
   import { visualKind } from '../../lib/visuals'
-  import { applyMoveDelta, applyResizeDelta, headerShown, keyboardEdit, nudgeDeltaForKey, snapRect, SNAP_STEP, type ResizeHandle, type VisualRect } from '../../lib/canvasEdit'
+  import { acceptRender, applyMoveDelta, applyResizeDelta, headerShown, keyboardEdit, nextPointSelection, nudgeDeltaForKey, snapRect, SNAP_STEP, syncPointSelection, type ResizeHandle, type VisualRect } from '../../lib/canvasEdit'
   import { handleX, parseRangeInput, periodFor, rangeBound, rangeText, relativePeriods, snap, step, valueAt } from '../../lib/slicerRange'
   import type { RangeBound, RangeOut, RelativeAnchorArg, RelativeOut, RelativePeriodArg } from '../../lib/ops'
 
@@ -42,10 +42,10 @@
    * - Every render is reported with `onrendered` (selections and effective filters for the
    *   Filters pane and the Measures panel); `incoming` injects a render made elsewhere (Reset
    *   to default, Filters pane clear buttons).
-   * - Update model: the newest render wins. Responses older than the shown one (by the page's
-   *   render generation) are dropped, so out-of-order completions never move the page back;
-   *   the SVG is parsed and swapped at most once per animation frame (renders arriving faster
-   *   than the display refreshes are skipped) and only when its text changed. Wheel deltas
+   * - Update model: the newest render wins. Responses older than the shown one (document
+   *   revision first, then the page's render generation) are dropped, so out-of-order
+   *   completions never move the page back; the SVG is parsed and swapped synchronously in
+   *   the same flush, only when its text (or the page's visual set) changed. Wheel deltas
    *   are coalesced per visual with one scroll request in flight. The backend re-renders only
    *   the visuals whose inputs changed (pbi-render's visual cache); the page SVG is still
    *   replaced whole (see app/README.md, "Canvas update model").
@@ -108,6 +108,8 @@
   const wireframe = !backend.hasBackend
 
   let rendered = $state.raw<RenderedPage | null>(null)
+  /** Local cross-highlight indices per visual, synced from each render's selections. */
+  let animatedSelected = $state<Record<string, number[]>>({})
   let failure = $state<string | null>(null)
   let pending = $state(0)
   let slow = $state(false)
@@ -253,11 +255,15 @@
   /** `dto` is a render of the page this canvas shows (renders name pages by report and page name). */
   const isShown = (dto: RenderedPage) => dto.report === report.name && dto.page === page.name
 
-  /** Shows `dto` unless it is for another page or older than what is shown. */
+  /** Shows `dto` unless it is for another page or older than what is shown.
+   * Revision decides before generation: a pre-edit render finishing late
+   * (bind/delete/clear/undo raced it) never repaints over the edit, and a
+   * post-edit render wins even if its generation restarted. */
   function accept(dto: RenderedPage | null | undefined): boolean {
     if (!dto || !isShown(dto)) return false
-    if (rendered && isShown(rendered) && dto.generation < rendered.generation) return false
+    if (rendered && isShown(rendered) && !acceptRender(rendered, dto)) return false
     rendered = dto
+    animatedSelected = syncPointSelection(animatedSelected, dto.selections)
     failure = null
     tipCache.clear()
     onrendered?.(dto)
@@ -288,10 +294,18 @@
     }
   }
 
-  async function load(reportId: number, pageId: number) {
+  async function load(reportId: number, pageId: number, attempt = 0) {
     const mine = ++loadSeq
     const dto = await run(() => backend.renderPage(reportId, pageId), true)
-    if (mine === loadSeq) accept(dto)
+    if (mine !== loadSeq) return
+    if (!dto && attempt === 0) {
+      // Superseded by a render that itself returned no page (an unchanged
+      // click): nothing newer will repaint, so render once more instead
+      // of leaving the pre-edit canvas stale until the next interaction.
+      await load(reportId, pageId, 1)
+      return
+    }
+    accept(dto)
   }
 
   // Render on page change and whenever table data changes.
@@ -325,6 +339,12 @@
     if (!host) return
     const el = text ? sanitizeSvg(text, `pbi${++svgSeq}-`) : null
     if (el) {
+      // A visual deleted since this render began must not repaint from
+      // the stale SVG while the post-delete render is still in flight.
+      for (const hitEl of el.querySelectorAll('[data-hit]')) {
+        const hit = parseHit(hitEl.getAttribute('data-hit') ?? '')
+        if (hit && !byName.has(hit.visual) && !hit.visual.endsWith('~table')) hitEl.remove()
+      }
       el.setAttribute('width', '100%')
       el.setAttribute('height', '100%')
       el.setAttribute('aria-label', label)
@@ -337,32 +357,31 @@
   }
 
   /** What each layer shows (host element and SVG text), to skip re-parsing identical SVG. */
-  const shown = new Map<string, { host: HTMLDivElement | null; text: string | null }>()
-  let insertFrame = 0
+  const shown = new Map<string, { host: HTMLDivElement | null; text: string | null; stamp: string }>()
 
   function update(layer: string, host: HTMLDivElement | null, text: string | null, label: string) {
+    // The stamp is the page's visual names: a delete changes it even
+    // when the stale SVG text is identical, so the prune in insert()
+    // still runs and the deleted visual leaves the canvas at once.
+    const stamp = page.visuals.map((v) => v.name).join('\0')
     const prev = shown.get(layer)
-    if (prev && prev.host === host && prev.text === text) return
+    if (prev && prev.host === host && prev.text === text && prev.stamp === stamp) return
     insert(host, text, label)
-    shown.set(layer, { host, text })
+    shown.set(layer, { host, text, stamp })
   }
 
-  /** Inserts the newest render's SVGs (once per animation frame). */
-  function flushInsert() {
-    insertFrame = 0
+  // Synchronous repaint: the SVG/overlay swap in the same flush as the
+  // render that produced them. Deferring to requestAnimationFrame left
+  // the pre-edit canvas (and a closed slicer dropdown) on screen until
+  // the next frame — indefinitely in a throttled/occluded webview, and
+  // the first click after a load hit the stale SVG instead of the
+  // slicer button, so the dropdown only opened on the second click.
+  $effect(() => {
     const dto = rendered
+    void byName
     update('page', svgHost, dto?.svg ?? null, `${report.name} › ${page.displayName}`)
     update('overlay', overlayHost, dto?.overlaySvg ?? null, 'Slicer dropdown')
-  }
-
-  $effect(() => {
-    void rendered
-    void svgHost
-    void overlayHost
-    if (!insertFrame) insertFrame = requestAnimationFrame(flushInsert)
   })
-
-  $effect(() => () => cancelAnimationFrame(insertFrame))
 
   // ---------------------------------------------------------------------------------------------
   // Hit-testing
@@ -405,7 +424,6 @@
    * and cross-filter by that data point (the fidelity hit overlay
    * sits under the animated layer, so its geometry never matched
    * e.g. a Rose petal or a sorted bar). */
-  let animatedSelected = $state<Record<string, number[]>>({})
   async function animatedPointClick(visualName: string, index: number, mods: { ctrl: boolean; shift: boolean }, label?: string) {
     if (!rendered || readOnly) return
     selectVisual(visualName)
@@ -414,10 +432,8 @@
       return
     }
     const before = animatedSelected
-    const mine = before[visualName] ?? []
-    const next = mods.ctrl || mods.shift
-      ? mine.includes(index) ? mine.filter((i) => i !== index) : [...mine, index]
-      : mine.length === 1 && mine[0] === index ? [] : [index]
+    // Power BI isolate: plain click = only this item, Ctrl/Cmd/Shift adds.
+    const next = nextPointSelection(before[visualName] ?? [], index, mods.ctrl || mods.shift)
     animatedSelected = next.length ? { [visualName]: next } : {}
     // One canonical hit id; the transposed id selects category 0.
     const result = await run(() => backend.canvasClick(report.id, page.id, `${visualName}|dataPoint|0|${index}`, mods))
@@ -426,11 +442,14 @@
     if (result.action) onaction?.(result.action)
     const sel = (result.page?.selections ?? []).find((x) => x.kind === 'crossFilter' && x.visual === visualName)
     const mismatch = next.length > 0 && label && sel?.values?.length && !sel.values.includes(label)
-    if (!!sel !== (next.length > 0) || mismatch) {
-      const cleared = await run(() => backend.clearSelections(report.id, page.id, visualName))
-      if (cleared) accept(cleared)
-      animatedSelected = {}
+    if (result.page && (!!sel !== (next.length > 0) || mismatch)) {
+      // A legend/datum click is a cross-highlight, never a clear: keep
+      // the backend selection as shown and restore the local highlight
+      // to match it instead of clearing the page's selections.
+      animatedSelected = sel ? before : {}
       onerror?.('The cross-filter could not be applied to that data point.')
+    } else if (next.length) {
+      animatedSelected = { [visualName]: next }
     }
   }
 
@@ -438,12 +457,17 @@
     if (Date.now() < suppressClickUntil) return
     if (!rendered || wireframe) return
     const point = toPage(event)
-    const search = rendered.interactions.find((i) => contains(i.search, point.x, point.y))
+    const hit = hitOf(event)
+    // The slicer dropdown button/item wins over the search box rect that
+    // overlaps its header: the first click opens the dropdown instead
+    // of only focusing search.
+    const search = hit?.kind === 'button' || hit?.kind === 'slicerItem'
+      ? undefined
+      : rendered.interactions.find((i) => contains(i.search, point.x, point.y))
     if (search && !readOnly) {
       void openSearch(search)
       return
     }
-    const hit = hitOf(event)
     if (!hit && inOverlay(event)) {
       if (rendered.interactions.some((i) => i.dropdownOpen)) void run(() => backend.closePopups(report.id, page.id)).then(accept)
       return
@@ -540,7 +564,7 @@
   /** The visual has a header: shown, not a group, not the data table of focus mode. */
   function hasHeader(name: string | null): boolean {
     const info = name ? visualInfo.get(name) : undefined
-    return !!info?.rect && !info.hidden && !byName.get(info.name)?.isGroup && !info.name.endsWith('~table')
+    return !!info?.rect && !info.hidden && byName.has(info.name) && !byName.get(info.name)?.isGroup && !info.name.endsWith('~table')
   }
 
   /** The "More options" items of `visual` (empty when it has no header). */
@@ -1157,7 +1181,7 @@
   {:else}
     <div class="svg-layer" bind:this={svgHost}></div>
     {#if rendered}
-      {#each rendered.visuals.filter((v) => v.rect && !v.hidden) as info (info.name)}
+      {#each rendered.visuals.filter((v) => v.rect && !v.hidden && (byName.has(v.name) || v.name.endsWith('~table'))) as info (info.name)}
         {#if info.rect}
           <div
             class="animated-layer"
@@ -1183,6 +1207,7 @@
               onpointclick={(index, mods, label) => void animatedPointClick(info.name, index, mods ?? { ctrl: false, shift: false }, label)}
               {defaultFidelity}
               selectedPoints={animatedSelected[info.name] ?? null}
+              sortChanged={info.sort?.changed ?? false}
             />
             {/key}
           </div>
