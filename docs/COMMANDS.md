@@ -206,7 +206,7 @@ Flags: **M** mutates an open document (ordered per document) · **L** long-runni
 | [`report.filter.add`](#reportfilteradd) | Adds an (All) filter card for a field at report, page or visual scope, as one undoable edit. | M A |
 | [`report.bookmark.add`](#reportbookmarkadd) | Adds a bookmark capturing the current page and its slicer selections, as one undoable edit. | M A |
 | [`report.page.update`](#reportpageupdate) | Sets a page's size, background color and wallpaper color as one undoable edit. | M A |
-| [`report.state.persist`](#reportstatepersist) | Writes the applied slicer selections and changed filters into the report without an undo step, so a save keeps them and one undo still reverts the last real edit; refused when persistent filters are off. | M A |
+| [`report.state.persist`](#reportstatepersist) | Writes applied slicer selections and changed filters into the report without an undo step, so a save keeps them and undo reverts the last real edit; refused when persistent filters are off. | M A |
 | [`doc.applyEdits`](#docapplyedits) | Applies a group of document edits atomically as one undoable history step. | M A |
 | [`doc.undo`](#docundo) | Undoes the latest document edit. | M A |
 | [`doc.redo`](#docredo) | Reapplies the latest undone document edit. | M A |
@@ -6496,7 +6496,7 @@ Examples:
 
 ### `report.state.persist`
 
-**Save reading state.** Writes the applied slicer selections and changed filters into the report without an undo step, so a save keeps them and one undo still reverts the last real edit; refused when persistent filters are off.
+**Save reading state.** Writes applied slicer selections and changed filters into the report without an undo step, so a save keeps them and undo reverts the last real edit; refused when persistent filters are off.
 
 _mutates the document, agent-safe; since 0.3.0._
 
