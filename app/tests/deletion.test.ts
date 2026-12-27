@@ -107,6 +107,14 @@ test('lint findings become problems, errors first', () => {
   assert.equal(problemsLabel([]), 'Problems')
   assert.equal(problemsSummary(problems), '2 errors, 1 warning, 1 note')
   assert.equal(problemsSummary([]), 'No problems')
+  // The same finding reported twice is one problem.
+  const duplicated = toProblems([
+    { rule: 'LINT010', severity: 'warning', message: 'types' },
+    { rule: 'LINT010', severity: 'warning', message: 'types' },
+    { rule: 'LINT010', severity: 'warning', message: 'other types' },
+  ])
+  assert.equal(duplicated.length, 2)
+  assert.equal(problemsSummary(duplicated), '2 warnings')
 })
 
 test('a burst of edits lints once, after the delay', () => {
