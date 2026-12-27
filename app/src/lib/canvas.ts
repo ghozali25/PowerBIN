@@ -144,13 +144,30 @@ export function dropdownIntentAfterClick(intent: DropdownIntent, hit: Hit | null
  * Intended-open dropdowns a render shows closed: the canvas reopens exactly
  * these (one toggle each, serialized behind other canvas clicks). A visual
  * the render no longer lists as a dropdown slicer is dropped, not reopened.
+ * A visual whose reopen toggle is already queued or in flight is not planned
+ * again: two renders landing closed during one Updating… used to enqueue two
+ * toggles, and the second one closed the dropdown the first had just opened.
  */
 export function dropdownsToReopen(
   intent: DropdownIntent,
   interactions: Array<{ visual: string; dropdownOpen: boolean; slicerMode?: string | null }>,
+  inFlight: ReadonlySet<string> = new Set(),
 ): string[] {
-  return [...intent].filter((visual) => {
-    const it = interactions.find((i) => i.visual === visual)
-    return !!it && !it.dropdownOpen && (it.slicerMode == null || it.slicerMode === 'dropdown')
-  })
+  return [...intent].filter((visual) => !inFlight.has(visual) && shouldReopenDropdown(intent, interactions, visual))
+}
+
+/**
+ * Whether the queued reopen toggle for `visual` may still fire when its turn
+ * comes: the reader still wants it open and the newest render still shows it
+ * closed. Checking only the intent at execution time toggled an already
+ * reopened dropdown shut again.
+ */
+export function shouldReopenDropdown(
+  intent: DropdownIntent,
+  interactions: Array<{ visual: string; dropdownOpen: boolean; slicerMode?: string | null }>,
+  visual: string,
+): boolean {
+  if (!intent.has(visual)) return false
+  const it = interactions.find((i) => i.visual === visual)
+  return !!it && !it.dropdownOpen && (it.slicerMode == null || it.slicerMode === 'dropdown')
 }

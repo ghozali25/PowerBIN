@@ -176,6 +176,9 @@ export const ANIMATED_UTILITIES = [
 ] as const
 export type AnimatedUtilityId = (typeof ANIMATED_UTILITIES)[number]['id']
 export const UTILITY_IDS = ANIMATED_UTILITIES.map((u) => u.id) as string[]
+/** Utility layers that annotate a globe/choropleth without drawing
+ * a cartesian plot over the map (see utilityOverlayGroup). */
+export const GEO_UTILITY_IDS = ['legend', 'tooltip', 'callout', 'x-axis', 'y-axis', 'brush']
 /** Keep only known utility ids, in registry order, de-duplicated. */
 export function cleanUtilities(list: readonly string[] | null | undefined): string[] {
   const want = new Set(list ?? [])
@@ -334,26 +337,54 @@ export function getStyle(report: string, page: string, visual: string, defaultFi
 }
 
 /**
- * Switching the animated chart type resets design/effect/gauge variant
- * to the new type's default: 'Glow' is a valid design for almost every
- * chart, so keeping it silently carried Glow (or a Rose effect) into
- * whatever chart was picked next. Theme and utility layers are the
+ * Switching the animated chart type keeps the picks that still mean
+ * the same thing on the new chart and resets the rest: a design the
+ * new chart also offers (Glow/Mono/Dots…) and the overlay-only Warm
+ * Glow effect survive the switch — resetting Glow on every chart
+ * change made the user re-pick it per chart (round-nine audit).
+ * A design the new chart does not offer (Rose on a bar, KPI Dark on
+ * a pie) and geometry-redrawing effects (glyph rain, glitch bars)
+ * reset to the new type's default, so they never paint the old
+ * chart's look onto the new one. Theme and utility layers are the
  * user's page-level look and stay.
  */
 export function styleForChartChange(current: VisualStyle, chart: string): VisualStyle {
   if (current.chart === chart && current.mode === 'animated') return { ...current }
-  return { ...current, mode: 'animated', chart, design: null, effect: null, gaugeVariant: null }
+  return {
+    ...current,
+    mode: 'animated',
+    chart,
+    design: current.design && designsFor(chart).includes(current.design) ? current.design : null,
+    effect: current.effect === 'fx-glow' ? current.effect : null,
+    gaugeVariant: chart === 'gauge' ? current.gaugeVariant : null,
+  }
 }
 
-/** Fidelity type changed: drop the pinned animated chart/design so
- * the new type inherits its own counterpart (Map -> Globe, bar ->
- * Bar), never the previous visual's chart/design/effect. Mode/theme
- * stay. */
+/** Fidelity type changed: drop the pinned animated chart so the new
+ * type inherits its own counterpart (Map -> Globe, bar -> Bar),
+ * never the previous visual's chart. Glow design/effect are the
+ * user's look and survive (AnimatedVisual drops a design the new
+ * counterpart does not offer); other designs/effects reset.
+ * Mode/theme stay. */
 export function resetStyleChart(report: string, page: string, visual: string, defaultFidelity = false): void {
   const cur = getStyle(report, page, visual, defaultFidelity)
-  // Effect too: a Warm Glow effect picked for the old type painted
-  // over the new type's default design.
-  setStyle(report, page, visual, { ...cur, chart: null, design: null, effect: null, gaugeVariant: null })
+  setStyle(report, page, visual, {
+    ...cur,
+    chart: null,
+    design: cur.design === 'Glow' ? cur.design : null,
+    effect: cur.effect === 'fx-glow' ? cur.effect : null,
+    gaugeVariant: null,
+  })
+}
+
+/** Geo island failure text (world geometry fetch failed / still
+ * loading): the island then shows a ranked bar list or a loading
+ * note instead of the map, forever. AnimatedVisual watches for
+ * this and swaps to the SVG globe/choropleth, which needs no
+ * fetched geometry. The honest non-geo list ("Categories are not
+ * geographic…") is not a failure and must not trigger the swap. */
+export function geoIslandFailed(hostText: string): boolean {
+  return /Map data failed to load/.test(hostText)
 }
 
 export function setStyle(report: string, page: string, visual: string, style: VisualStyle): void {
@@ -874,7 +905,18 @@ export function utilityOverlayGroup(
     legendSeries?: boolean
   },
 ): string {
+  const geoChart = chartId === 'globe' || chartId === 'globebklit' || chartId === 'choropleth'
+  // Cartesian utility layers have no meaning on a map: background /
+  // patterns / dither / shader washes stacked over the globe until
+  // the land disappeared, and trend/projection/deadline/markers/
+  // band/reference/weekends/grid drew a cartesian plot (axes, a
+  // red trend line, a brush strip) across the sphere — the overlay
+  // read as a stuck bar chart over a failed map (round-nine audit,
+  // Utility All on Globe/Choropleth). Geo charts keep only the
+  // layers that annotate without a plot: legend, tooltip summary,
+  // callout, axes and brush, placed clear of the geo chrome below.
   const utils = cleanUtilities(opts.utilities)
+    .filter((id) => !geoChart || GEO_UTILITY_IDS.includes(id))
   if (!utils.length || !data.labels.length || !data.series.length) return ''
   const on = (id: string) => utils.includes(id)
   const w = opts.width, h = opts.height
@@ -891,7 +933,7 @@ export function utilityOverlayGroup(
      quantile legend/facing rows. Reserve those bands: utility legend
      sits right of the toggle, plot/axes end above the bottom chrome,
      brush strip + label sit in the gap above it. */
-  const geo = chartId === 'globe' || chartId === 'globebklit' || chartId === 'choropleth'
+  const geo = geoChart
   const chromeB = geo ? (opts.geoChromeBottom ?? (chartId === 'choropleth' ? 44 : 72)) : 0
   const chromeTopY = h - chromeB
   const brushSy = geo ? chromeTopY - 36 : h - 40
@@ -2023,6 +2065,14 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       return colHeads + rowHeads + cellSvg + scale
     }
     case 'choropleth': {
+      // Non-geographic categories get the same honest ranked list as
+      // the globe, never a tile grid that reads as a treemap and
+      // invents regions. Country labels keep the tile fallback
+      // (the island draws the real map when geometry loads).
+      const countryMatched = labels.filter((l) => isCountryLabel(String(l))).length
+      if (!geoCoverage(labels.length, countryMatched))
+        return geoListSvg(labels, vals, labels.map((_, i) => src(i)), d.series[0]?.name, w, h, top,
+          'Categories are not geographic, so no map is drawn.')
       const cols = Math.ceil(Math.sqrt(vals.length * (w / Math.max(h - top, 1))))
       const rows = Math.ceil(vals.length / cols)
       const cw = (w - 24) / cols, ch = (h - top - 16) / rows
@@ -2930,6 +2980,7 @@ export function geoListLayout(count: number, w: number, h: number, top: number) 
 function geoListSvg(
   labels: string[], vals: number[], indices: number[],
   seriesName: string | undefined, w: number, h: number, top: number,
+  note = 'Categories are not geographic, so no pins are drawn.',
 ): string {
   const rows = geoFallbackRows(labels.map((label, i) => ({
     label: String(label), value: vals[i] ?? 0, sourceIndex: indices[i] ?? i,
@@ -2940,7 +2991,7 @@ function geoListSvg(
   const head = `<g data-geo-fallback="list">`
     + `<text x="12" y="${top + 14}" class="v">${esc(fitText(seriesName ?? 'Value', w - 120, 12))}</text>`
     + `<text x="${w - 12}" y="${top + 14}" text-anchor="end" class="v">${esc(fmtSeries(seriesName, total))}</text>`
-    + (lay.compact ? '' : `<text x="12" y="${top + 30}" class="l">${esc(fitText('Categories are not geographic, so no pins are drawn.', w - 24, 10))}</text>`)
+    + (lay.compact ? '' : `<text x="12" y="${top + 30}" class="l">${esc(fitText(note, w - 24, 10))}</text>`)
   const body = shown.map((r, i) => {
     const y = lay.y0 + i * lay.rowH
     const bh = Math.max(10, lay.rowH - 6)
@@ -3895,6 +3946,17 @@ export function hoverPoints(
       return cell ? { x: (cell.x + cell.cw / 2) / width, y: (cell.y + cell.ch / 2) / height } : undefined
     }
     if (chart === 'choropleth') {
+      // Non-geo list fallback: centre is the ranked row drawn.
+      const matched = data.labels.filter((l) => isCountryLabel(String(l))).length
+      if (!geoCoverage(data.labels.length, matched)) {
+        const rows = geoFallbackRows(data.labels.map((label, i) => ({
+          label: String(label), value: data.series[0]?.values[i] ?? 0, sourceIndex: i,
+        })))
+        const rank = rows.findIndex((r) => r.sourceIndex === srcIdx)
+        const lay = geoListLayout(rows.length, width, height, top)
+        if (rank < 0 || rank >= lay.shown) return undefined
+        return { x: 0.5, y: (lay.y0 + rank * lay.rowH + lay.rowH / 2) / height }
+      }
       const cols = Math.ceil(Math.sqrt(count * (width / Math.max(height - top, 1))))
       const rows = Math.ceil(count / cols)
       const cw = (width - 24) / cols, ch = (height - top - 16) / rows
@@ -3961,7 +4023,7 @@ export function hoverPoints(
       },
     ]
   }
-  const geoList = (chart === 'globe' || chart === 'globebklit')
+  const geoList = (chart === 'globe' || chart === 'globebklit' || chart === 'choropleth')
     && !geoCoverage(data.labels.length, data.labels.filter((l) => isCountryLabel(String(l))).length)
   const drawn = geoList
     ? geoFallbackRows(data.labels.map((label, i) => ({
