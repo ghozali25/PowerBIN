@@ -3272,16 +3272,15 @@ fn apply_click(
                 OpError::invalid_params(format!("slicer {} has no data to click", visual.name))
             })?;
             let current = entry.state.shown_selection(&visual.name);
-            let (next, single) = slicer_click(current, visual, theme, dv, *index, mods.ctrl)?;
+            let (next, _single) = slicer_click(current, visual, theme, dv, *index, mods.ctrl)?;
             let mut state = entry.state.clone();
             let deferred = SlicerApply::of(report, page, &state, theme).deferred();
             let next = (next != SlicerSelection::default()).then_some(next);
             choose(&mut state, deferred, &visual.name, next);
             changed |= entry.set_state(state);
-            if single {
-                let s = &mut entry.view.visual_mut(&visual.name).slicer;
-                changed |= std::mem::take(&mut s.dropdown_open);
-            }
+            // The dropdown stays open across the selection update (the
+            // reader closes it with the button, Esc, or a click outside),
+            // so several items can be picked without reopening it.
         }
         HitKind::Button => {
             if let Some(a) = button::action(visual, theme) {
@@ -4467,6 +4466,65 @@ mod tests {
             entry.set_state(state);
         });
         assert!(store.begin(key, &page, &env, None, 1).cached.is_none());
+    }
+
+    #[test]
+    fn point_click_isolates_and_ctrl_adds() {
+        let point = |v: &str| {
+            vec![PointField {
+                field: FieldExpr::column("Sales", "Region"),
+                value: Value::String(v.into()),
+            }]
+        };
+        let sel = next_points(None, "bars", point("West"), false).unwrap_or_default();
+        assert_eq!(sel.points.len(), 1);
+        // Plain click on another item isolates it, even from a multi-select.
+        let multi = next_points(Some(sel.clone()), "bars", point("East"), true).unwrap_or_default();
+        assert_eq!(multi.points.len(), 2);
+        let isolated = next_points(Some(multi), "bars", point("North"), false).unwrap_or_default();
+        assert_eq!(isolated.points, vec![point("North")]);
+        // Plain re-click of the only item clears; ctrl re-click removes one.
+        assert!(next_points(Some(isolated), "bars", point("North"), false).is_none());
+        let one = next_points(
+            next_points(Some(sel), "bars", point("East"), true),
+            "bars",
+            point("West"),
+            true,
+        )
+        .unwrap_or_default();
+        assert_eq!(one.points, vec![point("East")]);
+    }
+
+    #[test]
+    fn slicer_click_isolates_and_ctrl_adds() {
+        use pbi_render::dataview::{Categorical, CategoryColumn};
+        let cell = |v: &str| CellValue {
+            raw: Value::String(v.into()),
+            formatted: v.into(),
+            format: None,
+            sparkline: None,
+        };
+        let dv = DataView {
+            categorical: Some(Categorical {
+                categories: vec![CategoryColumn {
+                    meta_idx: 0,
+                    values: vec![cell("West"), cell("East"), cell("North")],
+                }],
+                ..Categorical::default()
+            }),
+            ..DataView::default()
+        };
+        let visual = Visual::default();
+        let theme = ThemeResolver::new(Theme::from_values(None, None));
+        let (west, _) = slicer_click(None, &visual, &theme, &dv, 0, false).unwrap_or_default();
+        assert_eq!(west.values.len(), 1);
+        // Plain click replaces (isolate); ctrl adds.
+        let (east, _) =
+            slicer_click(Some(&west), &visual, &theme, &dv, 1, false).unwrap_or_default();
+        assert_eq!(east.values, vec![vec![Value::String("East".into())]]);
+        let (both, _) =
+            slicer_click(Some(&east), &visual, &theme, &dv, 2, true).unwrap_or_default();
+        assert_eq!(both.values.len(), 2);
     }
 
     #[test]
