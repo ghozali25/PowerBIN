@@ -22,6 +22,40 @@ export function baseName(path: string): string {
   return parts[parts.length - 1] ?? path
 }
 
+/**
+ * The name a person gave a file, without the server's internal storage
+ * prefix. Uploads land as `<millis>-<name>` (and drafts under a
+ * `<millis>` folder) so two uploads of one name never collide; that
+ * stamp is storage plumbing and must never reach a title, Recent list,
+ * tooltip, status line or error. Only a long digit run followed by a
+ * separator is stripped, so a real name like `2026-report.pbix` or
+ * `123456789-report.pbix` (9 digits) keeps its prefix. A bare stamp
+ * (a draft folder) becomes `Draft`.
+ */
+export function cleanFileName(nameOrPath: string): string {
+  const base = baseName(nameOrPath)
+  if (/^\d{10,}$/.test(base)) return 'Draft'
+  return base.replace(/^\d{10,}[-_]+/, '') || base
+}
+
+/** `cleanFileName` without its extension: the document/dashboard title. */
+export function displayDocName(fileName: string): string {
+  return cleanFileName(fileName).replace(/\.[^.]+$/, '')
+}
+
+/** A path with every internal timestamp segment cleaned, for tooltips
+ * that legitimately show where a desktop file lives. */
+export function cleanPathForDisplay(path: string): string {
+  return path
+    .split(/(?=[\\/])/)
+    .map((part) => {
+      const sep = part.startsWith('/') || part.startsWith('\\') ? part[0] : ''
+      const name = sep ? part.slice(1) : part
+      return name ? sep + cleanFileName(name) : part
+    })
+    .join('')
+}
+
 /** Local date and time of an RFC 3339 timestamp, e.g. `10/21/2026, 2:05 PM`; `null` if invalid. */
 export function formatTimestamp(iso: string | null | undefined): string | null {
   if (!iso) return null
