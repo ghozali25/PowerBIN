@@ -7,6 +7,20 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 
 ## 2026-12-27
 
+### Round-eight retest fixes (live 533aa3e), areas A+B+C merged
+- **What**: repaint no longer lags one step (ordered canvas queue,
+  latest-wins reloads/history, fetch identity includes bound
+  fields, pre-edit renders cancelled, monotonic render
+  generation); Sales auto-binds to Values; undo/redo labels
+  follow the latest action. Warm Glow overlay-only with legend
+  kept; non-geo Globe shows ranked cross-filter list; unified
+  K/M/bn/T display units. PBIX auto-loads on open, unpublished
+  PBIX auto-save writes back with friendly errors, timestamped
+  storage names cleaned from UI.
+- **Numbers**: app check 379/379, svelte-check 0 errors.
+  Screenshot: `powerbin-fix-shots/round8/01-editor.png` (empty
+  editor; live PC retest still required).
+
 ### Round-seven retest fixes (live 85aafa9), areas A+B merged with C
 - **What**: reading-state persist (`report.state.persist`) is no
   longer an undo step — one Ctrl+Z after Delete restores the
