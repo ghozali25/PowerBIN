@@ -7,6 +7,26 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 
 ## 2026-12-27
 
+### Round-six retest fixes (live 60495b8)
+- **What**: filter-card add/delete/edit saves in place (PBIR +
+  legacy, PBIX write-back keeps DataModel byte-identical),
+  internal engine name stripped from UI errors; Power Query
+  custom-column expression parser + validation, persists via
+  Close & Apply; synchronous canvas repaint (revision-first
+  render accept, delete prune, fields in fetch key), transient
+  Count gate covers every measure well; slicer dropdown stays
+  open, first click opens, item click isolates (Ctrl adds);
+  legend source-index cross-highlight; combo line series
+  without Y2, distinct-count labels incl. frame title; globe
+  compact chip panel, visible land/pins; Rose centre label
+  fits hole; card separators between rows only; user sort
+  preserved in Animated; lint false warnings removed
+  (FMCG 10 warnings → 0, infos remain).
+- **Tests**: app check 342/342, build ok; pbi-ops canvas
+  7/7, report_authoring 4/4; pbi-core save_in_place 26/26,
+  lint 26/26; pbi-render visuals_charts 19/19,
+  visuals_basics 22/22.
+
 ### Round-five retest fixes (live b759d38)
 - **What**: canvas PageData cache keyed by document revision
   (new Region slicer + Fidelity Animated-built page render data);
