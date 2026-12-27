@@ -791,7 +791,7 @@ impl Command for ReportStatePersist {
         CommandMeta {
             id: "report.state.persist",
             title: "Save reading state",
-            summary: "Writes the applied slicer selections and changed filters into the report as one undoable edit, so a save keeps them; refused when persistent filters are off.",
+            summary: "Writes the applied slicer selections and changed filters into the report without an undo step, so a save keeps them and one undo still reverts the last real edit; refused when persistent filters are off.",
             category: Category::Edit,
             mutates_document: true,
             examples: &[("Keep the slicer selections", r#"{"docId": "d1"}"#)],
@@ -830,7 +830,12 @@ impl Command for ReportStatePersist {
                 warnings: Vec::new(),
             }
         } else {
-            let result = session.execute_document_command(plan.group).await?;
+            // No undo step: auto-save persists the reading state after
+            // every edit, and one Ctrl+Z must revert that edit (a deleted
+            // visual returns at once), not this invisible write.
+            let result = session
+                .execute_document_command_without_history(plan.group)
+                .await?;
             entry
                 .canvas
                 .drop_saved_overrides(&session.revision_snapshot(), index);
