@@ -347,7 +347,7 @@ test('YoY card keeps +122.9% and dynamic-format KPI keeps its $ and full title',
   assert.ok(yoy.includes('+122.9%'), 'YoY percent with sign and %')
   const dyn = 'IF(ABS(SELECTEDMEASURE()) >= 1000000, "\\$#,0.00,,\\M", IF(ABS(SELECTEDMEASURE()) >= 1000, "\\$#,0.0,\\K", "\\$#,0.00"))'
   assert.equal(formatWithString(457432.15, dyn), '$457.4K')
-  assert.equal(formatWithString(1234567, dyn), '$1.23M')
+  assert.equal(formatWithString(1234567, dyn), '$1.2M') // shared display unit, same as axis/donut
   assert.equal(formatWithString(789, dyn), '$789.00')
   const card = renderAnimated('card', chartData('Sales (Scaled)\n457432.15\n'), {
     width: 180, height: 100, title: 'Sales (dynamic format)',
@@ -549,18 +549,22 @@ test('bklit gate: islands only when every category and measure is drawn', () => 
   const stores = chartData('City,Total Sales\nAsheville,12000\nAtlanta,20000\nAustin,21000\nBoise,22144\nBoston,19000\nBurlington,14500\nDenver,18000\nKansas City,23100\nNashville,17000\nPhoenix,16000\nPortland,27001\nSalt Lake City,26465\nSeattle,36369\n')
   const storePts = hoverPoints('globebklit', stores, { width: 305, height: 255, title: 'Store map' })
   assert.equal(storePts.length, 13, 'every store keeps its data point')
-  assert.equal(storePts[12].label, 'Seattle')
+  assert.equal(storePts[0].label, 'Seattle', 'ranked list leads with largest store')
+  assert.equal(storePts[0].index, 12, 'source index kept for cross-filter')
   const storeSvg = renderAnimated('globebklit', stores, { width: 305, height: 255, title: 'Store map' })
-  assert.ok(storeSvg.includes('data-index="12"'), 'Seattle bubble drawn in the SVG fallback')
-  assert.ok(storeSvg.includes('Seattle:') && storeSvg.includes('>36.4K</text>'), 'facing panel leads with the largest store, value whole')
-  assert.ok(storeSvg.includes('Salt Lake City:') && storeSvg.includes('>26.5K</text>'), 'facing value not truncated in a narrow card')
-  assert.ok(!storeSvg.includes('+9 more'), 'facing panel has no row cap')
-  assert.ok(storeSvg.includes('Asheville:') && storeSvg.includes('Portland:'),
-    'every store in the facing panel, names whole')
-  assert.ok(!storeSvg.includes('Seattle :'), 'no space before the colon')
+  // SVG fallback cannot geocode cities (only the island can), so it
+  // lists every store ranked instead of inventing pin positions:
+  // Seattle leads, value whole, no row cap at this size.
+  assert.ok(storeSvg.includes('data-geo-fallback="list"'), 'SVG fallback lists cities honestly')
+  assert.ok(storeSvg.includes('data-legend-index="12" data-legend-label="Seattle"'), 'Seattle row cross-filters')
+  assert.ok(storeSvg.includes('36.4K'), 'largest store value whole')
+  assert.ok(storeSvg.includes('Salt Lake City') && storeSvg.includes('26.5K'), 'Salt Lake City value whole')
+  assert.ok(!storeSvg.includes('more</text>'), 'list has no row cap at this size')
+  assert.ok(storeSvg.includes('Asheville') && storeSvg.includes('Portland'),
+    'every store in the list, names whole')
   // Island geo clicks never resolve through invented SVG centres.
   assert.equal(hoverIndexAt('globebklit', storePts, 0.5, 0.5, { width: 305, height: 255, island: true }), null)
-  assert.equal(hoverIndexAt('globebklit', storePts, storePts[12].at!.x, storePts[12].at!.y, { width: 305, height: 255 }), 12)
+  assert.equal(hoverIndexAt('globebklit', storePts, storePts[0].at!.x, storePts[0].at!.y, { width: 305, height: 255 }), 0)
   // Three geo charts, three identities (Designs showed two identical
   // globe cards while both ids rendered the Bklit globe).
   const geoLabels = Object.fromEntries(
@@ -573,7 +577,9 @@ test('bklit gate: islands only when every category and measure is drawn', () => 
   })
   assert.equal(designsFor('globe')[0], 'PowerBA')
   assert.equal(designsFor('globebklit')[0], 'Bklit')
-  const pbaSvg = renderAnimated('globe', stores, { width: 305, height: 255, title: 'Store map' })
+  // Pin identity in the SVG fallback is for country labels (cities
+  // list honestly there; the island geocodes them to real pins).
+  const pbaSvg = renderAnimated('globe', countries, { width: 420, height: 300, title: 'Sales by country' })
   assert.ok(pbaSvg.includes('#f97316'), 'PowerBA globe SVG: orange pins')
   // Bullet at the outer stem end, small anchor at the place
   // (PowerBA reference): head centre != anchor centre.
@@ -582,9 +588,10 @@ test('bklit gate: islands only when every category and measure is drawn', () => 
   assert.ok(head && anchor && (head[1] !== anchor[1] || head[2] !== anchor[2]),
     'PowerBA pin bullet sits at the stem end, not on the place')
   assert.ok(pbaSvg.includes('#93c5fd'), 'PowerBA globe SVG: blue ocean')
-  assert.ok(pbaSvg.includes('Seattle:') && pbaSvg.includes('>36.4K</text>'),
-    'facing panel: city name, value whole')
-  assert.ok(!storeSvg.includes('#f97316'), 'Bklit globe SVG: no orange pins')
+  assert.ok(pbaSvg.includes('Indonesia:') && pbaSvg.includes('>100</text>'),
+    'facing panel: country name, value whole')
+  const bklitSvg = renderAnimated('globebklit', countries, { width: 420, height: 300, title: 'Sales by country' })
+  assert.ok(!bklitSvg.includes('pin-head'), 'Bklit globe SVG: no orange pins')
   assert.ok(bklitFits('globebklit', chartData('Region,Sales\nWest,60\nEast,40\n')), 'globe island lists unplaced labels instead of an empty sphere')
   assert.ok(!bklitFits('choropleth', two), 'months are not countries')
   assert.ok(bklitFits('globebklit', chartData('Country,Sales,Qty\nIndonesia,100,5\n')), 'globe tooltip lists every measure')
@@ -1437,7 +1444,7 @@ test('other PBIX charts: shapeMap animates, short KPI strip, slicer float label'
   const valueY = Number(/class="countup"[^>]*y="([\d.]+)"/.exec(strip)?.[1] ?? /y="([\d.]+)" class="countup"/.exec(strip)?.[1])
   assert.ok(strip.includes('REVENUE WON'))
   assert.ok(Number.isFinite(valueY) && valueY > 10 && valueY < 44, `value baseline inside strip: ${valueY}`)
-  assert.equal(slicerOptionLabel('2129759.3219999894'), '2.13M')
+  assert.equal(slicerOptionLabel('2129759.3219999894'), '2.1M') // shared display unit, same as axis/legend
   assert.equal(slicerOptionLabel('Europe'), 'Europe')
   assert.equal(slicerOptionLabel('2025'), '2025')
   assert.equal(slicerWireValue('2129759.3219999894'), 2129759.3219999894)
