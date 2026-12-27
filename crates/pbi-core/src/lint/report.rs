@@ -183,21 +183,18 @@ fn field_problem(model: &Model, field: &FieldExpr, ext: &ExtensionMeasures) -> O
             let Some(t) = model.table(entity) else {
                 return Some(Problem::table(model, entity, Some(property)));
             };
-            if t.column(property).is_some() {
+            // A measure bound as a column (and the reverse below) still
+            // resolves: Desktop writes implicit measures and renamed
+            // fields both ways, and the reference names a real field of
+            // the table. Only a name that is neither is broken.
+            if t.column(property).is_some() || t.measure(property).is_some() {
                 return None;
             }
             let r = dax_column_ref(&t.name, property);
-            Some(if t.measure(property).is_some() {
-                Problem::field(
-                    format!("`{r}` is bound as a column but is a measure"),
-                    Some("bind it as a Measure".to_owned()),
-                )
-            } else {
-                Problem::field(
-                    format!("column `{r}` does not exist"),
-                    suggest::field(model, &t.name, property),
-                )
-            })
+            Some(Problem::field(
+                format!("column `{r}` does not exist"),
+                suggest::field(model, &t.name, property),
+            ))
         }
         FieldExpr::Measure { entity, property } => {
             if ext.contains(&(entity.to_lowercase(), property.to_lowercase())) {
@@ -206,16 +203,11 @@ fn field_problem(model: &Model, field: &FieldExpr, ext: &ExtensionMeasures) -> O
             let Some(t) = model.table(entity) else {
                 return Some(Problem::table(model, entity, Some(property)));
             };
-            if t.measure(property).is_some() {
+            if t.measure(property).is_some() || t.column(property).is_some() {
                 return None;
             }
             let r = dax_column_ref(&t.name, property);
-            Some(if t.column(property).is_some() {
-                Problem::field(
-                    format!("`{r}` is bound as a measure but is a column"),
-                    Some("bind it as a Column (with an aggregation)".to_owned()),
-                )
-            } else if let Some((home, m)) = model.find_measure(property) {
+            Some(if let Some((home, m)) = model.find_measure(property) {
                 Problem::field(
                     format!(
                         "measure `{}` is not on table `{}` (it is on `{}`)",
@@ -522,6 +514,11 @@ enum RefMatch {
     Same,
     /// Same field, different aggregation function name.
     Aggregation,
+    /// Same field name under a different table name: the table was
+    /// renamed (or the field moved) after the visual was built, and
+    /// Desktop keeps the original `queryRef` as the projection's key.
+    /// The bound field itself is valid, so this is not a warning.
+    StaleEntity,
     Different,
 }
 
@@ -572,7 +569,25 @@ fn compare_query_ref(field: &FieldExpr, actual: &str, expected: &str) -> RefMatc
         }
         _ => {}
     }
+    if same_property_under_another_entity(field, actual) {
+        return RefMatch::StaleEntity;
+    }
     RefMatch::Different
+}
+
+/// Whether `actual` names the field's own property under some other
+/// entity: `OldTable.Column`, `Sum(OldTable.Column)` or
+/// `OldTable.Hierarchy.Level` for a field now on `NewTable`. Only the
+/// property must match exactly (case-insensitively); a renamed property
+/// (`Table.Column Old`) does not.
+fn same_property_under_another_entity(field: &FieldExpr, actual: &str) -> bool {
+    let Some(property) = field.property() else {
+        return false;
+    };
+    let candidate = split_call(actual).map_or(actual, |(_, inner)| inner);
+    let suffix = format!(".{}", property.to_lowercase());
+    let lower = candidate.to_lowercase();
+    lower.len() > suffix.len() && lower.ends_with(&suffix)
 }
 
 /// `true` if `native` is the field name, `<Aggregation> of <field>` or (for
@@ -627,6 +642,13 @@ fn query_refs(sink: &mut Sink<'_>, v: &Visual, p: &Projection, label: &str, poin
                     p.role
                 ),
             )),
+            RefMatch::StaleEntity => sink.push(finding(
+                Severity::Info,
+                format!(
+                    "{label} ({}): queryRef `{actual}` names the field under a different table than `{expected}`",
+                    p.role
+                ),
+            )),
             RefMatch::Different => sink.push(finding(
                 Severity::Warning,
                 format!(
@@ -636,9 +658,15 @@ fn query_refs(sink: &mut Sink<'_>, v: &Visual, p: &Projection, label: &str, poin
             )),
         }
     }
+    // A native name that is the projection's display name is the user's
+    // rename (`Quantity` for `Sum of QTY`), not a stale reference.
     if let Some(native) = &p.native_query_ref
         && let Some(property) = p.field.property()
         && !native_matches(&p.field, native)
+        && !p
+            .display_name
+            .as_deref()
+            .is_some_and(|d| names_eq(d, native))
     {
         sink.push(
             Finding::new(
@@ -667,16 +695,27 @@ struct JsonRefs {
 /// `Column`/`Measure` node.
 fn json_field(kind: &str, v: &Value) -> Option<FieldExpr> {
     let property = v.get("Property")?.as_str()?;
-    let entity = v
-        .get("Expression")?
-        .get("SourceRef")?
-        .get("Entity")?
-        .as_str()?;
+    let source = v.get("Expression")?.get("SourceRef")?;
+    // A `Schema` source (report-extension measures) is not a model
+    // reference: the measure lives in the report, and a file whose
+    // extension measures were not loaded must not flag every use.
+    if source.get("Schema").is_some() {
+        return None;
+    }
+    let entity = source.get("Entity")?.as_str()?;
     Some(if kind == "Column" {
         FieldExpr::column(entity, property)
     } else {
         FieldExpr::measure(entity, property)
     })
+}
+
+/// Whether `v` is a `Column`/`Measure` node on a `Schema` source, which
+/// [`walk_json`] skips whole instead of recursing into it.
+fn is_schema_field(v: &Value) -> bool {
+    v.get("Expression")
+        .and_then(|e| e.get("SourceRef"))
+        .is_some_and(|s| s.get("Schema").is_some())
 }
 
 fn walk_json(v: &Value, ptr: &mut String, depth: usize, out: &mut JsonRefs) {
@@ -690,6 +729,7 @@ fn walk_json(v: &Value, ptr: &mut String, depth: usize, out: &mut JsonRefs) {
                 ptr.push('/');
                 ptr.push_str(&pointer_token(k));
                 match k.as_str() {
+                    "Column" | "Measure" if is_schema_field(child) => {}
                     "Column" | "Measure" => match json_field(k, child) {
                         Some(field) => out.fields.push((ptr.clone(), field)),
                         None => walk_json(child, ptr, depth + 1, out),
@@ -837,6 +877,25 @@ mod tests {
             compare_query_ref(&quantity, "Sum(Orders.Quantity)", "Orders.Quantity"),
             RefMatch::Same
         );
+        // A table rename keeps the original queryRef: same property under
+        // the old table name is a note, not a stale-field warning, with
+        // or without an aggregation wrapper.
+        assert_eq!(
+            compare_query_ref(&quantity, "SalesOrders.Quantity", "Orders.Quantity"),
+            RefMatch::StaleEntity
+        );
+        assert_eq!(
+            compare_query_ref(&quantity, "Sum(SalesOrders.Quantity)", "Orders.Quantity"),
+            RefMatch::StaleEntity
+        );
+        assert_eq!(
+            compare_query_ref(&count, "Sum(SalesOrders.Status)", &expected),
+            RefMatch::StaleEntity
+        );
+        assert_eq!(
+            compare_query_ref(&quantity, "SalesOrders.Quantity Old", "Orders.Quantity"),
+            RefMatch::Different
+        );
         assert_eq!(
             compare_query_ref(
                 &FieldExpr::measure("Orders", "Total Sales"),
@@ -912,5 +971,51 @@ mod tests {
                 "Orders.Status".to_owned()
             )]
         );
+    }
+
+    #[test]
+    fn measure_and_column_references_to_each_other_resolve() {
+        use pbi_model::{Column, Measure, Table};
+        let model = Model {
+            tables: vec![Table {
+                name: "Orders".into(),
+                columns: vec![Column {
+                    name: "Line Amount".into(),
+                    ..Column::default()
+                }],
+                measures: vec![Measure {
+                    name: "Revenue".into(),
+                    ..Measure::default()
+                }],
+                ..Table::default()
+            }],
+            ..Model::default()
+        };
+        let ext = ExtensionMeasures::new();
+        // Desktop writes implicit measures / renamed fields both ways:
+        // a Measure reference to a column and a Column reference to a
+        // measure name real fields, so neither is a problem.
+        assert!(
+            field_problem(&model, &FieldExpr::measure("Orders", "Line Amount"), &ext).is_none()
+        );
+        assert!(field_problem(&model, &FieldExpr::column("Orders", "Revenue"), &ext).is_none());
+        assert!(field_problem(&model, &FieldExpr::measure("Orders", "Nope"), &ext).is_some());
+        assert!(field_problem(&model, &FieldExpr::column("Orders", "Nope"), &ext).is_some());
+    }
+
+    #[test]
+    fn objects_walk_skips_extension_schema_measures() {
+        let objects = serde_json::json!({
+            "values": [{
+                "properties": {"fontColor": {"solid": {"color": {"expr": {"Measure": {
+                    "Expression": {"SourceRef": {"Schema": "extension", "Entity": "Orders"}},
+                    "Property": "Margin (report)"
+                }}}}}},
+            }]
+        });
+        let mut refs = JsonRefs::default();
+        let mut ptr = "/visual/objects".to_owned();
+        walk_json(&objects, &mut ptr, 0, &mut refs);
+        assert!(refs.fields.is_empty(), "{:?}", refs.fields);
     }
 }
