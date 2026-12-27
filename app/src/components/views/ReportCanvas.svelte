@@ -6,13 +6,13 @@
   import * as backend from '../../lib/backend'
   import type { CanvasAction, FilterSpec, PageDto, RenderedPage, ReportDto, TooltipLine, TooltipPage, VisualDto } from '../../lib/backend'
   import type { CanvasInteractionOut } from '../../lib/ops'
-  import { contains, parseHit, sanitizeSvg, scrollableAt, wheelPixels, type Hit } from '../../lib/canvas'
+  import { contains, dropdownIntentAfterClick, dropdownsToReopen, parseHit, sanitizeSvg, scrollableAt, wheelPixels, type Hit } from '../../lib/canvas'
   import { DRILL_COMMANDS, canDrill, drillMenu, drillthroughMenu } from '../../lib/drillthrough'
   import type { DrillActionParam } from '../../lib/ops'
   import type { IconName } from '../../lib/icons'
   import type { MenuItem } from '../../lib/shell'
   import { visualKind } from '../../lib/visuals'
-  import { acceptRender, applyMoveDelta, applyResizeDelta, headerShown, keyboardEdit, nextPointSelection, nudgeDeltaForKey, snapRect, SNAP_STEP, syncPointSelection, type ResizeHandle, type VisualRect } from '../../lib/canvasEdit'
+  import { acceptRender, applyMoveDelta, applyResizeDelta, canvasLayers, headerShown, keyboardEdit, nextPointSelection, nudgeDeltaForKey, snapRect, SNAP_STEP, syncPointSelection, type ResizeHandle, type VisualRect } from '../../lib/canvasEdit'
   import { handleX, parseRangeInput, periodFor, rangeBound, rangeText, relativePeriods, snap, step, valueAt } from '../../lib/slicerRange'
   import type { RangeBound, RangeOut, RelativeAnchorArg, RelativeOut, RelativePeriodArg } from '../../lib/ops'
 
@@ -267,7 +267,49 @@
     failure = null
     tipCache.clear()
     onrendered?.(dto)
+    reconcileDropdowns(dto)
     return true
+  }
+
+  // Slicer dropdowns the reader opened and has not closed (see
+  // dropdownIntentAfterClick). A re-render (Updating…, selection change,
+  // autosave/data refresh) must never close one on its own: a render that
+  // shows an intended dropdown closed is reconciled back open with one
+  // serialized toggle. Only Esc, the toggle button and a click outside the
+  // slicer clear the intent.
+  let dropdownIntent = new Set<string>()
+  let reopenAttempts = 0
+  /** Canvas mutations run one at a time: a toggle never races a selection click. */
+  let clickChain: Promise<unknown> = Promise.resolve()
+  function enqueueCanvas<T>(task: () => Promise<T>): Promise<T> {
+    const next = clickChain.then(task, task)
+    clickChain = next.catch(() => undefined)
+    return next
+  }
+  function reconcileDropdowns(dto: RenderedPage) {
+    if (readOnly || dropdownIntent.size === 0) return
+    const reopen = dropdownsToReopen(dropdownIntent, dto.interactions)
+    if (reopen.length === 0) {
+      reopenAttempts = 0
+      return
+    }
+    if (reopenAttempts >= 2) return
+    reopenAttempts += 1
+    for (const visual of reopen) {
+      void enqueueCanvas(async () => {
+        if (!dropdownIntent.has(visual)) return
+        const result = await run(() => backend.canvasClick(report.id, page.id, `${visual}|button`, { ctrl: false, shift: false }))
+        if (result) accept(result.page)
+      })
+    }
+  }
+  /** Explicit close (Esc, click outside): intent first, so no reconcile reopens it. */
+  function closeDropdowns() {
+    dropdownIntent = new Set()
+    reopenAttempts = 0
+    return enqueueCanvas(async () => {
+      accept(await run(() => backend.closePopups(report.id, page.id)))
+    })
   }
 
   /** Runs a canvas command with the busy indicator; errors other than `cancelled` are reported. */
@@ -316,6 +358,7 @@
     if (wireframe) return
     untrack(() => {
       if (rendered && !isShown(rendered)) {
+        dropdownIntent = new Set()
         rendered = null
         tip = null
         searchEdit = null
@@ -328,7 +371,11 @@
 
   $effect(() => {
     const dto = incoming
-    if (dto) untrack(() => accept(dto))
+    if (dto)
+      untrack(() => {
+        dropdownIntent = new Set()
+        accept(dto)
+      })
   })
 
   // ---------------------------------------------------------------------------------------------
@@ -409,15 +456,17 @@
     onselectvisual(v ? v.id : null)
   }
 
-  async function click(hitId: string | null, mods: { ctrl: boolean; shift: boolean }) {
-    if (!rendered) return
-    if (readOnly && hitId && parseHit(hitId)?.kind === 'slicerItem') return
-    const { id: reportId } = report
-    const { id: pageId } = page
-    const result = await run(() => backend.canvasClick(reportId, pageId, hitId, mods))
-    if (!result) return
-    accept(result.page)
-    if (result.action) onaction?.(result.action)
+  function click(hitId: string | null, mods: { ctrl: boolean; shift: boolean }): Promise<void> {
+    return enqueueCanvas(async () => {
+      if (!rendered) return
+      if (readOnly && hitId && parseHit(hitId)?.kind === 'slicerItem') return
+      const { id: reportId } = report
+      const { id: pageId } = page
+      const result = await run(() => backend.canvasClick(reportId, pageId, hitId, mods))
+      if (!result) return
+      if (!accept(result.page) && rendered) reconcileDropdowns(rendered)
+      if (result.action) onaction?.(result.action)
+    })
   }
 
   /** Animated-geometry datum click in the editor: select the visual
@@ -426,6 +475,7 @@
    * e.g. a Rose petal or a sorted bar). */
   async function animatedPointClick(visualName: string, index: number, mods: { ctrl: boolean; shift: boolean }, label?: string) {
     if (!rendered || readOnly) return
+    dropdownIntent = new Set()
     selectVisual(visualName)
     if (drillMode.includes(visualName) && visualInfo.get(visualName)?.drill?.canDrillDown) {
       void drillAct(report.id, page.id, visualName, 'down', `${visualName}|dataPoint|0|${index}`)
@@ -453,6 +503,27 @@
     }
   }
 
+  /** Legend-field value click: cross-filter that value alone via the
+   * backend legend hit; re-click clears, Ctrl/Shift adds. */
+  async function animatedLegendClick(visualName: string, series: number, mods: { ctrl: boolean; shift: boolean }, label?: string) {
+    if (!rendered || readOnly) return
+    selectVisual(visualName)
+    const before = animatedSelected
+    const result = await run(() => backend.canvasClick(report.id, page.id, `${visualName}|legend|${series}`, mods))
+    if (!result) return
+    accept(result.page)
+    if (result.action) onaction?.(result.action)
+    const sel = (result.page?.selections ?? []).find((x) => x.kind === 'crossFilter' && x.visual === visualName)
+    if (label && sel?.values?.length && !sel.values.includes(label) && !(mods.ctrl || mods.shift)) {
+      animatedSelected = before
+      onerror?.('The cross-filter could not be applied to that legend value.')
+    } else if (sel) {
+      // Source highlight is the legend value, not a category index:
+      // clear the category isolate so no wrong datum stays lit.
+      animatedSelected = {}
+    }
+  }
+
   function onclick(event: MouseEvent) {
     if (Date.now() < suppressClickUntil) return
     if (!rendered || wireframe) return
@@ -469,7 +540,7 @@
       return
     }
     if (!hit && inOverlay(event)) {
-      if (rendered.interactions.some((i) => i.dropdownOpen)) void run(() => backend.closePopups(report.id, page.id)).then(accept)
+      if (rendered.interactions.some((i) => i.dropdownOpen)) void closeDropdowns()
       return
     }
     // Donut centre/legend and other animated-only areas carry no
@@ -493,9 +564,23 @@
       pageEl?.querySelector<HTMLElement>(`.focus-target[data-visual-name="${CSS.escape(focusName)}"]`)?.focus({ preventScroll: true })
     }
     if (hit?.kind === 'dataPoint' && drillMode.includes(hit.visual) && visualInfo.get(hit.visual)?.drill?.canDrillDown) {
+      dropdownIntent = new Set()
       void drillAct(report.id, page.id, hit.visual, 'down', hit.id)
       return
     }
+    // Reader intent for the dropdown popup: the slicer button toggles it, an
+    // item keeps it open across the selection update, anything else closes.
+    const hitInteraction = hit ? rendered.interactions.find((i) => i.visual === hit.visual) : undefined
+    const slicerHit =
+      hit && hitInteraction?.slicerMode === 'dropdown' && (hit.kind === 'slicerItem' || hit.kind === 'button') ? hit : null
+    // Clicking the open slicer's own background/header is not a click outside it.
+    if (!(hit?.kind === 'visual' && dropdownIntent.has(hit.visual)))
+      dropdownIntent = dropdownIntentAfterClick(
+        dropdownIntent,
+        slicerHit,
+        new Set(rendered.interactions.filter((i) => i.dropdownOpen).map((i) => i.visual)),
+      )
+    reopenAttempts = 0
     void click(hit?.id ?? null, modifiers(event))
   }
 
@@ -1080,7 +1165,7 @@
     const { id: reportId } = report
     const { id: pageId } = page
     if (rendered.interactions.some((i) => i.dropdownOpen)) {
-      accept(await run(() => backend.closePopups(reportId, pageId)))
+      await closeDropdowns()
     } else if (rendered.selections.some((s) => s.kind === 'crossFilter')) {
       accept(await run(() => backend.clearSelections(reportId, pageId, null)))
     }
@@ -1133,7 +1218,7 @@
 <svelte:window {onkeydown} onpointerdown={(e) => {
   if (!rendered?.interactions.some((i) => i.dropdownOpen)) return
   if (pageEl && e.target instanceof Node && pageEl.contains(e.target)) return
-  void run(() => backend.closePopups(report.id, page.id)).then(accept)
+  void closeDropdowns()
 }} />
 
 <!-- Keyboard: the focusable visual targets below and Esc (window). -->
@@ -1181,7 +1266,7 @@
   {:else}
     <div class="svg-layer" bind:this={svgHost}></div>
     {#if rendered}
-      {#each rendered.visuals.filter((v) => v.rect && !v.hidden && (byName.has(v.name) || v.name.endsWith('~table'))) as info (info.name)}
+      {#each canvasLayers(rendered.visuals.map((v) => ({ name: v.name, rect: v.rect, hidden: v.hidden, visualType: v.visualType, title: v.title, sortChanged: v.sort?.changed ?? false })), page.visuals, !!rendered.focus) as info (info.name)}
         {#if info.rect}
           <div
             class="animated-layer"
@@ -1205,9 +1290,10 @@
               generation={rendered.generation}
               fields={byName.get(info.name)?.fields ?? []}
               onpointclick={(index, mods, label) => void animatedPointClick(info.name, index, mods ?? { ctrl: false, shift: false }, label)}
+              onlegendclick={(series, mods, label) => void animatedLegendClick(info.name, series, mods ?? { ctrl: false, shift: false }, label)}
               {defaultFidelity}
               selectedPoints={animatedSelected[info.name] ?? null}
-              sortChanged={info.sort?.changed ?? false}
+              sortChanged={info.sortChanged ?? false}
             />
             {/key}
           </div>
