@@ -12,7 +12,7 @@ use pbi_render::dataview::{
     FieldRefKind, Matrix, MatrixColumn, MatrixNode, SlicerData, TableData,
 };
 use pbi_render::layout::{VisualFrame, VisualHeader};
-use pbi_render::query::{InteractionState, VisualQueryError};
+use pbi_render::query::{InteractionState, SlicerSelection, VisualQueryError};
 use pbi_render::scene::{
     Color, Group, HitKind, Insets, Node, Paint, Rect, Scene, TextAnchor, TextNode,
 };
@@ -284,6 +284,30 @@ fn dropdown_summary_follows_the_selection() {
         texts(&render_visual(&f.ctx()).unwrap())[1],
         "Multiple selections"
     );
+}
+
+#[test]
+fn dropdown_summary_uses_saved_selection_without_query_data() {
+    // Reload restore: before/without query data the box shows the saved
+    // selection, never a transient or stuck "All".
+    let mut f = slicer_fixture(
+        dropdown_objects(),
+        slicer_view(&["2024", "2025"], all_selected()),
+    );
+    f.data = None;
+    f.state
+        .select("s1", SlicerSelection::values([Value::Integer(2025)]));
+    assert!(texts(&render_visual(&f.ctx()).unwrap()).contains(&"2025".to_owned()));
+
+    f.state.select(
+        "s1",
+        SlicerSelection::values([Value::Integer(2024), Value::Integer(2025)]),
+    );
+    assert!(texts(&render_visual(&f.ctx()).unwrap()).contains(&"Multiple selections".to_owned()));
+
+    // No saved selection still reads All.
+    f.state.clear_slicer("s1");
+    assert!(texts(&render_visual(&f.ctx()).unwrap()).contains(&"All".to_owned()));
 }
 
 #[test]
