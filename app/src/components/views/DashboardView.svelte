@@ -3,6 +3,7 @@
   import { parseCsv } from '../../lib/animated'
   import { oaDateToIso, parseDate, periodFor, relativePeriods } from '../../lib/slicerRange'
   import { mergeSlicerValues, slicerOptionLabel, slicerOptionsFromRows, slicerWireValue, svgOnlyForVisual } from '../../lib/dashboard'
+  import { visualFieldsKey } from '../../lib/canvasEdit'
   import * as backend from '../../lib/backend'
   import type { PageDto, ReportDto, VisualDto } from '../../lib/bindings'
   import type { ZoomMode } from '../../lib/shell'
@@ -196,7 +197,7 @@
       const key = `${reportId}|${pageId}|${v.name}|${gen}`
       if (pointFetched.has(key)) continue
       pointFetched.add(key)
-      void backend.visualDataCsv(reportId, pageId, v.name, gen).then((r) => {
+      void backend.visualDataCsv(reportId, pageId, v.name, gen, `${visualFieldsKey(v.fields)}|`).then((r) => {
         if (mine !== hydrateSeq) return
         if (!r.ok) { pointFetched.delete(key); return }
         pointOptions = { ...pointOptions, [v.name]: slicerOptionsFromRows(parseCsv(r.value).slice(1)) }
@@ -204,7 +205,7 @@
     }
     for (const v of visuals.filter(isSlicer)) {
       if (v.slicerMode === 'Between' || v.slicerMode === 'Relative') continue
-      void backend.visualDataCsv(reportId, pageId, v.name, gen).then((r) => {
+      void backend.visualDataCsv(reportId, pageId, v.name, gen, `${visualFieldsKey(v.fields)}|`).then((r) => {
         if (mine !== hydrateSeq) return
         optionsLoaded = { ...optionsLoaded, [v.name]: true }
         if (r.ok) {
