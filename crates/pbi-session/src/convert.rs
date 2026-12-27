@@ -202,6 +202,9 @@ pub(crate) enum Step {
     Do,
     Undo,
     Redo,
+    /// A reading-state write with no undo step (saved slicer selections
+    /// and filter conditions): publishes like an edit, records nothing.
+    Ambient,
 }
 
 impl Step {

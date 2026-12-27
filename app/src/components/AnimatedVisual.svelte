@@ -30,6 +30,7 @@
     type HoverPoint,
   } from '../lib/animated'
   import { FX_IDS, startEffect } from '../lib/fx'
+  import { shownAfterFetch } from '../lib/canvasEdit'
 
   // One visual drawn in Animated style over its fidelity rectangle. Data is
   // the engine's summarized visual data (filters/slicers applied), refetched
@@ -66,6 +67,7 @@
     svgOnly = false,
     fields = [],
     onpointclick,
+    onlegendclick,
     selectedPoint = null,
     selectedPoints = null,
     sortChanged = false,
@@ -88,6 +90,8 @@
     fields?: { displayName: string; field: string | null; formatString: string | null; formatStringDefinition?: string | null; role?: string; kind?: string; aggregation?: string | null }[]
     /** Cross-highlight: a category point was clicked (viewer / editor). */
     onpointclick?: (index: number, mods?: { ctrl: boolean; shift: boolean }, label?: string) => void
+    /** Legend-field value clicked: cross-filter that series value. */
+    onlegendclick?: (series: number, mods?: { ctrl: boolean; shift: boolean }, label?: string) => void
     selectedPoint?: number | null
     /** Ctrl/shift multi-select cross-filter points (data indices). */
     selectedPoints?: number[] | null
@@ -124,6 +128,8 @@
                 : null,
   )
   const themeDef = $derived(ANIMATED_THEMES[style.theme ?? 'Default'] ?? ANIMATED_THEMES.Default)
+  /** Legend well bound: series are legend-field category values. */
+  const legendSeries = $derived(fields.some((f) => f.role === 'Series'))
   /** Bklit Utility layers enabled in Format visual (paintbrush tab). */
   const utilities = $derived(cleanUtilities(style.utilities))
   let lastData = $state.raw<ChartData | null>(null)
@@ -724,11 +730,9 @@
     const mine = ++seq
     const chart = chartId
     if (lastRenderedChart && lastRenderedChart !== chart) {
-      // A different chart type: the previous SVG/island/tooltip is stale
-      // overlay, not a morph source. Clear it before the fetch lands.
-      svg = null
-      unmountIsland()
-      clearFx()
+      // A different chart type: keep the previous chart on screen until
+      // the new one is ready, then swap atomically (drawSvg / island
+      // render replaces it). Only the hover model is stale.
       points = []
       pointsChart = ''
       clearHover()
@@ -770,17 +774,24 @@
         if ((probe.labels.length || probe.series.length) && !visualDataReady(chart, fields, probe)) {
           if (attempt < 8) { timer = setTimeout(() => { if (mine === seq) start(attempt + 1) }, 400 + attempt * 300); return }
           loading = false
-          loadError = forceAnimated ? 'Values have not loaded yet.' : null
+          loadError = forceAnimated && !svg && !reactMode ? 'Values have not loaded yet.' : null
           return
         }
       }
       loading = false
       if (!r.ok) {
-        // Error fallback: editor keeps fidelity; dashboard shows the
-        // failure with Retry instead of a fake title card.
+        // Atomic repaint: a failed refetch (bind/delete/clear/sort
+        // raced it) keeps the previous true chart while it retries;
+        // only a failure that persists swaps to fidelity (editor) or
+        // the failure card with Retry (dashboard), never stale forever.
+        if ((svg || reactMode) && attempt < 3) {
+          loading = true
+          timer = setTimeout(() => { if (mine === seq) start(attempt + 1) }, 500 + attempt * 500)
+          return
+        }
         unmountIsland()
         clearFx()
-        svg = null
+        svg = shownAfterFetch(null, { kind: 'error' })
         loadError = forceAnimated ? r.error : null
         points = []
         return
@@ -791,12 +802,20 @@
         // in the editor leave the fidelity visual visible instead of
         // covering it with an opaque "No data" card. Dashboard
         // (forceAnimated) shows the visual title as a card.
+        // Header-only can be transient (fetch raced the refresh) or a
+        // true empty result (clear/filter to nothing): keep the old
+        // chart through a few retries, then swap to the empty state.
+        if ((svg || reactMode) && attempt < 3) {
+          loading = true
+          timer = setTimeout(() => { if (mine === seq) start(attempt + 1) }, 500 + attempt * 500)
+          return
+        }
         unmountIsland()
         clearFx()
         points = []
         svg = forceAnimated
           ? renderAnimated('card', { labels: [title ?? 'No data'], series: [], headers: [title ?? 'No data'], rows: [[title ?? 'No data']] }, { width, height, title: null, effect: null, gaugeVariant: null, design, theme })
-          : null
+          : shownAfterFetch(null, { kind: 'empty' })
         return
       }
       const pal = (ANIMATED_THEMES[theme ?? 'Default'] ?? ANIMATED_THEMES.Default).pal
@@ -809,7 +828,7 @@
       const sameChart = lastRenderedChart === chart
       let svgStr: string
       try {
-        svgStr = renderAnimated(chart, data, { width, height, title, effect, gaugeVariant: variant, design, theme, formats: fmtMap, utilities: utils, brushRange: untrack(() => brushRange), expectSeries: !visualDataReady(chart, fields, { labels: data.labels, series: [], headers: data.headers, rows: data.rows }), preserveOrder: sortChanged })
+        svgStr = renderAnimated(chart, data, { width, height, title, effect, gaugeVariant: variant, design, theme, formats: fmtMap, utilities: utils, brushRange: untrack(() => brushRange), expectSeries: !visualDataReady(chart, fields, { labels: data.labels, series: [], headers: data.headers, rows: data.rows }), preserveOrder: sortChanged, legendSeries })
       } catch {
         unmountIsland()
         clearFx()
@@ -936,7 +955,7 @@
             const cats = labels.map((l, i) => [l, effS[0]?.values[i] ?? 0])
             const seriesNames = (ct && chart === 'heatmap' ? islandSeries : eff).map((sr) => sr?.name ?? '')
             const formatValue = (si: number, v: number) =>
-              formatWithString(v, fmtMap[seriesNames[si] ?? ''], true)
+              formatWithString(v, fmtMap[seriesNames[si] ?? ''])
             // Unhide BEFORE rendering: Measure/ResizeObserver islands
             // (Radar, Pie, Radial) measured a hidden 0x0 host and the
             // entrance finished before the chart ever had a size.
@@ -952,6 +971,7 @@
             const payload: Record<string, unknown> = {
               months, cats, dests: cats, series: seriesNames, formatValue,
               rows: catalogRows(islandLabels, islandSeries.filter((sr): sr is { name: string; values: number[] } => !!sr), cellFirst ?? order),
+              legendSeries,
               realData: true,
               selectedIndices: islandSel ?? islandSelected(labels),
             }
@@ -1016,6 +1036,14 @@
         const legendLabel = legendEl.getAttribute('data-legend-label') ?? lpt?.label
         if (Number.isFinite(li) && li >= 0) { e.stopPropagation(); onpointclick(li, { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey }, legendLabel); return }
       }
+      const seriesEl = (e.target as Element).closest('[data-legend-series]')
+      if (seriesEl) {
+        e.stopPropagation()
+        const si = Number(seriesEl.getAttribute('data-legend-series'))
+        if (onlegendclick && Number.isFinite(si) && si >= 0)
+          onlegendclick(si, { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey }, seriesEl.getAttribute('data-legend-label') ?? undefined)
+        return
+      }
       if ((e.target as Element).closest('button, a, select, input, [role="button"]')) { e.stopPropagation(); return }
       if (!onpointclick || !points.length || !host) return
       const r = host.getBoundingClientRect()
@@ -1048,7 +1076,7 @@
           width: renderW, height: renderH, title, utilities,
           palette: themeDef.pal, ink: themeDef.bg === '#09090b' ? '#e4e4e7' : '#173f5f',
           dark: themeDef.bg === '#09090b', brushRange,
-          geoChromeBottom: chartId === 'choropleth' ? 44 : 72,
+          geoChromeBottom: chartId === 'choropleth' ? 44 : 72, legendSeries,
         })}
       </div>
     {/if}
@@ -1147,7 +1175,7 @@
       <button type="button" class="facing-toggle" aria-label={facingOpen ? 'Hide facing viewer panel' : 'Show facing viewer panel'}
         onclick={(e) => { e.stopPropagation(); facingOpen = !facingOpen }}>{facingOpen ? '×' : 'Facing viewer'}</button>
     {/if}
-    {#if loadError && !loading}
+    {#if loadError && !loading && !svg && !reactMode}
       <div class="load-error" role="alert">
         <strong>{title ?? 'No data'}</strong>
         <span>{loadError}</span>
@@ -1243,6 +1271,11 @@
     position: absolute;
     inset: 0;
     pointer-events: none;
+  }
+  .utility-layer :global([data-legend-index]),
+  .utility-layer :global([data-legend-series]) {
+    pointer-events: auto;
+    cursor: pointer;
   }
   .brush-hit {
     position: absolute;

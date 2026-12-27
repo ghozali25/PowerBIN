@@ -7,6 +7,44 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 
 ## 2026-12-27
 
+### Round-seven retest fixes (live 85aafa9), areas A+B merged with C
+- **What**: reading-state persist (`report.state.persist`) is no
+  longer an undo step — one Ctrl+Z after Delete restores the
+  visual; Ctrl+Z waits out in-flight auto-save and queued presses
+  are kept. Bind/delete/clear/sort repaint atomically (previous
+  true chart until the new render swaps in, wells never blank,
+  undo-delete shows at once, canvas state keyed by name); reload
+  restores report/page/visual and never claims No data before the
+  first table-status answer. Legend clicks cross-filter
+  everywhere (series legend via a new `legend` canvas hit,
+  utility chips, globe place list, small slices); one display
+  unit (`5.5M`) on card/axis/label/tooltip/legend/centre, full
+  separators in table cells; Glow/design/effect scoped per
+  visual and reset on chart/visual type switch; Rose petals
+  saturated at full opacity; globe pins/panel/legend only when
+  at least half the categories are geographic.
+- **Tests**: app check 360/360 merged (round7 + round7b +
+  round7c), build ok; Rust targeted tests per area (pbi-model
+  reading-state undo, pbi-views, pbi-render dropdown summary,
+  pbi-ops canvas dropdown).
+
+### Round-seven slicer fixes, area C (branch r7-c)
+- **What**: Format pane sections group by title, not title+object
+  (Slicer settings `data.mode` + `selection.selectAllCheckboxEnabled`
+  drew twice; Callout value likewise), property ids de-duplicated.
+  Dropdown popup: reader intent in ReportCanvas, canvas clicks
+  serialized, a render showing an intended dropdown closed is
+  reconciled open; Esc/toggle/outside-click still close. Reload
+  restore: selection signature vs first-render baseline triggers
+  auto-save persist even when the document is not dirty; viewer
+  seeds checked slicer values from `VisualDto.slicerSelection`
+  (saved `general.filter` In values); dropdown summary falls back
+  to the saved selection without query data instead of All.
+- **Tests**: formatPane + round7c node tests; pbi-ops canvas
+  dropdown integration (open/isolate/Ctrl-add/re-render/Select
+  all/close), pbi-render dropdown summary without data,
+  pbi-views saved-selection parsing.
+
 ### Round-six retest fixes (live 60495b8)
 - **What**: filter-card add/delete/edit saves in place (PBIR +
   legacy, PBIX write-back keeps DataModel byte-identical),

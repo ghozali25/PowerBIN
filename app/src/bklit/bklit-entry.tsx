@@ -4,6 +4,7 @@
    React roots inside the static dashboard. Map, tables, editor visuals and
    the visual gallery stay on ECharts. Source: bklit-src/ (registry copy). */
 import React from "react";
+import { compactValue } from "../lib/displayValue";
 import { createRoot } from "react-dom/client";
 import { ComposedChart } from "./bklit-src/charts/composed-chart";
 import { SeriesBar } from "./bklit-src/charts/series-bar";
@@ -46,12 +47,7 @@ function mount(el: Element, node: React.ReactNode) {
   root.render(<React.StrictMode>{node}</React.StrictMode>);
 }
 
-const compact = (v: number) =>
-  Math.abs(v) >= 1e12 ? (v / 1e12).toFixed(2) + "T"
-  : Math.abs(v) >= 1e9 ? (v / 1e9).toFixed(2) + "B"
-  : Math.abs(v) >= 1e6 ? (v / 1e6).toFixed(2) + "M"
-  : Math.abs(v) >= 1e3 ? Number((v / 1e3).toFixed(1)) + "K"
-  : String(Math.round(v * 10) / 10);
+const compact = compactValue;
 
 export interface ComboRow { date: Date; totalPrice: number; invoice: number }
 const yDomains = {
@@ -181,7 +177,7 @@ function DonutIsland({ data, size, innerRatio, centerLabel, format }: {
         {data.map((d, i) => (
           <PieSlice key={d.label + i} index={i} color={d.color} showGlow hoverEffect="translate" />
         ))}
-        <PieCenter defaultLabel={centerLabel} formatOptions={{ notation: "compact", maximumFractionDigits: 2 } as any} />
+        <PieCenter defaultLabel={centerLabel} formatOptions={{ notation: "compact", maximumFractionDigits: 1 } as any} />
       </PieChart>
       <div style={{ display: "flex", flexWrap: "wrap", gap: "3px 12px", justifyContent: "center", fontSize: 10.5, lineHeight: 1.35, color: "var(--chart-label)", paddingTop: 2, maxHeight: 72, overflowY: "auto" }}>
         {data.map((d, i) => (

@@ -137,7 +137,19 @@
   /** Category labels of clickable charts, for data-point buttons. */
   let pointOptions = $state<Record<string, string[]>>({})
   const pointFetched = new Set<string>()
-  let slicerValue = $state<Record<string, string[]>>({})
+  // Seeded from each slicer's saved selection (VisualDto) so a reload shows
+  // the restored values immediately, never an unselected/All flash while
+  // the page hydrates; the hydrate merge then confirms the live state.
+  // Inverted ("select all" minus …) selections cannot seed checked values
+  // without the option list, so those hydrate as before.
+  const seedSlicerValues = () => {
+    const seed: Record<string, string[]> = {}
+    for (const v of page.visuals) {
+      if (v.slicerSelection?.length && !v.slicerSelectionInverted) seed[v.name] = [...v.slicerSelection]
+    }
+    return seed
+  }
+  let slicerValue = $state<Record<string, string[]>>(seedSlicerValues())
   let busySlicer = $state<string | null>(null)
   let slicerError = $state<string | null>(null)
   /** Slicers with an applied range/relative filter (Clear stays enabled). */
@@ -356,6 +368,7 @@
     if (key !== crossPageKey) {
       crossPageKey = key
       selected = {}
+      slicerValue = seedSlicerValues()
       locallyChanged.clear()
       optionsLoaded = {}
       hydrating = true
@@ -397,6 +410,23 @@
     }
     slicerError = r.error
     selected = before
+  }
+  async function legendClick(v: VisualDto, series: number, mods = { ctrl: false, shift: false }, label?: string) {
+    backend.cancelVisualDataFetches()
+    const before = selected
+    const r = await enqueue(() => backend.canvasClick(report.id, page.id, `${v.name}|legend|${series}`, mods))
+    if (!r.ok) { slicerError = r.error; return }
+    const sel = (r.value.page?.selections ?? []).find((x) => x.kind !== 'slicer' && x.visual === v.name)
+    if (label && sel?.values?.length && !sel.values.includes(label) && !(mods.ctrl || mods.shift)) {
+      await enqueue(() => backend.clearSelections(report.id, page.id, v.name))
+      slicerError = 'The cross-filter could not be applied to that legend value.'
+      selected = before
+      oninteract?.()
+      return
+    }
+    // Legend-value selection has no category index to isolate locally.
+    selected = sel ? {} : before
+    oninteract?.()
   }
   async function clearCross() {
     backend.cancelVisualDataFetches()
@@ -547,6 +577,7 @@
               {defaultFidelity}
               svgOnly={svgOnlyFor(v)}
               onpointclick={clickable(v) ? (index, mods, label) => void pointClick(v, index, mods, label) : undefined}
+              onlegendclick={clickable(v) ? (series, mods, label) => void legendClick(v, series, mods, label) : undefined}
               selectedPoints={selected[v.name] ?? []}
             />
             {#if clickable(v) && (pointOptions[v.name]?.length ?? 0) > 0}

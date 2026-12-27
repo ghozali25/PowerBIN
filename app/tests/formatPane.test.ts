@@ -141,3 +141,23 @@ test('createEditQueue runs an edit queued during another one, in order, after a 
   assert.deepEqual(pending, [1, 2, 1, 0])
   assert.equal(errors.length, 1, 'the failure is reported, not swallowed')
 })
+
+test('formatSections: a section spanning several objects shows once (Slicer settings)', () => {
+  const props = [
+    p('data.mode', { section: 'Slicer settings', label: 'Style', kind: 'enum' }),
+    p('selection.selectAllCheckboxEnabled', { section: 'Slicer settings', label: 'Select all' }),
+    // A catalog repeat of the same property id is not drawn twice.
+    p('data.mode', { section: 'Slicer settings', label: 'Style', kind: 'enum' }),
+    p('value.fontSize', { section: 'Callout value', label: 'Font size', kind: 'fontSize' }),
+    p('labels.color', { section: 'Callout value', label: 'Color', kind: 'color' }),
+  ]
+  const sections = formatSections(props, 'visual')
+  assert.deepEqual(
+    sections.map((s) => [s.title, s.properties.map((x) => x.label)]),
+    [
+      ['Slicer settings', ['Style', 'Select all']],
+      ['Callout value', ['Font size', 'Color']],
+    ],
+  )
+  assert.deepEqual(formatSections(props, 'visual', 'select all').map((s) => s.title), ['Slicer settings'])
+})

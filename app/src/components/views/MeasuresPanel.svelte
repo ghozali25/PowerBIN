@@ -22,8 +22,9 @@
     page: PageDto | null
     /** Bumped whenever table data changes. */
     version: number
-    /** Some table has data (otherwise every measure is blank). */
-    loaded: boolean
+    /** Some table has data; `null` while the first status answer is
+     * still in flight (never claim "No data loaded" then). */
+    loaded: boolean | null
     onselect: (id: number) => void
     onvalues?: (measures: MeasureValue[]) => void
     /** The canvas's effective filters (report + page filters, slicers, cross-filter). */
@@ -133,8 +134,10 @@
       {:else if measures && measures.length === 0}
         <p class="muted none">The model has no measures.</p>
       {:else}
-        {#if measures && !loaded}
+        {#if measures && loaded === false}
           <p class="muted none">No data loaded yet: use <strong>Refresh</strong> to compute the values.</p>
+        {:else if measures && loaded === null}
+          <p class="muted none">Loading data…</p>
         {/if}
         {#each shown as m (`${m.table}[${m.name}]`)}
           <button class="card" class:failed={m.error != null} class:hidden-measure={m.hidden} title={tooltip(m)} onclick={() => m.id != null && onselect(m.id)}>

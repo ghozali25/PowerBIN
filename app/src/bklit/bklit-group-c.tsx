@@ -4,7 +4,8 @@
    gantt, choropleth and globe (GeoJSON from assets/world.geo.json).
    Each renderer fills its parent; labels stay inside via chart margins. */
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { geocodePlace, normalizePlace, parsePlaceLabel, sphericalCentre, type PlaceCandidate } from "../lib/geo";
+import { compactValue } from "../lib/displayValue";
+import { geoCoverage, geocodePlace, normalizePlace, parsePlaceLabel, sphericalCentre, type PlaceCandidate } from "../lib/geo";
 import { BarChart } from "./bklit-src/charts/bar-chart";
 import { Bar } from "./bklit-src/charts/bar";
 import { BarTick, BarWhisker } from "./bklit-src/charts/bar-whisker";
@@ -79,10 +80,12 @@ export interface Data {
   destNames?: Record<string, string>;
   /** Real measure names behind the values (PowerBIN visual data). */
   series?: string[];
+  /** Series are legend-field values: legend items cross-filter. */
+  legendSeries?: boolean;
   /** Format a measure value with its model format string. */
   formatValue?: (series: number, value: number) => string;
   /** Real visual rows: every category, values aligned with `series`. */
-  rows?: { label: string; values: number[] }[];
+  rows?: { label: string; values: number[]; sourceIndex?: number }[];
   /** True when rows/series are the visual's real data (editor/view):
    * draw every category and series, never demo/truncate/fabricate. */
   realData?: true;
@@ -100,12 +103,7 @@ const INK = "var(--chart-foreground)";
    ocean read as a blank white globe. */
 const NO_DATA = "#cbd5e1";
 
-const compact = (v: number) =>
-  Math.abs(v) >= 1e12 ? (v / 1e12).toFixed(2) + "T"
-  : Math.abs(v) >= 1e9 ? (v / 1e9).toFixed(1) + "B"
-  : Math.abs(v) >= 1e6 ? (v / 1e6).toFixed(1) + "M"
-  : Math.abs(v) >= 1e3 ? (v / 1e3).toFixed(1) + "K"
-  : String(Math.round(v));
+const compact = compactValue;
 const signed = (v: number) => (v > 0 ? "+" : v < 0 ? "-" : "") + compact(Math.abs(v));
 const mix = (color: string, pct: number) =>
   `color-mix(in oklch, ${color} ${pct}%, transparent)`;
@@ -188,7 +186,7 @@ function CountHeader({ d, j = 0, value, label, compact }: {
         value={Number.isFinite(value) ? value : 0}
         label={trunc(label, 64)}
         prefix={countPrefix(d, j)}
-        formatOptions={{ notation: "compact", maximumFractionDigits: 2 } as any}
+        formatOptions={{ notation: "compact", maximumFractionDigits: 1 } as any}
         valueClassName={compact ? "text-base font-bold leading-none" : "text-xl font-bold"}
         labelClassName={compact ? "text-[10px] leading-none" : "text-[11px]"}
       />
@@ -1602,14 +1600,14 @@ function matchCountries(geo: any, d: Data) {
   }
   const nSeries = seriesCount(d);
   const agg = new Map<string, CountryAgg>();
-  const unmatched: { label: string; value: number; values: number[]; index: number }[] = [];
+  const unmatched: { label: string; value: number; values: number[]; index: number; sourceIndex: number }[] = [];
   (d.rows ?? []).forEach((r, i) => {
     const key = r.label.trim().toLowerCase();
     const f = byCode.get(r.label.trim().toUpperCase())
       || byLabel.get(key)
       || byCode.get(COUNTRY_ALIASES[key] ?? "");
     if (!f) {
-      unmatched.push({ label: r.label, value: r.values[0] ?? 0, values: r.values, index: i });
+      unmatched.push({ label: r.label, value: r.values[0] ?? 0, values: r.values, index: i, sourceIndex: r.sourceIndex ?? i });
       return;
     }
     const code = featureCode(f);
@@ -2061,8 +2059,8 @@ function GlobeReal({ d, design, variant = "bklit" }: {
       if (!place) continue;
       const key = `${place.name}|${place.admin}|${place.country}`;
       const cur = byPlace.get(key);
-      if (cur) { cur.value += u.value; cur.values = cur.values.map((v: number, j: number) => v + (u.values[j] ?? 0)); }
-      else byPlace.set(key, { ...u, place });
+      if (cur) { cur.value += u.value; cur.count += 1; cur.values = cur.values.map((v: number, j: number) => v + (u.values[j] ?? 0)); }
+      else byPlace.set(key, { ...u, place, count: 1 });
     }
     return [...byPlace.values()];
   }, [matched, places]);
@@ -2099,6 +2097,34 @@ function GlobeReal({ d, design, variant = "bklit" }: {
   }, [markers, placeRows]);
   if (error) return <div style={centerNote}>Map data failed to load ({error})</div>;
   if (!geo || !matched) return <div style={centerNote}>Loading map…</div>;
+  // Non-geo guard: pins, the facing panel and the quantile legend
+  // only exist for geographic categories. A product/channel field
+  // (or one coincidental place-name match) gets an honest list —
+  // still cross-filterable per row — never invented pins.
+  const totalRows = d.rows?.length ?? 0;
+  const countryRows = [...matched.agg.values()].reduce((n, a) => n + a.indices.length, 0);
+  const placeCount = placeRows.reduce((n, r) => n + (r.count ?? 1), 0);
+  if (places === null && matched.unmatched.length && !geoCoverage(totalRows, countryRows))
+    return <div style={centerNote}>Loading map…</div>;
+  if (!geoCoverage(totalRows, countryRows + placeCount)) {
+    return (
+      <div style={{ ...fillBox, display: "flex", flexDirection: "column", padding: "10px 12px", boxSizing: "border-box", overflowY: "auto" }}>
+        <div style={{ fontWeight: 700, fontSize: 12, color: "var(--foreground,#173f5f)" }}>{seriesName(d, 0)}</div>
+        <div style={{ fontSize: 11, color: "var(--chart-label)", margin: "2px 0 8px" }}>
+          Categories are not geographic, so no pins are drawn.
+        </div>
+        {(d.rows ?? []).map((r, i) => (
+          <div key={r.label + i}
+            data-legend-index={r.sourceIndex ?? i} data-legend-label={r.label}
+            title={`Filter by ${r.label}`}
+            style={{ display: "flex", gap: 8, fontSize: 11.5, padding: "3px 4px", cursor: "pointer", color: "var(--foreground,#173f5f)" }}>
+            <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.label}</span>
+            <b>{fmtShort(d, 0, r.values[0] ?? 0)}</b>
+          </div>
+        ))}
+      </div>
+    );
+  }
   const sel = selSet(d);
   const selCodes = new Set<string>();
   matched.agg.forEach((a, code) => {
@@ -2280,7 +2306,7 @@ function GlobeReal({ d, design, variant = "bklit" }: {
               {[...placeRows]
                 .sort((a, b) => Math.abs(b.value) - Math.abs(a.value) || a.index - b.index)
                 .map((r) => (
-                  <span key={r.index} style={{ display: "flex", alignItems: "center", gap: 6, whiteSpace: "nowrap" }}>
+                  <span key={r.index} data-legend-index={r.sourceIndex ?? r.index} data-legend-label={r.label} title={`Filter by ${r.label}`} style={{ display: "flex", alignItems: "center", gap: 6, whiteSpace: "nowrap", cursor: "pointer" }}>
                     <i style={{ width: 10, height: 10, borderRadius: "50%", background: powerba ? "#f97316" : INK, display: "inline-block", flex: "none" }} />
                     {r.label} {fmtShort(d, 0, r.value)}
                   </span>
@@ -2300,7 +2326,7 @@ function GlobeReal({ d, design, variant = "bklit" }: {
               width: 56, height: 8, borderRadius: 2, flex: "none",
               background: "linear-gradient(90deg,rgba(17,141,255,.25),rgba(17,141,255,1))",
             }} />
-            <span>{fmtShort(d, 0, placeRows.length ? Math.max(...placeRows.map((r) => Math.abs(r.value)), 0) : Math.max(...Object.values(vals), 0))} {seriesName(d, 0)} · darker = more</span>
+            <span>{fmtShort(d, 0, placeRows.length ? Math.max(...placeRows.map((r) => Math.abs(r.value)), 0) : Math.max(...Object.values(vals).map(Math.abs), 0))} {seriesName(d, 0)} · darker = more</span>
           </div>
         ) : small ? null : (
           <QuantileLegend ramp={ramp} thresholds={thresholds} hatch format={(v: number) => fmtShort(d, 0, v)} />
@@ -2318,9 +2344,9 @@ function GlobeReal({ d, design, variant = "bklit" }: {
         }}>
           <span style={{ fontWeight: 700, marginRight: 8 }}>{seriesName(d, 0)}</span>
           {placeLegend.map((r) => (
-            <span key={r.index} style={{
+            <span key={r.index} data-legend-index={r.sourceIndex ?? r.index} data-legend-label={r.label} title={`Filter by ${r.label}`} style={{
               display: "inline-flex", alignItems: "center", gap: 4,
-              whiteSpace: "nowrap", marginRight: 10,
+              whiteSpace: "nowrap", marginRight: 10, cursor: "pointer",
             }}>
               <i style={{ width: 8, height: 8, borderRadius: "50%", background: powerba ? "#f97316" : INK, display: "inline-block", flex: "none" }} />
               {r.label} {fmtShort(d, 0, r.value)}
@@ -2338,7 +2364,7 @@ function GlobeReal({ d, design, variant = "bklit" }: {
             width: 44, minWidth: 24, height: 7, borderRadius: 2, flex: "0 1 44px",
             background: "linear-gradient(90deg,rgba(17,141,255,.25),rgba(17,141,255,1))",
           }} />
-          <span>{fmtShort(d, 0, placeRows.length ? Math.max(...placeRows.map((r) => Math.abs(r.value)), 0) : Math.max(...Object.values(vals), 0))} {seriesName(d, 0)} · darker = more</span>
+          <span>{fmtShort(d, 0, placeRows.length ? Math.max(...placeRows.map((r) => Math.abs(r.value)), 0) : Math.max(...Object.values(vals).map(Math.abs), 0))} {seriesName(d, 0)} · darker = more</span>
         </div>
       ) : small && !placeRows.length ? (
         <QuantileLegend ramp={ramp} thresholds={thresholds} hatch inline
@@ -2457,7 +2483,7 @@ function GlobeView({ d, design, variant = "bklit" }: {
             width: 56, height: 8, borderRadius: 2, flex: "none",
             background: "linear-gradient(90deg,rgba(17,141,255,.25),rgba(17,141,255,1))",
           }} />
-          <span>{compact(Math.max(...Object.values(vals), 0))} revenue · darker = more</span>
+          <span>{compact(Math.max(...Object.values(vals).map(Math.abs), 0))} revenue · darker = more</span>
         </div>
       ) : (
         <QuantileLegend ramp={ramp} thresholds={thresholds} hatch />

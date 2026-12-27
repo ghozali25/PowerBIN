@@ -721,6 +721,23 @@ impl Session {
         })
     }
 
+    /// Applies a reading-state command (saved slicer selections and
+    /// filter conditions) without an undo step: auto-save writes it after
+    /// every edit, and one undo afterwards must revert that edit, not
+    /// this invisible write. The redo stack is kept too.
+    ///
+    /// # Errors
+    /// See [`execute_document_command`](Self::execute_document_command).
+    pub async fn execute_document_command_without_history(
+        &self,
+        command: impl Command + 'static,
+    ) -> Result<HistoryResult, CommandError> {
+        let _refresh = self.inner.refresh_lock.lock().await;
+        self.edit_locked(Step::Ambient, |history, document, check| {
+            history.apply_without_history_checked(document, Box::new(command), check)
+        })
+    }
+
     /// Renames a table, column or measure and rewrites the DAX that refers
     /// to it ([`RenameObject`]) as one undo step. Also returns what was
     /// rewritten and what was left (see [`preview_rename`]).
@@ -818,7 +835,7 @@ impl Session {
                 .unwrap_or_else(PoisonError::into_inner);
             let from = history.current_state();
             let to = match kind {
-                Step::Do => Some(history.state_after_edit()),
+                Step::Do | Step::Ambient => Some(history.state_after_edit()),
                 Step::Undo => history.state_after_undo(),
                 Step::Redo => history.state_after_redo(),
             };

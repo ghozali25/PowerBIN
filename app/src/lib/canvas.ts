@@ -1,7 +1,7 @@
 // Helpers of the interactive report canvas (ReportCanvas.svelte): safe insertion of the
 // backend's SVG, hit ids and hit-testing in page coordinates.
 
-import type { CanvasInteractionOut as CanvasInteractionDto, HitRegionOut as HitRegionDto, RectOut as RectDto } from './ops'
+import type { CanvasInteractionOut as CanvasInteractionDto, HitRegionOut as HitRegionDto, RectOut as RectDto } from './ops.gen.ts'
 
 /** Elements never inserted (the renderer does not emit them; defence in depth). */
 const FORBIDDEN = new Set(['script', 'foreignobject', 'iframe', 'object', 'embed', 'style', 'a', 'animate', 'set', 'animatemotion', 'animatetransform', 'handler', 'listener'])
@@ -111,4 +111,46 @@ export function wheelPixels(event: WheelEvent): { dx: number; dy: number } {
   const dx = event.shiftKey && event.deltaX === 0 ? event.deltaY : event.deltaX
   const dy = event.shiftKey && event.deltaX === 0 ? 0 : event.deltaY
   return { dx: dx * unit, dy: dy * unit }
+}
+
+/**
+ * The slicer dropdowns the reader intends to keep open. The backend owns the
+ * popup state, but a render that lands while another request is in flight
+ * (Updating…, an autosave reload, a data refresh) can carry the popup closed
+ * even though the reader never closed it; the canvas reconciles such a render
+ * back open instead of letting the dropdown vanish under the reader. Intent
+ * changes only on explicit reader actions: the dropdown button toggles it, an
+ * item click keeps it, and Esc / a click outside the slicer clears it.
+ */
+export type DropdownIntent = ReadonlySet<string>
+
+/** Intent after clicking `hit` (`null`: empty canvas), given what is open now. */
+export function dropdownIntentAfterClick(intent: DropdownIntent, hit: Hit | null, openNow: DropdownIntent): Set<string> {
+  if (!hit) return new Set()
+  if (hit.kind === 'button') {
+    // Toggle against the reader's intent first: a first click whose render
+    // has not landed yet still counts as opening, so a second click during
+    // Updating… is the reader closing it, never a lost first click.
+    const next = new Set<string>()
+    if (!intent.has(hit.visual) && !openNow.has(hit.visual)) next.add(hit.visual)
+    return next
+  }
+  if (hit.kind === 'slicerItem') return new Set([hit.visual])
+  // Any other visual's click closes the open dropdowns (Power BI behaviour).
+  return new Set()
+}
+
+/**
+ * Intended-open dropdowns a render shows closed: the canvas reopens exactly
+ * these (one toggle each, serialized behind other canvas clicks). A visual
+ * the render no longer lists as a dropdown slicer is dropped, not reopened.
+ */
+export function dropdownsToReopen(
+  intent: DropdownIntent,
+  interactions: Array<{ visual: string; dropdownOpen: boolean; slicerMode?: string | null }>,
+): string[] {
+  return [...intent].filter((visual) => {
+    const it = interactions.find((i) => i.visual === visual)
+    return !!it && !it.dropdownOpen && (it.slicerMode == null || it.slicerMode === 'dropdown')
+  })
 }

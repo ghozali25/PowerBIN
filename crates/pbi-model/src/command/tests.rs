@@ -3394,3 +3394,63 @@ fn renames_follow_report_level_measures_whose_names_are_taken() {
         )
         .unwrap();
 }
+
+#[test]
+fn reading_state_write_is_not_an_undo_step() {
+    // Delete a visual, then auto-save persists the reading state: one
+    // undo must restore the visual, not undo the invisible persist.
+    let mut doc = sample_document();
+    let visual = doc.reports[0].pages[0].visuals[0].id;
+    let move_to = |x: f64| SetVisualPosition {
+        visual,
+        position: Position {
+            x,
+            ..Position::default()
+        },
+    };
+    let x_of = |doc: &Document| doc.reports[0].pages[0].visuals[0].position.x;
+    let original_x = x_of(&doc);
+    let mut history = History::new();
+    history.execute(&mut doc, move_to(10.0)).unwrap();
+    assert_eq!(history.undo_label(), Some("Move visual"));
+    let depth = history.undo_depth();
+    let revision = history.revision();
+    let result = history
+        .apply_without_history(&mut doc, move_to(20.0))
+        .unwrap();
+    assert!(result.changed);
+    assert!(history.revision() > revision);
+    assert_eq!(history.undo_depth(), depth);
+    assert_eq!(history.undo_label(), Some("Move visual"));
+    assert!(history.is_dirty());
+    // A no-op reading-state write changes nothing at all.
+    let revision = history.revision();
+    assert!(
+        !history
+            .apply_without_history(&mut doc, move_to(20.0))
+            .unwrap()
+            .changed
+    );
+    assert_eq!(history.revision(), revision);
+    // One undo reverts the real edit (the inverse of the move to 10),
+    // landing back at the original position in a single step.
+    history.undo(&mut doc).unwrap();
+    assert_eq!(x_of(&doc), original_x);
+    assert!(!history.can_undo());
+    // The reading-state write did not clear redo either: redo reapplies
+    // the real edit, and a further ambient write keeps that redo alive.
+    assert!(history.can_redo());
+    history
+        .apply_without_history(&mut doc, move_to(30.0))
+        .unwrap();
+    assert!(history.can_redo());
+    history.redo(&mut doc).unwrap();
+    // Redo restores the position as it stood when the edit was undone
+    // (20, including the ambient write), in the same single step.
+    assert_eq!(x_of(&doc), 20.0);
+    // Dirty until saved, even though undo/redo revisited known states:
+    // the ambient writes are not in any saved state.
+    assert!(history.is_dirty());
+    history.mark_saved();
+    assert!(!history.is_dirty());
+}

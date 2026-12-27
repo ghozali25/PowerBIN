@@ -377,3 +377,157 @@ export function syncPointSelection(
   if (!source || !local[source]?.length) return {}
   return { [source]: local[source] }
 }
+
+/**
+ * Well specs to draw NOW for `visualType`: the backend catalog answer
+ * when it is for this type, else the mirrored fallback. Gating the rows
+ * on specs loaded in an effect blanked every bound field for a frame
+ * whenever the selected visual's type changed (bind, change type,
+ * undo): the binding looked lost until the effect landed.
+ */
+export function wellSpecsFor(
+  visualType: string,
+  backendType: string | null,
+  backendSpecs: WellMetadata[],
+): WellMetadata[] {
+  if (backendType === visualType && backendSpecs.length > 0) return backendSpecs
+  return fallbackWellSpecs(visualType)
+}
+
+/** A rendered visual layer, structurally (ReportCanvas `rendered.visuals`). */
+export interface RenderedLayer {
+  name: string
+  rect: VisualRect | null
+  hidden: boolean
+  visualType: string
+  title: string | null
+  sortChanged?: boolean
+}
+
+/** A page visual from the document views, structurally. */
+export interface PageLayer {
+  name: string
+  position: VisualRect
+  hidden: boolean
+  isGroup: boolean
+  /** Group container name; grouped positions are group-relative. */
+  parentGroup?: string | null
+  visualType: string
+  title: string | null
+}
+
+/**
+ * The animated layers to show while a repaint is in flight, atomically:
+ * rendered visuals the page no longer has (deleted, undone bind) leave
+ * at once, and page visuals the shown render predates (undo of a
+ * delete, a just-bound visual) appear at once from the document rect
+ * instead of leaving a blank spot until the new render lands. Focus
+ * mode keeps exactly the rendered set (the page's other visuals must
+ * not reappear over it).
+ */
+export function canvasLayers(
+  rendered: RenderedLayer[],
+  pageVisuals: PageLayer[],
+  focus: boolean,
+): RenderedLayer[] {
+  const pageNames = new Set(pageVisuals.map((v) => v.name))
+  const layers = rendered.filter(
+    (v) => v.rect && !v.hidden && (pageNames.has(v.name) || v.name.endsWith('~table')),
+  )
+  if (focus) return layers
+  const shown = new Set(layers.map((v) => v.name))
+  for (const v of pageVisuals) {
+    if (shown.has(v.name) || v.hidden || v.isGroup || v.parentGroup) continue
+    if (v.position.width <= 0 || v.position.height <= 0) continue
+    layers.push({
+      name: v.name,
+      rect: { ...v.position },
+      hidden: false,
+      visualType: v.visualType,
+      title: v.title,
+      sortChanged: false,
+    })
+  }
+  return layers
+}
+
+/**
+ * What a visual shows after a data fetch: the new value when ready,
+ * else the previous true value. An empty/error/transient fetch during
+ * bind, delete, clear or sort must not blank the chart or swap in a
+ * "No data" placeholder; the next generation retries.
+ */
+export function shownAfterFetch<T>(
+  current: T | null,
+  outcome: { kind: 'ready'; value: T } | { kind: 'empty' | 'error' },
+): T | null {
+  return outcome.kind === 'ready' ? outcome.value : current
+}
+
+/** Identity of the canvas state (selections, effective filters): the
+ * report and page NAMES. Object ids can change across an edit/undo or
+ * a reload of the same page; keying the clear on ids wiped the saved
+ * selections and filters the Filters pane was showing. */
+export function canvasStateKey(reportName: string | null, pageName: string | null): string | null {
+  return reportName && pageName ? `${reportName}\0${pageName}` : null
+}
+
+/** Whether moving from `previous` to `next` canvas state drops it. */
+export function shouldClearCanvasState(previous: string | null, next: string | null): boolean {
+  return previous !== next
+}
+
+/** Id of the item named `name` (ids change across edits; names do not). */
+export function idByName(items: Array<{ id: number; name: string }>, name: string | null): number | null {
+  return name ? (items.find((i) => i.name === name)?.id ?? null) : null
+}
+
+/** Data status for display: unknown until the first table-status answer
+ * for this document lands, so a reload never claims "No data loaded"
+ * over data that is already there. */
+export type DataLoadState = 'unknown' | 'loading' | 'loaded' | 'empty'
+export function dataLoadState(known: boolean, anyLoaded: boolean, refreshing: boolean): DataLoadState {
+  if (anyLoaded) return 'loaded'
+  if (refreshing) return 'loading'
+  return known ? 'empty' : 'unknown'
+}
+
+/** Report/page/visual the user was on, restored after a page reload. */
+export interface ViewRestore {
+  report: string
+  page: string
+  visual: string | null
+}
+
+export function parseViewRestore(json: string | null): ViewRestore | null {
+  if (!json) return null
+  try {
+    const value = JSON.parse(json) as Partial<ViewRestore>
+    if (typeof value.report !== 'string' || typeof value.page !== 'string') return null
+    return {
+      report: value.report,
+      page: value.page,
+      visual: typeof value.visual === 'string' ? value.visual : null,
+    }
+  } catch {
+    return null
+  }
+}
+
+/** Ids for a restore point in the reopened document, by name; `null`
+ * when the report or page no longer exists (fall back to the start
+ * page), a missing visual just restores without a selection. */
+export function resolveViewRestore(
+  restore: ViewRestore | null,
+  reports: Array<{
+    id: number
+    name: string
+    pages: Array<{ id: number; name: string; visuals: Array<{ id: number; name: string }> }>
+  }>,
+): { reportId: number; pageId: number; visualId: number | null } | null {
+  if (!restore) return null
+  const report = reports.find((r) => r.name === restore.report)
+  const page = report?.pages.find((p) => p.name === restore.page)
+  if (!report || !page) return null
+  return { reportId: report.id, pageId: page.id, visualId: idByName(page.visuals, restore.visual) }
+}

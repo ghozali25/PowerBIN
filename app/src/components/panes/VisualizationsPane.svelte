@@ -4,13 +4,13 @@
   import { activeCoverage, coverageKey, uncoveredCards, type FormatCoverage } from '../../lib/formatPane'
   import * as backend from '../../lib/backend'
   import type { FormatCardDto, PageDto, VisualDto, VisualFormatDto } from '../../lib/bindings'
-  import { buildWellRows, fallbackWellSpecs, nextVisualPlacement, rovingGridIndex } from '../../lib/canvasEdit'
+  import { buildWellRows, fallbackWellSpecs, nextVisualPlacement, rovingGridIndex, wellSpecsFor } from '../../lib/canvasEdit'
   import { fieldTooltip } from '../../lib/model'
   import { ops, type OpsOutcome, type VisualWellOut } from '../../lib/ops'
   import { NOT_AVAILABLE } from '../../lib/shell'
   import { GALLERY, galleryEntry, visualKind } from '../../lib/visuals'
   import { chartIconSvg } from '../../lib/chartIcons'
-  import { ANIMATED_CHARTS, ANIMATED_EFFECTS, ANIMATED_THEMES, ANIMATED_UTILITIES, FIDELITY, GAUGE_VARIANTS, animatedFor, cleanUtilities, designsFor, getStyle, onStyleChange, resetStyleChart, setStyle, styleChangeAffects } from '../../lib/animated'
+  import { ANIMATED_CHARTS, ANIMATED_EFFECTS, ANIMATED_THEMES, ANIMATED_UTILITIES, FIDELITY, GAUGE_VARIANTS, animatedFor, cleanUtilities, designsFor, getStyle, onStyleChange, resetStyleChart, setStyle, styleChangeAffects, styleForChartChange } from '../../lib/animated'
 
   const wellCache = new Map<string, VisualWellOut[]>()
 
@@ -84,7 +84,12 @@
   function applyAnimated(patch: Partial<{ chart: string | null; effect: string | null; gaugeVariant: string | null; design: string | null; theme: string | null; utilities: string[] }>) {
     if (!canEdit || !visual || !page || !reportName) return
     const current = getStyle(reportName, page.name, visual.name, defaultFidelity)
-    setStyle(reportName, page.name, visual.name, { ...current, ...patch, mode: 'animated' })
+    // A chart-type switch starts from the new type's default design:
+    // Glow/Rose picked for the old chart must not follow it. An
+    // explicit design/effect in the same patch still wins.
+    const effective = current.chart ?? animatedFor(visual.visualType)
+    const base = patch.chart ? styleForChartChange({ ...current, chart: effective }, patch.chart) : current
+    setStyle(reportName, page.name, visual.name, { ...base, ...patch, mode: 'animated' })
     onstatus?.('Animated style applied to the selected visual', false)
   }
 
@@ -105,7 +110,9 @@
   const wellRows = $derived(
     pendingType
       ? buildWellRows(visual?.fields ?? [], fallbackWellSpecs(pendingType))
-      : visual && wellSpecsType === visual.visualType ? buildWellRows(visual.fields, wellSpecs) : [],
+      : visual
+        ? buildWellRows(visual.fields, wellSpecsFor(visual.visualType, wellSpecsType, wellSpecs))
+        : [],
   )
 
   // A newly added visual has no fields yet: show Build with its field

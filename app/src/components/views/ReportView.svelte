@@ -60,7 +60,7 @@
     canvasMode: 'wireframe' | 'outline'
     filters: FilterSpec | null
     dataVersion: number
-    dataLoaded: boolean
+    dataLoaded: boolean | null
     hasMeasures: boolean
     onmeasures: (values: MeasureValue[]) => void
     /** A canvas render made outside the canvas (Reset to default, Filters pane). */

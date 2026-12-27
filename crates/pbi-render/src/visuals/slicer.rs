@@ -591,9 +591,39 @@ impl Slicer {
             .bool("data", "isInvertedSelectionMode")
             .or_else(|| o.bool("general", "isInvertedSelectionMode"))
             .unwrap_or(false);
-        let slicer = dv.and_then(|d| d.slicer.clone()).unwrap_or(SlicerData {
-            all_selected: true,
-            ..SlicerData::default()
+        // Without query data (still loading, or the query failed) the saved
+        // selection is the summary: a restored slicer must not flash or stick
+        // on "All" while its filter is applied.
+        let slicer = dv.and_then(|d| d.slicer.clone()).unwrap_or_else(|| {
+            match ctx.state.shown_selection(&ctx.visual.name) {
+                Some(sel) => SlicerData {
+                    all_selected: sel.is_all(),
+                    inverted: sel.inverted,
+                    selected: Vec::new(),
+                    values: sel
+                        .values
+                        .iter()
+                        .map(|t| {
+                            t.iter()
+                                .map(|v| {
+                                    CellValue::new(
+                                        v.clone(),
+                                        if v.is_blank() {
+                                            BLANK_LABEL.to_owned()
+                                        } else {
+                                            v.to_string()
+                                        },
+                                    )
+                                })
+                                .collect()
+                        })
+                        .collect(),
+                },
+                None => SlicerData {
+                    all_selected: true,
+                    ..SlicerData::default()
+                },
+            }
         });
         let all_checked = slicer.all_selected && (inverted_mode || slicer.inverted);
         let items: Vec<Item> = (0..categorical.map_or(0, |c| c.len()))

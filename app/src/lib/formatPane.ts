@@ -93,23 +93,32 @@ export function enumPlaceholder(value: JsonValue | undefined): string {
 }
 
 export interface FormatSection {
-  /** `object` + section title (unique per tab). */
+  /** Section title (unique per tab). */
   key: string
   title: string
   properties: FormatPropertyOut[]
 }
 
-/** The properties of `tab` grouped by section in catalog order, filtered by `search` (section or label). */
+/**
+ * The properties of `tab` grouped by section in catalog order, filtered by `search`
+ * (section or label). A section is its title alone: one section can span several
+ * formatting objects (Slicer settings edits `data.mode` and
+ * `selection.selectAllCheckboxEnabled`; Callout value edits `value` and `labels`),
+ * and grouping by object drew that section once per object, same title repeated.
+ * A property id repeated by the catalog is shown once.
+ */
 export function formatSections(properties: FormatPropertyOut[], tab: 'visual' | 'general', search = ''): FormatSection[] {
   const q = search.trim().toLowerCase()
   const out: FormatSection[] = []
+  const seen = new Set<string>()
   for (const p of properties) {
     if (p.tab !== tab) continue
     if (q && !p.section.toLowerCase().includes(q) && !p.label.toLowerCase().includes(q) && !p.id.toLowerCase().includes(q)) continue
-    const key = `${p.section}|${p.object}`
-    let s = out.find((x) => x.key === key)
+    if (seen.has(p.id)) continue
+    seen.add(p.id)
+    let s = out.find((x) => x.title === p.section)
     if (!s) {
-      s = { key, title: p.section, properties: [] }
+      s = { key: p.section, title: p.section, properties: [] }
       out.push(s)
     }
     s.properties.push(p)
