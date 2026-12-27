@@ -67,6 +67,7 @@ test('previewStatusText formats truncated tables, cell errors, lists and records
 
 import {
   pqAddColumn,
+  pqAddColumnProblem,
   pqChangeType,
   pqDeleteColumn,
   pqFilterRows,
@@ -111,4 +112,43 @@ test('power query transforms: delete, rename, type, filter, sort, dedupe, replac
   assert.equal(added.columns[3].name, 'Total')
   assert.equal(added.rows[1][3], '90')
   assert.equal(added.rows[3][3], null)
+})
+
+test('custom column [Profit] / [Sales] computes values Close & Apply persists', () => {
+  const sales: PqTable = {
+    columns: [
+      { name: 'Sales', type: 'decimalNumber' },
+      { name: 'Profit', type: 'decimalNumber' },
+      { name: 'Unit-Price', type: 'text' },
+    ],
+    rows: [
+      ['200', '50', '$1,200.50'],
+      ['0', '10', '1.200,50'],
+      [null, '10', '25%'],
+      ['80', '-20', '(40)'],
+    ],
+  }
+  const margin = pqAddColumn(sales, 'Margin', '[Profit]/[Sales]')
+  assert.deepEqual(margin.columns[3], { name: 'Margin', type: 'decimalNumber' })
+  assert.deepEqual(margin.rows.map((r) => r[3]), ['0.25', null, null, '-0.25'])
+  // Formatted text numbers, hyphenated names, precedence and parentheses.
+  const priced = pqAddColumn(sales, 'Priced', '([Unit-Price] + 0) * 2')
+  assert.deepEqual(priced.rows.map((r) => r[3]), ['2401', '2401', '0.5', '-80'])
+  const chained = pqAddColumn(sales, 'Chained', '[Sales] - [Profit] - 10 + [Profit] / 2')
+  assert.equal(chained.rows[0][3], '165')
+  const label = pqAddColumn(sales, 'Label', '"Margin: " & [Profit] / [Sales]')
+  assert.equal(label.rows[0][3], 'Margin: 0.25')
+  assert.equal(label.columns[3].type, 'text')
+})
+
+test('custom column problems are named instead of adding a blank column', () => {
+  assert.equal(pqAddColumnProblem(pqSample, 'Margin', '[Sales] / [Qty]'), null)
+  assert.match(pqAddColumnProblem(pqSample, '', '[Sales]') ?? '', /name/)
+  assert.match(pqAddColumnProblem(pqSample, 'Sales', '[Qty]') ?? '', /already exists/)
+  assert.match(pqAddColumnProblem(pqSample, 'Margin', '') ?? '', /expression/)
+  assert.match(pqAddColumnProblem(pqSample, 'Margin', '[Nope] / [Sales]') ?? '', /Nope/)
+  assert.match(pqAddColumnProblem(pqSample, 'Margin', '[Sales] /') ?? '', /could not be read/)
+  // The table is returned unchanged, so Close & Apply cannot persist a
+  // blank column the user did not ask for.
+  assert.equal(pqAddColumn(pqSample, 'Margin', '[Nope] / [Sales]'), pqSample)
 })

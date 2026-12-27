@@ -19,9 +19,9 @@
   --chart-marker-foreground:#173f5f;--chart-marker-badge-background:#eaf6ff;--chart-marker-badge-foreground:#1267d8;
   --chart-segment-background:#e8eff5;--chart-segment-line:#cbd8e3;--chart-brush-border:#118dff;
   --chart-tooltip-background:rgba(15,39,57,.94);--chart-tooltip-foreground:#fff;
-  --background:#fff;--foreground:#09090b;--muted-foreground:#71717a;--border:#e4e4e7;
+  --background:#fff;--foreground:#09090b;--muted:#dbeafe;--muted-foreground:#71717a;--border:#e4e4e7;
 }
 html[data-theme=dark]{
   --chart-foreground:#f1f5f9;--chart-foreground-muted:#b6c2d2;--chart-label:#cbd5e1;--chart-grid:#27272a;
-  --background:#09090b;--foreground:#fafafa;--muted-foreground:#a1a1aa;--border:#27272a;
+  --background:#09090b;--foreground:#fafafa;--muted:#1e293b;--muted-foreground:#a1a1aa;--border:#27272a;
 }

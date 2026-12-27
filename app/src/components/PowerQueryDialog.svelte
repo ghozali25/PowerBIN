@@ -8,6 +8,7 @@
   import { ops, type EnterDataTypeParam } from '../lib/ops'
   import {
     pqAddColumn,
+    pqAddColumnProblem,
     pqChangeType,
     pqDeleteColumn,
     pqFilterRows,
@@ -295,12 +296,24 @@
             <button
               onclick={() => {
                 if (!table) return
-                applyStep(`Added column ${newColumnName.trim()}`, pqAddColumn(table, newColumnName, newColumnExpr))
+                const problem = pqAddColumnProblem(table, newColumnName, newColumnExpr)
+                if (problem) {
+                  // Keep the typed name/expression so it can be fixed;
+                  // nothing is added, so Close & Apply cannot persist a
+                  // blank column.
+                  error = problem
+                  return
+                }
+                error = null
+                applyStep(
+                  `Added column ${newColumnName.trim()} = ${newColumnExpr.trim()}`,
+                  pqAddColumn(table, newColumnName, newColumnExpr),
+                )
                 newColumnName = ''
                 newColumnExpr = ''
               }}>Add column</button>
           </div>
-          <p class="hint">Expression: a value, [Column], [A] + - * / [B], or [First] &amp; " " &amp; [Last].</p>
+          <p class="hint">Expression: [Profit] / [Sales], [A] + - * / [B] with parentheses, or [First] &amp; " " &amp; [Last]. Close &amp; Apply saves the column with the table.</p>
         </fieldset>
       </div>
 

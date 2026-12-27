@@ -6198,6 +6198,16 @@ impl Command for DocumentHistory {
     }
 }
 
+/// A save failure as the user reads it: the core error's own wording,
+/// without the internal `cannot save:` prefix the conversion adds.
+fn user_save_error(e: impl Into<OpError>) -> OpError {
+    let mut e = e.into();
+    if let Some(rest) = e.message.strip_prefix("cannot save: ") {
+        e.message = rest.to_owned();
+    }
+    e
+}
+
 /// `doc.save`.
 #[derive(Debug)]
 pub struct DocumentSave;
@@ -6295,8 +6305,10 @@ impl Command for DocumentSave {
             .root_dir()
             .filter(|_| opened.document.source.format == pbi_model::SourceFormat::Pbip);
         let Some(root) = root else {
+            // The app keys its Save-as flow off the `doc.saveAs` token
+            // (`needsSaveAs`); the rest is the message the user reads.
             return Err(OpError::unsupported(
-                "cannot save: only a PBIP project opened from a folder can be saved in place; use doc.saveAs to save it as a new PBIP project",
+                "This document can't be saved in place. Save it as a new PBIP project instead (doc.saveAs).",
             ));
         };
         // Every file written lies under the project folder (the save refuses
@@ -6304,9 +6316,9 @@ impl Command for DocumentSave {
         let project_dir = ws.policy().check_write(root)?;
         let was_dirty = session.is_document_dirty();
         let report = session.save(params.overwrite).await.map_err(|e| {
-            let mut e = OpError::from(e);
+            let mut e = user_save_error(e);
             if e.message.ends_with("save it as a new PBIP project instead") {
-                e.message.push_str(" with doc.saveAs");
+                e.message.push_str(" (doc.saveAs)");
             }
             e
         })?;
@@ -6407,7 +6419,10 @@ impl Command for DocumentSaveAs {
         let out_dir = super::export::check_out_dir(ws, &params.out_dir, params.overwrite)?;
         let entry = doc(ws, &params.doc_id)?;
         let session = entry.session();
-        let report = session.save_as(out_dir.path(), params.overwrite).await?;
+        let report = session
+            .save_as(out_dir.path(), params.overwrite)
+            .await
+            .map_err(user_save_error)?;
         let mut warnings = Vec::new();
         if report.data_not_carried {
             warnings.push(

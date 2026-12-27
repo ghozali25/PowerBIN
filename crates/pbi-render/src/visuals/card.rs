@@ -575,8 +575,11 @@ impl TileStyle {
         let divider = (o.bool("divider", "show").unwrap_or(true)).then(|| {
             Stroke::new(
                 o.color("divider", "dividerColor")
-                    .or_else(|| theme.named_color("backgroundLight"))
-                    .unwrap_or(Color::rgb(0xF3, 0xF2, 0xF1)),
+                    // `backgroundLight` (#F3F2F1) is invisible on the
+                    // white tile; the divider needs the neutral tone
+                    // the multi-row separator already uses.
+                    .or_else(|| theme.named_color("backgroundNeutral"))
+                    .unwrap_or(Color::rgb(0xC8, 0xC6, 0xC4)),
                 num(o, "divider", &["dividerWeight", "weight"]).unwrap_or(1.0),
             )
         });
@@ -967,7 +970,8 @@ fn multi_row_card(ctx: &VisualCtx<'_>) -> Option<Group> {
     let fonts = ctx.fonts;
     let mut g = Group::new();
     let mut y = c.y;
-    for row in t.rows.iter().take(MAX_ROWS) {
+    let row_count = t.rows.len().min(MAX_ROWS);
+    for (row_idx, row) in t.rows.iter().take(MAX_ROWS).enumerate() {
         if y >= c.bottom() {
             break;
         }
@@ -1036,7 +1040,9 @@ fn multi_row_card(ctx: &VisualCtx<'_>) -> Option<Group> {
                 None,
             );
         }
-        if separator.is_visible() {
+        // The separator sits between cards: never after the last row,
+        // and never below the content box when the next row is cut.
+        if separator.is_visible() && row_idx + 1 < row_count && end + 10.0 < c.bottom() {
             g.line(c.x, end + 5.0, c.right(), end + 5.0, separator.clone());
         }
         y = end + 10.0;

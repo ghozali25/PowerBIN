@@ -447,4 +447,20 @@ async fn report_filter_add_scopes_duplicate_and_undo() {
                     "field": "Sales[Region]" }),
         )
         .await;
+    // Auto-save after adding the page filter writes it (this used to fail
+    // with an internal "cannot write" message), and the card is still
+    // there after reopening the project.
+    let saved = runner.run("doc.save", json!({ "docId": doc_id })).await;
+    assert_eq!(saved["dirty"], false, "{saved}");
+    let fresh = Runner::new();
+    let reopened = fresh.open(json!({ "path": pbip.to_string_lossy() })).await;
+    let err = fresh
+        .try_run(
+            "report.filter.add",
+            json!({ "docId": reopened, "page": "Overview", "scope": "page",
+                    "field": "Sales[Region]" }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, OpErrorCode::InvalidParams, "{}", err.message);
 }

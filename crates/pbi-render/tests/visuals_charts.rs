@@ -735,6 +735,60 @@ fn lines_areas_and_combos() {
 }
 
 #[test]
+fn combo_line_series_draws_without_a_y2_projection() {
+    // Converted from a two-measure column chart: both measures sit in
+    // `Y`, no `Y2` was ever created. The second measure is the line.
+    let dv = dataview(
+        &["A", "B", "C"],
+        &[
+            ("Count", vec![Some(5.0), Some(3.0), Some(1.0)]),
+            ("Rate", vec![Some(0.5), Some(0.25), Some(0.75)]),
+        ],
+    );
+    let g = render("lineClusteredColumnComboChart", &dv);
+    assert_eq!(bar_rects(&g).len(), 3, "one column series");
+    assert!(
+        class_group(&g, "pbi-lines").is_some_and(|l| !l.children.is_empty()),
+        "line series drawn"
+    );
+    let t = texts(&g);
+    assert!(t.contains(&"Rate".to_owned()), "secondary axis title {t:?}");
+
+    // The same field bound to both `Y` and `Y2` is planned as one
+    // column carrying both roles; it draws as columns and as a line.
+    let mut dv = dataview(
+        &["A", "B", "C"],
+        &[("Sales", vec![Some(5.0), Some(3.0), Some(1.0)])],
+    );
+    dv.metadata[1].roles = vec!["Y".into(), "Y2".into()];
+    let g = render("lineClusteredColumnComboChart", &dv);
+    assert_eq!(bar_rects(&g).len(), 3, "columns from the shared field");
+    assert!(
+        class_group(&g, "pbi-lines").is_some_and(|l| !l.children.is_empty()),
+        "line from the shared field"
+    );
+}
+
+#[test]
+fn distinct_count_label_is_not_a_plain_count() {
+    // Power BI's native label for a distinct count is `Count of X`;
+    // the chart must name the aggregation it actually performs.
+    let mut dv = dataview(
+        &["A", "B"],
+        &[("Count of Store ID", vec![Some(5.0), Some(3.0)])],
+    );
+    dv.metadata[1].source.aggregation = Some(pbi_model::AggregationFunction::DistinctCount);
+    dv.metadata[1].source.property = Some("Store ID".into());
+    let g = render("clusteredColumnChart", &dv);
+    let t = texts(&g);
+    assert!(
+        t.contains(&"Distinct count of Store ID".to_owned()),
+        "{t:?}"
+    );
+    assert!(!t.contains(&"Count of Store ID".to_owned()), "{t:?}");
+}
+
+#[test]
 fn continuous_date_axis() {
     let mut dv = dataview(
         &["a", "b", "c"],

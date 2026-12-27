@@ -48,8 +48,8 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use pbi_model::{
-    Document, FieldExpr, Filter, Model, ObjectId, Page, Position, Projection, Rename, Report,
-    SortDirection, SourceFormat, Visual, names_eq,
+    Condition, Document, FieldExpr, Filter, Literal, Model, ObjectId, Page, Position, Projection,
+    Rename, Report, SortDirection, SourceFormat, Visual, names_eq,
 };
 use pbi_pbir::{
     JsonStyle, LegacyReport, PbirFile, PbirPage, PbirReport, PbirVisual, ReportExtensionsJson,
@@ -1276,21 +1276,19 @@ fn renamed_reports(baseline: &Document, renames: &[Rename]) -> Vec<Report> {
 }
 
 /// The renamed baseline reports with the current visual positions, visual
-/// `objects` (persisted slicer state) and filter definitions: what the
-/// current reports must be for the save to write all of their changes.
+/// `objects` (persisted slicer state) and filter cards: what the current
+/// reports must be for the save to write all of their changes. Filter
+/// cards are taken as they are now — added, deleted and edited cards at
+/// report, page and visual scope are all written by the sync below
+/// ([`patch_filters`], [`patch_legacy_filters`]), which synthesizes the
+/// source JSON of a card that has none yet.
 fn expected_reports(renamed: &[Report], current: &Document) -> Vec<Report> {
-    let filters: HashMap<ObjectId, &Filter> = current
-        .reports
-        .iter()
-        .flat_map(all_filters)
-        .filter(|f| f.id.is_assigned())
-        .map(|f| (f.id, f))
-        .collect();
     let mut reports = renamed.to_vec();
     for (i, report) in reports.iter_mut().enumerate() {
         if let Some(now) = current.reports.get(i) {
             report.active_page = now.active_page.clone();
             report.bookmarks = now.bookmarks.clone();
+            report.filters = now.filters.clone();
             let base_pages: HashMap<ObjectId, Page> = report
                 .pages
                 .drain(..)
@@ -1310,6 +1308,7 @@ fn expected_reports(renamed: &[Report], current: &Document) -> Vec<Report> {
                     .unwrap_or_else(|| cp.clone());
                 page.display_name = cp.display_name.clone();
                 page.visual_interactions = cp.visual_interactions.clone();
+                page.filters = cp.filters.clone();
                 let mut visuals = Vec::with_capacity(cp.visuals.len());
                 for cv in &cp.visuals {
                     let mut v = base_visuals.remove(&cv.id).unwrap_or_else(|| cv.clone());
@@ -1319,6 +1318,7 @@ fn expected_reports(renamed: &[Report], current: &Document) -> Vec<Report> {
                     v.sort = cv.sort.clone();
                     v.objects = cv.objects.clone();
                     v.container_objects = cv.container_objects.clone();
+                    v.filters = cv.filters.clone();
                     visuals.push(v);
                 }
                 page.visuals = visuals;
@@ -1330,36 +1330,8 @@ fn expected_reports(renamed: &[Report], current: &Document) -> Vec<Report> {
                 }
             }
         }
-        for filter in all_filters_mut(report) {
-            if let Some(now) = filters.get(&filter.id) {
-                now.condition.clone_into(&mut filter.condition);
-                now.raw.clone_into(&mut filter.raw);
-            }
-        }
     }
     reports
-}
-
-fn all_filters(report: &Report) -> impl Iterator<Item = &Filter> {
-    report
-        .filters
-        .iter()
-        .chain(report.pages.iter().flat_map(|p| {
-            p.filters
-                .iter()
-                .chain(p.visuals.iter().flat_map(|v| &v.filters))
-        }))
-}
-
-fn all_filters_mut(report: &mut Report) -> impl Iterator<Item = &mut Filter> {
-    report
-        .filters
-        .iter_mut()
-        .chain(report.pages.iter_mut().flat_map(|p| {
-            p.filters
-                .iter_mut()
-                .chain(p.visuals.iter_mut().flat_map(|v| &mut v.filters))
-        }))
 }
 
 /// Refuses report changes the save cannot write.
@@ -1369,7 +1341,7 @@ fn check_reports(expected: &[Report], current: &[Report]) -> Result<(), CoreErro
     }
     let refuse = |what: String| {
         Err(CoreError::Save(format!(
-            "{what} has changes DashCraft cannot write yet"
+            "{what} has changes that can't be saved yet; undo that change before saving"
         )))
     };
     if expected.len() != current.len() {
@@ -1470,7 +1442,7 @@ fn sync_legacy_report(
     }
     let unsupported = |what: &str| {
         Err(CoreError::Save(format!(
-            "report `{}` uses the legacy layout (report.json or a PBIX Layout): {what} cannot be written yet; undo that change before saving",
+            "report `{}`: {what} can't be saved in this file's layout yet; undo that change before saving",
             after.name
         )))
     };
@@ -1498,9 +1470,6 @@ fn sync_legacy_report(
         if old.visual_interactions != page.visual_interactions {
             return unsupported("a visual interaction change");
         }
-        if !same_filters(&old.filters, &page.filters) {
-            return unsupported("an added or deleted page filter");
-        }
         if old.visuals.len() != page.visuals.len() {
             return unsupported("an added or deleted visual");
         }
@@ -1521,15 +1490,8 @@ fn sync_legacy_report(
             if old_visual.kind != visual.kind {
                 return unsupported("a visual kind change");
             }
-            if !same_filters(&old_visual.filters, &visual.filters) {
-                return unsupported("an added or deleted visual filter");
-            }
         }
     }
-    if !same_filters(&before.filters, &after.filters) {
-        return unsupported("an added or deleted report filter");
-    }
-
     let layout = &mut legacy.layout;
     if before.bookmarks != after.bookmarks {
         let mut config = embedded_object(&layout.config).unwrap_or_default();
@@ -1620,15 +1582,9 @@ fn sync_legacy_report(
 
 fn legacy_error(report: &Report, what: &str) -> CoreError {
     CoreError::Save(format!(
-        "report `{}` uses the legacy layout (report.json or a PBIX Layout): {what} cannot be written yet; undo that change before saving",
+        "report `{}`: {what} can't be saved in this file's layout yet; undo that change before saving",
         report.name
     ))
-}
-
-/// Whether two filter lists are the same cards in the same order (their
-/// definitions may still differ, which [`patch_legacy_filters`] writes).
-fn same_filters(before: &[Filter], after: &[Filter]) -> bool {
-    before.len() == after.len() && before.iter().zip(after).all(|(b, a)| b.name == a.name)
 }
 
 /// The internal name of a legacy visual container (its `config.name`).
@@ -1668,48 +1624,85 @@ fn set_or_remove(map: &mut serde_json::Map<String, Value>, key: &str, value: &Va
     }
 }
 
-/// Writes the changed filter definitions of `after` into a legacy
-/// `filters` slot (a stringified or structured `FilterJson[]`): each
-/// changed card is replaced by its verbatim source JSON, which carries the
-/// new condition and any renamed field.
+/// The baseline card `after[index]` continues, if any: matched by object
+/// id, then by name, then (legacy cards often carry no name) by position
+/// among unnamed cards. `used` keeps one baseline card from matching two.
+fn matched_before<'a>(
+    before: &'a [Filter],
+    used: &mut [bool],
+    index: usize,
+    after: &Filter,
+) -> Option<&'a Filter> {
+    let find = |used: &[bool], pred: &dyn Fn(&Filter) -> bool| {
+        before
+            .iter()
+            .enumerate()
+            .find(|(i, b)| !used.get(*i).copied().unwrap_or(true) && pred(b))
+            .map(|(i, _)| i)
+    };
+    let at = (after.id.is_assigned())
+        .then(|| find(used, &|b: &Filter| b.id == after.id))
+        .flatten()
+        .or_else(|| {
+            if after.name.is_empty() {
+                None
+            } else {
+                find(used, &|b: &Filter| b.name == after.name)
+            }
+        })
+        .or_else(|| {
+            (after.name.is_empty()
+                && before.get(index).is_some_and(|b| b.name.is_empty())
+                && !used.get(index).copied().unwrap_or(true))
+            .then_some(index)
+        })?;
+    if let Some(slot) = used.get_mut(at) {
+        *slot = true;
+    }
+    before.get(at)
+}
+
+/// Writes the filter cards of `after` into a legacy `filters` slot (a
+/// stringified or structured `FilterJson[]`, or absent): unchanged cards
+/// keep their verbatim source JSON, changed and added cards are written
+/// from the typed card ([`filter_json`]), deleted cards are gone, and
+/// the order is `after`'s.
 fn patch_legacy_filters(
     slot: &mut Option<Value>,
     before: &[Filter],
     after: &[Filter],
 ) -> Result<(), String> {
-    if before
-        .iter()
-        .zip(after)
-        .all(|(b, a)| b.condition == a.condition && b.raw == a.raw)
-    {
+    if before == after {
         return Ok(());
     }
-    let mut list = match slot {
+    let existing = match slot {
         Some(Value::String(text)) => match serde_json::from_str::<Value>(text) {
             Ok(Value::Array(list)) => list,
             _ => return Err("a filter change".into()),
         },
         Some(Value::Array(list)) => list.clone(),
-        _ => return Err("a filter change".into()),
+        Some(_) => return Err("a filter change".into()),
+        None => Vec::new(),
     };
-    for (i, (b, a)) in before.iter().zip(after).enumerate() {
-        if b.condition == a.condition && b.raw == a.raw {
-            continue;
-        }
-        if !a.raw.is_object() {
-            return Err("a filter change".into());
-        }
-        // Legacy filters often carry no name; match by position then.
-        let pos = if a.name.is_empty() {
-            (i < list.len()).then_some(i)
-        } else {
-            list.iter()
-                .position(|f| f.get("name").and_then(Value::as_str) == Some(a.name.as_str()))
-        };
-        let Some(entry) = pos.and_then(|i| list.get_mut(i)) else {
-            return Err("a filter change".into());
-        };
-        *entry = a.raw.clone();
+    let mut used = vec![false; before.len()];
+    let mut list = Vec::with_capacity(after.len());
+    for (i, a) in after.iter().enumerate() {
+        let b = matched_before(before, &mut used, i, a);
+        let kept = b.filter(|b| *b == a).and_then(|_| {
+            // Legacy filters often carry no name; match by position then.
+            if a.name.is_empty() {
+                existing.get(i).cloned()
+            } else {
+                existing
+                    .iter()
+                    .find(|f| f.get("name").and_then(Value::as_str) == Some(a.name.as_str()))
+                    .cloned()
+            }
+        });
+        list.push(match kept {
+            Some(entry) => entry,
+            None => filter_json(a, b, true)?,
+        });
     }
     write_embedded(slot, Value::Array(list));
     Ok(())
@@ -2173,10 +2166,20 @@ fn sync_pbir_report(
                 pbir_page.page.visual_interactions =
                     (!interactions.is_empty()).then_some(interactions);
             }
-            if bp.filters != ap.filters {
-                patch_filters(&mut pbir_page.page.filter_config, &bp.filters, &ap.filters)
-                    .map_err(|f| missing(format!("filter `{f}` of page `{}`", ap.name)))?;
-            }
+        }
+        // Also for a new page: `pbir_page_from_model` only writes cards
+        // that already have source JSON, so a card added on the new page
+        // is synthesized here.
+        let before_filters: &[Filter] = before_pages
+            .get(&ap.id)
+            .map_or(&[], |bp| bp.filters.as_slice());
+        if before_filters != ap.filters.as_slice() {
+            patch_filters(
+                &mut pbir_page.page.filter_config,
+                before_filters,
+                &ap.filters,
+            )
+            .map_err(|f| missing(format!("filter `{f}` of page `{}`", ap.name)))?;
         }
 
         let mut existing_visuals: HashMap<String, PbirVisual> = pbir_page
@@ -2198,6 +2201,10 @@ fn sync_pbir_report(
             };
             if let Some(bv) = before_visuals.get(&av.id) {
                 sync_existing_visual(&mut pbir_visual, bv, av, &missing)?;
+            } else if !av.filters.is_empty() {
+                // A new visual's cards without source JSON, as for a page.
+                patch_filters(&mut pbir_visual.visual.filter_config, &[], &av.filters)
+                    .map_err(|f| missing(format!("filter `{f}` of visual `{}`", av.name)))?;
             }
             next_visuals.push(pbir_visual);
         }
@@ -2643,26 +2650,326 @@ fn legacy_bookmark_json(b: &pbi_model::Bookmark) -> Value {
     Value::Object(json)
 }
 
+/// Writes the filter cards of `after` into a PBIR `filterConfig`:
+/// unchanged cards keep their verbatim source JSON, changed and added
+/// cards are written from the typed card ([`filter_json`]), deleted
+/// cards are gone, and the order is `after`'s. The error is the name of
+/// a card that cannot be written. A `filterConfig` left with no cards
+/// and nothing else is removed.
 fn patch_filters(
     config: &mut Option<pbi_pbir::pbir::FilterConfigJson>,
     before: &[Filter],
     after: &[Filter],
 ) -> Result<(), String> {
-    for (b, a) in before.iter().zip(after) {
-        if b.condition == a.condition && b.raw == a.raw {
-            continue;
-        }
-        let json = config
-            .as_mut()
-            .and_then(|c| c.filters.as_mut())
-            .and_then(|list| list.iter_mut().find(|f| f.name.as_deref() == Some(&a.name)))
-            .ok_or_else(|| a.name.clone())?;
-        json.filter = match a.raw.get("filter") {
-            Some(def) => Some(serde_json::from_value(def.clone()).map_err(|_| a.name.clone())?),
-            None => None,
-        };
+    if before == after {
+        return Ok(());
     }
+    let existing = config
+        .as_ref()
+        .and_then(|c| c.filters.clone())
+        .unwrap_or_default();
+    let mut used = vec![false; before.len()];
+    let mut list = Vec::with_capacity(after.len());
+    for (i, a) in after.iter().enumerate() {
+        let b = matched_before(before, &mut used, i, a);
+        let kept = b.filter(|b| *b == a).and_then(|_| {
+            existing
+                .iter()
+                .find(|f| f.name.as_deref() == Some(a.name.as_str()))
+                .cloned()
+        });
+        list.push(match kept {
+            Some(entry) => entry,
+            None => {
+                serde_json::from_value(filter_json(a, b, false)?).map_err(|_| a.name.clone())?
+            }
+        });
+    }
+    if list.is_empty()
+        && config.as_ref().is_some_and(|c| {
+            c.schema.is_none() && c.filter_sort_order.is_none() && c.extra.is_empty()
+        })
+    {
+        *config = None;
+        return Ok(());
+    }
+    let config = config.get_or_insert_with(Default::default);
+    config.filters = (!list.is_empty()).then_some(list);
     Ok(())
+}
+
+/// One filter card as source JSON: its verbatim `raw` object (a card
+/// added in the Filters pane has none yet, or only the `filter`
+/// definition a persisted condition wrote), completed from the typed
+/// card — `name`, `displayName`, the field (`field` in PBIR,
+/// `expression` in a legacy layout), `type`, `howCreated` (`"User"`, or
+/// the legacy numeric code), the view-mode flags and, when the card has
+/// a condition but no definition yet, the semantic-query definition of
+/// the condition. Keys the typed card does not own stay verbatim.
+fn filter_json(filter: &Filter, before: Option<&Filter>, legacy: bool) -> Result<Value, String> {
+    let mut map = match &filter.raw {
+        Value::Null => serde_json::Map::new(),
+        Value::Object(map) => map.clone(),
+        _ => return Err(filter.name.clone()),
+    };
+    if !filter.name.is_empty() {
+        map.insert("name".into(), Value::String(filter.name.clone()));
+    }
+    match &filter.display_name {
+        Some(name) if !legacy => {
+            map.insert("displayName".into(), Value::String(name.clone()));
+        }
+        None if before.is_some_and(|b| b.display_name.is_some()) => {
+            map.remove("displayName");
+        }
+        _ => {}
+    }
+    let (key, other) = if legacy {
+        ("expression", "field")
+    } else {
+        ("field", "expression")
+    };
+    let field_changed = before.is_none_or(|b| b.field != filter.field);
+    if field_changed || (!map.contains_key(key) && !map.contains_key(other)) {
+        match &filter.field {
+            Some(field) => {
+                let json = serde_json::to_value(field_expr_to_pbir(field))
+                    .map_err(|_| filter.name.clone())?;
+                map.insert(key.into(), json);
+            }
+            None => {
+                map.remove(key);
+            }
+        }
+    } else if !map.contains_key(key)
+        && let Some(json) = map.get(other).cloned()
+    {
+        map.insert(key.into(), json);
+    }
+    map.remove(other);
+    if !map.contains_key("type") || before.is_some_and(|b| b.kind != filter.kind) {
+        map.insert(
+            "type".into(),
+            Value::String(filter.kind.as_str().to_owned()),
+        );
+    }
+    if !map.contains_key("howCreated")
+        || before.is_some_and(|b| b.how_created != filter.how_created)
+    {
+        let how = filter.how_created.as_deref().unwrap_or("User");
+        let value = if legacy {
+            // Legacy numeric codes, in schema enum order.
+            const CODES: [&str; 6] = [
+                "Auto",
+                "User",
+                "Drill",
+                "Include",
+                "Exclude",
+                "Drillthrough",
+            ];
+            let code = CODES
+                .iter()
+                .position(|c| c.eq_ignore_ascii_case(how))
+                .or_else(|| how.parse::<usize>().ok())
+                .unwrap_or(1);
+            Value::Number(Number::from(code))
+        } else {
+            Value::String(how.to_owned())
+        };
+        map.insert("howCreated".into(), value);
+    }
+    for (key, value, was) in [
+        (
+            "isHiddenInViewMode",
+            filter.is_hidden_in_view_mode,
+            before.is_some_and(|b| b.is_hidden_in_view_mode),
+        ),
+        (
+            "isLockedInViewMode",
+            filter.is_locked_in_view_mode,
+            before.is_some_and(|b| b.is_locked_in_view_mode),
+        ),
+    ] {
+        if value || was {
+            map.insert(key.into(), Value::Bool(value));
+        }
+    }
+    match &filter.condition {
+        Some(condition) if !map.contains_key("filter") => {
+            map.insert(
+                "filter".into(),
+                condition_definition(condition).map_err(|_| filter.name.clone())?,
+            );
+        }
+        None if before.is_some_and(|b| b.condition.is_some()) => {
+            map.remove("filter");
+        }
+        _ => {}
+    }
+    Ok(Value::Object(map))
+}
+
+/// The semantic-query filter definition (`{Version, From, Where}`) of a
+/// condition: one `From` source per table, aliased by the table's first
+/// letter (`s`, `s1`, … on collisions), each field's `SourceRef` naming
+/// its alias. Verbatim (`Unknown`) expressions are kept unless they name
+/// a source alias, which would not exist in the new `From`.
+fn condition_definition(condition: &Condition) -> Result<Value, String> {
+    let mut aliases: Vec<(String, String)> = Vec::new();
+    condition.visit_fields(&mut |f| {
+        let Some(entity) = f.entity() else {
+            return;
+        };
+        if aliases.iter().any(|(e, _)| e == entity) {
+            return;
+        }
+        let stem: String = entity
+            .chars()
+            .find(char::is_ascii_alphabetic)
+            .map_or_else(|| "t".to_owned(), |c| c.to_ascii_lowercase().to_string());
+        let mut name = stem.clone();
+        let mut n = 1;
+        while aliases.iter().any(|(_, a)| *a == name) {
+            name = format!("{stem}{n}");
+            n += 1;
+        }
+        aliases.push((entity.to_owned(), name));
+    });
+    let from: Vec<Value> = aliases
+        .iter()
+        .map(|(entity, name)| serde_json::json!({"Name": name, "Entity": entity, "Type": 0}))
+        .collect();
+    Ok(serde_json::json!({
+        "Version": 2,
+        "From": from,
+        "Where": [{"Condition": condition_json(condition, &aliases)?}],
+    }))
+}
+
+fn aliased_field(field: &FieldExpr, aliases: &[(String, String)]) -> Result<Value, String> {
+    let source = |entity: &str| -> Result<Value, String> {
+        aliases
+            .iter()
+            .find(|(e, _)| e == entity)
+            .map(|(_, a)| serde_json::json!({"SourceRef": {"Source": a}}))
+            .ok_or_else(|| format!("no source for table `{entity}`"))
+    };
+    Ok(match field {
+        FieldExpr::Column { entity, property } => {
+            serde_json::json!({"Column": {"Expression": source(entity)?, "Property": property}})
+        }
+        FieldExpr::Measure { entity, property } => {
+            serde_json::json!({"Measure": {"Expression": source(entity)?, "Property": property}})
+        }
+        FieldExpr::Aggregation { expr, function } => {
+            serde_json::json!({"Aggregation": {
+                "Expression": aliased_field(expr, aliases)?,
+                "Function": function.code(),
+            }})
+        }
+        FieldExpr::HierarchyLevel {
+            entity,
+            hierarchy,
+            level,
+            variation,
+        } => {
+            let inner = match variation {
+                Some(v) => serde_json::json!({"PropertyVariationSource": {
+                    "Expression": source(entity)?, "Name": v.name, "Property": v.property,
+                }}),
+                None => source(entity)?,
+            };
+            serde_json::json!({"HierarchyLevel": {
+                "Expression": {"Hierarchy": {"Expression": inner, "Hierarchy": hierarchy}},
+                "Level": level,
+            }})
+        }
+        FieldExpr::Sparkline { measure, groupings } => {
+            let groupings = groupings
+                .iter()
+                .map(|g| aliased_field(g, aliases))
+                .collect::<Result<Vec<_>, _>>()?;
+            serde_json::json!({"SparklineData": {
+                "Measure": aliased_field(measure, aliases)?, "Groupings": groupings,
+            }})
+        }
+        FieldExpr::Literal(lit) => literal_json(lit),
+        FieldExpr::Unknown(json) => verbatim_json(json)?,
+    })
+}
+
+fn condition_json(condition: &Condition, aliases: &[(String, String)]) -> Result<Value, String> {
+    let pair = |l: &FieldExpr, r: &FieldExpr| -> Result<Value, String> {
+        Ok(serde_json::json!({
+            "Left": aliased_field(l, aliases)?,
+            "Right": aliased_field(r, aliases)?,
+        }))
+    };
+    Ok(match condition {
+        Condition::In { exprs, values } => {
+            let exprs = exprs
+                .iter()
+                .map(|e| aliased_field(e, aliases))
+                .collect::<Result<Vec<_>, _>>()?;
+            let values: Vec<Value> = values
+                .iter()
+                .map(|t| Value::Array(t.iter().map(literal_json).collect()))
+                .collect();
+            serde_json::json!({"In": {"Expressions": exprs, "Values": values}})
+        }
+        Condition::Comparison { kind, left, right } => {
+            let mut p = pair(left, right)?;
+            if let Some(map) = p.as_object_mut() {
+                map.insert("ComparisonKind".into(), serde_json::json!(kind.code()));
+            }
+            serde_json::json!({"Comparison": p})
+        }
+        Condition::And(a, b) => serde_json::json!({"And": {
+            "Left": condition_json(a, aliases)?,
+            "Right": condition_json(b, aliases)?,
+        }}),
+        Condition::Or(a, b) => serde_json::json!({"Or": {
+            "Left": condition_json(a, aliases)?,
+            "Right": condition_json(b, aliases)?,
+        }}),
+        Condition::Not(inner) => {
+            serde_json::json!({"Not": {"Expression": condition_json(inner, aliases)?}})
+        }
+        Condition::Contains { left, right } => {
+            serde_json::json!({"Contains": pair(left, right)?})
+        }
+        Condition::StartsWith { left, right } => {
+            serde_json::json!({"StartsWith": pair(left, right)?})
+        }
+        Condition::Between { expr, lower, upper } => serde_json::json!({"Between": {
+            "Expression": aliased_field(expr, aliases)?,
+            "LowerBound": aliased_field(lower, aliases)?,
+            "UpperBound": aliased_field(upper, aliases)?,
+        }}),
+        Condition::Unknown(json) => verbatim_json(json)?,
+    })
+}
+
+fn literal_json(lit: &Literal) -> Value {
+    serde_json::json!({"Literal": {"Value": lit.raw}})
+}
+
+/// A verbatim expression, unless it names a source alias.
+fn verbatim_json(json: &Value) -> Result<Value, String> {
+    fn names_source(json: &Value) -> bool {
+        match json {
+            Value::Object(map) => map
+                .iter()
+                .any(|(k, v)| (k == "SourceRef" && v.get("Source").is_some()) || names_source(v)),
+            Value::Array(items) => items.iter().any(names_source),
+            _ => false,
+        }
+    }
+    if names_source(json) {
+        Err("the condition has an expression that can't be written".into())
+    } else {
+        Ok(json.clone())
+    }
 }
 
 /// A JSON number with the shortest text (`100`, not `100.0`).

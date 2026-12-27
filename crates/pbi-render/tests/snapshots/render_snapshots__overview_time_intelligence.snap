@@ -3,7 +3,7 @@ source: crates/pbi-render/tests/render_snapshots.rs
 expression: text
 ---
 Acme Outfitters - Overview / Time Intelligence (FitToPage, 1280×720, 12 visuals)
-page svg: 50009 bytes, fnv1a af27984c361f9d2b
+page svg: 49912 bytes, fnv1a 751f16ff0bd65a04
 
 73a4b46ae84c53908089 shape 1280×64 at (0, 0): svg 0418e473b7439a2b, 0 data points
 
@@ -41,7 +41,7 @@ c507b8509ba0b970a4ee cardVisual 284×100 at (972, 152): svg 97754ebfd48e37ec, 0 
   | +15.3%
   | Total Sales
 
-24f8ad03f5a0230faab0 multiRowCard 400×200 at (24, 268): svg 3ab5bb11c926130d, 0 data points
+24f8ad03f5a0230faab0 multiRowCard 400×200 at (24, 268): svg 2fdc000e3da4f4b0, 0 data points
   | Same values as measures
   | $204,412.55
   | Sales YTD

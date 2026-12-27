@@ -3,7 +3,7 @@ source: crates/pbi-render/tests/render_snapshots.rs
 expression: text
 ---
 Acme Outfitters - Stores / Store Detail (FitToWidth, 1280×900, 6 visuals)
-page svg: 20466 bytes, fnv1a 22ff348cdf24aaea
+page svg: 20368 bytes, fnv1a 835d8e45c375d692
 
 e75a27703fdb37682083 shape 1280×64 at (0, 0): svg 368747810bf4ec7f, 0 data points
 
@@ -11,7 +11,7 @@ e75a27703fdb37682083 shape 1280×64 at (0, 0): svg 368747810bf4ec7f, 0 data poin
   | Acme Outfitters
   |   |  Store detail (drillthrough on Region; saved: East)
 
-3b28913dac9013392389 multiRowCard 1232×280 at (24, 80): svg d81b37e05fbf6f63, 0 data points
+3b28913dac9013392389 multiRowCard 1232×280 at (24, 80): svg 4a1f0a2e1bbcea5b, 0 data points
   | Stores in the region
   | Boston Back Bay
   | Jordan Lee

@@ -96,7 +96,9 @@ export interface Data {
    the old hardcoded default palette ignored the chosen theme. */
 const PAL = ["var(--chart-1)", "var(--chart-2)", "var(--chart-3)", "var(--chart-4)", "var(--chart-5)", "var(--chart-1)", "var(--chart-2)", "var(--chart-3)", "var(--chart-4)", "var(--chart-5)"];
 const INK = "var(--chart-foreground)";
-const NO_DATA = "#e4e4e7";
+/* Land with no data: slate, not near-white — #e4e4e7 on the pale
+   ocean read as a blank white globe. */
+const NO_DATA = "#cbd5e1";
 
 const compact = (v: number) =>
   Math.abs(v) >= 1e12 ? (v / 1e12).toFixed(2) + "T"
@@ -1687,20 +1689,22 @@ interface FacingEntry {
 function GlobeFacingPanel({ entries, format, compact }: {
   entries: FacingEntry[]; format: (v: number) => string; compact?: boolean;
 }) {
-  const { registerDrawer, height } = useGlobeStable();
+  const { registerDrawer, width, height } = useGlobeStable();
   const api = useGlobe();
   // Small dashboard cards (Store map ~305x190 globe area) cannot
   // carry the tall catalog panel: fewer rows, short title, so the
   // panel never covers the toggle/zoom or the whole sphere.
-  const small = height < 150;
+  const small = compact || height < 150 || (width > 0 && width < 420);
   const [panel, setPanel] = useState<{ title: string; rows: FacingEntry[] } | null>(null);
   const [open, setOpen] = useState(true);
   const openTouched = useRef(false);
   // Small cards start as a chip so the panel never covers the sphere;
   // the user can open it, and closing returns to the chip.
   useEffect(() => {
-    if (!openTouched.current && height > 0) setOpen(height >= 150);
-  }, [height]);
+    // Compact cards start as a chip at any height: an open panel
+    // covered most of the sphere (and the pins) on a 305px card.
+    if (!openTouched.current && height > 0) setOpen(!small);
+  }, [height, small]);
   entries = entries.filter((e) => validCoordinates(e.coordinates));
   const last = useRef({ key: "", at: 0 });
   useEffect(() => registerDrawer(({ centre, clipAngle }) => {
@@ -1761,7 +1765,7 @@ function GlobeFacingPanel({ entries, format, compact }: {
   }
   return (
     <div style={{
-      position: "absolute", right: 8, bottom: 52, zIndex: 6,
+      position: "absolute", right: compact ? 4 : 8, bottom: compact ? 4 : 8, zIndex: 6,
       // Wide enough for the title + "Salt Lake City: $26.5K" whole
       // (150px/52% truncated both), height capped so the expanded
       // panel never covers the top-right zoom controls.
@@ -2080,11 +2084,8 @@ function GlobeReal({ d, design, variant = "bklit" }: {
     return out;
   }, [matched, placeRows, geo]);
   const { thresholds, colorOf } = useMemo(() => quantileScale(vals, ramp), [vals, ramp]);
-  // Marker/legend buckets scale over the city values themselves: the
-  // country aggregate (one summed USA) would paint every city lightest.
-  const placeColorOf = useMemo(() => quantileScale(
-    Object.fromEntries(placeRows.map((r) => [r.index, r.value])), ramp).colorOf,
-  [placeRows, ramp]);
+  // Place pins are ink (legend dots match): the lightest quantile
+  // bucket (#93c5fd) vanished on the pale land.
   const countryMarkers = useMemo(
     () => (geo ? topMarkers(geo, d, vals, Number.MAX_SAFE_INTEGER) : []),
     [geo, d, vals]);
@@ -2170,7 +2171,7 @@ function GlobeReal({ d, design, variant = "bklit" }: {
           />
           <GlobeGraticule step={[20, 20]} />
           <GlobeFeature
-            stroke="var(--background)"
+            stroke="rgba(100,116,139,.5)"
             strokeWidth={0.5}
             fadedOpacity={0.3}
             getFeatureColor={(f: any) => {
@@ -2198,7 +2199,7 @@ function GlobeReal({ d, design, variant = "bklit" }: {
               label={matched.agg.get(m.code)?.name ?? m.label}
               value={m.value}
               formatValue={(v: number) => fmtShort(d, 0, v)}
-              size={powerba ? 4 + 2.5 * Math.sqrt(Math.abs(m.value) / Math.max(...markers.map((x) => Math.abs(x.value)), 1)) : i === 0 ? 5.5 : 4.5}
+              size={powerba ? 4 + 2.5 * Math.sqrt(Math.abs(m.value) / Math.max(...markers.map((x) => Math.abs(x.value)), 1)) : i === 0 ? 7.5 : 6}
               color={glow ? "#38bdf8" : powerba ? "#f97316" : INK}
               stem={powerba ? 10 + 20 * Math.pow(Math.abs(m.value) / Math.max(...markers.map((x) => Math.abs(x.value)), 1), 0.4) : 0}
               pulse="hover"
@@ -2214,8 +2215,8 @@ function GlobeReal({ d, design, variant = "bklit" }: {
                 label={r.label}
                 value={r.value}
                 formatValue={(v: number) => fmtShort(d, 0, v)}
-                size={powerba ? 4 + 2.5 * Math.sqrt(Math.abs(r.value) / max) : 4 + 2 * Math.sqrt(Math.abs(r.value) / max)}
-                color={powerba ? "#f97316" : placeColorOf(r.value)}
+                size={powerba ? 4 + 2.5 * Math.sqrt(Math.abs(r.value) / max) : 6 + 3 * Math.sqrt(Math.abs(r.value) / max)}
+                color={powerba ? "#f97316" : INK}
                 stem={powerba ? 10 + 20 * Math.pow(Math.abs(r.value) / max, 0.4) : 0}
                 pulse="hover"
                 showLabel={placeLegend.slice(0, 5).some((x) => x.index === r.index)}
@@ -2280,7 +2281,7 @@ function GlobeReal({ d, design, variant = "bklit" }: {
                 .sort((a, b) => Math.abs(b.value) - Math.abs(a.value) || a.index - b.index)
                 .map((r) => (
                   <span key={r.index} style={{ display: "flex", alignItems: "center", gap: 6, whiteSpace: "nowrap" }}>
-                    <i style={{ width: 10, height: 10, borderRadius: "50%", background: powerba ? "#f97316" : placeColorOf(r.value), display: "inline-block", flex: "none" }} />
+                    <i style={{ width: 10, height: 10, borderRadius: "50%", background: powerba ? "#f97316" : INK, display: "inline-block", flex: "none" }} />
                     {r.label} {fmtShort(d, 0, r.value)}
                   </span>
                 ))}
@@ -2321,7 +2322,7 @@ function GlobeReal({ d, design, variant = "bklit" }: {
               display: "inline-flex", alignItems: "center", gap: 4,
               whiteSpace: "nowrap", marginRight: 10,
             }}>
-              <i style={{ width: 8, height: 8, borderRadius: "50%", background: powerba ? "#f97316" : placeColorOf(r.value), display: "inline-block", flex: "none" }} />
+              <i style={{ width: 8, height: 8, borderRadius: "50%", background: powerba ? "#f97316" : INK, display: "inline-block", flex: "none" }} />
               {r.label} {fmtShort(d, 0, r.value)}
             </span>
           ))}
@@ -2394,7 +2395,7 @@ function GlobeView({ d, design, variant = "bklit" }: {
         />
         <GlobeGraticule step={[20, 20]} />
         <GlobeFeature
-          stroke="var(--background)"
+          stroke="rgba(100,116,139,.5)"
           strokeWidth={0.5}
           fadedOpacity={0.45}
           getFeatureColor={(f: any) => {
@@ -2420,7 +2421,7 @@ function GlobeView({ d, design, variant = "bklit" }: {
             label={m.label}
             value={m.value}
             formatValue={compact}
-            size={powerba ? 4 + 2.5 * Math.sqrt(Math.abs(m.value) / Math.max(...markers.map((x) => Math.abs(x.value)), 1)) : i === 0 ? 5.5 : 4.5}
+            size={powerba ? 4 + 2.5 * Math.sqrt(Math.abs(m.value) / Math.max(...markers.map((x) => Math.abs(x.value)), 1)) : i === 0 ? 7.5 : 6}
             color={glow ? "#38bdf8" : powerba ? "#f97316" : INK}
             stem={powerba ? 6 + 22 * Math.pow(Math.abs(m.value) / Math.max(...markers.map((x) => Math.abs(x.value)), 1), 0.4) : 0}
             pulse="hover"

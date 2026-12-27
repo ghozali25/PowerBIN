@@ -43,8 +43,9 @@
 LINT001 and LINT002 check every projection (`queryState.<role>.projections[i].field`). They also check the `Column`/`Measure` references inside `visual.objects` and `visualContainerObjects`, such as conditional formatting and selectors.
 
 - **Column, Measure, Aggregation:** the table must exist (LINT001) and the column or measure must be on it (LINT002).
-  - A measure bound as a column, or a column bound as a measure, is flagged.
-  - So is a measure bound to the wrong home table.
+  - A measure bound as a column, or a column bound as a measure, still resolves to a real field of the table (Desktop writes implicit measures and renamed fields both ways), so it is not flagged.
+  - A measure bound to the wrong home table is flagged.
+  - A `Schema` source (report-extension measures) in formatting `objects` is not a model reference and is not checked.
 - **HierarchyLevel:** the hierarchy and level must exist. For auto date/time variations, only the base column is checked.
 - **Literals and unknown expressions** are not checked.
 
@@ -63,7 +64,8 @@ Power BI generates `queryRef` from the field: `Table.Column`, `Table.Measure`, `
 - **Warning:** the `queryRef` names a different field, for example `Orders.Total Sales count` while the field is `Orders[Total Sales]`, or the `queryRef` is missing.
 - **Info:**
   - the same field with a different aggregation function name;
-  - a `nativeQueryRef` that is neither the field name nor `<Aggregation> of <field>`;
+  - the same field name under a different table name (`OldTable.Column` for `NewTable.Column`, with or without an aggregation wrapper): a table rename keeps the original `queryRef` as the projection's key and the bound field is valid;
+  - a `nativeQueryRef` that is neither the field name nor `<Aggregation> of <field>` (a native name equal to the projection's display name is the user's rename, not stale);
   - a formatting `selector.metadata` that matches no projection's `queryRef` (that formatting is ignored).
 
 These are Power BI conventions, so they are not flagged:
