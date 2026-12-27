@@ -1138,6 +1138,69 @@ fn legacy_card_multi_row_card_and_kpi() {
     assert!(!paths(&g).is_empty(), "trend area");
 }
 
+#[test]
+fn card_separators_sit_between_rows_and_divider_is_visible() {
+    fn lines(g: &Group) -> Vec<Color> {
+        let mut out = Vec::new();
+        for c in &g.children {
+            match c {
+                Node::Line(l) => out.push(l.stroke.color),
+                Node::Group(g) => out.extend(lines(g)),
+                _ => {}
+            }
+        }
+        out
+    }
+    let table = |rows: Vec<Vec<CellValue>>| DataView {
+        kind: DataViewKind::Table,
+        metadata: vec![
+            meta("Store", "Values", false),
+            meta("Orders", "Values", true),
+        ],
+        table: Some(TableData {
+            columns: vec![0, 1],
+            rows,
+            totals: None,
+            hidden: Vec::new(),
+        }),
+        ..DataView::default()
+    };
+    let row = |name: &str, n: i64| vec![CellValue::new(Value::string(name), name), int(n)];
+    // Two rows: one separator between them, none after the last.
+    let (g, _) = render_one(
+        &visual("mrc", "multiRowCard", (0.0, 0.0, 300.0, 300.0)),
+        Some(&Ok(table(vec![row("A", 3), row("B", 4)]))),
+    );
+    assert_eq!(lines(&g).len(), 1, "separator only between rows");
+    // One row: no separator at all.
+    let (g, _) = render_one(
+        &visual("mrc", "multiRowCard", (0.0, 0.0, 300.0, 300.0)),
+        Some(&Ok(table(vec![row("A", 3)]))),
+    );
+    assert!(lines(&g).is_empty(), "no trailing separator");
+
+    // New card: the reference-label divider uses the neutral tone,
+    // not near-white backgroundLight on a white tile.
+    let dv = DataView {
+        kind: DataViewKind::Table,
+        metadata: vec![
+            meta("Sales", "Data", true),
+            meta("Target", "ReferenceLabels", true),
+        ],
+        table: Some(TableData {
+            columns: vec![0, 1],
+            rows: vec![vec![int(678), int(700)]],
+            totals: None,
+            hidden: Vec::new(),
+        }),
+        ..DataView::default()
+    };
+    let mut card = visual("card", "cardVisual", (0.0, 0.0, 300.0, 200.0));
+    card.objects = json!({"divider": [{"properties": {"show": lit("true")}}]});
+    let (g, _) = render_one(&card, Some(&Ok(dv)));
+    assert_eq!(lines(&g), [Color::rgb(0xC8, 0xC6, 0xC4)], "visible divider");
+}
+
 // ------------------------------------------------------------ placeholder
 
 #[test]
