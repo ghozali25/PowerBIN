@@ -20,7 +20,7 @@
 <script lang="ts">
   import Icon from '../Icon.svelte'
   import type { DocumentSummary } from '../../lib/bindings'
-  import { plural } from '../../lib/format'
+  import { cleanFileName, plural } from '../../lib/format'
   import { problemsLabel, problemsSummary, type Problem } from '../../lib/problems'
 
   // Desktop status bar: view-specific text on the left ("Page 1 of 2", "Table: …"), then
@@ -86,7 +86,7 @@
       class="cell diag"
       class:active={diagnosticsOpen}
       onclick={ontoggleDiagnostics}
-      title={`${summary.formatLabel} · ${summary.fileName}\n${plural(diagTotal, 'diagnostic')}: ${plural(diag.errors, 'error')}, ${plural(diag.warnings, 'warning')}, ${diag.infos} info — click to ${diagnosticsOpen ? 'hide' : 'show'}`}
+      title={`${summary.formatLabel} · ${cleanFileName(summary.fileName)}\n${plural(diagTotal, 'diagnostic')}: ${plural(diag.errors, 'error')}, ${plural(diag.warnings, 'warning')}, ${diag.infos} info — click to ${diagnosticsOpen ? 'hide' : 'show'}`}
       aria-pressed={diagnosticsOpen}
     >
       <span class:err={diag.errors > 0}><Icon name="error" size={13} /> {diag.errors}</span>
