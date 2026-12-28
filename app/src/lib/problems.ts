@@ -18,36 +18,66 @@ export interface Problem {
 
 const RANK: Record<Problem['severity'], number> = { error: 0, warning: 1, info: 2 }
 
+/**
+ * The one order Problems are shown in: severity, then rule, message,
+ * origin and object. A total order over the problem itself — never
+ * the order findings or mounted visuals happened to report in, which
+ * changed with render/mount timing and made the same state list its
+ * problems differently (and, with duplicates, count them) from one
+ * look to the next.
+ */
+export function compareProblems(a: Problem, b: Problem): number {
+  return (
+    RANK[a.severity] - RANK[b.severity] ||
+    a.rule.localeCompare(b.rule) ||
+    a.message.localeCompare(b.message) ||
+    (a.origin ?? '').localeCompare(b.origin ?? '') ||
+    (a.objectId ?? -1) - (b.objectId ?? -1) ||
+    (a.suggestion ?? '').localeCompare(b.suggestion ?? '')
+  )
+}
+
+function problemKey(p: Problem): string {
+  return [p.rule, p.severity, p.message, p.origin ?? '', p.objectId ?? ''].join('\0')
+}
+
+/** Exact duplicates collapsed, in the deterministic order. */
+export function dedupeProblems(problems: Problem[]): Problem[] {
+  const seen = new Set<string>()
+  return problems
+    .filter((p) => {
+      const key = problemKey(p)
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+    .sort(compareProblems)
+}
+
 function severityOf(s: string): Problem['severity'] {
   const lower = s.toLowerCase()
   return lower === 'error' || lower === 'warning' ? lower : 'info'
 }
 
 /**
- * The findings as problems: errors first, then warnings and notes, each
- * in the linter's order. Exact duplicates (same rule, severity, message,
- * origin and object — the linter can report one broken reference from
- * several checks) collapse to one problem, so the count is the number
- * of distinct problems to fix.
+ * The findings as problems: errors first, then warnings and notes, in
+ * the deterministic order (the linter's own order varies with which
+ * checks finish first). Exact duplicates (same rule, severity,
+ * message, origin and object — the linter can report one broken
+ * reference from several checks) collapse to one problem, so the
+ * count is the number of distinct problems to fix.
  */
 export function toProblems(findings: FindingOut[]): Problem[] {
-  const seen = new Set<string>()
-  return findings
-    .map((f, i) => {
-      const origin = f.origin ? `${f.origin.path}${f.origin.line != null ? `:${f.origin.line}` : ''}` : null
-      return {
-        i,
-        p: { rule: f.rule, severity: severityOf(f.severity), message: f.message, suggestion: f.suggestion ?? null, objectId: f.object ?? null, origin },
-      }
-    })
-    .filter(({ p }) => {
-      const key = [p.rule, p.severity, p.message, p.origin ?? '', p.objectId ?? ''].join('\0')
-      if (seen.has(key)) return false
-      seen.add(key)
-      return true
-    })
-    .sort((a, b) => RANK[a.p.severity] - RANK[b.p.severity] || a.i - b.i)
-    .map((x) => x.p)
+  return dedupeProblems(
+    findings.map((f) => ({
+      rule: f.rule,
+      severity: severityOf(f.severity),
+      message: f.message,
+      suggestion: f.suggestion ?? null,
+      objectId: f.object ?? null,
+      origin: f.origin ? `${f.origin.path}${f.origin.line != null ? `:${f.origin.line}` : ''}` : null,
+    })),
+  )
 }
 
 /** The tab's label: "Problems (3)", or "Problems" with none. */
@@ -160,22 +190,14 @@ export function visualFallbackProblems(fallbacks: VisualFallback[]): Problem[] {
     }
     out.push({ rule, severity, message, suggestion, objectId: null, origin: null })
   }
-  return out
+  return dedupeProblems(out)
 }
 
 /** Lint + visual problems as one list: severity order, exact
  * duplicates collapsed (the island and the SVG host can both report
  * the same fallback for one visual). */
 export function mergeProblems(lint: Problem[], visual: Problem[]): Problem[] {
-  const seen = new Set<string>()
-  return [...lint, ...visual]
-    .filter((p) => {
-      const key = [p.rule, p.severity, p.message].join('\0')
-      if (seen.has(key)) return false
-      seen.add(key)
-      return true
-    })
-    .sort((a, b) => RANK[a.severity] - RANK[b.severity])
+  return dedupeProblems([...lint, ...visual])
 }
 
 /* Registry: each mounted visual reports under its own key and clears
@@ -188,13 +210,30 @@ function notifyVisualProblems(): void {
 }
 
 export function reportVisualProblems(key: string, problems: Problem[]): void {
+  const next = dedupeProblems(problems)
   const prev = visualRegistry.get(key)
-  const same = prev != null && prev.length === problems.length
-    && prev.every((p, i) => p.rule === problems[i].rule && p.message === problems[i].message)
+  const same = prev != null && prev.length === next.length
+    && prev.every((p, i) => problemKey(p) === problemKey(next[i]) && p.suggestion === next[i].suggestion)
   if (same) return
-  if (problems.length) visualRegistry.set(key, problems)
+  if (next.length) visualRegistry.set(key, next)
   else visualRegistry.delete(key)
   notifyVisualProblems()
+}
+
+let visualKeySeq = 0
+
+/**
+ * A registry key unique to one mounted visual instance. Keying by
+ * report/page/visual name alone let two mounts of the same visual
+ * (editor canvas and dashboard, a page switch reusing the component)
+ * share one entry: whichever unmounted or reported empty first
+ * cleared the other's problems, and the survivor's effect never
+ * re-ran to put them back — entries appeared and disappeared with
+ * no change to the document. Identical problems from two mounts
+ * still collapse in the snapshot.
+ */
+export function nextVisualProblemsKey(base: string): string {
+  return `${base}#${++visualKeySeq}`
 }
 
 export function clearVisualProblems(key: string): void {
@@ -202,7 +241,7 @@ export function clearVisualProblems(key: string): void {
 }
 
 export function visualProblemsSnapshot(): Problem[] {
-  return [...visualRegistry.values()].flat()
+  return dedupeProblems([...visualRegistry.values()].flat())
 }
 
 export function subscribeVisualProblems(fn: () => void): () => void {

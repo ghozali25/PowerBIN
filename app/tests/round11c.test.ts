@@ -129,11 +129,13 @@ test('problems: every fallback kind is flagged once, actionable, deduped', () =>
     { kind: 'empty', visual: 'KPI', chart: 'card', detail: 'No values for the current filters.' },
     { kind: 'truncated-labels', visual: 'Revenue', chart: 'bar', total: 12, truncated: 9 },
   ])
-  assert.deepEqual(problems.map((p) => p.rule), ['VIS001', 'VIS002', 'VIS003', 'VIS004', 'VIS005'])
+  // Deterministic order (round 13): warnings (VIS001, VIS004) before
+  // notes, then rule — never the order visuals reported in.
+  assert.deepEqual(problems.map((p) => p.rule), ['VIS001', 'VIS004', 'VIS002', 'VIS003', 'VIS005'])
   assert.equal(problems[0].severity, 'warning')
   assert.match(problems[0].message, /1 of 6 matched/)
   assert.match(problems[0].suggestion ?? '', /country or city/)
-  assert.match(problems[2].message, /only 8 of 177 countries/)
+  assert.match(problems.find((p) => p.rule === 'VIS003')?.message ?? '', /only 8 of 177 countries/)
   assert.ok(problems.every((p) => p.suggestion), 'every entry says what to do')
   // Sparse-but-normal coverage stays silent (no spam beside the 17 lint notes).
   assert.equal(visualFallbackProblems([

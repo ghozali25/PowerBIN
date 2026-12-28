@@ -574,7 +574,6 @@ const BarInner = memo(function BarInner({
   // with Motion while the grid / axis tween the live scale, so a data change
   // does not re-target every bar on every tween frame.
   const valueScale = useSettledYScale(yAxisId ?? seriesConfig?.yAxisId);
-  const settledChartYScale = useSettledYScale();
 
   const isLegendDimmed =
     legendHoveredIndex !== null && legendHoveredIndex !== seriesIndex;
@@ -620,7 +619,9 @@ const BarInner = memo(function BarInner({
   // Hover-independent geometry: recomputed on data / layout changes only.
   const geometries = useMemo(() => {
     const result: BarGeometry[] = [];
-    const scale = isHorizontal ? settledChartYScale : valueScale;
+    // The series' own axis scale in both orientations: horizontal
+    // bars on the primary scale flattened secondary-axis series.
+    const scale = valueScale;
     const zeroX = isHorizontal ? (scale(0) ?? 0) : 0;
     const zeroY = isHorizontal ? 0 : (scale(0) ?? innerHeight);
     const effectiveGroupGap = seriesCount > 1 ? groupGap : 0;
@@ -837,7 +838,6 @@ const BarInner = memo(function BarInner({
     barWidth,
     barXAccessor,
     baseKey,
-    settledChartYScale,
     colorKey,
     cornerRadius,
     data,

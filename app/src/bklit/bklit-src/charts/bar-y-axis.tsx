@@ -22,6 +22,10 @@ interface BarYAxisLabelProps {
   y: number;
   bandHeight: number;
   isHovered: boolean;
+  /** Category gutter width: the label truncates to the gutter, not a
+   * fixed 140px that overflowed a narrow gutter and clipped the
+   * start of every long category name. */
+  gutterWidth: number;
 }
 
 function BarYAxisLabel({
@@ -29,6 +33,7 @@ function BarYAxisLabel({
   y,
   bandHeight,
   isHovered,
+  gutterWidth,
 }: BarYAxisLabelProps) {
   return (
     <div
@@ -50,7 +55,8 @@ function BarYAxisLabel({
           opacity: 0.7,
           color: "var(--chart-label, var(--color-zinc-500))",
         }}
-        style={{ maxWidth: 140, fontSize: 11 }}
+        style={{ maxWidth: Math.max(24, gutterWidth - 12), fontSize: 11 }}
+        title={label}
         transition={{ duration: 0.15 }}
       >
         {label}
@@ -143,6 +149,7 @@ const BarYAxisInner = memo(function BarYAxisInner({
       {labelsToShow.map((item) => (
         <BarYAxisLabel
           bandHeight={item.bandHeight}
+          gutterWidth={margin.left}
           isHovered={hoveredBarIndex === item.index}
           key={`${item.label}-${item.y}`}
           label={item.label.replace(/\u200b/g, "")}

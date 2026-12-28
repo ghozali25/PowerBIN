@@ -5,6 +5,7 @@
 import React from "react";
 import { compactValue } from "../lib/displayValue";
 import { barEnd, barPath } from "../lib/barGeometry";
+import { axisAssignment, clampLabelCentre, declutterLabels, textWidth, usesSecondaryAxis, type LabelBox } from "../lib/chartLayout";
 import { curveLinear, curveMonotoneX, curveNatural, curveStep } from "d3-shape";
 import { AreaChart } from "./bklit-src/charts/area-chart";
 import { Area } from "./bklit-src/charts/area";
@@ -179,11 +180,10 @@ const xLabels = (rows: MonthRow[]) => rows.map((r) => fmtLabel(r.label));
 /** all-zero invoice = flat line + useless 0-100 right axis: hide both */
 const hasInvoice = (rows: MonthRow[]) => rows.some((r) => r.invoice !== 0);
 
-/** "Category10" -> "Cat 10"; other long names truncated */
-const shortCat = (name: string) => {
-  const short = name.replace(/^category\s*/i, "Cat ");
-  return short.length > 8 ? short.slice(0, 7) + "\u2026" : short;
-};
+/** Full category name, never abbreviated or truncated: the axis
+ * thins/rotates labels to fit instead. A blank category reads
+ * "(Blank)" like Power BI, not an empty axis. */
+const shortCat = (name: string) => name.trim() || "(Blank)";
 /** top 6 by value, remainder summed into "Other" */
 const top6Other = (source: [string, number][]): [string, number][] => {
   const sorted = [...source].sort((a, b) => b[1] - a[1]);
@@ -198,24 +198,29 @@ export const seriesColor = (j: number) =>
 
 interface BarRect { i: number; j: number; value: number; x: number; y: number; w: number; h: number }
 /** Bar geometry replicated from bklit Bar (groupGap 4, stackGap as passed)
- * so value labels and the selection outline sit exactly on the bars. */
-function useBarRects(keys: string[], stackGap: number): { rects: BarRect[]; horizontal: boolean; stacked: boolean; bandWidth: number } {
+ * so value labels and the selection outline sit exactly on the bars.
+ * Each series reads its own axis scale: a secondary-axis series laid
+ * out on the primary scale put its labels on the baseline. */
+function useBarRects(keys: string[], stackGap: number, axisIds?: readonly string[]) {
   const ctx = useChartStable();
-  const scale = useSettledYScale();
+  const primaryScale = useSettledYScale("left");
+  const secondaryScale = useSettledYScale("right");
   const horizontal = ctx.orientation === "horizontal";
   const stacked = Boolean(ctx.stacked);
   const bandWidth = ctx.bandWidth ?? 0;
   const rects: BarRect[] = [];
-  if (!ctx.barScale || !ctx.barXAccessor || !bandWidth) return { rects, horizontal, stacked, bandWidth };
+  const frame = { rects, horizontal, stacked, bandWidth, innerWidth: ctx.innerWidth, innerHeight: ctx.innerHeight, margin: ctx.margin };
+  if (!ctx.barScale || !ctx.barXAccessor || !bandWidth) return frame;
   const n = keys.length;
   const groupGap = n > 1 ? 4 : 0;
   const barW = stacked ? bandWidth : (bandWidth - groupGap * (n - 1)) / Math.max(n, 1);
-  const zero = scale(0) ?? (horizontal ? 0 : ctx.innerHeight);
   ctx.data.forEach((row, i) => {
     const bandPos = ctx.barScale!(ctx.barXAccessor!(row)) ?? 0;
     keys.forEach((key, j) => {
       const value = Number(row[key]);
       if (!Number.isFinite(value)) return;
+      const scale = axisIds?.[j] === "right" ? secondaryScale : primaryScale;
+      const zero = scale(0) ?? (horizontal ? 0 : ctx.innerHeight);
       const offset = stacked ? ctx.stackOffsets?.get(i)?.get(key) ?? 0 : 0;
       if (horizontal) {
         const start = scale(offset) ?? zero;
@@ -230,58 +235,114 @@ function useBarRects(keys: string[], stackGap: number): { rects: BarRect[]; hori
       }
     });
   });
-  return { rects, horizontal, stacked, bandWidth };
+  return frame;
+}
+
+interface BarLabelCandidate {
+  key: string; text: string; fontSize: number; x: number; y: number;
+  anchor: "start" | "middle" | "end"; rotate: number; inside: boolean;
+  box: LabelBox; priority: number; index: number;
 }
 
 /** Always-on value labels (upstream Bar showValue hides labels that do not
  * fit inside the bar). Grouped: above the bar end, rotated when the slot is
- * narrower than the text. Stacked: centred in the segment, rotated when the
- * segment is shorter than the text. Halo keeps text readable over fills. */
-export function BarValueLabels({ keys, format, stackGap = 0 }: {
-  keys: string[]; format: (series: number, value: number) => string; stackGap?: number;
+ * narrower than the text. Stacked: centred in the segment. A label that
+ * cannot fit its segment, would leave the card, or collides with a
+ * larger bar's label is hidden instead of overlapping (tooltip still
+ * carries the value). Halo keeps text readable over fills. */
+export function BarValueLabels({ keys, format, stackGap = 0, axisIds }: {
+  keys: string[]; format: (series: number, value: number) => string; stackGap?: number; axisIds?: readonly string[];
 }) {
-  const { rects, horizontal, stacked } = useBarRects(keys, stackGap);
+  const { rects, horizontal, stacked, innerWidth, innerHeight, margin } = useBarRects(keys, stackGap, axisIds);
+  const candidates: BarLabelCandidate[] = [];
+  for (const r of rects) {
+    // Zero segments (sparse store x category rows) drew a "$0.00"
+    // over every neighbour.
+    if (!r.value) continue;
+    const text = format(r.j, r.value);
+    const fontSize = Math.max(8, Math.min(11, (horizontal ? r.h : r.w) * 0.62 + 4));
+    const est = textWidth(text, fontSize);
+    let x = 0, y = 0, anchor: BarLabelCandidate["anchor"] = "middle", rotate = 0, inside = stacked;
+    let box: LabelBox | null = null;
+    if (stacked && horizontal) {
+      // Segment too narrow/short for its share label: hide it rather
+      // than spill over the neighbouring segments (100% stacked).
+      if (est > r.w - 6 || r.h < fontSize + 2) continue;
+      x = r.x + r.w / 2; y = r.y + r.h / 2;
+      box = { x: x - est / 2, y: y - fontSize / 2, width: est, height: fontSize };
+    } else if (stacked) {
+      x = r.x + r.w / 2; y = r.y + r.h / 2;
+      if (est <= r.w - 6 && r.h >= fontSize + 4) {
+        box = { x: x - est / 2, y: y - fontSize / 2, width: est, height: fontSize };
+      } else if (est <= r.h - 6 && r.w >= fontSize + 4) {
+        rotate = -90;
+        box = { x: x - fontSize / 2, y: y - est / 2, width: fontSize, height: est };
+      } else continue;
+    } else if (horizontal) {
+      y = r.y + r.h / 2;
+      const endX = r.value >= 0 ? r.x + r.w : r.x;
+      if (r.value >= 0) { x = endX + 5; anchor = "start"; }
+      else { x = endX - 5; anchor = "end"; }
+      // Past the card edge: tuck the label inside the bar end when it
+      // fits there, otherwise clamp it back onto the card.
+      if (anchor === "start" && x + est > innerWidth + margin.right - 4) {
+        if (est <= r.w - 10) { x = endX - 5; anchor = "end"; inside = true; }
+        else x = innerWidth + margin.right - 4 - est;
+      }
+      if (anchor === "end" && !inside && x - est < -margin.left + 4) {
+        if (est <= r.w - 10) { x = endX + 5; anchor = "start"; inside = true; }
+        else x = -margin.left + 4 + est;
+      }
+      box = { x: anchor === "start" ? x : x - est, y: y - fontSize / 2, width: est, height: fontSize };
+    } else if (est > r.w + 18) {
+      // Rotated label rising from the bar end; when it would leave
+      // the top of the card, run it down inside the bar instead.
+      rotate = -90;
+      x = clampLabelCentre(r.x + r.w / 2, fontSize, -margin.left + 2, innerWidth + margin.right - 2);
+      if (r.value >= 0 && r.y - 5 - est >= -margin.top + 4) {
+        anchor = "start"; y = r.y - 5;
+        box = { x: x - fontSize / 2, y: y - est, width: fontSize, height: est };
+      } else if (r.value >= 0 && est <= r.h - 10) {
+        anchor = "end"; y = r.y + 5; inside = true;
+        box = { x: x - fontSize / 2, y, width: fontSize, height: est };
+      } else if (r.value < 0 && r.y + r.h + 5 + est <= innerHeight + margin.bottom - 4) {
+        anchor = "end"; y = r.y + r.h + 5;
+        box = { x: x - fontSize / 2, y, width: fontSize, height: est };
+      } else continue;
+    } else {
+      x = clampLabelCentre(r.x + r.w / 2, est, -margin.left + 2, innerWidth + margin.right - 2);
+      y = r.value >= 0 ? r.y - 5 : r.y + r.h + 12;
+      if (r.value >= 0 && y - fontSize / 2 < -margin.top + 4) {
+        if (r.h < fontSize + 10) continue;
+        y = r.y + fontSize / 2 + 3; inside = true;
+      }
+      box = { x: x - est / 2, y: y - fontSize / 2, width: est, height: fontSize };
+    }
+    if (!box) continue;
+    candidates.push({
+      key: `${r.i}-${r.j}`, text, fontSize, x, y, anchor, rotate, inside, box,
+      priority: r.w * r.h, index: r.i,
+    });
+  }
+  // Largest bars keep their labels; colliding smaller ones hide.
+  const order = [...candidates].sort((a, b) => b.priority - a.priority);
+  const keep = declutterLabels(order.map((c) => c.box));
+  const kept = new Set(order.filter((_, i) => keep[i]).map((c) => c.key));
   return (
     <g pointerEvents="none" aria-hidden="true">
       <style>{`@keyframes bklit-val-in{from{opacity:0}to{opacity:1}}`}</style>
-      {rects.map((r) => {
-        // Zero segments (sparse store x category rows) drew a
-        // "$0.00" over every neighbour; tiny segments cannot hold
-        // their label either. Tooltip still carries the value.
-        if (!r.value) return null;
-        const text = format(r.j, r.value);
-        const fontSize = Math.max(8, Math.min(11, (horizontal ? r.h : r.w) * 0.62 + 4));
-        const est = text.length * fontSize * 0.58;
-        let x: number, y: number, anchor: "start" | "middle" | "end" = "middle", rotate = 0;
-        if (horizontal) {
-          y = r.y + r.h / 2;
-          if (stacked) { x = r.x + r.w / 2; }
-          else if (r.value >= 0) { x = r.x + r.w + 5; anchor = "start"; }
-          else { x = r.x - 5; anchor = "end"; }
-        } else if (stacked) {
-          x = r.x + r.w / 2; y = r.y + r.h / 2;
-          if (est > r.h - 4 && r.w >= fontSize + 2) rotate = -90;
-        } else {
-          x = r.x + r.w / 2;
-          if (est > r.w + 18) { rotate = -90; anchor = r.value >= 0 ? "start" : "end"; y = r.value >= 0 ? r.y - 5 : r.y + r.h + 5; }
-          else y = r.value >= 0 ? r.y - 5 : r.y + r.h + 12;
-        }
-        const inside = stacked;
-        if (stacked && horizontal && r.w < est + 4) return null;
-        if (stacked && !horizontal && r.h < fontSize + 2 && r.w < est + 4) return null;
-        return (
-          <text key={`${r.i}-${r.j}`} x={x} y={y} textAnchor={anchor} dominantBaseline="middle"
-            transform={rotate ? `rotate(${rotate} ${x} ${y})` : undefined}
-            style={{
-              font: `600 ${fontSize}px system-ui`, paintOrder: "stroke",
-              stroke: inside ? "rgba(0,0,0,.28)" : "var(--background,#fff)", strokeWidth: 3, strokeLinejoin: "round",
-              fill: inside ? "#fff" : "var(--chart-label,#52616d)",
-              animation: `bklit-val-in .45s ease ${Math.min(r.i, 24) * 35}ms both`,
-            }}>
-            {text}
-          </text>
-        );
-      })}
+      {candidates.filter((c) => kept.has(c.key)).map((c) => (
+        <text key={c.key} x={c.x} y={c.y} textAnchor={c.anchor} dominantBaseline="middle"
+          transform={c.rotate ? `rotate(${c.rotate} ${c.x} ${c.y})` : undefined}
+          style={{
+            font: `600 ${c.fontSize}px system-ui`, paintOrder: "stroke",
+            stroke: c.inside ? "rgba(0,0,0,.28)" : "var(--background,#fff)", strokeWidth: 3, strokeLinejoin: "round",
+            fill: c.inside ? "#fff" : "var(--chart-label,#52616d)",
+            animation: `bklit-val-in .45s ease ${Math.min(c.index, 24) * 35}ms both`,
+          }}>
+          {c.text}
+        </text>
+      ))}
     </g>
   );
 }
@@ -291,10 +352,10 @@ export function BarValueLabels({ keys, format, stackGap = 0 }: {
 /** Selection outline that follows each selected bar's own rect (grouped:
  * every series bar of the category; stacked: every segment), lifted with a
  * drop shadow instead of a bounding box around the group. */
-export function BarSelection({ keys, selected, stackGap = 0 }: {
-  keys: string[]; selected: number[]; stackGap?: number;
+export function BarSelection({ keys, selected, stackGap = 0, axisIds }: {
+  keys: string[]; selected: number[]; stackGap?: number; axisIds?: readonly string[];
 }) {
-  const { rects, horizontal, stacked } = useBarRects(keys, stackGap);
+  const { rects, horizontal, stacked } = useBarRects(keys, stackGap, axisIds);
   const sel = new Set(selected);
   return (
     <g pointerEvents="none" aria-hidden="true">
@@ -450,8 +511,8 @@ function BarReal({ d, design }: { d: Data; design: string }) {
   const rows = rowsIn.map((r, i) => {
     const row: Record<string, unknown> = {
       // zero-width suffix keeps duplicate category labels distinct bands
-      name: r.label + "\u200b".repeat(i),
-      fullName: r.label, label: r.label,
+      name: shortCat(r.label) + "\u200b".repeat(i),
+      fullName: shortCat(r.label), label: shortCat(r.label),
       color: seriesColor(i),
     };
     // 100% stacked identity: segments are shares of the category
@@ -475,8 +536,20 @@ function BarReal({ d, design }: { d: Data; design: string }) {
     return prefix + compact(v);
   };
   const stackGap = stacked ? 2 : 0;
-  const longestLabel = Math.max(...rowsIn.map((r) => r.label.length), 4);
-  const longestValue = Math.max(...rowsIn.flatMap((r) => r.values.map((v, j) => fmt(j, v).length)), 4);
+  // Grouped measures on wildly different scales (order count beside
+  // revenue) get a secondary axis; stacked/percent segments share a
+  // total and always stay on one axis.
+  const assignment = stacked ? keys.map(() => 0)
+    : axisAssignment(keys.map((_, j) => rowsIn.map((r) => r.values[j] ?? 0)));
+  const axisIds = assignment.map((axis) => (axis === 1 ? "right" : "left"));
+  const secondary = usesSecondaryAxis(assignment);
+  const longestLabel = Math.max(...rowsIn.map((r) => shortCat(r.label).length), 4);
+  // Label width from the drawn values: percent shares, not the raw
+  // measure (a raw 480000 read as "480000%" and ate the plot width).
+  const longestValue = Math.max(...rows.flatMap((row) => keys.map((k, j) => fmt(j, Number(row[k]) || 0).length)), 4);
+  // Rotated category labels drop ~length*sin(32deg) below the plot:
+  // reserve that band instead of clipping them at the card edge.
+  const bottomMargin = Math.round(Math.min(116, Math.max(58, 20 + longestLabel * 6.4 * 0.53)));
   const patternId = `bar-pattern-${d.__uid ?? 0}`;
   const pattern = has("pattern", "stripe", "hatch", "dots") && seriesCount === 1;
   const glow = has("glow", "neon", "gradient");
@@ -494,7 +567,7 @@ function BarReal({ d, design }: { d: Data; design: string }) {
               onMouseEnter={() => setLegendHover(j)} onMouseLeave={() => setLegendHover(null)}
               style={{ display: "inline-flex", alignItems: "center", gap: 5, cursor: d.legendSeries ? "pointer" : "default", opacity: legendHover === null || legendHover === j ? 1 : 0.4, fontWeight: legendHover === j ? 700 : 400, transition: "opacity .15s" }}>
               <span style={{ width: 10, height: 10, borderRadius: 3, background: seriesColor(j), display: "inline-block", flexShrink: 0 }} />
-              {name}
+              {name}{secondary && assignment[j] === 1 ? (horizontal ? " (top axis)" : " (right axis)") : ""}
             </span>
           ))}
         </div>
@@ -511,25 +584,33 @@ function BarReal({ d, design }: { d: Data; design: string }) {
             stackGap={stackGap}
             barGap={rows.length > 24 ? 0.12 : 0.2}
             margin={horizontal
-              ? { top: 10, right: Math.min(120, Math.max(52, longestValue * 6.4 + 14)), bottom: 28, left: Math.min(150, Math.max(64, longestLabel * 6.2 + 12)) }
-              : { top: 30, right: 20, bottom: 58, left: 20 }}
+              ? { top: secondary ? 34 : 10, right: Math.min(120, Math.max(52, longestValue * 6.4 + 14)), bottom: 28, left: Math.min(170, Math.max(64, longestLabel * 6.2 + 12)) }
+              : { top: 30, right: secondary ? 56 : 20, bottom: bottomMargin, left: secondary ? 58 : 20 }}
           >
             {pattern && <PatternPreset id={patternId} preset="diagonal-up" color={C[3]} opacity={0.85} />}
             <Grid horizontal={!horizontal} vertical={horizontal} fadeHorizontal={!horizontal} fadeVertical={horizontal} />
             {keys.map((k, j) => (
-              <Bar key={k} dataKey={k}
+              <Bar key={k} dataKey={k} yAxisId={axisIds[j]}
                 colorKey={seriesCount === 1 && !pattern ? "color" : undefined}
                 fill={seriesColor(j)} stroke={seriesColor(j)}
                 lineCap={lineCap as any} stackGap={stackGap}
                 {...(pattern ? { pattern: `url(#${patternId})` } : {})} />
             ))}
             {horizontal ? (
-              <><BarYAxis maxLabels={rows.length} /><BarXAxis formatValue={percent ? (v: number) => `${Math.round(v)}%` : compact} /></>
+              <>
+                <BarYAxis maxLabels={rows.length} />
+                <BarXAxis formatValue={percent ? (v: number) => `${Math.round(v)}%` : (v: number) => fmt(assignment.indexOf(0), v)} />
+                {secondary ? <BarXAxis yAxisId="right" position="top" formatValue={(v: number) => fmt(assignment.indexOf(1), v)} /> : null}
+              </>
             ) : (
-              <BarXAxis maxLabels={rows.length <= 16 ? rows.length : 16} />
+              <>
+                {secondary ? <YAxis yAxisId="left" formatValue={(v: number) => fmt(assignment.indexOf(0), v)} /> : null}
+                {secondary ? <YAxis yAxisId="right" orientation="right" formatValue={(v: number) => fmt(assignment.indexOf(1), v)} /> : null}
+                <BarXAxis maxLabels={rows.length <= 16 ? rows.length : 16} />
+              </>
             )}
-            <BarValueLabels keys={keys} format={fmt} stackGap={stackGap} />
-            {d.selectedIndices?.length ? <BarSelection keys={keys} selected={d.selectedIndices} stackGap={stackGap} /> : null}
+            <BarValueLabels keys={keys} format={fmt} stackGap={stackGap} axisIds={axisIds} />
+            {d.selectedIndices?.length ? <BarSelection keys={keys} selected={d.selectedIndices} stackGap={stackGap} axisIds={axisIds} /> : null}
             <ChartTooltip content={percent
               ? ({ point }: { point: Record<string, unknown> }) => (
                   <TooltipContent
@@ -598,8 +679,8 @@ function renderBar(d: Data, design: string): React.ReactNode {
         orientation={horizontal ? "horizontal" : "vertical"}
         margin={
           horizontal
-            ? { top: 12, right: 32, bottom: 28, left: 96 }
-            : { top: 16, right: 28, bottom: 52, left: 58 }
+            ? { top: 12, right: 32, bottom: 28, left: Math.min(170, Math.max(96, Math.max(...rows.map((r) => r.fullName.length), 4) * 6.2 + 12)) }
+            : { top: 16, right: 28, bottom: Math.round(Math.min(116, Math.max(58, 20 + Math.max(...rows.map((r) => r.fullName.length), 4) * 6.4 * 0.53))), left: 58 }
         }
       >
         {pattern && (

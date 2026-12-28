@@ -241,3 +241,23 @@ export function slicerControlScale(boardScale: number, stacked = false): number 
   if (stacked || !Number.isFinite(boardScale) || boardScale <= 0) return 1
   return Math.max(0.72, Math.min(1.8, boardScale))
 }
+
+/**
+ * Per-card slicer control scale: the round-12 board scale, fitted down
+ * when the card's scaled height cannot hold the controls at that scale.
+ * The 0.72 floor in `slicerControlScale` decoupled controls from a
+ * fit-shrunken card (board 0.6: a 64px Year/Region card is 38px tall,
+ * its controls still sized for 46px), so the pill row was half-clipped
+ * at the card's bottom edge. Tall cards keep the board scale exactly;
+ * short cards shrink controls to fit instead of clipping them.
+ */
+export function slicerFitScale(
+  boardScale: number,
+  stacked: boolean,
+  cardHeightPx: number,
+  neededPx: number,
+): number {
+  const base = slicerControlScale(boardScale, stacked)
+  if (stacked || !(cardHeightPx > 0) || !(neededPx > 0)) return base
+  return Math.min(base, Math.max(0.45, cardHeightPx / neededPx))
+}

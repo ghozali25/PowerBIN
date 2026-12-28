@@ -80,7 +80,11 @@ test('draft restore: reopening the draft itself keeps its folder; published/desk
 test('reading state: saved South selection is the baseline, not a change', () => {
   const tracker = new ReadingStateTracker()
   const south = readingStateSignature([{ kind: 'slicer', visual: 'region', summary: 'South', values: ['South'] }])
-  assert.equal(tracker.observe(south, false), false, 'first render is the saved state')
+  // The backend's isDefault is state == saved initial state, saved
+  // South included, so a reopened saved selection renders default.
+  // (Round 13: a non-default first render is a change made before
+  // the page was observed — baselining it lost range selections.)
+  assert.equal(tracker.observe(south, true), false, 'first render is the saved state')
   assert.equal(tracker.isDirty, false)
   const north = readingStateSignature([{ kind: 'slicer', visual: 'region', summary: 'North', values: ['North'] }])
   assert.equal(tracker.observe(north, false), true, 'a real change schedules auto-save')
@@ -91,7 +95,7 @@ test('reading state: selection changed during the write stays dirty', () => {
   const tracker = new ReadingStateTracker()
   const south = readingStateSignature([{ kind: 'slicer', visual: 'region', summary: 'South', values: ['South'] }])
   const north = readingStateSignature([{ kind: 'slicer', visual: 'region', summary: 'North', values: ['North'] }])
-  tracker.observe(south, false)
+  tracker.observe(south, true)
   tracker.observe(north, false)
   const atWriteStart = tracker.signature
   // Reader clicks back to South while persist+save are in flight.

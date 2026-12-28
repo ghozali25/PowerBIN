@@ -1,8 +1,9 @@
 <script lang="ts">
   import AnimatedVisual from '../AnimatedVisual.svelte'
   import { parseCsv } from '../../lib/animated'
-  import { oaDateToIso, parseDate, periodFor, relativePeriods } from '../../lib/slicerRange'
-  import { mergeSlicerValues, slicerControlScale, slicerOptionLabel, slicerOptionsFromRows, slicerWireValue, svgOnlyForVisual } from '../../lib/dashboard'
+  import { clampThumb, draftThumbValue, oaDateToIso, parseDate, periodFor, rangeEnds, rangeText, relativePeriods, slicerKind, step as rangeStep, thumbPercent } from '../../lib/slicerRange'
+  import type { RangeOut } from '../../lib/ops.gen'
+  import { mergeSlicerValues, slicerControlScale, slicerFitScale, slicerOptionLabel, slicerOptionsFromRows, slicerWireValue, svgOnlyForVisual } from '../../lib/dashboard'
   import { visualFieldsKey } from '../../lib/canvasEdit'
   import * as backend from '../../lib/backend'
   import type { PageDto, ReportDto, VisualDto } from '../../lib/bindings'
@@ -160,6 +161,18 @@
   let appliedSlicer = $state<Record<string, boolean>>({})
   /** Range slicer field is a date (date inputs, ISO bounds). */
   let rangeIsDate = $state<Record<string, boolean>>({})
+  /** Hydrated range bounds/geometry per slicer: the slider's data ends.
+   *  Discarding min/max here is why the viewer range slicer could only
+   *  ever show text boxes, never the Power BI dual-thumb slider. */
+  let rangeInfo = $state<Record<string, RangeOut>>({})
+  /** Slicers the engine resolved as relative-date (mode-less fallback). */
+  let relativeKnown = $state<Record<string, boolean>>({})
+  const kindOf = (v: VisualDto) => slicerKind(v.slicerMode, !!rangeInfo[v.name], !!relativeKnown[v.name])
+  /** Unscaled control height each kind needs; short cards fit-scale to it. */
+  const slicerNeeded = (v: VisualDto) => (kindOf(v) === 'range' ? 80 : kindOf(v) === 'relative' ? 72 : 54)
+  const cardScale = (v: VisualDto) =>
+    slicerFitScale(scale, stacked, v.position.height * scale, slicerNeeded(v))
+  const slicerShort = (v: VisualDto) => !stacked && v.position.height * scale < slicerNeeded(v) * slicerScale
   let rangeDraft = $state<Record<string, { low: string; high: string }>>({})
   type RelativeDraft = { anchor: 'last' | 'next' | 'this'; duration: number; period: string; includeToday: boolean; time: boolean }
   let relativeDraft = $state<Record<string, RelativeDraft>>({})
@@ -178,7 +191,7 @@
    * up while the page hydrates or any list slicer's options are still
    * in flight, so slicer cards themselves show no duplicate text. */
   const slicerOptionsPending = $derived(
-    visuals.some((v) => isSlicer(v) && v.slicerMode !== 'Between' && v.slicerMode !== 'Relative' && !optionsLoaded[v.name]),
+    visuals.some((v) => isSlicer(v) && kindOf(v) === 'list' && !optionsLoaded[v.name]),
   )
   const boardLoading = $derived(hydrating || slicerOptionsPending)
   /** Serializes engine mutations: two slicers / a cross-filter clicked in
@@ -207,7 +220,9 @@
       })
     }
     for (const v of visuals.filter(isSlicer)) {
-      if (v.slicerMode === 'Between' || v.slicerMode === 'Relative') continue
+      // Mode only here: reading kindOf's hydrated bounds inside this
+      // effect would track them and re-run the hydrate on every land.
+      if (slicerKind(v.slicerMode) !== 'list') continue
       void backend.visualDataCsv(reportId, pageId, v.name, gen, `${visualFieldsKey(v.fields)}|`).then((r) => {
         if (mine !== hydrateSeq) return
         optionsLoaded = { ...optionsLoaded, [v.name]: true }
@@ -228,11 +243,14 @@
       }
       slicerValue = mergeSlicerValues(slicerValue, nextValue, new Set([...locallyChanged].filter((n) => !changedAtStart.has(n))))
       const nextApplied: Record<string, boolean> = {}
+      const nextRangeInfo: Record<string, RangeOut> = { ...rangeInfo }
+      const nextRelativeKnown: Record<string, boolean> = { ...relativeKnown }
       const nextIsDate: Record<string, boolean> = { ...rangeIsDate }
       const nextRange: Record<string, { low: string; high: string }> = { ...rangeDraft }
       const nextRel: Record<string, RelativeDraft> = { ...relativeDraft }
       for (const it of r.value.interactions) {
         if (it.range) {
+          nextRangeInfo[it.visual] = it.range
           nextIsDate[it.visual] = it.range.isDate
           const applied = it.hasSelection
           nextApplied[it.visual] = applied
@@ -246,6 +264,7 @@
           }
         }
         if (it.relative) {
+          nextRelativeKnown[it.visual] = true
           nextApplied[it.visual] = it.relative.active
           if (!dirtyDraft[it.visual] && busySlicer !== it.visual) {
             nextRel[it.visual] = {
@@ -259,6 +278,8 @@
         }
       }
       appliedSlicer = nextApplied
+      rangeInfo = nextRangeInfo
+      relativeKnown = nextRelativeKnown
       rangeIsDate = nextIsDate
       rangeDraft = nextRange
       relativeDraft = nextRel
@@ -315,15 +336,38 @@
     if (!ok) slicerValue = { ...slicerValue, [v.name]: before }
   }
 
-  // Between (range) slicers: numeric or date inputs wired to canvas.setRange.
+  // Range slicers (Between/Before/After/Single): dual-thumb slider plus
+  // min/max boxes, wired to canvas.setRange like the editor. Dragging a
+  // thumb updates the boxes live; releasing it (change) applies through
+  // the same path as the Apply button, so selection state, hydrate and
+  // persistence see one filter shape.
+  const endsOf = (v: VisualDto) => rangeEnds(v.slicerMode, rangeInfo[v.name]?.single ?? false)
+  const thumbVal = (v: VisualDto, which: 'low' | 'high'): number | null => {
+    const info = rangeInfo[v.name]
+    if (!info) return null
+    const fallback = which === 'low' ? (info.low ?? info.min) : (info.high ?? info.max)
+    return draftThumbValue(info, rangeDraft[v.name]?.[which] ?? '', fallback)
+  }
+  function sliderInput(v: VisualDto, which: 'low' | 'high', e: Event) {
+    const info = rangeInfo[v.name]
+    if (!info || info.min == null || info.max == null) return
+    const raw = Number((e.target as HTMLInputElement).value)
+    if (!Number.isFinite(raw)) return
+    const other = endsOf(v).showLow && endsOf(v).showHigh ? thumbVal(v, which === 'low' ? 'high' : 'low') : null
+    const value = clampThumb(info, which, raw, other)
+    dirtyDraft = { ...dirtyDraft, [v.name]: true }
+    const draft = rangeDraft[v.name] ?? { low: '', high: '' }
+    rangeDraft = { ...rangeDraft, [v.name]: { ...draft, [which]: rangeText(info, value) } }
+  }
   async function applyRange(v: VisualDto) {
     const draft = rangeDraft[v.name] ?? { low: '', high: '' }
-    const isDate = rangeIsDate[v.name] ?? false
+    const isDate = rangeInfo[v.name]?.isDate ?? rangeIsDate[v.name] ?? false
+    const ends = endsOf(v)
     const bound = (text: string) => (text.trim() === '' ? null : isDate ? parseDate(text) : Number(text))
-    const low = bound(draft.low)
-    const high = bound(draft.high)
-    if ((draft.low.trim() !== '' && (low === null || (typeof low === 'number' && !Number.isFinite(low)))) ||
-        (draft.high.trim() !== '' && (high === null || (typeof high === 'number' && !Number.isFinite(high))))) {
+    const low = ends.showLow ? bound(draft.low) : null
+    const high = ends.showHigh ? bound(draft.high) : null
+    if ((ends.showLow && draft.low.trim() !== '' && (low === null || (typeof low === 'number' && !Number.isFinite(low)))) ||
+        (ends.showHigh && draft.high.trim() !== '' && (high === null || (typeof high === 'number' && !Number.isFinite(high))))) {
       slicerError = isDate ? 'Enter dates as YYYY-MM-DD.' : 'Enter numbers for the range.'
       return
     }
@@ -373,6 +417,10 @@
       crossPageKey = key
       selected = {}
       slicerValue = seedSlicerValues()
+      rangeInfo = {}
+      relativeKnown = {}
+      rangeDraft = {}
+      appliedSlicer = {}
       locallyChanged.clear()
       optionsLoaded = {}
       hydrating = true
@@ -469,40 +517,84 @@
       <section
         class="card"
         class:slicer-card={isSlicer(v)}
+        class:slicer-short={isSlicer(v) && slicerShort(v)}
+        class:slicer-narrow={isSlicer(v) && !stacked && v.position.width * scale < 250}
         class:header-card={isHeaderText(v)}
         class:stacked-card={stacked}
         style={stacked
-          ? `animation-delay:${Math.min(i * 70, 560)}ms`
+          ? `animation-delay:${Math.min(i * 70, 560)}ms${isSlicer(v) ? `;--slicer-scale:${cardScale(v)}` : ''}`
           : isHeaderText(v)
             ? `left:0;top:${pct(v.position.y, page.height)};width:100%;height:${pct(v.position.height, page.height)};animation-delay:${Math.min(i * 70, 560)}ms`
             : isSlicer(v)
               ? /* Exact rectangle: growing past it overlapped the
                    neighbouring slicer and covered its Clear all
                    (FMCG). Chips scroll inside the card instead. */
-                `left:${pct(v.position.x, page.width)};top:${pct(v.position.y, page.height)};width:${pct(v.position.width, page.width)};height:${pct(v.position.height, page.height)};animation-delay:${Math.min(i * 70, 560)}ms`
+                `left:${pct(v.position.x, page.width)};top:${pct(v.position.y, page.height)};width:${pct(v.position.width, page.width)};height:${pct(v.position.height, page.height)};animation-delay:${Math.min(i * 70, 560)}ms;--slicer-scale:${cardScale(v)}`
               : `left:${pct(v.position.x, page.width)};top:${pct(v.position.y, page.height)};width:${pct(v.position.width, page.width)};height:${pct(v.position.height, page.height)};animation-delay:${Math.min(i * 70, 560)}ms`}
       >
         {#if v.title && !isText(v) && !isSlicer(v) && !isCardLike(v)}<h2 style="font-size:{textFont}px">{v.title}</h2>{/if}
         <div class="card-body" style={stacked && !isSlicer(v) && !isText(v) ? `height:${stackedHeight(v)}px` : ''}>
           {#if isSlicer(v)}
-            {#if v.slicerMode === 'Between'}
+            {#if kindOf(v) === 'range'}
+              {@const info = rangeInfo[v.name]}
+              {@const ends = endsOf(v)}
+              {@const isDate = info?.isDate ?? rangeIsDate[v.name] ?? false}
+              {@const loThumb = thumbVal(v, 'low')}
+              {@const hiThumb = thumbVal(v, 'high')}
               <div class="slicer range-slicer">
-                <span>{v.title ?? v.fields[0]?.displayName ?? 'Filter'} (range)</span>
+                <div class="slicer-head">
+                  <span class="slicer-title" title={v.title ?? v.fields[0]?.displayName ?? 'Filter'}>{v.title ?? v.fields[0]?.displayName ?? 'Filter'}</span>
+                  <div class="slicer-actions">
+                    <button type="button" class="apply-btn" onclick={() => void applyRange(v)}>Apply</button>
+                    <button type="button" class="ghost" disabled={(!appliedSlicer[v.name] && !(rangeDraft[v.name]?.low || rangeDraft[v.name]?.high))} onclick={() => void clearRange(v)}>Clear</button>
+                  </div>
+                </div>
                 <div class="range-row">
-                  <input type={rangeIsDate[v.name] ? 'date' : 'number'} inputmode="decimal" placeholder="Min" aria-label="Minimum"
-                    value={rangeDraft[v.name]?.low ?? ''}
-                    oninput={(e) => { dirtyDraft = { ...dirtyDraft, [v.name]: true }; rangeDraft = { ...rangeDraft, [v.name]: { low: (e.target as HTMLInputElement).value, high: rangeDraft[v.name]?.high ?? '' } } }} />
-                  <span aria-hidden="true">–</span>
-                  <input type={rangeIsDate[v.name] ? 'date' : 'number'} inputmode="decimal" placeholder="Max" aria-label="Maximum"
-                    value={rangeDraft[v.name]?.high ?? ''}
-                    oninput={(e) => { dirtyDraft = { ...dirtyDraft, [v.name]: true }; rangeDraft = { ...rangeDraft, [v.name]: { low: rangeDraft[v.name]?.low ?? '', high: (e.target as HTMLInputElement).value } } }} />
+                  {#if ends.showLow}
+                    <input type={isDate ? 'date' : 'number'} inputmode="decimal" placeholder="Min" aria-label="Minimum"
+                      value={rangeDraft[v.name]?.low ?? ''}
+                      oninput={(e) => { dirtyDraft = { ...dirtyDraft, [v.name]: true }; rangeDraft = { ...rangeDraft, [v.name]: { low: (e.target as HTMLInputElement).value, high: rangeDraft[v.name]?.high ?? '' } } }}
+                      onchange={() => void applyRange(v)} />
+                  {/if}
+                  {#if ends.showLow && ends.showHigh}<span aria-hidden="true">–</span>{/if}
+                  {#if ends.showHigh}
+                    <input type={isDate ? 'date' : 'number'} inputmode="decimal" placeholder="Max" aria-label="Maximum"
+                      value={rangeDraft[v.name]?.high ?? ''}
+                      oninput={(e) => { dirtyDraft = { ...dirtyDraft, [v.name]: true }; rangeDraft = { ...rangeDraft, [v.name]: { low: rangeDraft[v.name]?.low ?? '', high: (e.target as HTMLInputElement).value } } }}
+                      onchange={() => void applyRange(v)} />
+                  {/if}
                 </div>
-                <div class="slicer-actions">
-                  <button type="button" onclick={() => void applyRange(v)}>Apply</button>
-                  <button type="button" class="ghost" disabled={(!appliedSlicer[v.name] && !(rangeDraft[v.name]?.low || rangeDraft[v.name]?.high))} onclick={() => void clearRange(v)}>Clear</button>
-                </div>
+                {#if info && info.min != null && info.max != null && info.max > info.min}
+                  <!-- Power BI dual-thumb slider: two native range inputs
+                       over one track; the filled span sits between the
+                       thumbs. Pointer events land on the thumbs only, so
+                       the nearer thumb wins where they overlap. -->
+                  <div class="range-slider" style="--lo:{thumbPercent(info, loThumb ?? info.min)}%;--hi:{thumbPercent(info, hiThumb ?? info.max)}%">
+                    <span class="range-track" aria-hidden="true"></span>
+                    {#if ends.showLow && loThumb != null}
+                      <input type="range" class="range-thumb" aria-label="Range start"
+                        min={info.min} max={info.max} step={rangeStep(info)} value={loThumb}
+                        aria-valuetext={rangeText(info, loThumb)}
+                        style="z-index:{thumbPercent(info, loThumb) > 50 ? 3 : 2}"
+                        oninput={(e) => sliderInput(v, 'low', e)}
+                        onchange={() => void applyRange(v)} />
+                    {/if}
+                    {#if ends.showHigh && hiThumb != null}
+                      <input type="range" class="range-thumb" aria-label="Range end"
+                        min={info.min} max={info.max} step={rangeStep(info)} value={hiThumb}
+                        aria-valuetext={rangeText(info, hiThumb)}
+                        style="z-index:{thumbPercent(info, hiThumb) > 50 ? 2 : 3}"
+                        oninput={(e) => sliderInput(v, 'high', e)}
+                        onchange={() => void applyRange(v)} />
+                    {/if}
+                  </div>
+                {:else}
+                  <!-- Bounds still hydrating (or no data): keep the slider
+                       row reserved so the card does not jump when it lands. -->
+                  <div class="range-slider range-slider-empty" aria-hidden="true"><span class="range-track"></span></div>
+                {/if}
               </div>
-            {:else if v.slicerMode === 'Relative'}
+            {:else if kindOf(v) === 'relative'}
               {@const d = relOf(v)}
               <!-- Compact two-row layout: fits the visual's own rectangle
                    instead of growing over the KPI row below it. -->
@@ -540,7 +632,7 @@
               <div class="slicer">
                 <div class="slicer-head">
                   <span class="slicer-title" title={`${v.title ?? v.fields[0]?.displayName ?? 'Filter'}${(slicerValue[v.name]?.length ?? 0) > 0 ? ` (${slicerValue[v.name].length} selected)` : ''}`}>{v.title ?? v.fields[0]?.displayName ?? 'Filter'}{(slicerValue[v.name]?.length ?? 0) > 0 ? ` (${slicerValue[v.name].length} selected)` : ''}</span>
-                  <button type="button" class="slicer-clear" disabled={(slicerValue[v.name]?.length ?? 0) === 0} title="Remove every selection in this slicer" onclick={() => void clearSlicer(v)}>Clear all</button>
+                  <button type="button" class="slicer-clear" disabled={(slicerValue[v.name]?.length ?? 0) === 0} title="Remove every selection in this slicer" onclick={() => void clearSlicer(v)} aria-label="Clear all"><span class="clear-long">Clear all</span><span class="clear-short">Clear</span></button>
                 </div>
                 <div class="slicer-options" role="group" aria-label={v.title ?? v.fields[0]?.displayName ?? 'Filter'}>
                   {#each slicerChoices(v) as opt (opt)}
@@ -647,39 +739,62 @@
      value list scrolls, capped at two chip rows so the grown card
      stays in the gap above the next row, with a visible track/thumb
      and right padding so no chip hides under it. */
-  .slicer-options { display: flex; flex-direction: row; flex-wrap: wrap; align-content: flex-start; gap: calc(3px * var(--slicer-scale, 1)); flex: 1; min-height: 0; overflow-y: auto; padding: 1px 6px 3px 1px; text-transform: none; letter-spacing: 0; scrollbar-width: thin; scrollbar-color: #8fa9c2 #eef3f9; }
+  .slicer-options { display: flex; flex-direction: row; flex-wrap: wrap; align-content: flex-start; gap: calc(3px * var(--slicer-scale, 1)); flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 1px calc(6px * var(--slicer-scale, 1)) 3px 1px; scrollbar-gutter: stable; text-transform: none; letter-spacing: 0; scrollbar-width: thin; scrollbar-color: #8fa9c2 #eef3f9; }
   .slicer-options::-webkit-scrollbar { width: 8px; }
   .slicer-options::-webkit-scrollbar-track { background: #eef3f9; border-radius: 4px; }
   .slicer-options::-webkit-scrollbar-thumb { background: #8fa9c2; border-radius: 4px; }
-  .slicer-option { position: relative; display: inline-flex; align-items: center; font-size: calc(11.5px * var(--slicer-scale, 1)); line-height: 1.25; font-weight: 500; color: #173a5e; padding: calc(1px * var(--slicer-scale, 1)) calc(8px * var(--slicer-scale, 1)); border: 1px solid #d7e2ee; border-radius: 999px; background: #f7fafc; cursor: pointer; max-width: 100%; }
+  .slicer-option { box-sizing: border-box; position: relative; display: inline-flex; align-items: center; font-size: calc(11.5px * var(--slicer-scale, 1)); line-height: 1.25; font-weight: 500; color: #173a5e; padding: calc(1px * var(--slicer-scale, 1)) calc(8px * var(--slicer-scale, 1)); border: 1px solid #d7e2ee; border-radius: 999px; background: #f7fafc; cursor: pointer; max-width: 100%; }
   .slicer-option:hover { background: #eef3f9; }
   .slicer-option:has(input:checked) { background: #fff1e6; border-color: #f0b27a; }
   .slicer-option input { position: absolute; opacity: 0; width: 1px; height: 1px; }
   .slicer-option:has(input:focus-visible) { outline: 2px solid #f97316; outline-offset: 1px; }
-  .slicer-option span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .slicer-option span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .slicer-head { line-height: 1.15; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: none; flex-wrap: nowrap; }
   .slicer-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: calc(9.5px * var(--slicer-scale, 1)); letter-spacing: 0; }
-  .slicer-clear { border: none; background: #eef3f9; color: #173a5e; border-radius: 999px; padding: calc(2px * var(--slicer-scale, 1)) calc(8px * var(--slicer-scale, 1)); font-size: calc(11px * var(--slicer-scale, 1)); font-weight: 600; cursor: pointer; flex: none; }
+  .slicer-clear { box-sizing: border-box; white-space: nowrap; border: none; background: #eef3f9; color: #173a5e; border-radius: 999px; padding: calc(2px * var(--slicer-scale, 1)) calc(8px * var(--slicer-scale, 1)); font-size: calc(11px * var(--slicer-scale, 1)); font-weight: 600; cursor: pointer; flex: none; }
   .slicer-clear:disabled { opacity: .55; cursor: default; }
   /* Data-point buttons: available to keyboard/AT, visible on focus. */
   .point-buttons { position: absolute; left: 4px; bottom: 4px; display: flex; flex-wrap: wrap; gap: 4px; max-width: calc(100% - 8px); }
   .point-btn { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 1px solid #f0b27a; background: #fff4e8; color: #9a4a00; border-radius: 999px; padding: 2px 10px; font-size: 11px; cursor: pointer; }
   .point-btn:focus-visible { position: static; width: auto; height: auto; clip-path: none; }
   .slicer-empty { font-size: calc(12px * var(--slicer-scale, 1)); font-weight: 500; text-transform: none; letter-spacing: 0; }
-  .slicer select, .range-row input, .range-row select { padding: calc(4px * var(--slicer-scale, 1)) calc(7px * var(--slicer-scale, 1)); border: 1px solid #cbd8e6; border-radius: 8px; background: #fff; font-size: calc(12px * var(--slicer-scale, 1)); color: #173a5e; min-width: 0; }
+  .slicer select, .range-row input, .range-row select { box-sizing: border-box; padding: calc(4px * var(--slicer-scale, 1)) calc(7px * var(--slicer-scale, 1)); border: 1px solid #cbd8e6; border-radius: 8px; background: #fff; font-size: calc(12px * var(--slicer-scale, 1)); color: #173a5e; min-width: 0; }
   .range-row { display: flex; align-items: center; gap: calc(6px * var(--slicer-scale, 1)); flex-wrap: wrap; }
   .range-row input, .range-row select { flex: 1; width: 100%; }
   .relative-slicer { gap: 5px; }
   .relative-slicer .slicer-label { white-space: nowrap; font-size: calc(10px * var(--slicer-scale, 1)); letter-spacing: .03em; }
   .relative-slicer .range-row input[type='number'] { flex: 0 1 calc(52px * var(--slicer-scale, 1)); }
   .slicer-actions { display: flex; gap: 6px; margin-left: auto; flex: none; }
-  .slicer-actions button { padding: calc(3px * var(--slicer-scale, 1)) calc(11px * var(--slicer-scale, 1)); border: none; border-radius: 8px; background: #f97316; color: #fff; font-size: calc(12px * var(--slicer-scale, 1)); font-weight: 600; cursor: pointer; }
+  .slicer-actions button { box-sizing: border-box; white-space: nowrap; padding: calc(3px * var(--slicer-scale, 1)) calc(11px * var(--slicer-scale, 1)); border: none; border-radius: 8px; background: #f97316; color: #fff; font-size: calc(12px * var(--slicer-scale, 1)); font-weight: 600; cursor: pointer; }
   .slicer-actions button.ghost { background: #eef3f9; color: #173a5e; }
   .slicer-actions button:disabled { opacity: .55; cursor: default; }
   .include-today { display: flex; align-items: center; gap: calc(6px * var(--slicer-scale, 1)); font-size: calc(12px * var(--slicer-scale, 1)); text-transform: none; letter-spacing: 0; }
   .text-visual { margin: 0; font-size: 13px; line-height: 1.35; font-weight: 600; color: #173a5e; white-space: pre-wrap; overflow: hidden; max-height: 100%; }
   /* The island measures its real host and fits the card itself; the old
      padding-bottom + rotated-label hacks shrank/offset every chart. */
+  /* Dual-thumb range slider (viewer): track + filled span + two native
+     thumbs. Height is reserved even while bounds hydrate. */
+  .range-slicer { gap: calc(3px * var(--slicer-scale, 1)); }
+  .range-slider { position: relative; flex: none; height: calc(18px * var(--slicer-scale, 1)); margin: 0 calc(7px * var(--slicer-scale, 1)); }
+  .range-track { position: absolute; left: 0; right: 0; top: 50%; height: calc(3px * var(--slicer-scale, 1)); transform: translateY(-50%); border-radius: 999px; background: linear-gradient(to right, #d7e2ee var(--lo, 0%), #f97316 var(--lo, 0%), #f97316 var(--hi, 100%), #d7e2ee var(--hi, 100%)); }
+  .range-slider-empty .range-track { background: #e3ebf3; }
+  .range-thumb { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; appearance: none; -webkit-appearance: none; background: transparent; pointer-events: none; }
+  .range-thumb::-webkit-slider-runnable-track { background: transparent; }
+  .range-thumb::-moz-range-track { background: transparent; }
+  .range-thumb::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; pointer-events: auto; width: calc(14px * var(--slicer-scale, 1)); height: calc(14px * var(--slicer-scale, 1)); border-radius: 50%; background: #fff; border: calc(2px * var(--slicer-scale, 1)) solid #f97316; cursor: grab; box-shadow: 0 1px 4px rgba(15, 53, 86, .25); }
+  .range-thumb::-moz-range-thumb { pointer-events: auto; width: calc(11px * var(--slicer-scale, 1)); height: calc(11px * var(--slicer-scale, 1)); border-radius: 50%; background: #fff; border: calc(2px * var(--slicer-scale, 1)) solid #f97316; cursor: grab; }
+  .range-thumb:focus-visible { outline: 2px solid #f97316; outline-offset: 2px; border-radius: 999px; }
+  /* Short card (Acme Year/Region, 64px at fit scale): one whole pill
+     row, the rest scrolls — a half-visible second row read as clipped
+     pills. The title keeps its room: Clear all shortens to Clear. */
+  .clear-short { display: none; }
+  .card.slicer-short .clear-long, .card.slicer-narrow .clear-long { display: none; }
+  .card.slicer-short .clear-short, .card.slicer-narrow .clear-short { display: inline; }
+  .card.slicer-short { padding: calc(4px * var(--slicer-scale, 1)) calc(7px * var(--slicer-scale, 1)); }
+  .card.slicer-short .slicer-options { flex: none; height: calc(21px * var(--slicer-scale, 1)); padding-bottom: 1px; }
+  .card.slicer-short .slicer-head { gap: calc(5px * var(--slicer-scale, 1)); }
+  .card.slicer-short .apply-btn { display: none; }
+  .card.slicer-short .range-row input { padding-top: calc(2px * var(--slicer-scale, 1)); padding-bottom: calc(2px * var(--slicer-scale, 1)); }
   /* Mobile viewer (390px): tighter padding, title and page name stack
      instead of running off the right edge, and every stacked card /
      slicer control is capped at the board width (no horizontal clip). */

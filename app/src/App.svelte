@@ -46,7 +46,7 @@
   import TmdlView from './components/views/TmdlView.svelte'
   import * as ai from './lib/ai'
   import * as backend from './lib/backend'
-  import { AutosaveGate, ReadingStateTracker, TrailingRunner, draftRestoreForShow, readingStateSignature, selectionSignature } from './lib/autosave'
+  import { AutosaveGate, ReadingStateTracker, TrailingRunner, documentIdentity, draftSlotForDocument, parseDraftRegistry, readingStateSignature, restorePathForBoot, reusableDraftDir, selectionSignature, upsertDraftSlot, type DraftSlot } from './lib/autosave'
   import { clearPqSteps, migratePqSteps } from './lib/powerQuery'
   import { dashboardSlug, isWeb, newDraftDir, publishDashboard, renameDashboard, setEditMode } from './lib/web'
   import { swalConfirm, swalInfo, swalPrompt, swalToast } from './lib/swal'
@@ -1106,21 +1106,24 @@
       undoTimeline.clear()
       timelineVersion++
       // A reload must reopen the document on screen, not the last
-      // auto-saved draft of a document opened before it.
-      try {
-        const restore = draftRestoreForShow({
-          isWeb,
-          publishedSlug,
-          path: summary.path,
-          draftDir: localStorage.getItem(DRAFT_DIR_KEY),
-        })
-        if (restore) {
-          if (restore.restorePath) localStorage.setItem(DRAFT_PATH_KEY, restore.restorePath)
-          else localStorage.removeItem(DRAFT_PATH_KEY)
-          if (restore.clearDraftDir) localStorage.removeItem(DRAFT_DIR_KEY)
+      // auto-saved draft of a document opened before it. Each
+      // document owns a draft slot keyed by its identity: showing
+      // this one points the reload at its slot and leaves every
+      // other document's draft (an Excel import's folder, say)
+      // untouched for when it is reopened.
+      if (isWeb && !publishedSlug) {
+        try {
+          const identity = documentIdentity({ publishedSlug, path: summary.path, docId: summary.docId })
+          const registry = readDraftRegistry()
+          const slot = draftSlotForDocument(registry, identity, summary.path)
+          const fileBacked = /[/\\]/.test(summary.path)
+          writeDraftSlot(identity, {
+            path: fileBacked ? summary.path : (slot?.path ?? null),
+            dir: slot?.dir ?? null,
+          })
+        } catch {
+          // Storage blocked: reload falls back to the welcome screen.
         }
-      } catch {
-        // Storage blocked: reload falls back to the welcome screen.
       }
     }
     // The user already chose to save or discard the previous document's edits (`confirmDiscard`).
@@ -1237,8 +1240,6 @@
       showDocument(opened.value)
       activeView = 'report'
       if (isWeb && !publishedSlug) {
-        localStorage.removeItem(DRAFT_DIR_KEY)
-        localStorage.removeItem(DRAFT_PATH_KEY)
         savedAt = ''
         saveError = ''
       }
@@ -1289,9 +1290,12 @@
     undoTimeline.clear()
     timelineVersion++
     if (isWeb && !publishedSlug) {
-      // Closed means closed: a reload must not reopen it from the draft slot.
+      // Closed means closed: a reload must not reopen it. The
+      // per-document slots stay, so reopening it from Recent still
+      // finds its own draft folder.
       try {
         localStorage.removeItem(DRAFT_PATH_KEY)
+        localStorage.removeItem(DRAFT_IDENTITY_KEY)
       } catch {
         // Storage blocked: nothing was remembered either.
       }
@@ -1401,6 +1405,8 @@
     status = { message: label, isError: false }
     undoTimeline.push({ kind: 'doc', label })
     timelineVersion++
+    autosaveGate.edited(docId)
+    scheduleAutosave()
     await refreshHistory()
     return result.value.diagram
   }
@@ -1495,6 +1501,16 @@
    * stepHistory, not here. */
   async function afterEdit(source: 'edit' | 'undo' | 'redo' | 'save' = 'edit', label?: string) {
     if (!doc) return
+    // The edit is already applied in the backend: schedule its
+    // auto-save now, not after the views reload. The reload can be
+    // superseded by a newer one (an edit made during an auto-save's
+    // own afterEdit('save'), say) and the early return below then
+    // dropped the schedule entirely — the page/slicer/Power Query
+    // edit was never written and a reload lost it. The debounce and
+    // the fresh dirty check in autosave() keep this from writing a
+    // clean document.
+    autosaveGate.edited(doc.summary.docId)
+    scheduleAutosave()
     if (source === 'edit') {
       undoTimeline.push({ kind: 'doc', label })
       timelineVersion++
@@ -1513,10 +1529,16 @@
     if (docId !== doc?.summary.docId) return
     // A newer edit's reload started while this one read: its views are
     // the latest, and applying these would repaint the previous step
-    // (bound fields, wells, canvas) until the next action.
-    if (!viewReloads.isCurrent(mine)) return
+    // (bound fields, wells, canvas) until the next action. The edit
+    // itself still needs its auto-save (scheduled above; re-arm here
+    // in case the newer reload was a save that already wrote).
+    if (!viewReloads.isCurrent(mine)) {
+      scheduleAutosave()
+      return
+    }
     if (!views.ok) {
       fail(views.error)
+      scheduleAutosave()
       return
     }
     backend.setCurrent(views.value)
@@ -1570,6 +1592,9 @@
   /** Reading state (slicer selections, changed filters) not yet saved
    * with the file: a selection-only change auto-saves too. */
   const readingTracker = new ReadingStateTracker()
+  /** Dashboard interactions, counted so each one is a distinct
+   * reading-state change for the tracker (see markDirty). */
+  let dashboardInteractSeq = 0
   // Reader state (slicer/filter selections) per page: the first render is
   // the saved baseline; a later change is unsaved reader state that
   // auto-save must persist even though the document itself is not dirty,
@@ -1603,6 +1628,41 @@
   let saveError = $state('')
   const DRAFT_DIR_KEY = 'powerbin.draftDir'
   const DRAFT_PATH_KEY = 'powerbin.draftPath'
+  const DRAFT_REGISTRY_KEY = 'powerbin.drafts'
+  const DRAFT_IDENTITY_KEY = 'powerbin.draftIdentity'
+  const DRAFT_DIR_OWNER_KEY = 'powerbin.draftDirOwner'
+
+  function readDraftRegistry() {
+    try {
+      return parseDraftRegistry(localStorage.getItem(DRAFT_REGISTRY_KEY))
+    } catch {
+      return {}
+    }
+  }
+
+  /** Records `identity`'s draft slot and points the reload at it; the
+   * legacy keys mirror the slot for older builds. Other documents'
+   * slots are never touched. */
+  function writeDraftSlot(identity: string, slot: DraftSlot) {
+    const registry = upsertDraftSlot(readDraftRegistry(), identity, slot)
+    localStorage.setItem(DRAFT_REGISTRY_KEY, JSON.stringify(registry))
+    localStorage.setItem(DRAFT_IDENTITY_KEY, identity)
+    if (slot.path) localStorage.setItem(DRAFT_PATH_KEY, slot.path)
+    else localStorage.removeItem(DRAFT_PATH_KEY)
+    if (slot.dir) {
+      localStorage.setItem(DRAFT_DIR_KEY, slot.dir)
+      localStorage.setItem(DRAFT_DIR_OWNER_KEY, identity)
+    } else {
+      localStorage.removeItem(DRAFT_DIR_KEY)
+      localStorage.removeItem(DRAFT_DIR_OWNER_KEY)
+    }
+  }
+
+  function currentDraftIdentity(): string | null {
+    return doc
+      ? documentIdentity({ publishedSlug, path: doc.summary.path, docId: doc.summary.docId })
+      : null
+  }
   function scheduleAutosave() {
     if (!isWeb || viewMode || isSample || !doc) return
     if (autosaveTimer) clearTimeout(autosaveTimer)
@@ -1630,6 +1690,21 @@
     persistSkippedWarned = message
     toast('warning', message)
   }
+  /** Whether the backend document has unsaved edits, read fresh: the
+   * shown `history` can be a stale clean answer from before the edit
+   * (its refresh races the edit's), and trusting it skipped the
+   * auto-save of a page/Power Query edit until the next edit — a
+   * reload in between lost it. Falls back to the shown history when
+   * the read fails. */
+  async function documentDirty(): Promise<boolean> {
+    const result = await backend.history()
+    if (result.ok) {
+      if (editing.acceptHistory(history, result.value)) history = result.value
+      return result.value.dirty
+    }
+    return history?.dirty ?? false
+  }
+
   async function autosave() {
     if (!doc || isSample) return
     // A manual save in flight: wait it out, then re-check dirtiness
@@ -1637,7 +1712,8 @@
     while (saving) await new Promise((r) => setTimeout(r, 100))
     if (!doc) return
     const docId = doc.summary.docId
-    if (history && !history.dirty && !readingTracker.isDirty && !selectionDirty) return
+    if (!(await documentDirty()) && !readingTracker.isDirty && !selectionDirty) return
+    if (docId !== doc?.summary.docId) return
     if (!publishedSlug) return autosaveDraft()
     saving = true
     const sigAtStart = selectionSnapshot()
@@ -1683,8 +1759,11 @@
     if (okSaved) {
       // A selection made during the write was not in it: it stays
       // dirty and auto-saves again instead of vanishing on reload.
+      // So does a document edit made during the write, whose own
+      // schedule the write may have superseded.
       if (readingTracker.markSaved(readingSigAtStart)) scheduleAutosave()
       noteSelectionSaved(sigAtStart)
+      if (await documentDirty()) scheduleAutosave()
       warnPersistSkipped(persistSkipped)
       saveError = ''
       savedAt = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
@@ -1704,8 +1783,14 @@
 
   /** Auto-save an unpublished web document into its server draft. */
   async function autosaveDraft() {
-    if (!doc || saving) return
+    if (!doc) return
+    // A save in flight: wait it out instead of dropping this write
+    // (a manual Save during an auto-save reported success while the
+    // draft was never written).
+    while (saving) await new Promise((r) => setTimeout(r, 100))
+    if (!doc) return
     const docId = doc.summary.docId
+    const identity = currentDraftIdentity()
     const sigAtStart = selectionSnapshot()
     const readingSigAtStart = readingTracker.signature
     saving = true
@@ -1720,18 +1805,33 @@
         // kept) — converting a PBIX draft to PBIP would drop its data.
         const r = await backend.save(true)
         if (!r.ok) failure = r.error
-        else localStorage.setItem(DRAFT_PATH_KEY, doc.summary.path)
-      } else {
-        let dir = localStorage.getItem(DRAFT_DIR_KEY)
-        if (!dir) {
-          dir = await newDraftDir()
-          localStorage.setItem(DRAFT_DIR_KEY, dir)
+        else if (identity) {
+          const slot = draftSlotForDocument(readDraftRegistry(), identity, doc.summary.path)
+          writeDraftSlot(identity, { path: doc.summary.path, dir: slot?.dir ?? null })
         }
+      } else {
+        // Only this document's own draft folder may be reused: the
+        // shared slot let a converting PBIX write its project into
+        // the Excel draft's folder and overwrite it.
+        const slot = identity
+          ? draftSlotForDocument(readDraftRegistry(), identity, doc.summary.path)
+          : null
+        let dir = identity
+          ? reusableDraftDir({
+              identity,
+              path: doc.summary.path,
+              slot,
+              legacyDir: localStorage.getItem(DRAFT_DIR_KEY),
+              legacyOwner: localStorage.getItem(DRAFT_DIR_OWNER_KEY),
+            })
+          : null
+        if (!dir) dir = await newDraftDir()
+        if (identity) writeDraftSlot(identity, { path: slot?.path ?? null, dir })
         const r = await backend.saveAs(dir, true)
         if (!r.ok) failure = r.error
         else {
           const pbip = `${r.value.projectDir.replace(/[\\/]+$/, '')}/${r.value.pbipFile}`
-          localStorage.setItem(DRAFT_PATH_KEY, pbip)
+          if (identity) writeDraftSlot(identity, { path: pbip, dir })
           // The document is a PBIP project now; refresh its summary.
           saving = false
           await afterEdit('save')
@@ -1752,6 +1852,8 @@
       savedAt = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       status = { message: `Saved draft ${savedAt}`, isError: false }
       await documentSaved()
+      // An edit made during the write was not in it.
+      if (docId === doc?.summary.docId && (await documentDirty())) scheduleAutosave()
     } else {
       const clean = autosaveErrorMessage(failure)
       const changed = clean !== saveError
@@ -3149,8 +3251,11 @@
     }
     const saved = result.value
     if (isWeb && !publishedSlug) {
-      localStorage.setItem(DRAFT_DIR_KEY, folder)
-      localStorage.setItem(DRAFT_PATH_KEY, `${saved.projectDir.replace(/[\\/]+$/, '')}/${saved.pbipFile}`)
+      const identity = documentIdentity({ publishedSlug, path: summary.path, docId: summary.docId })
+      writeDraftSlot(identity, {
+        path: `${saved.projectDir.replace(/[\\/]+$/, '')}/${saved.pbipFile}`,
+        dir: folder,
+      })
     }
     if (readingTracker.markSaved(readingSigAtStart)) scheduleAutosave()
     noteSelectionSaved(selectionSigAtStart)
@@ -3517,7 +3622,16 @@
     const selectionSig = selectionSignature(dto.selections, dto.effectiveFilters)
     const previousSig = selectionLatest.get(selectionKey)
     selectionLatest.set(selectionKey, selectionSig)
-    if (!selectionBaseline.has(selectionKey)) selectionBaseline.set(selectionKey, selectionSig)
+    // The baseline is the saved state, so only a default render may
+    // set it. A first observed render that is already non-default
+    // (a range set before this page was ever rendered here, a render
+    // dropped by the load gate) baselined the change as saved and a
+    // reload lost it; an empty baseline keeps it dirty until a write
+    // actually includes it.
+    if (!selectionBaseline.has(selectionKey)) {
+      selectionBaseline.set(selectionKey, dto.isDefault ? selectionSig : '')
+      if (refreshSelectionDirty()) scheduleAutosave()
+    }
     // Only a changed signature schedules: re-scheduling on every
     // scroll render would push the debounce out forever.
     else if (previousSig !== selectionSig && refreshSelectionDirty()) scheduleAutosave()
@@ -4269,8 +4383,10 @@
     const flushOnHide = () => {
       if (!isWeb || viewMode || isSample || !doc) return
       if (autosaveTimer) { clearTimeout(autosaveTimer); autosaveTimer = null }
-      if (history?.dirty || readingTracker.isDirty || selectionDirty)
-        void autosaveGate.track(requestAutosave())
+      // Always ask: autosave re-reads dirtiness fresh, while the
+      // shown history can be stale-clean over an edit still in the
+      // debounce — gating on it here lost that edit on reload.
+      void autosaveGate.track(requestAutosave())
     }
     window.addEventListener('pagehide', flushOnHide)
     // Tab hidden (switch, minimise, mobile background): flush now
@@ -4334,7 +4450,11 @@
           const startup = await backend.startupPath()
           if (startup && !disposed && openSeq === restoreSeq) await openPath(startup)
           else if (isWeb && !publishedSlug && !disposed && openSeq === restoreSeq) {
-            const draft = localStorage.getItem(DRAFT_PATH_KEY)
+            const draft = restorePathForBoot({
+              registry: readDraftRegistry(),
+              lastIdentity: localStorage.getItem(DRAFT_IDENTITY_KEY),
+              legacyPath: localStorage.getItem(DRAFT_PATH_KEY),
+            })
             if (draft) {
               await openPath(draft)
               if (doc) status = { message: 'Reopened your saved draft', isError: false }
@@ -4589,7 +4709,7 @@
       {:else}
         {#key doc.summary.docId}
           {#if activeView === 'report' && (viewMode || mobileLayout) && report && page}
-            <DashboardView {report} {page} title={publishedTitle ?? displayDocName(doc.summary.fileName)} generation={dataVersion} oninteract={() => { dataVersion += 1; if (readingTracker.markDirty() && doc) { autosaveGate.edited(doc.summary.docId); scheduleAutosave() } }} {zoomMode} {zoomPercent} onzoom={(p) => (effectiveZoom = p)} mobile={mobileLayout} {defaultFidelity} />
+            <DashboardView {report} {page} title={publishedTitle ?? displayDocName(doc.summary.fileName)} generation={dataVersion} oninteract={() => { dataVersion += 1; if (readingTracker.markDirty('', String(++dashboardInteractSeq)) && doc) { autosaveGate.edited(doc.summary.docId); scheduleAutosave() } }} {zoomMode} {zoomPercent} onzoom={(p) => (effectiveZoom = p)} mobile={mobileLayout} {defaultFidelity} />
           {:else if activeView === 'report'}
             <ReportView
               {report}

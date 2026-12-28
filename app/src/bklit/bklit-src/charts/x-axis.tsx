@@ -83,6 +83,8 @@ interface XAxisLabelProps {
   color: string | undefined;
   animatePosition: boolean;
   className: string | undefined;
+  /** Container width: edge labels clamp inside the card. */
+  containerWidth?: number;
 }
 
 // Memoised on its resolved opacity / color: a pointer move re-renders only
@@ -94,12 +96,18 @@ const XAxisLabel = memo(function XAxisLabel({
   color,
   animatePosition,
   className,
+  containerWidth,
 }: XAxisLabelProps) {
+  const half = label.length * 3.6;
+  const clampedX =
+    containerWidth && containerWidth > half * 2 + 4
+      ? Math.min(containerWidth - half - 2, Math.max(half + 2, x))
+      : x;
   return (
     <div
       className="absolute"
       style={{
-        left: x,
+        left: clampedX,
         bottom: 12,
         width: 0,
         display: "flex",
@@ -698,6 +706,7 @@ const XAxisInner = memo(function XAxisInner({
     <div className="pointer-events-none absolute inset-0" data-slot="x-axis">
       {labelsToShow.map((item) => (
         <XAxisLabel
+          containerWidth={width}
           animatePosition={xDomain == null}
           className={labelClassName}
           color={

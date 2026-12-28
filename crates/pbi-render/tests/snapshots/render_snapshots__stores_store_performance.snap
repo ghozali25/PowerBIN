@@ -3,7 +3,7 @@ source: crates/pbi-render/tests/render_snapshots.rs
 expression: text
 ---
 Acme Outfitters - Stores / Store Performance (FitToPage, 1280×720, 14 visuals)
-page svg: 106070 bytes, fnv1a 62cf713899e63347
+page svg: 106070 bytes, fnv1a e2910a2d6df3efaf
 
 9b2792b8239b52dc5cbc shape 1280×64 at (0, 0): svg db72110097218115, 0 data points
 
@@ -21,7 +21,7 @@ ba3b1b7c5a9cede8452c slicer 240×64 at (24, 76): svg e18372f946dca89e, 0 data po
   | Region
   | West
 
-6aecd77deab2cb76c2e5 slicer 240×64 at (24, 148): svg 37d5a875feebe35c, 0 data points
+6aecd77deab2cb76c2e5 slicer 240×64 at (24, 148): svg b8eee23a5f9db91c, 0 data points
   | Order date
   | 2025-01-01
   | 2025-12-31

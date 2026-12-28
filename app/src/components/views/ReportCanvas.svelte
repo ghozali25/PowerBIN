@@ -1146,6 +1146,11 @@
 
   const rangeSlicers = $derived((shownPage?.interactions ?? []).flatMap((i) => (i.range ? [{ visual: i.visual, range: i.range }] : [])))
   const relativeSlicers = $derived((shownPage?.interactions ?? []).flatMap((i) => (i.relative ? [{ visual: i.visual, rel: i.relative }] : [])))
+  /** Slider ends a range slicer shows, from its boxes (Before: high only,
+   *  After/Single: low only). Handles render from this, not from inside
+   *  the box loop, so a missing box can never take the slider with it. */
+  const rangeEndsFor = (r: RangeOut): Array<'low' | 'high'> =>
+    r.single || (r.lowBox && !r.highBox) ? ['low'] : r.highBox && !r.lowBox ? ['high'] : ['low', 'high']
   /** A handle being dragged (or stepped with the keyboard) and its value. */
   let drag = $state<{ visual: string; which: 'low' | 'high'; value: number } | null>(null)
 
@@ -1612,28 +1617,31 @@
               }}
               onclick={(e) => e.stopPropagation()}
             />
-            {@const t = r.track}
-            {#if t && v != null && r.min != null && r.max != null}
-              <div
-                class="chrome-control range-handle" aria-disabled={readOnly}
-                class:dragging={drag?.visual === visual && drag.which === which}
-                role="slider"
-                tabindex="0"
-                aria-label={r.single ? 'Value' : which === 'low' ? 'Range start' : 'Range end'}
-                aria-valuemin={r.min}
-                aria-valuemax={r.max}
-                aria-valuenow={v}
-                aria-valuetext={rangeText(r, v)}
-                style:left={px(handleX(r, v) - chromeUnits(7))}
-                style:top={px(t.y + t.height / 2 - chromeUnits(7))}
-                onpointerdown={(e) => handleDown(e, visual, which, r)}
-                onpointermove={(e) => handleMove(e, r)}
-                onpointerup={(e) => handleUp(e, r)}
-                onpointercancel={() => (drag = null)}
-                onkeydown={(e) => handleKey(e, visual, which, r)}
-                onclick={(e) => e.stopPropagation()}
-              ></div>
-            {/if}
+          {/if}
+        {/each}
+        {#each rangeEndsFor(r) as which (which)}
+          {@const v = handleValue(visual, r, which)}
+          {@const t = r.track}
+          {#if t && v != null && r.min != null && r.max != null}
+            <div
+              class="chrome-control range-handle" aria-disabled={readOnly}
+              class:dragging={drag?.visual === visual && drag.which === which}
+              role="slider"
+              tabindex="0"
+              aria-label={r.single ? 'Value' : which === 'low' ? 'Range start' : 'Range end'}
+              aria-valuemin={r.min}
+              aria-valuemax={r.max}
+              aria-valuenow={v}
+              aria-valuetext={rangeText(r, v)}
+              style:left={px(handleX(r, v) - chromeUnits(7))}
+              style:top={px(t.y + t.height / 2 - chromeUnits(7))}
+              onpointerdown={(e) => handleDown(e, visual, which, r)}
+              onpointermove={(e) => handleMove(e, r)}
+              onpointerup={(e) => handleUp(e, r)}
+              onpointercancel={() => (drag = null)}
+              onkeydown={(e) => handleKey(e, visual, which, r)}
+              onclick={(e) => e.stopPropagation()}
+            ></div>
           {/if}
         {/each}
       {/each}

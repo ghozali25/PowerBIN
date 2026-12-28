@@ -133,7 +133,7 @@ function Measure({ children }: { children: (w: number, h: number) => React.React
  * (measured width < 480): legend moves below the chart and wraps, the
  * chart shrinks to the remaining height. */
 function SquareLegend({ legend, legendCount, children }: {
-  legend?: React.ReactNode | ((layout: "side" | "bottom") => React.ReactNode);
+  legend?: React.ReactNode | ((layout: "side" | "bottom" | "compact") => React.ReactNode);
   legendCount?: number;
   children: (size: number) => React.ReactNode;
 }) {
@@ -161,7 +161,12 @@ function SquareLegend({ legend, legendCount, children }: {
             <div style={{ width: size, height: size, flexShrink: 0 }}>{children(size)}</div>
             {legend ? (
               <div style={{ width: legendW, flexShrink: 0, minWidth: 0, maxHeight: "100%", overflowY: "auto" }}>
-                {typeof legend === "function" ? legend("side") : legend}
+                {/* Two-line rows need ~36px each: with many categories
+                    they crowded/clipped at the card bottom, so dense
+                    legends switch to compact one-line rows. */}
+                {typeof legend === "function"
+                  ? legend((legendCount ?? 0) * 36 > h ? "compact" : "side")
+                  : legend}
               </div>
             ) : null}
           </div>
@@ -177,15 +182,16 @@ function SideLegend({ items, progress, hoveredIndex, onHoverChange, format, layo
   hoveredIndex?: number | null;
   onHoverChange?: (index: number | null) => void;
   format?: (value: number) => string;
-  layout?: "side" | "bottom";
+  layout?: "side" | "bottom" | "compact";
 }) {
   const bottom = layout === "bottom";
+  const compactRow = bottom || layout === "compact";
   return (
     <Legend items={items as any} hoveredIndex={hoveredIndex} onHoverChange={onHoverChange}
       className={bottom ? "!flex-row !flex-wrap justify-center gap-x-3 gap-y-1" : "!gap-0.5"}>
       <LegendItem className="!px-1.5 !py-0.5">
         {/* One compact line per row: marker + label + value + share. */}
-        {bottom ? (
+        {compactRow ? (
           <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
             <LegendMarker className="h-2.5 w-2.5 shrink-0" />
             <LegendLabel className="min-w-0 flex-1 truncate text-xs font-medium" />
@@ -271,7 +277,7 @@ function Pie({ d, design }: { d: Data; design: string }) {
   };
   const showLegend = Boolean(realRows) || design === "Labels";
   const legend = showLegend
-    ? (layout: "side" | "bottom") => (
+    ? (layout: "side" | "bottom" | "compact") => (
         <SideLegend layout={layout} items={data.map((x) => ({ ...x, maxValue: total }))}
           hoveredIndex={hover} onHoverChange={setHover} format={fmt} />
       )
@@ -333,7 +339,7 @@ function RingView({ d, design }: { d: Data; design: string }) {
   const max = Math.max(...rows.map((r) => r[1]), 1);
   const total = rows.reduce((a, r) => a + r[1], 0) || 1;
   const data = rows.map(([label, value, sourceIndex], i) => ({
-    label: label.replace(/^category\s*/i,"Cat "), value, maxValue: max, sourceIndex, color: label === "Other" && !realRows ? "#94a3b8" : colCycle(i),
+    label: label.trim() || "(Blank)", value, maxValue: max, sourceIndex, color: label === "Other" && !realRows ? "#94a3b8" : colCycle(i),
   }));
   const wanted = design === "Thin" ? 6 : design === "Thick" ? 22 : 14;
   const fmt = (v: number) => {
@@ -832,7 +838,7 @@ function SunburstReal({ d, design }: { d: Data; design: string }) {
   const centre = centreDisplay(d, 0, centreValue);
   const share = hoverMeta ? (hoverMeta.weight / real.weightTotal) * 100 : null;
   const legendArcOfGroup = groups.map((_, gi) => meta.findIndex((m) => m.group === gi && m.depth === 1));
-  const legend = (layout: "side" | "bottom") => (
+  const legend = (layout: "side" | "bottom" | "compact") => (
     <SideLegend layout={layout}
       items={groups.map((g, gi) => ({ label: g.name, value: g.value, maxValue: real.weightTotal, color: colCycle(gi) }))}
       hoveredIndex={hoverMeta ? hoverMeta.group : null}

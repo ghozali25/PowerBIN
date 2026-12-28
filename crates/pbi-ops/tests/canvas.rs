@@ -2008,6 +2008,67 @@ async fn reading_state_is_saved_with_the_report() {
     assert!(err.message.contains("persistent filters"), "{err:?}");
 }
 
+/// A range ("Between") selection persists like a categorical one:
+/// `report.state.persist` writes its condition, a save keeps it, and
+/// reopening restores the bounds (round 13: zoom fit survived a
+/// reload while the range selection did not).
+#[tokio::test(flavor = "multi_thread")]
+async fn range_selection_is_saved_with_the_report() {
+    let dir = tmp_dir("pbi-ops-range-persist-");
+    let pbip = mini_pbip(dir.path());
+    write_visual(
+        dir.path(),
+        "overview",
+        "amount",
+        false,
+        json!({"visualType": "slicer", "query": {"queryState": {"Values": {"projections": [{
+            "field": {"Column": {"Expression": {"SourceRef": {"Entity": "Sales"}}, "Property": "Amount"}},
+            "queryRef": "Sales.Amount", "nativeQueryRef": "Amount", "active": true
+        }]}}}}),
+    );
+    let r = Runner::new();
+    let doc = r.open(json!({"path": pbip})).await;
+    r.run("canvas.render", json!({"docId": doc})).await;
+    let set = r
+        .run(
+            "canvas.setRange",
+            json!({"docId": doc, "visual": "amount", "low": 1, "high": 10}),
+        )
+        .await;
+    assert_eq!(
+        set["selections"][0]["summary"], "is between 1 and 10",
+        "{set}"
+    );
+    assert_eq!(set["isDefault"], false, "{set}");
+    let out = r.run("report.state.persist", json!({"docId": doc})).await;
+    assert_eq!(out["visuals"], json!(["amount"]), "{out}");
+    assert_eq!(out["skipped"], json!([]), "{out}");
+    r.run("doc.save", json!({"docId": doc})).await;
+
+    let reopened = r.open(json!({"path": pbip})).await;
+    let page = r.run("canvas.render", json!({"docId": reopened})).await;
+    assert_eq!(
+        page["isDefault"], true,
+        "the range is the saved state now: {page}"
+    );
+    let selection = page["selections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["visual"] == "amount")
+        .expect("the restored range selection");
+    assert_eq!(selection["summary"], "is between 1 and 10", "{selection}");
+    let slicer = page["interactions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["visual"] == "amount")
+        .unwrap();
+    assert_eq!(slicer["range"]["low"].as_f64(), Some(1.0), "{slicer}");
+    assert_eq!(slicer["range"]["high"].as_f64(), Some(10.0), "{slicer}");
+    assert!(page["svg"].as_str().unwrap().contains(">55<"), "{page}");
+}
+
 /// Dropdown slicer: first button click opens, item clicks (isolate, then
 /// Ctrl-add, then Select all) and plain re-renders keep it open; only
 /// closePopups (Esc / click outside in the app) closes it.

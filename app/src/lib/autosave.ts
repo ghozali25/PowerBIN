@@ -106,9 +106,17 @@ export class ReadingStateTracker {
     // with, selected slicer included: treating a non-default saved
     // selection (South) as a fresh change scheduled an auto-save of a
     // state nobody changed, and that write raced the reader's next
-    // click. A dashboard interaction marked dirty before any render
-    // is a real change and keeps its dirty flag.
-    if (entry.saved === null && !entry.dirty) {
+    // click. `isDefault` is the backend's word for that (state equals
+    // the saved initial state, saved selection included), so only a
+    // default first render may become the baseline. A non-default
+    // first render means the reader already changed something before
+    // this page was ever observed (a range set in the dashboard
+    // surface, a render dropped by the load gate): baselining it
+    // marked the change saved sight unseen and a reload lost it —
+    // the range-slicer variant of the categorical bug. A dashboard
+    // interaction marked dirty before any render likewise keeps its
+    // dirty flag.
+    if (entry.saved === null && !entry.dirty && isDefault) {
       entry.saved = signature
       entry.scheduled = signature
       return false
@@ -124,11 +132,27 @@ export class ReadingStateTracker {
     return true
   }
 
-  /** A selection changed outside the canvas renders (dashboard). */
-  markDirty(pageKey = ''): boolean {
+  /**
+   * A selection changed outside the canvas renders (dashboard).
+   * `signature` identifies this change (a counter is enough): without
+   * it, a second change made while the first auto-save was still in
+   * flight neither scheduled another save nor survived `markSaved` —
+   * the write that started before it marked the page saved and the
+   * newer range/list selection vanished on reload. With a signature,
+   * each change is a new current state: it schedules, and a write
+   * whose snapshot predates it leaves the page dirty.
+   */
+  markDirty(pageKey = '', signature?: string): boolean {
     const entry = this.page(pageKey)
-    if (entry.dirty) return false
+    if (signature === undefined) {
+      if (entry.dirty) return false
+      entry.dirty = true
+      return true
+    }
+    entry.current = signature
     entry.dirty = true
+    if (signature === entry.scheduled) return false
+    entry.scheduled = signature
     return true
   }
 
@@ -257,4 +281,138 @@ export function draftRestoreForShow(input: {
     restorePath: fileBacked ? input.path : null,
     clearDraftDir: !!input.draftDir && !inDraftDir,
   }
+}
+
+/* ------------------------------------------------------------------ */
+/* Per-document draft slots (round 13): the draft keys used to be one  */
+/* global slot — one draft folder, one restore path — shared by every */
+/* document. An Excel import auto-saved into that folder; opening a   */
+/* PBIX then claimed the slot, and a PBIX that needed converting     */
+/* (bare path, no in-place save) auto-saved INTO the Excel draft     */
+/* folder, overwriting its project. Reload then restored whichever   */
+/* document wrote last, or a folder whose files were a mix. Each     */
+/* document now owns a slot keyed by its identity; the legacy keys   */
+/* remain only as a pointer to the document on screen.               */
+/* ------------------------------------------------------------------ */
+
+/** One document's server draft: where it reopens from, and the folder
+ * a converting auto-save writes its PBIP project into. */
+export interface DraftSlot {
+  path: string | null
+  dir: string | null
+}
+
+export type DraftRegistry = Record<string, DraftSlot>
+
+/**
+ * The identity a draft slot is keyed by: the published slug, else the
+ * file path of a file-backed document, else the session document id.
+ * A bare name (`Untitled`, an upload's file name) is shared by every
+ * such document, so it must never key a slot — two blank reports
+ * would inherit each other's draft folder and restore path.
+ */
+export function documentIdentity(input: {
+  publishedSlug: string | null
+  path: string
+  docId: string | number
+}): string {
+  if (input.publishedSlug) return `slug:${input.publishedSlug}`
+  if (/[/\\]/.test(input.path)) return `path:${input.path}`
+  return `session:${input.docId}`
+}
+
+/** The stored registry, or an empty one when absent/corrupt. Entries
+ * that are not `{path, dir}` string-or-null slots are dropped. */
+export function parseDraftRegistry(json: string | null): DraftRegistry {
+  if (!json) return {}
+  try {
+    const parsed = JSON.parse(json) as unknown
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    const out: DraftRegistry = {}
+    for (const [identity, slot] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!slot || typeof slot !== 'object') continue
+      const { path, dir } = slot as Record<string, unknown>
+      out[identity] = {
+        path: typeof path === 'string' && path ? path : null,
+        dir: typeof dir === 'string' && dir ? dir : null,
+      }
+    }
+    return out
+  } catch {
+    return {}
+  }
+}
+
+/** The registry with `identity`'s slot replaced (moved to the end, so
+ * the cap drops the least recently shown documents first). */
+export function upsertDraftSlot(
+  registry: DraftRegistry,
+  identity: string,
+  slot: DraftSlot,
+  cap = 20,
+): DraftRegistry {
+  const next: DraftRegistry = {}
+  for (const [key, value] of Object.entries(registry)) if (key !== identity) next[key] = value
+  next[identity] = slot
+  const keys = Object.keys(next)
+  for (const key of keys.slice(0, Math.max(0, keys.length - cap))) delete next[key]
+  return next
+}
+
+/**
+ * The slot of the document being shown: by identity, else by restore
+ * path — a blank/Excel document materialises into a draft PBIP, so on
+ * reload its identity is the draft path while its slot was written
+ * under the session identity; the path still finds it.
+ */
+export function draftSlotForDocument(
+  registry: DraftRegistry,
+  identity: string,
+  path: string,
+): DraftSlot | null {
+  if (registry[identity]) return registry[identity]
+  if (path) {
+    for (const slot of Object.values(registry)) if (slot.path === path) return slot
+  }
+  return null
+}
+
+/**
+ * The draft folder a converting auto-save may reuse, or `null` to
+ * allocate a fresh one. Reuse is only ever the document's own folder:
+ * its slot's, the legacy folder when the legacy owner is this
+ * document, or the legacy folder the document's own path already
+ * lives in. Another document's folder is never written into — that
+ * overwrite is what clobbered the Excel draft with a PBIX project.
+ */
+export function reusableDraftDir(input: {
+  identity: string
+  path: string
+  slot: DraftSlot | null
+  legacyDir: string | null
+  legacyOwner: string | null
+}): string | null {
+  if (input.slot?.dir) return input.slot.dir
+  if (!input.legacyDir) return null
+  if (input.legacyOwner === input.identity) return input.legacyDir
+  const dir = input.legacyDir.replace(/[/\\]+$/, '')
+  if (input.path.startsWith(dir + '/') || input.path.startsWith(dir + '\\')) return input.legacyDir
+  return null
+}
+
+/**
+ * What a reload reopens: the last shown document's own slot. When a
+ * last identity is recorded but its slot has no path (a blank
+ * document never auto-saved, a closed document), nothing reopens —
+ * falling back to the legacy pointer would resurrect whichever
+ * document wrote that shared slot before it. The legacy path is only
+ * for browsers that predate the registry.
+ */
+export function restorePathForBoot(input: {
+  registry: DraftRegistry
+  lastIdentity: string | null
+  legacyPath: string | null
+}): string | null {
+  if (input.lastIdentity) return input.registry[input.lastIdentity]?.path ?? null
+  return input.legacyPath
 }

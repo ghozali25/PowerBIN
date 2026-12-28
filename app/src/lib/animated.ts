@@ -7,6 +7,7 @@
 import { axisCompactFormatter, compactValue } from './displayValue.ts'
 import { countryName, detectGeo, geoFallbackRows, isCountryLabel, quantileBuckets, wrapGeoNote } from './geo.ts'
 import { barEnd, barPath } from './barGeometry.ts'
+import { axisAssignment, clampLabelCentre, columnWidths, declutterLabels, textWidth, treemapTiles, usesSecondaryAxis } from './chartLayout.ts'
 
 export { isCountryLabel }
 
@@ -767,7 +768,7 @@ export function chartData(csv: string): ChartData {
   // slicer panel showed those row numbers instead of the years. A single
   // row stays a card value (one measure, one number).
   if (header.length === 1 && body.length > 1)
-    return { labels: body.map((r) => r[0] ?? ''), series: [], headers: header, rows: body }
+    return { labels: body.map((r) => (r[0] ?? '').trim() || '(Blank)'), series: [], headers: header, rows: body }
   const numericCols = header.map((_, c) => body.some((r) => !Number.isNaN(num(r[c] ?? ''))))
   // Legend-dimension pivot: (Period, Business Area, Actual) rows are a
   // stacked area whose series are the Business Areas over sorted
@@ -804,7 +805,7 @@ export function chartData(csv: string): ChartData {
       body.every((r) => /^\d{4}$/.test((r[0] ?? '').trim())) ||
       !numericCols.slice(1).some(Boolean))
   const labelCol = firstNumericLabel ? 0 : numericCols.findIndex((n) => !n)
-  const labels = body.map((r, i) => (labelCol >= 0 ? r[labelCol] : String(i + 1)))
+  const labels = body.map((r, i) => (labelCol >= 0 ? (r[labelCol] ?? '').trim() || '(Blank)' : String(i + 1)))
   const series = header
     .map((name, c) => ({ name, values: body.map((r) => num(r[c] ?? '')) }))
     .filter((_, c) => numericCols[c] && c !== labelCol)
@@ -882,7 +883,8 @@ const fitText = (s: string, maxWidth: number, fontSize = 10, tracking = 0): stri
  * instead of "SALES (DYNAMIC FORMA…". Returns [fontSize, text]. */
 const fitLabel = (s: string, maxWidth: number, base = 11, trackingEm = 0.12): [number, string] => {
   const need = (fs: number) => s.length * fs * (0.72 + trackingEm)
-  const fs = Math.max(8, Math.min(base, maxWidth / Math.max(s.length * (0.72 + trackingEm), 1)))
+  if (need(base) <= maxWidth) return [base, s]
+  const fs = Math.max(Math.min(8, base), Math.min(base, maxWidth / Math.max(s.length * (0.72 + trackingEm), 1)))
   return [Math.round(fs * 10) / 10, need(fs) <= maxWidth ? s : fitText(s, maxWidth, fs, fs * trackingEm)]
 }
 /** KPI/card label that must stay readable whole: shrink the font and
@@ -1496,43 +1498,61 @@ export function renderAnimated(
   void vals; void labels
 }
 
-function axes(w: number, h: number, top: number, max: number, labels: string[], min = 0, centers = false, seriesName?: string): { s: string; L: number; pw: number; ph: number; T: number; y: (v: number) => number } {
-  const L = Math.min(48, Math.max(30, w * 0.16)), R = 12, T = top + 6, pw = Math.max(10, w - L - R)
-  // Rotated category labels drop below their anchor by ~len*sin(28°):
-  // the old 24px bottom band clipped them at the card edge (Sales by
-  // category read "…ing …ing …el"). Reserve a taller band when rotating.
-  const step0 = Math.max(1, Math.ceil(labels.length / 8))
-  const slot0 = pw / Math.max(Math.ceil(labels.length / step0), 1)
-  const rotate0 = labels.some((lab) => String(lab).length > Math.max(3, Math.floor(slot0 / 6))) && slot0 < 72
-  const B = rotate0 ? 46 : 24
+function axes(w: number, h: number, top: number, max: number, labels: string[], min = 0, centers = false, seriesName?: string, right?: { max: number; min: number; name?: string }): { s: string; L: number; pw: number; ph: number; T: number; y: (v: number) => number; yRight: (v: number) => number } {
+  const L = Math.min(48, Math.max(30, w * 0.16)), R = right ? 48 : 12, T = top + 6, pw = Math.max(10, w - L - R)
+  // Category labels: thin evenly until they fit whole, or rotate
+  // when even a thinned slot is narrower than the longest name.
+  // Rotated labels drop below their anchor by ~len*sin(28deg): the
+  // bottom band is sized to that drop (a fixed 46px band clipped
+  // every long name at the card edge).
+  const longest = Math.max(...labels.map((lab) => String(lab).length), 1)
+  let step = Math.max(1, Math.ceil(labels.length / 8))
+  const slotFor = (st: number) => pw / Math.max(Math.ceil(labels.length / st), 1)
+  // Bar categories keep their label (rotate instead of thinning a
+  // bar's name away); line/area ticks thin until they fit whole.
+  const needSlot = centers ? 28 : Math.min(longest * 5.8 + 8, 96)
+  while (step < labels.length && slotFor(step) < needSlot) step++
+  const slot = slotFor(step)
+  const rotate = labels.length > 1 && longest * 5.8 > slot + 8
+  const shownChars = Math.min(longest, 20)
+  const B = rotate ? Math.round(Math.min(80, Math.max(46, 20 + shownChars * 5.8 * 0.47))) : 24
   const ph = Math.max(6, h - T - B)
   const plotT = Math.min(T, Math.max(top, h - B - ph))
   const span = max - min || 1
   const y = (v: number) => plotT + ph - (ph * (v - min)) / span
+  const rightSpan = right ? right.max - right.min || 1 : 1
+  const yRight = (v: number) => right ? plotT + ph - (ph * (v - right.min)) / rightSpan : y(v)
   let s = ''
   for (let i = 0; i <= 4; i++) {
     const yy = plotT + ph - (ph * i) / 4
     const tick = fmtAxisSeries(seriesName, Math.max(Math.abs(min), Math.abs(max)))(min + (span * i) / 4)
     s += `<line x1="${L}" y1="${yy}" x2="${w - R}" y2="${yy}" stroke="rgba(23,63,95,.1)"/><text x="${L - 5}" y="${yy + 3}" text-anchor="end" class="l"><title>${esc(tick)}</title>${esc(fitText(tick, L - 8, 10))}</text>`
+    if (right) {
+      const rightTick = fmtAxisSeries(right.name, Math.max(Math.abs(right.min), Math.abs(right.max)))(right.min + (rightSpan * i) / 4)
+      s += `<text x="${w - R + 5}" y="${yy + 3}" class="l"><title>${esc(rightTick)}</title>${esc(fitText(rightTick, R - 8, 10))}</text>`
+    }
   }
-  const step = Math.max(1, Math.ceil(labels.length / 8))
-  const shownCount = Math.ceil(labels.length / step)
-  const slot = pw / Math.max(shownCount, 1)
   const maxChars = Math.max(3, Math.floor(slot / 6))
-  const rotate = labels.some((lab) => String(lab).length > maxChars) && slot < 72
   labels.forEach((lab, i) => {
     if (i % step) return
     const x = L + (centers ? (pw * (i + 0.5)) / labels.length : labels.length === 1 ? pw / 2 : (pw * i) / (labels.length - 1))
-    const text = String(lab)
-    const shown = rotate ? text.slice(0, 16) : text.length > maxChars ? `${text.slice(0, Math.max(2, maxChars - 1))}…` : text
-    // Edge labels anchor inward instead of centring off the card.
-    const anchor = x < 42 ? 'start' : x > w - 42 ? 'end' : 'middle'
-    const lx = Math.min(Math.max(x, 4), w - 4)
-    s += rotate
-      ? `<text x="${lx}" y="${h - B + 14}" text-anchor="end" transform="rotate(-28 ${lx} ${h - B + 14})" class="l"><title>${esc(text)}</title>${esc(shown)}</text>`
-      : `<text x="${lx}" y="${h - 7}" text-anchor="${anchor}" class="l"><title>${esc(text)}</title>${esc(shown)}</text>`
+    const text = String(lab).trim() || '(Blank)'
+    const shown = rotate
+      ? text.length > shownChars ? `${text.slice(0, shownChars - 1)}…` : text
+      : text.length > maxChars ? `${text.slice(0, Math.max(2, maxChars - 1))}…` : text
+    if (rotate) {
+      // The label runs down-left from its anchor: shift the first
+      // anchors right so the tail stays on the card.
+      const extent = shown.length * 5.8 * 0.88
+      const lx = Math.min(Math.max(x, extent + 4), w - 4)
+      s += `<text x="${lx}" y="${h - B + 14}" text-anchor="end" transform="rotate(-28 ${lx} ${h - B + 14})" class="l"><title>${esc(text)}</title>${esc(shown)}</text>`
+    } else {
+      const anchor = x < 42 ? 'start' : x > w - 42 ? 'end' : 'middle'
+      const lx = Math.min(Math.max(x, 4), w - 4)
+      s += `<text x="${lx}" y="${h - 7}" text-anchor="${anchor}" class="l"><title>${esc(text)}</title>${esc(shown)}</text>`
+    }
   })
-  return { s, L, pw, ph, T: plotT, y }
+  return { s, L, pw, ph, T: plotT, y, yRight }
 }
 
 function pts(vals: number[], L: number, pw: number, T: number, ph: number, max: number, min = 0): [number, number][] {
@@ -1754,23 +1774,38 @@ function wordcloudLayout(d: ChartData, w: number, h: number, top: number) {
  * 3 columns and 12 values however big the visual was). */
 export function slicerLayout(id: string, labels: string[], w: number, h: number, top: number, title: string | null) {
   const presets = id === 'datepicker' ? ['Last 12M', 'Last 6M', 'Last 3M', 'All'] : labels.map(String)
-  const availH = Math.max(18, h - top - 6)
+  const availH = Math.max(6, h - top - 6)
   const scale = Math.max(0.85, Math.min(2.25, Math.min(w / 400, Math.max(availH, 60) / 240)))
   const gap = Math.round(6 * scale * 10) / 10
-  const pad = Math.round(12 * Math.min(scale, 1.6) * 10) / 10
+  const pad = Math.min(Math.round(12 * Math.min(scale, 1.6) * 10) / 10, Math.max(4, w * 0.06))
   const showLabel = !!title && availH >= 58
   const labelH = showLabel ? Math.round(16 * scale) : 0
   const footerH = id === 'slicerpanel' && availH >= 120 ? Math.round(18 * scale) : 0
-  const cols = id === 'datepicker' ? 4
+  let cols = id === 'datepicker' ? 4
     : availH < 58 ? Math.max(1, Math.min(presets.length, Math.max(Math.ceil(presets.length / 2), Math.floor((w - 16) / 72) || 1), Math.floor((w - 16) / 56) || 1))
     : Math.max(1, Math.min(presets.length, Math.floor((w - pad * 2 + gap) / (110 * scale + gap)) || 1))
-  const rows = Math.max(1, Math.ceil(presets.length / cols))
   const pillCap = Math.round(32 * scale)
-  const fillH = (availH - labelH - footerH - (rows - 1) * gap) / rows
+  const bodyH = Math.max(6, availH - labelH - footerH)
+  const fillFor = (c: number) => {
+    const r = Math.max(1, Math.ceil(presets.length / c))
+    return (bodyH - (r - 1) * gap) / r
+  }
+  // Short card: two sliver rows (pill 7-9px, font overflowing the pill)
+  // become one readable row when the width allows narrower pills;
+  // otherwise extra values become "+N more" at a readable pill height.
+  if (id !== 'datepicker' && fillFor(cols) < 14 && bodyH >= 14) {
+    const rowsFit = Math.max(1, Math.floor((bodyH + gap) / (14 + gap)))
+    const wider = Math.min(presets.length, Math.ceil(presets.length / rowsFit))
+    const bwWider = (w - pad * 2 - (wider - 1) * gap) / wider
+    if (wider > cols && bwWider >= 44) cols = wider
+  }
+  const fillH = fillFor(cols)
   // Pills keep a readable minimum in a tall card: extra values become
-  // "+N more" instead of 30 slivers squeezed to fit.
-  const pillH = Math.max(12, Math.min(pillCap, availH < 58 ? fillH : Math.max(fillH, 24 * scale)))
-  const font = Math.max(9, Math.min(11 * scale, pillH * 0.46))
+  // "+N more" instead of 30 slivers squeezed to fit. Never taller than
+  // the body: the old 12px floor (and 9px font floor) pushed a short
+  // card's pill row past its bottom edge, clipped.
+  const pillH = Math.min(bodyH, Math.max(Math.min(14, bodyH), Math.min(pillCap, availH < 58 ? fillH : Math.max(fillH, 24 * scale))))
+  const font = Math.max(7, Math.min(11 * scale, pillH * 0.46))
   const shownCount = Math.min(presets.length, cols * Math.max(1, Math.floor((availH - labelH - footerH + gap) / (pillH + gap))))
   const bw = (w - pad * 2 - (cols - 1) * gap) / cols
   return { presets, availH, scale, gap, pad, font, showLabel, labelH, footerH, cols, pillH, shown: presets.slice(0, shownCount), bw }
@@ -1881,90 +1916,172 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         pos: drawn.reduce((sum, sr) => sum + Math.max(0, sr[i] ?? 0), 0),
         neg: drawn.reduce((sum, sr) => sum + Math.min(0, sr[i] ?? 0), 0),
       }))
-      const all = drawn.flat()
-      const blo = stacked ? Math.min(0, ...totals.map((t) => t.neg)) : Math.min(0, ...all)
-      const bhi = (stacked ? Math.max(0, ...totals.map((t) => t.pos)) : Math.max(0, ...all)) || 1
+      // Grouped measures on wildly different scales (order count
+      // beside revenue) split onto a secondary axis, exactly like
+      // the island; stacked/percent segments share one total.
+      const assignment = stacked ? d.series.map(() => 0) : axisAssignment(drawn)
+      const secondary = usesSecondaryAxis(assignment)
+      const extents = [0, 1].map((axis) => {
+        const values = stacked && axis === 0
+          ? [...totals.map((t) => t.pos), ...totals.map((t) => t.neg)]
+          : drawn.filter((_, si) => assignment[si] === axis).flat()
+        return {
+          lo: Math.min(0, ...values),
+          hi: Math.max(0, ...values) || 1,
+          name: d.series[assignment.indexOf(axis)]?.name,
+        }
+      })
+      const blo = extents[0].lo, bhi = extents[0].hi
       const outerOf = (si: number, i: number, v: number) =>
         !stacked || !d.series.some((sr, sj) => sj > si && Math.sign(sr.values[i] ?? 0) === Math.sign(v) && (sr.values[i] ?? 0) !== 0)
       const labelOf = (name: string, v: number, i: number) =>
         percent ? `${Math.round(share(v, i) * 10) / 10}%` : fmtSeries(name, v)
+      const legendNames = d.series.map((sr, si) =>
+        secondary && assignment[si] === 1
+          ? `${sr.name} (${DESIGN?.includes('Horizontal') ? 'top' : 'right'} axis)`
+          : sr.name)
+      // Label candidates are collected first, then decluttered:
+      // the largest bars keep their labels, colliding ones hide
+      // instead of overlapping (tooltip still carries the value).
+      type BarEntry = { path: string; label: string; box: { x: number; y: number; width: number; height: number } | null; priority: number }
+      const decluttered = (entries: BarEntry[]): string => {
+        const order = entries.map((entry, i) => ({ entry, i })).filter(({ entry }) => entry.box)
+          .sort((a, b) => b.entry.priority - a.entry.priority)
+        const keep = declutterLabels(order.map(({ entry }) => entry.box!))
+        const kept = new Set(order.filter((_, i) => keep[i]).map(({ i }) => i))
+        return entries.map((entry, i) => entry.path + (kept.has(i) ? entry.label : '')).join('')
+      }
       if (DESIGN?.includes('Horizontal') && id === 'bar') {
         // Dimension on the y axis; grouped bars per measure, or one
         // stacked bar per category when the design says so.
         const multi = d.series.length > 1
         const rowH = stacked ? 15 : Math.max(15, d.series.length * 10 + 4)
         const shown = Math.min(vals.length, Math.max(1, Math.floor((h - top - 34) / rowH)))
-        const startY = top + 8 + (multi ? 16 : 0)
+        const startY = top + 8 + (multi ? 16 : 0) + (secondary ? 16 : 0)
         const rh = Math.max(rowH, (h - startY - 26) / Math.max(shown, 1))
-        const lx = Math.min(118, Math.max(64, w * 0.3)), tw = Math.max(20, w - lx - 62)
-        const xOf = (v: number) => lx + (tw * (v - blo)) / (bhi - blo || 1)
-        const x0 = xOf(0)
+        const lx = Math.min(150, Math.max(64, w * 0.3)), tw = Math.max(20, w - lx - 62)
+        const xOfAxis = (axis: number, v: number) =>
+          lx + (tw * (v - extents[axis].lo)) / (extents[axis].hi - extents[axis].lo || 1)
+        const xOf = (si: number, v: number) => xOfAxis(assignment[si], v)
         const bh = stacked ? Math.max(3, rh - 6) : Math.max(3, (rh - 6) / d.series.length)
         // Narrow card: 3 long tick labels ("$-614.6K $154.6K $923.8K")
-        // overlapped; two end ticks stay readable.
+        // overlapped; two end ticks stay readable. Secondary-axis
+        // ticks run along the top so the two scales never mix.
         const tickN = tw < 220 ? 2 : tw < 340 ? 3 : 5
-        const ticks = Array.from({ length: tickN }, (_, i) => {
-          const v = blo + ((bhi - blo) * i) / (tickN - 1)
-          const x = xOf(v)
+        const tickRow = (axis: number, y: number, grid: boolean) => Array.from({ length: tickN }, (_, i) => {
+          const v = extents[axis].lo + ((extents[axis].hi - extents[axis].lo) * i) / (tickN - 1)
+          const x = xOfAxis(axis, v)
           const anchor = i === 0 ? 'start' : i === tickN - 1 ? 'end' : 'middle'
-          const tick = percent ? `${Math.round(v)}%` : fmtAxisSeries(d.series[0]?.name, Math.max(Math.abs(blo), Math.abs(bhi)))(v)
-          return `<line x1="${x}" y1="${startY}" x2="${x}" y2="${startY + shown * rh}" stroke="rgba(23,63,95,.1)"/><text x="${x}" y="${h - 7}" text-anchor="${anchor}" class="l">${esc(tick)}</text>`
+          const tick = percent ? `${Math.round(v)}%` : fmtAxisSeries(extents[axis].name, Math.max(Math.abs(extents[axis].lo), Math.abs(extents[axis].hi)))(v)
+          return `${grid ? `<line x1="${x}" y1="${startY}" x2="${x}" y2="${startY + shown * rh}" stroke="rgba(23,63,95,.1)"/>` : ''}<text x="${x}" y="${y}" text-anchor="${anchor}" class="l">${esc(tick)}</text>`
         }).join('')
-        return seriesLegend(d.series.map((sr) => sr.name), PAL, w, top + 10) + ticks + labels.slice(0, shown).map((lab, i) => {
+        const ticks = tickRow(0, h - 7, true) + (secondary ? tickRow(1, startY - 6, false) : '')
+        const entries: BarEntry[] = []
+        const categoryLabels = labels.slice(0, shown).map((lab, i) => {
           const y = startY + i * rh
           let posAcc = 0, negAcc = 0
-          const bars = d.series.map((sr, si) => {
+          d.series.forEach((sr, si) => {
             const v = sr.values[i] ?? 0
             const dv = drawn[si][i] ?? 0
             const from = stacked ? (dv >= 0 ? posAcc : negAcc) : 0
             if (stacked) { if (dv >= 0) posAcc += dv; else negAcc += dv }
-            const xa = xOf(from), xb = xOf(from + dv)
+            const xa = xOf(si, from), xb = xOf(si, from + dv)
+            const x0 = xOf(si, 0)
             const by = stacked ? y + 3 : y + 3 + si * bh
             // A tiny non-zero bar gets a 3px minimum width, dashed so
-            // the marker is visibly not to scale (Apparel $106.20 next
-            // to $112.1K drew nothing at all). Stacked segments keep
-            // their true width: a minimum would break the total.
+            // the marker is visibly not to scale. Stacked segments
+            // keep their true width: a minimum would break the total.
             const rawW = Math.abs(xb - xa)
             const minMark = !stacked && v !== 0 && rawW < 3
             const bw2 = stacked ? rawW : v === 0 ? Math.max(2, rawW) : Math.max(3, rawW)
             const bx = stacked ? Math.min(xa, xb) : v >= 0 ? x0 : x0 - bw2
-            const label = stacked
-              ? (bw2 >= 30 && bh >= 12 ? `<text class="bar-label" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${percent ? share(v, i) : v}" data-format="${percent ? '0.0"%"' : esc(fmtStringFor(sr.name, v))}" x="${bx + bw2 / 2}" y="${by + bh / 2 + 3}" text-anchor="middle">${esc(labelOf(sr.name, v, i))}</text>` : '')
-              : `<text class="bar-label" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${percent ? share(v, i) : v}" data-format="${percent ? '0.0"%"' : esc(fmtStringFor(sr.name, v))}" x="${Math.min(w - 8, Math.max(x0, xb) + (minMark ? 8 : 5))}" y="${by + bh / 2 + 3}">${esc(labelOf(sr.name, v, i))}</text>`
-            return `<path class="fade datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}"${minMark ? ' data-min="1"' : ''} d="${barPath(bx, by, bw2, Math.max(2, bh - 2), radius, barEnd(v, true, outerOf(si, i, v)), true)}" fill="url(#${GRAD}${(multi ? si : i) % 10})"${minMark ? ' stroke="#0b2a4a" stroke-width="1" stroke-dasharray="2 1.5"' : ''}><title>${esc(String(lab))} · ${esc(sr.name)}: ${labelOf(sr.name, v, i)}${percent ? ` (${fmtSeries(sr.name, v)})` : ''}${minMark ? ' (minimum visible width, not to scale)' : ''}</title></path>${label}`
-          }).join('')
-          return `<text x="${lx - 6}" y="${y + rh / 2 + 3}" text-anchor="end" class="l"><title>${esc(String(lab))}</title>${esc(fitText(String(lab), lx - 12, 10))}</text>${bars}`
-        }).join('') + moreNote(shown)
+            const labelText = labelOf(sr.name, v, i)
+            const est = textWidth(labelText, 10)
+            let label = '', box: BarEntry['box'] = null
+            if (v !== 0 && stacked && bw2 >= est + 8 && bh >= 12) {
+              label = `<text class="bar-label" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${percent ? share(v, i) : v}" data-format="${percent ? '0.0"%"' : esc(fmtStringFor(sr.name, v))}" x="${bx + bw2 / 2}" y="${by + bh / 2 + 3}" text-anchor="middle">${esc(labelText)}</text>`
+              box = { x: bx + bw2 / 2 - est / 2, y: by + bh / 2 - 5, width: est, height: 10 }
+            } else if (v !== 0 && !stacked) {
+              // Past the card edge the label tucks inside the bar end
+              // (white ink) instead of clipping at the card border.
+              const outsideX = v >= 0 ? bx + bw2 + (minMark ? 8 : 5) : bx - (minMark ? 8 : 5)
+              const inside = v >= 0 ? outsideX + est > w - 4 && est <= bw2 - 10
+                : outsideX - est < lx - 4 && est <= bw2 - 10
+              const labelX = inside ? (v >= 0 ? bx + bw2 - 5 : bx + 5)
+                : v >= 0 ? Math.min(outsideX, w - 4 - est) : Math.max(outsideX, 4 + est)
+              const anchor = inside ? (v >= 0 ? 'end' : 'start') : v >= 0 ? 'start' : 'end'
+              label = `<text class="bar-label" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${percent ? share(v, i) : v}" data-format="${percent ? '0.0"%"' : esc(fmtStringFor(sr.name, v))}" x="${labelX}" y="${by + bh / 2 + 3}" text-anchor="${anchor}"${inside ? ' style="fill:#fff"' : ''}>${esc(labelText)}</text>`
+              box = { x: anchor === 'start' ? labelX : labelX - est, y: by + bh / 2 - 5, width: est, height: 10 }
+            }
+            entries.push({
+              path: `<path class="fade datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}"${minMark ? ' data-min="1"' : ''} d="${barPath(bx, by, bw2, Math.max(2, bh - 2), radius, barEnd(v, true, outerOf(si, i, v)), true)}" fill="url(#${GRAD}${(multi ? si : i) % 10})"${minMark ? ' stroke="#0b2a4a" stroke-width="1" stroke-dasharray="2 1.5"' : ''}><title>${esc(String(lab))} · ${esc(sr.name)}: ${labelText}${percent ? ` (${fmtSeries(sr.name, v)})` : ''}${minMark ? ' (minimum visible width, not to scale)' : ''}</title></path>`,
+              label, box, priority: bw2 * bh,
+            })
+          })
+          return `<text x="${lx - 6}" y="${y + rh / 2 + 3}" text-anchor="end" class="l"><title>${esc(String(lab))}</title>${esc(fitText(String(lab), lx - 12, 10))}</text>`
+        }).join('')
+        return seriesLegend(legendNames, PAL, w, top + 10) + ticks + categoryLabels + decluttered(entries) + moreNote(shown)
       }
-      const a = axes(w, h, d.series.length > 1 ? top + 16 : top, bhi, labels, blo, true, percent ? '%' : d.series[0]?.name)
+      const a = axes(w, h, d.series.length > 1 ? top + 16 : top, bhi, labels, blo, true,
+        percent ? '%' : extents[0].name,
+        secondary ? { max: extents[1].hi, min: extents[1].lo, name: extents[1].name } : undefined)
       const groupW = a.pw / vals.length
       const bw = stacked ? Math.max(2, groupW * 0.62) : Math.max(2, (groupW * 0.62) / d.series.length)
       const posAcc = labels.map(() => 0), negAcc = labels.map(() => 0)
-      return seriesLegend(d.series.map((sr) => sr.name), PAL, w, top + 10) + a.s + d.series.map((sr, si) => sr.values.map((v, i) => {
+      const entries: BarEntry[] = []
+      d.series.forEach((sr, si) => sr.values.forEach((v, i) => {
         const dv = drawn[si][i] ?? 0
         const from = stacked ? (dv >= 0 ? posAcc[i] : negAcc[i]) : 0
         if (stacked) { if (dv >= 0) posAcc[i] += dv; else negAcc[i] += dv }
         const x = stacked ? a.L + groupW * i + groupW * 0.19 : a.L + groupW * i + groupW * 0.19 + si * bw
-        const y0 = a.y(from), y1 = a.y(from + dv)
+        const yOf = assignment[si] === 1 ? a.yRight : a.y
+        const y0 = yOf(from), y1 = yOf(from + dv)
         const glitch = id === 'fx-glitch'
           ? `<rect x="${x - 3}" y="${Math.min(y0, y1)}" width="${bw}" height="${Math.max(1, Math.abs(y1 - y0))}" fill="#ff004c" opacity=".45"/><rect x="${x + 3}" y="${Math.min(y0, y1)}" width="${bw}" height="${Math.max(1, Math.abs(y1 - y0))}" fill="#00e5ff" opacity=".45"/>` : ''
-        // Data label above (below for negative) the bar, catalog-style;
-        // stacked labels sit inside their segment when it can hold them.
-        // Skipped when the slot is too narrow to read. Hover counts it up
-        // (AnimatedVisual reads data-value/data-format).
         const labelText = labelOf(sr.name, v, i)
+        const est = textWidth(labelText, 10)
         // Tiny non-zero bar: 3px minimum height on the baseline, dashed
         // outline marking it as not to scale, label always shown.
         const rawH = Math.abs(y1 - y0)
         const minMark = !stacked && v !== 0 && rawH < 3
         const barH = stacked ? rawH : v === 0 ? Math.max(1, rawH) : Math.max(3, rawH)
         const barY = v >= 0 ? y0 - barH : y0
-        const label = stacked
-          ? (barH >= 14 && bw >= 24 ? `<text class="bar-label fade" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${percent ? share(v, i) : v}" data-format="${percent ? '0.0"%"' : esc(fmtStringFor(sr.name, v))}" style="animation-delay:${i * 40 + 250}ms" x="${x + bw / 2}" y="${barY + barH / 2 + 3}" text-anchor="middle">${esc(labelText)}</text>` : '')
-          : (bw >= 18 && labelText.length * 5.8 <= groupW + 10) || minMark
-            ? `<text class="bar-label fade" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${percent ? share(v, i) : v}" data-format="${percent ? '0.0"%"' : esc(fmtStringFor(sr.name, v))}" style="animation-delay:${i * 40 + 250}ms" x="${x + bw / 2}" y="${v >= 0 ? barY - 4 : barY + barH > h - 28 ? barY + barH - 4 : barY + barH + 12}" text-anchor="middle">${esc(labelText)}</text>` : ''
-        return `${glitch}<path class="bar datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}"${minMark ? ' data-min="1"' : ''} style="animation-delay:${i * 40}ms" d="${barPath(x, barY, bw, barH, radius, barEnd(v, false, outerOf(si, i, v)))}" fill="${d.series.length > 1 ? PAL[si % 10] : PAL[i % 10]}"${minMark ? ' stroke="#0b2a4a" stroke-width="1" stroke-dasharray="2 1.5"' : ''}><title>${esc(labels[i] ?? '')} · ${esc(sr.name)}: ${labelText}${percent ? ` (${fmtSeries(sr.name, v)})` : ''}${minMark ? ' (minimum visible height, not to scale)' : ''}</title></path>${label}`
-      }).join('')).join('')
+        let label = '', box: BarEntry['box'] = null
+        const labelAttrs = `class="bar-label fade" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${percent ? share(v, i) : v}" data-format="${percent ? '0.0"%"' : esc(fmtStringFor(sr.name, v))}" style="animation-delay:${i * 40 + 250}ms"`
+        if (v !== 0 && stacked && est <= bw - 8 && barH >= 14) {
+          label = `<text ${labelAttrs} x="${x + bw / 2}" y="${barY + barH / 2 + 3}" text-anchor="middle">${esc(labelText)}</text>`
+          box = { x: x + bw / 2 - est / 2, y: barY + barH / 2 - 5, width: est, height: 10 }
+        } else if (v !== 0 && stacked && est <= barH - 8 && bw >= 14) {
+          // Narrow segment: the share runs up the segment instead of
+          // spilling over its neighbours (100% stacked).
+          label = `<text ${labelAttrs} x="${x + bw / 2}" y="${barY + barH / 2}" text-anchor="middle" transform="rotate(-90 ${x + bw / 2} ${barY + barH / 2})">${esc(labelText)}</text>`
+          box = { x: x + bw / 2 - 5, y: barY + barH / 2 - est / 2, width: 10, height: est }
+        } else if (v !== 0 && !stacked && est > bw + 8 && v >= 0 && (barY - 4 - est >= top + 8 || est <= barH - 10)) {
+          // Narrow slot: the label rises rotated from the bar end
+          // (or runs down inside it) instead of colliding with the
+          // neighbouring series label.
+          const labelX = clampLabelCentre(x + bw / 2, 10, 2, w - 2)
+          const inside = barY - 4 - est < top + 8
+          const labelY = inside ? barY + 5 : barY - 4
+          label = `<text ${inside ? labelAttrs.replace('style="', 'style="fill:#fff;') : labelAttrs} x="${labelX}" y="${labelY}" text-anchor="${inside ? 'end' : 'start'}" transform="rotate(-90 ${labelX} ${labelY})">${esc(labelText)}</text>`
+          box = { x: labelX - 5, y: inside ? labelY : labelY - est, width: 10, height: est }
+        } else if (v !== 0 && !stacked && (bw >= 14 || minMark)) {
+          const labelX = clampLabelCentre(x + bw / 2, est, 2, w - 2)
+          let labelY = v >= 0 ? barY - 4 : barY + barH + 12
+          let inside = false
+          if (v >= 0 && labelY < top + (d.series.length > 1 ? 24 : 8) && barH >= 16) {
+            labelY = barY + 13; inside = true
+          }
+          if (v < 0 && labelY > h - 28 && barH >= 16) { labelY = barY + barH - 4; inside = true }
+          label = `<text ${inside ? labelAttrs.replace('style="', 'style="fill:#fff;') : labelAttrs} x="${labelX}" y="${labelY}" text-anchor="middle">${esc(labelText)}</text>`
+          box = { x: labelX - est / 2, y: labelY - 10, width: est, height: 10 }
+        }
+        entries.push({
+          path: `${glitch}<path class="bar datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}"${minMark ? ' data-min="1"' : ''} style="animation-delay:${i * 40}ms" d="${barPath(x, barY, bw, barH, radius, barEnd(v, false, outerOf(si, i, v)))}" fill="${d.series.length > 1 ? PAL[si % 10] : PAL[i % 10]}"${minMark ? ' stroke="#0b2a4a" stroke-width="1" stroke-dasharray="2 1.5"' : ''}><title>${esc(labels[i] ?? '')} · ${esc(sr.name)}: ${labelText}${percent ? ` (${fmtSeries(sr.name, v)})` : ''}${minMark ? ' (minimum visible height, not to scale)' : ''}</title></path>`,
+          label, box, priority: bw * barH,
+        })
+      }))
+      return seriesLegend(legendNames, PAL, w, top + 10) + a.s + decluttered(entries)
     }
     case 'line': case 'area': case 'sparkline': case 'composed': case 'live': case 'particle': case 'fx-lightband': case 'fx-aurora': {
       const allL = d.series.flatMap((sr) => sr.values)
@@ -2547,7 +2664,9 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       const lay = globeLegendLayout(labels, vals, w, h)
       // Panel column reserved right; sphere fits the rest so the
       // panel never covers the pins (same frame as island/catalog).
-      const pw2 = Math.min(196, Math.max(64, w * 0.52), w - 16)
+      // Panel capped at 40% of the card (was 52%: 187px of the
+      // 360px default visual, covering ~40% of the sphere).
+      const pw2 = Math.min(180, Math.max(64, w * 0.4), Math.max(64, w - 16))
       const avail = Math.max(40, w - pw2 - 16)
       const gcx = avail / 2 + 4
       const R = Math.max(12, Math.min(avail, h - top - lay.legendH) / 2 - 10)
@@ -2821,9 +2940,14 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
       // Text columns (Category, Subcategory, Month…) are left-aligned and
       // wider; only numeric columns right-align into the heat cells.
       const numericCol = headers.map((_, c) => rows.length > 0 && rows.every((r) => (r[c] ?? '') === '' || !Number.isNaN(num(r[c] ?? ''))) && rows.some((r) => !Number.isNaN(num(r[c] ?? ''))))
-      const weights = headers.map((_, c) => (numericCol[c] ? 1 : 1.45))
-      const weightSum = weights.reduce((a, b) => a + b, 0) || 1
-      const colW = weights.map((wt) => Math.max(12, ((w - 28) * wt) / weightSum))
+      // Columns ask for the width their header/cells need and share
+      // the card exactly: equal weights truncated long headers, and
+      // a fixed minimum pushed the last columns off the card.
+      const needs = headers.map((hd, c) => Math.max(
+        textWidth(hd, 12) + 18,
+        ...rows.slice(0, 40).map((r) => textWidth(String(r[c] ?? ''), 10) + 18),
+        numericCol[c] ? 64 : 88))
+      const colW = columnWidths(needs, Math.max(40, w - 28))
       const colX = colW.map((_, c) => 14 + colW.slice(0, c).reduce((a, b) => a + b, 0))
       const shortCard = h - top < 90
       const headerH = shortCard ? 14 : 20
@@ -2839,7 +2963,11 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
       const cellX = (c: number) => (numericCol[c] ? colX[c] + colW[c] - 8 : colX[c] + 2)
       const anchor = (c: number) => (numericCol[c] ? ' text-anchor="end"' : '')
       let s = `<rect x="8" y="${top + 2}" width="${w - 16}" height="${headerH}" rx="5" fill="${PAL[0]}" opacity=".16"/>`
-        + headers.map((hd, c) => `<text x="${cellX(c)}" y="${top + headerH - 4}"${anchor(c)} class="v"><title>${esc(hd)}</title>${esc(fitText(hd, colW[c] - 10, 12))}</text>`).join('')
+        + headers.map((hd, c) => {
+          // Shrink the header font before truncating the name.
+          const fs = Math.max(8, Math.min(12, (colW[c] - 10) / Math.max(1, hd.length * 0.58)))
+          return `<text x="${cellX(c)}" y="${top + headerH - 4}"${anchor(c)} class="v" style="font-size:${fs.toFixed(1)}px"><title>${esc(hd)}</title>${esc(fitText(hd, colW[c] - 10, fs))}</text>`
+        }).join('')
       s += rows.slice(0, shown).map((row, i) => {
         const y = rowStart + (i + 1) * rh - 4
         // First measure column (never a Year/Id dimension): its value
@@ -2871,16 +2999,18 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
               ? ` style="fill:${heatInk(0)};font-weight:600"`
               : ` style="fill:${heatInk(0)};opacity:.82"`
           const counts = c === firstNum
-          return `${heat}<text x="${cellX(c)}" y="${y}"${anchor(c)} class="${counts ? 'bar-label' : 'l'}"${counts ? ` data-index="${i}" data-pos="${i}" data-src-index="${rowSrc[i] ?? i}" data-value="${num(cell)}" data-format="${esc(fmtStringFor(headers[c], num(cell)))}"` : ''}${cellStyle}><title>${esc(String(shownCell))}</title>${esc(fitText(String(shownCell), colW[c] - 10, 10))}</text>`
+          const cellFs = Math.max(8.5, Math.min(10, (colW[c] - 10) / Math.max(1, String(shownCell).length * 0.58)))
+          return `${heat}<text x="${cellX(c)}" y="${y}"${anchor(c)} class="${counts ? 'bar-label' : 'l'}"${counts ? ` data-index="${i}" data-pos="${i}" data-src-index="${rowSrc[i] ?? i}" data-value="${num(cell)}" data-format="${esc(fmtStringFor(headers[c], num(cell)))}"` : ''}${cellStyle.replace('style="', `style="font-size:${cellFs.toFixed(1)}px;`)}><title>${esc(String(shownCell))}</title>${esc(fitText(String(shownCell), colW[c] - 10, cellFs))}</text>`
         }).join('')
       }).join('')
       return s + (rows.length > shown ? `<rect x="0" y="${h - 18}" width="${w}" height="18" fill="${BG}"/><rect x="${w - 7}" y="${rowStart}" width="4" height="${Math.max(12, (h - rowStart - 22) * shown / rows.length)}" rx="2" fill="${PAL[0]}" opacity=".45"/><text x="${w - 16}" y="${h - 6}" text-anchor="end" class="l">+${rows.length - shown} more rows, scroll for all</text>` : '')
     }
     case 'treemap': {
-      // Two proportional rows (largest first) instead of one strip where
-      // small categories become unlabelled slivers. Labels shrink/wrap
-      // to the tile (never an ellipsis); the full name stays in <title>.
-      // Bottom margin keeps the last row inside the card.
+      // Squarified tiles (largest first): the old two-row strips
+      // turned small categories into unlabelled slivers. Labels
+      // shrink/wrap to the tile and never leave it; a tile too small
+      // for its name shows its value, and the full name stays in
+      // <title>. Bottom margin keeps tiles inside the card.
       const y = top + 8
       const W = Math.max(20, w - 24), H = Math.max(20, h - top - 24)
       const sortedAll = vals.map((v, i) => [Math.abs(v), labels[i], v, src(i)] as const).sort((a, b) => b[0] - a[0] || a[3] - b[3])
@@ -2888,47 +3018,39 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
         ? [...sortedAll.slice(0, 11), [sortedAll.slice(11).reduce((a, b) => a + b[0], 0), 'Other', sortedAll.slice(11).reduce((a, b) => a + b[2], 0), -1] as const]
         : sortedAll
       const weights = magTotal > 0 ? sorted.map((t) => t[0]) : sorted.map(() => 1)
-      const wTotal = weights.reduce((a, b) => a + b, 0) || 1
-      const rowCount = sorted.length > 4 && H > 90 ? 2 : 1
-      const rows: { items: typeof sorted; weight: number }[] = []
-      if (rowCount === 1) rows.push({ items: sorted, weight: wTotal })
-      else {
-        let acc = 0, split = 1
-        while (split < sorted.length - 1 && acc + weights[split - 1] < wTotal / 2) { acc += weights[split - 1]; split++ }
-        rows.push({ items: sorted.slice(0, split), weight: weights.slice(0, split).reduce((a, b) => a + b, 0) })
-        rows.push({ items: sorted.slice(split), weight: weights.slice(split).reduce((a, b) => a + b, 0) })
-      }
-      let index = 0
-      return rows.map((row, r) => {
-        const rh = (H * row.weight) / wTotal
-        const ry = y + rows.slice(0, r).reduce((a, x) => a + (H * x.weight) / wTotal, 0)
-        let x = 12
-        return row.items.map(([, lab, v, orig], j) => {
-          const bw = (W * weights[index]) / (row.weight || 1)
-          const i = index++
-          const ink = tileInk(colorFor(i))
-          let label = ''
-          if (bw > 30 && rh > 24) {
-            const [fs, lines] = wrapLabel(String(lab), bw - 14, 11, 0.02)
-            const shownLines = lines.filter((line) => !line.includes('…'))
-            const valueText = fmtSeries(d.series[0]?.name, v)
-            const valueFs = Math.max(8.5, Math.min(10, (bw - 14) / Math.max(1, valueText.length * 0.58)))
-            const labelH = shownLines.length * (fs + 2)
-            const fitsValue = rh > 16 + labelH + 12 && valueText.length * valueFs * 0.58 <= bw - 10
-            // Inline fill style: the .bar-label class fill (card ink)
-            // overrode the fill attribute and left navy values on
-            // saturated tiles.
-            label = shownLines.map((line, li) =>
-              `<text x="${x + 7}" y="${ry + 16 + li * (fs + 2)}" style="fill:${ink}" font-size="${fs}" font-weight="700">${li === 0 ? `<title>${esc(String(lab))}: ${fmtSeries(d.series[0]?.name, v)}</title>` : ''}${esc(line)}</text>`).join('')
-              + (fitsValue
-                ? `<text class="bar-label" data-index="${i}" data-pos="${i}" data-src-index="${orig}" data-value="${v}" data-format="${esc(fmtStringFor(d.series[0]?.name, v))}" x="${x + 7}" y="${ry + 16 + labelH + 4}" style="fill:${ink}" font-size="${valueFs}">${esc(valueText)}</text>`
-                : '')
+      const tiles = treemapTiles(weights, W, H)
+      return sorted.map(([, lab, v, orig], i) => {
+        const tile = tiles[i]
+        const x = 12 + tile.x, ry = y + tile.y, bw = tile.width, rh = tile.height
+        const ink = tileInk(colorFor(i))
+        const valueText = fmtSeries(d.series[0]?.name, v)
+        let label = ''
+        if (bw > 34 && rh > 26) {
+          const singleFs = Math.min(11, (bw - 14) / Math.max(1, String(lab).length * 0.58))
+          const [fs, lines] = singleFs >= 8
+            ? [Math.round(singleFs * 10) / 10, [String(lab)]] as [number, string[]]
+            : wrapLabel(String(lab), bw - 14, 11, 0.02)
+          const maxLines = Math.max(1, Math.floor((rh - 12) / (fs + 2)))
+          const shownLines = lines.filter((line) => !line.includes('…')).slice(0, maxLines)
+          const valueFs = Math.max(8.5, Math.min(10, (bw - 14) / Math.max(1, valueText.length * 0.58)))
+          const labelH = shownLines.length * (fs + 2)
+          const fitsValue = rh > 16 + labelH + 12 && valueText.length * valueFs * 0.58 <= bw - 10
+          label = shownLines.map((line, li) =>
+            `<text x="${x + 7}" y="${ry + 16 + li * (fs + 2)}" style="fill:${ink}" font-size="${fs}" font-weight="700">${li === 0 ? `<title>${esc(String(lab))}: ${fmtSeries(d.series[0]?.name, v)}</title>` : ''}${esc(line)}</text>`).join('')
+            + (fitsValue
+              ? `<text class="bar-label" data-index="${i}" data-pos="${i}" data-src-index="${orig}" data-value="${v}" data-format="${esc(fmtStringFor(d.series[0]?.name, v))}" x="${x + 7}" y="${ry + 16 + labelH + 4}" style="fill:${ink}" font-size="${valueFs}">${esc(valueText)}</text>`
+              : '')
+        }
+        if (!label && bw >= 30 && rh >= 18) {
+          // Small tile: value (or short name, e.g. a year) at 8.5px
+          // instead of no label at all.
+          const short = String(lab).length <= 6 ? String(lab) : valueText
+          const fs = Math.min(8.5, (bw - 8) / Math.max(1, short.length * 0.58))
+          if (fs >= 7) {
+            label = `<text x="${x + bw / 2}" y="${ry + rh / 2 + 3}" text-anchor="middle" style="fill:${ink}" font-size="${fs.toFixed(1)}" font-weight="700"><title>${esc(String(lab))}: ${fmtSeries(d.series[0]?.name, v)}</title>${esc(short)}</text>`
           }
-          const s = `<rect class="fade datum" data-index="${i}" data-pos="${i}" data-src-index="${orig}" data-value="${v}" style="animation-delay:${i * 50}ms" x="${x}" y="${ry}" width="${Math.max(1, bw - 3)}" height="${Math.max(1, rh - 3)}" rx="6" fill="${colorFor(i)}"><title>${esc(String(lab))}: ${fmtSeries(d.series[0]?.name, v)}</title></rect>${label}`
-          x += bw
-          void j
-          return s
-        }).join('')
+        }
+        return `<rect class="fade datum" data-index="${i}" data-pos="${i}" data-src-index="${orig}" data-value="${v}" style="animation-delay:${i * 50}ms" x="${x}" y="${ry}" width="${Math.max(1, bw - 3)}" height="${Math.max(1, rh - 3)}" rx="6" fill="${colorFor(i)}"><title>${esc(String(lab))}: ${fmtSeries(d.series[0]?.name, v)}</title></rect>${label}`
       }).join('')
     }
     case 'chord': case 'network': case 'decomposition': {
@@ -3234,10 +3356,12 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
       // value, so no pill is highlighted (2024 looked selected while the
       // page was filtered to 2025). Filtering stays with the fidelity slicer.
       const { availH, showLabel, labelH, footerH, cols, pillH, shown, bw, gap, pad, font } = slicerLayout(id, labels.map(String), w, h, top, TITLE)
-      let s = showLabel ? `<text x="${pad}" y="${top + labelH - 5}" font-size="${Math.round(font * 0.92)}" font-weight="700" letter-spacing=".06em" fill="#64748b"><title>${esc(TITLE ?? '')}</title>${esc(fitText((TITLE ?? '').toUpperCase(), w - pad * 2, font * 0.92, 0.6))}</text>` : ''
+      const [titleFs, titleText] = showLabel ? fitLabel((TITLE ?? '').toUpperCase(), w - pad * 2, font * 0.92, 0.06) : [font, '']
+      let s = showLabel ? `<text x="${pad}" y="${top + labelH - 5}" font-size="${titleFs}" font-weight="700" letter-spacing=".06em" fill="#64748b"><title>${esc(TITLE ?? '')}</title>${esc(titleText)}</text>` : ''
       s += shown.map((p, i) => {
         const x = pad + (i % cols) * (bw + gap), y = top + labelH + Math.floor(i / cols) * (pillH + gap)
-        return `<rect class="fade datum" data-index="${i}" data-pos="${i}" data-src-index="${id === 'datepicker' ? i : src(i)}" data-value="${id === 'datepicker' ? 0 : (vals[i] ?? 1)}" style="animation-delay:${i * 40}ms" x="${x}" y="${y}" width="${Math.max(10, bw)}" height="${pillH}" rx="${Math.min(24, pillH / 2)}" fill="${id === 'datepicker' && i === 0 ? PAL[0] : 'rgba(100,116,139,.14)'}"><title>${esc(p)}${id === 'slicerpanel' && d.series.length ? `: ${fmtSeries(d.series[0]?.name, vals[i] ?? 0)}` : ''}</title></rect><text x="${x + bw / 2}" y="${y + pillH / 2 + font * 0.36}" text-anchor="middle" font-size="${font}" font-weight="700" fill="${id === 'datepicker' && i === 0 ? '#fff' : '#64748b'}">${esc(fitText(p, bw - 10, font))}</text>`
+        const [pillFs, pillText] = fitLabel(p, bw - 10, font, 0)
+        return `<rect class="fade datum" data-index="${i}" data-pos="${i}" data-src-index="${id === 'datepicker' ? i : src(i)}" data-value="${id === 'datepicker' ? 0 : (vals[i] ?? 1)}" style="animation-delay:${i * 40}ms" x="${x}" y="${y}" width="${Math.max(10, bw)}" height="${pillH}" rx="${Math.min(24, pillH / 2)}" fill="${id === 'datepicker' && i === 0 ? PAL[0] : 'rgba(100,116,139,.14)'}"><title>${esc(p)}${id === 'slicerpanel' && d.series.length ? `: ${fmtSeries(d.series[0]?.name, vals[i] ?? 0)}` : ''}</title></rect><text x="${x + bw / 2}" y="${y + pillH / 2 + pillFs * 0.36}" text-anchor="middle" font-size="${pillFs}" font-weight="700" fill="${id === 'datepicker' && i === 0 ? '#fff' : '#64748b'}">${esc(pillText)}</text>`
       }).join('')
       if (id === 'datepicker' && availH >= 120) {
         const a = axes(w, h, top + labelH + pillH + 26, hi || 1, labels, lo)
@@ -3736,12 +3860,15 @@ export function plotSlotGeometry(
       left = Math.min(48, Math.max(30, w * 0.16))
       right = 12
       plotTop = top + (multi ? 16 : 0) + 6
-      // axes() reserves a taller band when category labels rotate.
+      // axes() reserves a band sized to the rotated labels' drop.
       const pw0 = Math.max(10, w - left - right)
-      const step0 = Math.max(1, Math.ceil(count / 8))
-      const slot0 = pw0 / Math.max(Math.ceil(count / step0), 1)
-      const rotate = (opts.labelLengths ?? []).some((len) => len > Math.max(3, Math.floor(slot0 / 6))) && slot0 < 72
-      plotBottom = h - (rotate ? 46 : 24)
+      const longest = Math.max(...(opts.labelLengths ?? [1]), 1)
+      let step0 = Math.max(1, Math.ceil(count / 8))
+      const slotFor = (st: number) => pw0 / Math.max(Math.ceil(count / st), 1)
+      while (step0 < count && slotFor(step0) < 28) step0++
+      const rotate = count > 1 && longest * 5.8 > slotFor(step0) + 8
+      const band = rotate ? Math.round(Math.min(80, Math.max(46, 20 + Math.min(longest, 20) * 5.8 * 0.47))) : 24
+      plotBottom = h - band
     }
     const slot = Math.max(1, w - left - right) / count
     return { left: left + slot * pos, top: plotTop, width: slot, height: Math.max(1, plotBottom - plotTop) }
@@ -4356,28 +4483,16 @@ export function hoverPoints(
   }
 
   if (chart === 'treemap') {
-    // Tile centres from the same two-row layout the renderer draws.
-    const shownTiles = Math.min(order.length, 12)
+    // Tile centres from the same squarified layout the renderer draws.
     const weights = order.slice(0, 11).map((i) => Math.abs(data.series[0]?.values[i] ?? 1))
     if (order.length > 12) weights.push(order.slice(11).reduce((a, i) => a + Math.abs(data.series[0]?.values[i] ?? 0), 0))
     else if (order.length === 12) weights.push(Math.abs(data.series[0]?.values[order[11]] ?? 0))
-    const wTotal = weights.reduce((a, b) => a + b, 0) || 1
     const W = Math.max(20, width - 24), H = Math.max(20, height - top - 24)
-    const rowCount = shownTiles > 4 && H > 90 ? 2 : 1
-    let split = shownTiles
-    if (rowCount === 2) {
-      let acc = 0; split = 1
-      while (split < shownTiles - 1 && acc + weights[split - 1] < wTotal / 2) { acc += weights[split - 1]; split++ }
-    }
-    const rowWeight = [weights.slice(0, split).reduce((a, b) => a + b, 0), weights.slice(split).reduce((a, b) => a + b, 0)]
-    const centres = weights.map((wt, pos) => {
-      const row = pos < split ? 0 : 1
-      const rh = (H * rowWeight[row]) / wTotal
-      const ry = top + 8 + (row ? (H * rowWeight[0]) / wTotal : 0)
-      const before = weights.slice(row ? split : 0, pos).reduce((a, b) => a + b, 0)
-      const bw = (W * wt) / (rowWeight[row] || 1)
-      return { x: (12 + (W * before) / (rowWeight[row] || 1) + bw / 2) / width, y: (ry + rh / 2) / height }
-    })
+    const tiles = treemapTiles(weights, W, H)
+    const centres = tiles.map((tile) => ({
+      x: (12 + tile.x + tile.width / 2) / width,
+      y: (top + 8 + tile.y + tile.height / 2) / height,
+    }))
     if (order.length <= 12)
       return order.map((i, pos) => ({ ...pointFor(i, pos), at: centres[pos] }))
     const rest = order.slice(11)
