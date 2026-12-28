@@ -510,6 +510,11 @@ pub struct SelectionOut {
     /// Selected values as display text (the viewer dropdown shows these
     /// instead of claiming "All" over a saved selection).
     pub values: Vec<String>,
+    /// The selection is inverted ("Select all" minus `values`): `values`
+    /// are excluded, every other option is checked. Without this flag
+    /// the viewer drew the excluded values as the checked ones.
+    #[serde(default)]
+    pub inverted: bool,
 }
 
 /// A rendered page of the interactive canvas.
@@ -4281,6 +4286,7 @@ fn selections(
             fields: names,
             summary,
             values: texts,
+            inverted: sel.inverted,
         });
     }
     if let Some(drill) = state
@@ -4390,6 +4396,7 @@ fn points_selection(
         fields: fields.iter().map(field_name).collect(),
         summary: format!("is {}", list_summary(&texts)),
         values: texts,
+        inverted: false,
     }
 }
 
