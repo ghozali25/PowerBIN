@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 // Shell types shared by the title bar, ribbon, panes and views.
 
 import type { IconName } from './icons.js'
