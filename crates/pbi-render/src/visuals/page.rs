@@ -536,7 +536,12 @@ fn render_page_data(
                             }
                             None => cache.insert(
                                 key,
-                                render_interactive_visual(&ctx, vs, Some((cache, base)), page.height),
+                                render_interactive_visual(
+                                    &ctx,
+                                    vs,
+                                    Some((cache, base)),
+                                    page.height,
+                                ),
                             ),
                         },
                         None => {

@@ -1460,9 +1460,15 @@ pub fn is_date_format(format: &str) -> bool {
     if f.is_empty() {
         return false;
     }
-    if ["short date", "long date", "general date", "short time", "long time"]
-        .iter()
-        .any(|named| f.contains(named))
+    if [
+        "short date",
+        "long date",
+        "general date",
+        "short time",
+        "long time",
+    ]
+    .iter()
+    .any(|named| f.contains(named))
     {
         return true;
     }
