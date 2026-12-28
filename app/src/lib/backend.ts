@@ -85,7 +85,7 @@ import {
 import type { RefreshEvent } from './data'
 import type { DaxService } from './daxEditor'
 import { dashboardSlug, isWeb, pickAndUpload, webGet, webPost } from './web'
-import { cleanFileName } from './format.ts'
+import { applyWebRecent } from './recentFiles.ts'
 import { shouldRetryVisualData, visualDataKey, visualDataLatestKey } from './dashboard'
 
 export type * from './bindings'
@@ -155,29 +155,20 @@ function webRecent(command: string, args: Record<string, unknown>): RecentFileDt
   let list: RecentFileDto[] = []
   try {
     const parsed: unknown = JSON.parse(localStorage.getItem(RECENT_KEY) ?? '[]')
-    // Entries stored before clean names existed carry the timestamped
-    // storage name; clean on read so Recent never shows it again.
-    if (Array.isArray(parsed)) list = parsed.filter((r): r is RecentFileDto => !!r && typeof r === 'object' && typeof (r as RecentFileDto).path === 'string').map((r) => ({ ...r, fileName: cleanFileName(r.fileName || r.path) }))
+    if (Array.isArray(parsed)) list = parsed.filter((r): r is RecentFileDto => !!r && typeof r === 'object' && typeof (r as RecentFileDto).path === 'string')
   } catch {
     list = []
   }
-  if (command === 'addRecentFile' && typeof args.path === 'string' && args.path) {
-    const path = args.path
-    list = [
-      { path, fileName: cleanFileName(path), exists: true, openedAtMs: Date.now() },
-      ...list.filter((r) => r.path !== path),
-    ].slice(0, 20)
-  } else if (command === 'removeRecentFile') {
-    list = typeof args.path === 'string' ? list.filter((r) => r.path !== args.path) : []
-  } else {
-    return list
-  }
+  // Identity is the cleaned file name, not the timestamped storage
+  // path: re-uploading one file used to stack identical Recent rows.
+  const next = applyWebRecent(list, command, typeof args.path === 'string' ? args.path : null, Date.now())
+  if (command === 'recentFiles') return next
   try {
-    localStorage.setItem(RECENT_KEY, JSON.stringify(list))
+    localStorage.setItem(RECENT_KEY, JSON.stringify(next))
   } catch {
     // Storage full/blocked: the list still shows for this session's caller.
   }
-  return list
+  return next
 }
 
 function map<T, U>(outcome: Outcome<T>, f: (value: T) => U): Outcome<U> {

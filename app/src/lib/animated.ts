@@ -282,14 +282,64 @@ export const FIDELITY: VisualStyle = { mode: 'fidelity', chart: null, effect: nu
 export const AUTO_ANIMATED: VisualStyle = { mode: 'animated', chart: null, effect: null, gaugeVariant: null, design: null, theme: null, utilities: [] }
 
 // Style persistence: PowerBIN metadata in localStorage, keyed by
-// report/page/visual name. The PBIX/PBIP file is never touched, so it stays
-// valid in Power BI Desktop (which shows fidelity). Published pages share
-// the same frontend, so the toggle works there too; the choice is per
-// browser until server-side style metadata lands.
+// document scope + report/page/visual name. The scope (published slug
+// or file path, set by the app when a document is shown) is part of
+// the key: report/page/visual names repeat across files, and without
+// it a design picked in one document painted every same-named visual
+// of the next document opened, including after a reload. The
+// PBIX/PBIP file is never touched, so it stays valid in Power BI
+// Desktop (which shows fidelity). Published pages share the same
+// frontend, so the toggle works there too; the choice is per browser
+// until server-side style metadata lands.
 const KEY = 'powerbin-style-v1'
 type StyleMap = Record<string, VisualStyle>
 let cache: StyleMap | null = null
 const listeners = new Set<(key: string) => void>()
+let styleScope = ''
+const SCOPE_CHANGED = '\0style-scope'
+
+/** The document whose styles get/setStyle address (slug or path).
+ * Report/page/visual names alone are not an identity: two files
+ * sharing a report name reused each other's styles. */
+export function setStyleScope(scope: string | null): void {
+  const next = scope ?? ''
+  if (next === styleScope) return
+  styleScope = next
+  // Every mounted visual re-reads its style under the new document.
+  listeners.forEach((fn) => fn(SCOPE_CHANGED))
+}
+
+export function getStyleScope(): string {
+  return styleScope
+}
+
+/**
+ * Copies every style entry of scope `from` to scope `to`: a document
+ * that materialises as a draft project (or gets published) keeps the
+ * designs picked while it lived at its old path/slug. The source
+ * entries stay, so reopening it there still shows them.
+ */
+export function migrateStyleScope(from: string, to: string): void {
+  if (!from || !to || from === to) return
+  const map = load()
+  let copied = false
+  for (const key of Object.keys(map)) {
+    let parts: unknown = null
+    try { parts = JSON.parse(key) } catch { /* legacy key */ }
+    if (!Array.isArray(parts) || parts[0] !== from) continue
+    map[JSON.stringify([to, parts[1], parts[2], parts[3]])] = { ...map[key] }
+    copied = true
+  }
+  if (copied) persistStyles(map)
+}
+
+function persistStyles(map: StyleMap): void {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(map))
+  } catch {
+    /* storage unavailable: style lasts for the session */
+  }
+}
 
 function load(): StyleMap {
   if (cache) return cache
@@ -302,7 +352,20 @@ function load(): StyleMap {
 }
 
 export function styleKey(report: string, page: string, visual: string): string {
+  // JSON tuple, never a joined string: a name containing the separator
+  // must not collide with another report/page/visual split.
+  return JSON.stringify([styleScope, report, page, visual])
+}
+
+/** Pre-scope key format, read only while no document scope is known. */
+function legacyStyleKey(report: string, page: string, visual: string): string {
   return `${report}::${page}::${visual}`
+}
+
+function storedStyle(map: StyleMap, report: string, page: string, visual: string): VisualStyle | undefined {
+  // With a scope, a legacy entry is ambiguous (which document wrote it?)
+  // and must not paint this document; without one it is the only record.
+  return map[styleKey(report, page, visual)] ?? (styleScope ? undefined : map[legacyStyleKey(report, page, visual)])
 }
 
 /**
@@ -330,8 +393,8 @@ export function getStyle(report: string, page: string, visual: string, defaultFi
   // PBIX/PBIT open as Power BI shows them (Fidelity); an explicit
   // stored style still wins. New/PBIP documents keep Animated.
   return resolveStyle(
-    map[styleKey(report, page, visual)],
-    map[styleKey(report, page, '*')],
+    storedStyle(map, report, page, visual),
+    storedStyle(map, report, page, '*'),
     defaultFidelity,
   )
 }
@@ -368,13 +431,15 @@ export function styleForChartChange(current: VisualStyle, chart: string): Visual
  * Mode/theme stay. */
 export function resetStyleChart(report: string, page: string, visual: string, defaultFidelity = false): void {
   const cur = getStyle(report, page, visual, defaultFidelity)
-  setStyle(report, page, visual, {
+  // Part of the fidelity type-change edit that follows it, not a step
+  // of its own: one Ctrl+Z undoes that edit, not this reset alone.
+  applyStyle(report, page, visual, {
     ...cur,
     chart: null,
     design: cur.design === 'Glow' ? cur.design : null,
     effect: cur.effect === 'fx-glow' ? cur.effect : null,
     gaugeVariant: null,
-  })
+  }, { record: false })
 }
 
 /** Geo island failure text (world geometry fetch failed / still
@@ -387,40 +452,177 @@ export function geoIslandFailed(hostText: string): boolean {
   return /Map data failed to load/.test(hostText)
 }
 
-export function setStyle(report: string, page: string, visual: string, style: VisualStyle): void {
+/** One undoable style change: the entries it replaced, both ways. */
+interface StyleHistoryEntry {
+  label: string
+  before: Array<[string, VisualStyle | undefined]>
+  after: Array<[string, VisualStyle | undefined]>
+}
+
+const styleUndoStack: StyleHistoryEntry[] = []
+const styleHistoryListeners = new Set<(label: string) => void>()
+
+/** A new undoable style step was recorded (not undo/redo/reset). */
+export function onStyleHistoryChange(fn: (label: string) => void): () => void {
+  styleHistoryListeners.add(fn)
+  return () => styleHistoryListeners.delete(fn)
+}
+const styleRedoStack: StyleHistoryEntry[] = []
+let applyingStyleHistory = false
+
+const sameStyle = (a: VisualStyle | undefined, b: VisualStyle | undefined): boolean =>
+  JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
+
+function recordStyleChange(
+  label: string,
+  before: Array<[string, VisualStyle | undefined]>,
+  after: Array<[string, VisualStyle | undefined]>,
+): void {
+  if (applyingStyleHistory) return
+  const changed = after.some(([key, style]) => !sameStyle(before.find(([k]) => k === key)?.[1], style))
+  if (!changed) return
+  styleUndoStack.push({ label, before, after })
+  styleRedoStack.length = 0
+  styleHistoryListeners.forEach((fn) => fn(label))
+}
+
+/** Undo/redo availability of style changes, for the toolbar titles. */
+export function styleHistoryState(): {
+  canUndo: boolean
+  canRedo: boolean
+  undoLabel: string | null
+  redoLabel: string | null
+} {
+  return {
+    canUndo: styleUndoStack.length > 0,
+    canRedo: styleRedoStack.length > 0,
+    undoLabel: styleUndoStack.at(-1)?.label ?? null,
+    redoLabel: styleRedoStack.at(-1)?.label ?? null,
+  }
+}
+
+/** A different document starts with no style steps of the previous one. */
+export function clearStyleHistory(): void {
+  styleUndoStack.length = 0
+  styleRedoStack.length = 0
+}
+
+function applyStyleEntries(entries: Array<[string, VisualStyle | undefined]>): void {
   const map = load()
+  for (const [key, style] of entries) {
+    if (style) map[key] = { ...style }
+    else delete map[key]
+  }
+  persistStyles(map)
+  for (const [key] of entries) listeners.forEach((fn) => fn(key))
+}
+
+/** Undoes the newest style change; resolves its label, or `null`. */
+export function undoStyleChange(): string | null {
+  const entry = styleUndoStack.pop()
+  if (!entry) return null
+  applyingStyleHistory = true
+  try {
+    applyStyleEntries(entry.before)
+  } finally {
+    applyingStyleHistory = false
+  }
+  styleRedoStack.push(entry)
+  return entry.label
+}
+
+/** Redoes the newest undone style change; resolves its label, or `null`. */
+export function redoStyleChange(): string | null {
+  const entry = styleRedoStack.pop()
+  if (!entry) return null
+  applyingStyleHistory = true
+  try {
+    applyStyleEntries(entry.after)
+  } finally {
+    applyingStyleHistory = false
+  }
+  styleUndoStack.push(entry)
+  return entry.label
+}
+
+/** The undo label of a style pick, from what actually changed. */
+export function styleChangeLabel(before: VisualStyle, after: VisualStyle): string {
+  if (after.mode === 'fidelity' && before.mode !== 'fidelity') return 'Restore fidelity style'
+  if (after.design && after.design !== before.design) return `Change design to ${after.design}`
+  if (after.chart && after.chart !== before.chart) return 'Change chart style'
+  if (after.effect !== before.effect) return 'Change visual effect'
+  if ((after.theme ?? null) !== (before.theme ?? null)) return 'Change visual theme'
+  return 'Change visual style'
+}
+
+function applyStyle(
+  report: string,
+  page: string,
+  visual: string,
+  style: VisualStyle,
+  opts: { label?: string; record?: boolean } = {},
+): void {
+  const map = load()
+  const key = styleKey(report, page, visual)
+  const before: Array<[string, VisualStyle | undefined]> = [[key, map[key] ? { ...map[key] } : undefined]]
+  const effectiveBefore = getStyle(report, page, visual)
   // Fidelity is always stored explicitly: the no-style default is
   // AUTO_ANIMATED, so deleting the key (the old behaviour) would flip
   // Back to Fidelity / Convert Style -> Fidelity straight back to
   // Animated on the next read.
-  const key = styleKey(report, page, visual)
   map[key] = { ...style }
+  persistStyles(map)
+  if (opts.record !== false)
+    recordStyleChange(opts.label ?? styleChangeLabel(effectiveBefore, style), before, [[key, { ...style }]])
   // Listeners fire even when the new style equals the old one:
   // re-picking the same Animated chart replays its entrance.
-  try {
-    localStorage.setItem(KEY, JSON.stringify(map))
-  } catch {
-    /* storage unavailable: style lasts for the session */
-  }
   // Only the target visual (or its page default) re-renders: a style
   // change on one chart must not replay every KPI count-up.
   listeners.forEach((fn) => fn(key))
 }
 
+export function setStyle(report: string, page: string, visual: string, style: VisualStyle, label?: string): void {
+  applyStyle(report, page, visual, style, { label })
+}
+
 /** Convert a whole page/report: page-level default style (`*` visual).
  * Per-visual overrides on the page are cleared first, so converting the
  * page back to Fidelity really reverts every visual (a visual converted
- * on its own used to stay animated). */
+ * on its own used to stay animated). One undo step for the whole page. */
 export function convertPage(report: string, page: string, mode: 'fidelity' | 'animated'): void {
   const map = load()
-  const prefix = `${report}::${page}::`
-  for (const key of Object.keys(map)) if (key.startsWith(prefix)) delete map[key]
-  setStyle(report, page, '*', mode === 'animated' ? { mode, chart: null, effect: null, gaugeVariant: null } : FIDELITY)
+  // Delete exactly this page's entries (tuple match): a prefix delete
+  // also cleared a sibling page whose name extended this one.
+  const star = styleKey(report, page, '*')
+  const legacyPrefix = `${report}::${page}::`
+  const pageKeys = Object.keys(map).filter((key) => {
+    let parts: unknown = null
+    try { parts = JSON.parse(key) } catch { /* legacy key */ }
+    if (Array.isArray(parts)) return parts[0] === styleScope && parts[1] === report && parts[2] === page
+    return !styleScope && key.startsWith(legacyPrefix)
+  })
+  const before: Array<[string, VisualStyle | undefined]> = pageKeys.map((key) => [key, { ...map[key] }])
+  if (!before.some(([key]) => key === star)) before.push([star, undefined])
+  for (const key of pageKeys) delete map[key]
+  const next: VisualStyle =
+    mode === 'animated' ? { mode, chart: null, effect: null, gaugeVariant: null } : { ...FIDELITY }
+  map[star] = { ...next }
+  persistStyles(map)
+  const after: Array<[string, VisualStyle | undefined]> = before.map(([key]) => [
+    key,
+    key === star ? { ...next } : undefined,
+  ])
+  recordStyleChange(
+    mode === 'fidelity' ? 'Restore fidelity style for the page' : 'Apply animated style to the page',
+    before,
+    after,
+  )
+  listeners.forEach((fn) => fn(star))
 }
 
 /** Whether a style-change key targets this visual (itself or page `*`). */
 export function styleChangeAffects(key: string, report: string, page: string, visual: string): boolean {
-  return key === styleKey(report, page, visual) || key === styleKey(report, page, '*')
+  return key === SCOPE_CHANGED || key === styleKey(report, page, visual) || key === styleKey(report, page, '*')
 }
 
 export function onStyleChange(fn: (key: string) => void): () => void {
@@ -1778,7 +1980,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       // Short visual (editor 60% zoom): circle left, legend column
       // right. A legend band below clipped its second row.
       const sideLegend = h < 170 && w >= 160
-      const legendRows = Math.ceil(Math.min(labels.length, 6) / (w < 340 ? 2 : 3))
+      const legendRows = legendLayout(labels, w, h).rows
       const legendH = sideLegend ? 0 : legendRows * 15 + 4
       const R = sideLegend
         ? Math.max(12, Math.min((h - top) / 2 - 6, w * 0.27))
@@ -1827,16 +2029,26 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         const centerFs = Math.max(9, Math.min(17, (hole * 2 - 8) / Math.max(1, centerText.length * 0.62)))
         const label = d.series[0]?.name ?? 'Total'
         s += `<text class="pie-center" data-value="${total}" data-format="${esc(fmtStringFor(d.series[0]?.name, total))}" data-label="${esc(label)}" x="${cx}" y="${cy + centerFs * 0.36 - 6}" text-anchor="middle" font-size="${centerFs.toFixed(1)}" ${inner ? '' : 'opacity="0" style="paint-order:stroke;stroke:#fff;stroke-width:4px"'}>${inner ? `<title>${esc(centerText)}</title>${esc(centerText)}` : ''}</text>`
-          + `<text class="pie-center-label" x="${cx}" y="${cy + centerFs * 0.36 + 9}" text-anchor="middle" ${inner ? '' : 'opacity="0" style="paint-order:stroke;stroke:#fff;stroke-width:3px"'}>${inner ? esc(fitText(label, hole * 1.7, 10)) : ''}</text>`
+          + `<text class="pie-center-label" x="${cx}" y="${cy + centerFs * 0.36 + 9}" text-anchor="middle" font-size="${Math.max(7, Math.min(10, (hole * 1.8) / Math.max(1, label.length * 0.58))).toFixed(1)}" ${inner ? '' : 'opacity="0" style="paint-order:stroke;stroke:#fff;stroke-width:3px"'}>${inner ? esc(fitText(label, hole * 1.85, Math.max(7, Math.min(10, (hole * 1.8) / Math.max(1, label.length * 0.58))))) : ''}</text>`
       }
       if (sideLegend) {
         const lx = cx + R + 14
         const shown = Math.min(labels.length, Math.max(1, Math.floor((h - top - 8) / 16)))
+        const sideTexts = labels.slice(0, shown).map((lab, i) => {
+          const pct = magTotal > 0 ? ` · ${((Math.abs(vals[i]) / magTotal) * 100).toFixed(1)}%` : ''
+          return `${String(lab)} ${fmtSeries(d.series[0]?.name, vals[i])}${pct}`
+        })
+        const sideAvail = Math.max(10, w - lx - 20)
+        const sideFs = Math.max(8, Math.min(10, sideAvail / Math.max(1, Math.max(...sideTexts.map((t) => t.length), 1) * 0.58)))
         s += labels.slice(0, shown).map((lab, i) => {
           const y = top + 12 + i * 16
-          const pct = magTotal > 0 ? ` · ${((Math.abs(vals[i]) / magTotal) * 100).toFixed(1)}%` : ''
-          const text = `${String(lab)} ${fmtSeries(d.series[0]?.name, vals[i])}${pct}`
-          return `<g data-legend-index="${src(i)}" data-legend-label="${esc(String(lab))}" style="cursor:pointer"><rect x="${lx - 2}" y="${y - 10}" width="${Math.max(10, w - lx - 8)}" height="15" fill="transparent"/><rect x="${lx}" y="${y - 8}" width="9" height="9" rx="2" fill="${colorFor(i)}"/><text x="${lx + 13}" y="${y}" class="l"><title>${esc(text)}</title>${esc(fitText(text, w - lx - 20, 10))}</text></g>`
+          const text = sideTexts[i]
+          // Category whole beats value/share: when even 8px cannot fit
+          // the full entry, drop the suffix (still in the <title>)
+          // instead of ellipsising the category name itself.
+          const shownText = text.length * sideFs * 0.58 <= sideAvail ? text
+            : String(lab).length * sideFs * 0.58 <= sideAvail ? String(lab) : text
+          return `<g data-legend-index="${src(i)}" data-legend-label="${esc(String(lab))}" style="cursor:pointer"><rect x="${lx - 2}" y="${y - 10}" width="${Math.max(10, w - lx - 8)}" height="15" fill="transparent"/><rect x="${lx}" y="${y - 8}" width="9" height="9" rx="2" fill="${colorFor(i)}"/><text x="${lx + 13}" y="${y}" class="l" style="font-size:${sideFs.toFixed(1)}px"><title>${esc(text)}</title>${esc(fitText(shownText, sideAvail, sideFs))}</text></g>`
         }).join('') + (labels.length > shown ? `<text x="${lx}" y="${top + 12 + shown * 16}" class="l">+${labels.length - shown} more</text>` : '')
       } else {
         s += legend(labels, vals, w, h, d.series[0]?.name, true, undefined, { indices: labels.map((_, i) => src(i)) })
@@ -1847,7 +2059,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       // Cross-tab: inner ring = first dimension, outer ring = second
       // dimension within it. One dimension: total centre + category ring.
       const ct = crossTab(d)
-      const legendRows = Math.ceil(Math.min(ct ? ct.rows.length : labels.length, 6) / (w < 340 ? 2 : 3))
+      const legendRows = legendLayout(ct ? ct.rows : labels, w, h).rows
       const legendH = legendRows * 15 + 10
       const R = Math.max(12, Math.min(w, h - top - legendH) / 2 - 10)
       const cy = top + (h - top - legendH) / 2
@@ -2076,10 +2288,19 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       const cols = Math.ceil(Math.sqrt(vals.length * (w / Math.max(h - top, 1))))
       const rows = Math.ceil(vals.length / cols)
       const cw = (w - 24) / cols, ch = (h - top - 16) / rows
-      return vals.map((v, i) => {
+      // The picked design must show in the tile fallback too: Hatch
+      // (and Teal/Mono) rendered byte-identical to Blue, so the
+      // design pick looked dead whenever the island was unavailable.
+      const tileFill = DESIGN === 'Teal' ? '#0d9488' : DESIGN === 'Mono' ? '#3f3f46' : PAL[0]
+      const hatchDefs = DESIGN === 'Hatch' ? geoHatchDefs() : ''
+      return hatchDefs + vals.map((v, i) => {
         const x = 12 + (i % cols) * cw, y = top + 8 + Math.floor(i / cols) * ch
         const t = Math.abs(v) / max
-        return `<rect class="fade datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" style="animation-delay:${i * 30}ms" x="${x + 2}" y="${y + 2}" width="${Math.max(1, cw - 4)}" height="${Math.max(1, ch - 4)}" rx="6" fill="${PAL[0]}" opacity="${0.15 + t * 0.85}"><title>${esc(labels[i] ?? '')}: ${fmtSeries(d.series[0]?.name, v)}</title></rect><text x="${x + cw / 2}" y="${y + ch / 2 + 3}" text-anchor="middle" font-size="10" font-weight="700" fill="${t > 0.55 ? '#fff' : '#173f5f'}"><title>${esc(String(labels[i] ?? ''))}</title>${esc(fitText(String(labels[i] ?? ''), cw - 8, 10))}</text>`
+        const lab = String(labels[i] ?? '')
+        const fs = shrinkFs(lab, cw - 8, 10)
+        const hatchRect = DESIGN === 'Hatch'
+          ? `<rect data-hatch="1" x="${x + 2}" y="${y + 2}" width="${Math.max(1, cw - 4)}" height="${Math.max(1, ch - 4)}" rx="6" fill="url(#${GRAD}geo-hatch)" pointer-events="none"/>` : ''
+        return `<rect class="fade datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" style="animation-delay:${i * 30}ms" x="${x + 2}" y="${y + 2}" width="${Math.max(1, cw - 4)}" height="${Math.max(1, ch - 4)}" rx="6" fill="${tileFill}" opacity="${0.15 + t * 0.85}"><title>${esc(labels[i] ?? '')}: ${fmtSeries(d.series[0]?.name, v)}</title></rect>${hatchRect}<text x="${x + cw / 2}" y="${y + ch / 2 + 3}" text-anchor="middle" font-size="${fs}" font-weight="700" fill="${t > 0.55 ? '#fff' : '#173f5f'}" style="paint-order:stroke;stroke:${t > 0.55 ? 'rgba(23,63,95,.45)' : '#fff'};stroke-width:2.5px"><title>${esc(lab)}</title>${esc(fitText(lab, cw - 8, fs))}</text>`
       }).join('')
     }
     case 'boxplot': {
@@ -2296,24 +2517,47 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       // cap dropping Salt Lake City — + gradient/bucket legend.
       // SVG cannot scroll: only an extreme label count on a tiny
       // card caps (labelled); normal cards list every entry.
-      const fitRows = Math.max(1, Math.floor((h - top - 44) / 10))
+      // 13px floor: rows squeezed to 10px stacked 9.5px labels on
+      // each other; overflow goes to the "+N more" note instead.
+      const fitRows = Math.max(1, Math.floor((h - top - 44) / 13))
       const topRows = lay.order.slice(0, fitRows)
-      const rowH = Math.max(10, Math.min(16, (h - top - 44) / Math.max(topRows.length, 1)))
+      const rowH = Math.max(13, Math.min(16, (h - top - 44) / Math.max(topRows.length, 1)))
       const panelH = 18 + topRows.length * rowH
       const px = Math.max(8, w - pw2 - 8), py = Math.max(top + 2, h - 24 - panelH)
       const panel = `<g data-facing-panel="1"><rect x="${px}" y="${py}" width="${pw2}" height="${panelH}" rx="10" fill="${BG}" opacity=".94" stroke="#d7e1ea"/>`
         + `<text x="${px + 8}" y="${py + 13}" class="l" style="font-size:9px;font-weight:700;letter-spacing:.04em">FACING VIEWER</text>`
         + (labels.length > topRows.length ? `<text x="${px + pw2 - 8}" y="${py + 13}" text-anchor="end" class="l" style="font-size:8.5px">+${labels.length - topRows.length} more</text>` : '')
-        + topRows.map((i, r) => (r === 0
-          ? `<rect x="${px + 4}" y="${py + 16}" width="${pw2 - 8}" height="${rowH}" rx="5" fill="rgba(17,141,255,.14)"/>` : '')
-          + `<text x="${px + 8}" y="${py + 16 + r * rowH + rowH - 3}" class="l" style="font-size:9.5px;${r === 0 ? 'font-weight:700' : ''}">${esc(fitText(`${labels[i]}:`, pw2 - 52, 9))}</text>`
-          + `<text x="${px + pw2 - 8}" y="${py + 16 + r * rowH + rowH - 3}" text-anchor="end" class="l" style="font-size:10px;font-weight:700">${esc(fmtSeries(d.series[0]?.name, vals[i] ?? 0))}</text>`).join('') + `</g>`
+        + topRows.map((i, r) => {
+          const valueText = fmtSeries(d.series[0]?.name, vals[i] ?? 0)
+          // Label room is what the value actually leaves, font
+          // shrunk before truncating: the fixed pw2-52 cut names
+          // that fit and let wide values run over short ones.
+          const labAvail = Math.max(24, pw2 - 24 - textW(valueText, 10))
+          const labFs = shrinkFs(`${labels[i]}:`, labAvail, 9.5)
+          return (r === 0
+            ? `<rect x="${px + 4}" y="${py + 16}" width="${pw2 - 8}" height="${rowH}" rx="5" fill="rgba(17,141,255,.14)"/>` : '')
+            + `<text x="${px + 8}" y="${py + 16 + r * rowH + rowH - 3}" class="l" style="font-size:${labFs}px;${r === 0 ? 'font-weight:700' : ''}"><title>${esc(String(labels[i]))}</title>${esc(fitText(`${labels[i]}:`, labAvail, labFs))}</text>`
+            + `<text x="${px + pw2 - 8}" y="${py + 16 + r * rowH + rowH - 3}" text-anchor="end" class="l" style="font-size:10px;font-weight:700">${esc(valueText)}</text>`
+        }).join('') + `</g>`
       const legendSvg = powerba
         ? `<defs><linearGradient id="${GRAD}globe-grad" x1="0" x2="1"><stop offset="0" stop-color="rgba(17,141,255,.25)"/><stop offset="1" stop-color="rgba(17,141,255,1)"/></linearGradient></defs>`
           + `<text x="10" y="${h - 10}" class="l" style="font-size:9.5px">0</text>`
           + `<rect x="24" y="${h - 17}" width="44" height="7" rx="2" fill="url(#${GRAD}globe-grad)"/>`
-          + (avail >= 190 ? `<text x="74" y="${h - 10}" class="l" style="font-size:9.5px">${esc(fmtSeries(d.series[0]?.name, max))} ${esc(d.series[0]?.name ?? '')} · darker = more</text>` : '')
-        : ramp.map((c, i) => `<rect x="${10 + i * 52}" y="${h - 17}" width="10" height="10" rx="2" fill="${c}"/><text x="${23 + i * 52}" y="${h - 8}" class="l" style="font-size:8.5px">${esc(fmtSeries(d.series[0]?.name, sorted[Math.min(sorted.length - 1, Math.floor(((i + 1) / 5) * sorted.length))] ?? 0))}</text>`).join('')
+          + (avail >= 190 ? `<text x="74" y="${h - 10}" class="l" style="font-size:9.5px">${esc(fitText(`${fmtSeries(d.series[0]?.name, max)} ${d.series[0]?.name ?? ''} · darker = more`, w - 86, 9.5))}</text>` : '')
+        : (() => {
+          // Fixed 52px slots overlapped as soon as a threshold
+          // formatted wide (currency): measure, then shrink.
+          const texts = ramp.map((_, i) =>
+            fmtSeries(d.series[0]?.name, sorted[Math.min(sorted.length - 1, Math.floor(((i + 1) / 5) * sorted.length))] ?? 0))
+          const need = texts.reduce((sum, t) => sum + 19 + textW(t, 8.5), 0)
+          const fs = need > w - 20 ? Math.max(7, 8.5 * (w - 20) / need) : 8.5
+          let lx = 10
+          return ramp.map((c, i) => {
+            const slot = `<rect x="${lx.toFixed(1)}" y="${h - 17}" width="10" height="10" rx="2" fill="${c}"/><text x="${(lx + 13).toFixed(1)}" y="${h - 8}" class="l" style="font-size:${fs.toFixed(1)}px">${esc(texts[i])}</text>`
+            lx += 19 + textW(texts[i], fs)
+            return slot
+          }).join('')
+        })()
       return s + panel + legendSvg
     }
     case 'kpi': case 'card': {
@@ -2803,7 +3047,7 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
       // value (radius linear, not sqrt), annular sectors around a
       // real donut hole that carries the counting centre.
       const n = vals.length
-      const legendRows = Math.ceil(Math.min(labels.length, 6) / (w < 340 ? 2 : 3))
+      const legendRows = legendLayout(labels, w, h).rows
       const legendH = legendRows * 15 + 10
       const R = Math.max(12, Math.min(w, h - top - legendH) / 2 - (DESIGN === 'Glow' ? 18 : 10))
       // Hole wide enough for the counting centre (value + label)
@@ -2832,7 +3076,7 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
     }
     case 'activity': {
       const semi = DESIGN === 'Semi', sweep = DESIGN === '270°' ? 0.75 : semi ? 0.5 : 1
-      const legendRows = Math.ceil(Math.min(labels.length, 6) / (w < 340 ? 2 : 3))
+      const legendRows = legendLayout(labels, w, h).rows
       const legendH = legendRows * 15 + 10
       const plotH = Math.max(20, h - top - legendH)
       // Semi is a half-disc: centre it in the plot area instead of
@@ -2926,7 +3170,7 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
       for (const [, i] of byRemainder) { if (rest <= 0) break; cells[i]++; rest-- }
       const owner: number[] = []
       cells.forEach((n, i) => { for (let k = 0; k < n; k++) owner.push(i) })
-      const legendRows = Math.ceil(Math.min(labels.length, 6) / (w < 340 ? 2 : 3))
+      const legendRows = legendLayout(labels, w, h).rows
       const gridH = Math.max(20, h - top - legendRows * 15 - 28)
       // Square waffle even on wide cards: one cell size both axes,
       // centred in the card.
@@ -2968,11 +3212,27 @@ function globeLegendLayout(labels: string[], vals: number[], w: number, h: numbe
 export function geoListLayout(count: number, w: number, h: number, top: number) {
   const compact = h - top < 110
   const y0 = top + (compact ? 18 : 40)
-  const avail = Math.max(11, h - y0 - 6)
-  const shown = Math.max(1, Math.min(count, Math.floor(avail / 13) || 1))
+  let avail = Math.max(13, h - y0 - 6)
+  let shown = Math.max(1, Math.min(count, Math.floor(avail / 13) || 1))
+  if (count > shown) {
+    // The "+N more" footer needs its own band: rows filled to
+    // h-6 and the footer baseline sat on the last row.
+    avail = Math.max(13, avail - 14)
+    shown = Math.max(1, Math.min(count, Math.floor(avail / 13) || 1))
+  }
   const rowH = Math.min(36, avail / Math.max(shown, 1))
   return { shown, rowH, y0, compact, w }
 }
+
+/** Estimated text width (0.58em average glyph, as fitText). */
+const textW = (s: string, fontSize: number): number => s.length * fontSize * 0.58
+/** Shrink the font (floor 8px) before fitText truncates. */
+const shrinkFs = (s: string, avail: number, base: number): number =>
+  Math.round(Math.max(8, Math.min(base, avail / Math.max(s.length * 0.58, 1))) * 10) / 10
+/** Diagonal hatch pattern def shared by the geo fallbacks. */
+const geoHatchDefs = (): string =>
+  `<defs><pattern id="${GRAD}geo-hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">` +
+  `<line x1="0" y1="0" x2="0" y2="7" stroke="#173f5f" stroke-width="1.8" opacity=".55"/></pattern></defs>`
 
 /** Honest list for globe categories that are not places: ranked bars
  * filling the tile, every shown row cross-filters its category
@@ -2988,27 +3248,69 @@ function geoListSvg(
   const lay = geoListLayout(rows.length, w, h, top)
   const shown = rows.slice(0, lay.shown)
   const total = vals.reduce((a, v) => a + v, 0)
-  const head = `<g data-geo-fallback="list">`
-    + `<text x="12" y="${top + 14}" class="v">${esc(fitText(seriesName ?? 'Value', w - 120, 12))}</text>`
-    + `<text x="${w - 12}" y="${top + 14}" text-anchor="end" class="v">${esc(fmtSeries(seriesName, total))}</text>`
+  const totalText = fmtSeries(seriesName, total)
+  // Series name gets what the total actually leaves: the fixed
+  // w-120 reserve let a wide formatted total run over the name
+  // (and truncated short names beside a narrow total).
+  const totalFs = shrinkFs(totalText, Math.max(48, w * 0.45), 12)
+  const nameAvail = Math.max(32, w - 32 - textW(totalText, totalFs))
+  const nameFs = shrinkFs(seriesName ?? 'Value', nameAvail, 12)
+  const hatch = DESIGN === 'Hatch'
+  const head = `<g data-geo-fallback="list">${hatch ? geoHatchDefs() : ''}`
+    + `<text x="12" y="${top + 14}" class="v" style="font-size:${nameFs}px"><title>${esc(seriesName ?? 'Value')}</title>${esc(fitText(seriesName ?? 'Value', nameAvail, nameFs))}</text>`
+    + `<text x="${w - 12}" y="${top + 14}" text-anchor="end" class="v" style="font-size:${totalFs}px">${esc(totalText)}</text>`
     + (lay.compact ? '' : `<text x="12" y="${top + 30}" class="l">${esc(fitText(note, w - 24, 10))}</text>`)
   const body = shown.map((r, i) => {
     const y = lay.y0 + i * lay.rowH
     const bh = Math.max(10, lay.rowH - 6)
     const value = `${fmtSeries(seriesName, r.value)} · ${(r.share * 100).toFixed(1)}%`
+    // Label room is measured against this row's value, font
+    // shrunk before truncating: the fixed 52% of card width cut
+    // "Beverages and Refreshments D…" beside a short value.
+    const rowFs = Math.min(11, Math.max(8.5, lay.rowH - 3))
+    const labAvail = Math.max(32, w - 44 - textW(value, rowFs))
+    const labFs = shrinkFs(r.label, labAvail, rowFs)
+    const barW = Math.max(3, (w - 20) * r.bar)
     return `<g data-legend-index="${r.sourceIndex}" data-legend-label="${esc(r.label)}" style="cursor:pointer">`
       + `<rect x="10" y="${y}" width="${w - 20}" height="${bh}" rx="5" fill="rgba(127,127,127,.14)"/>`
-      + `<rect class="fade datum" data-index="${i}" data-pos="${i}" data-src-index="${r.sourceIndex}" data-value="${r.value}" x="10" y="${y}" width="${Math.max(3, (w - 20) * r.bar)}" height="${bh}" rx="5" fill="${colorFor(i)}" opacity=".82"><title>${esc(r.label)}: ${esc(value)}</title></rect>`
-      + `<text x="18" y="${y + bh / 2 + 3.5}" font-size="11" font-weight="600" fill="#173f5f" style="paint-order:stroke;stroke:#fff;stroke-width:3px"><title>${esc(r.label)}</title>${esc(fitText(r.label, w * 0.52, 11))}</text>`
-      + `<text x="${w - 18}" y="${y + bh / 2 + 3.5}" text-anchor="end" font-size="11" font-weight="700" fill="#173f5f" style="paint-order:stroke;stroke:#fff;stroke-width:3px">${esc(value)}</text></g>`
+      + `<rect class="fade datum" data-index="${i}" data-pos="${i}" data-src-index="${r.sourceIndex}" data-value="${r.value}" x="10" y="${y}" width="${barW}" height="${bh}" rx="5" fill="${colorFor(i)}" opacity=".82"><title>${esc(r.label)}: ${esc(value)}</title></rect>`
+      + (hatch ? `<rect data-hatch="1" x="10" y="${y}" width="${barW}" height="${bh}" rx="5" fill="url(#${GRAD}geo-hatch)" pointer-events="none"/>` : '')
+      + `<text x="18" y="${y + bh / 2 + labFs * 0.35}" font-size="${labFs}" font-weight="600" fill="#173f5f" style="paint-order:stroke;stroke:#fff;stroke-width:3px"><title>${esc(r.label)}</title>${esc(fitText(r.label, labAvail, labFs))}</text>`
+      + `<text x="${w - 18}" y="${y + bh / 2 + rowFs * 0.35}" text-anchor="end" font-size="${rowFs}" font-weight="700" fill="#173f5f" style="paint-order:stroke;stroke:#fff;stroke-width:3px">${esc(value)}</text></g>`
   }).join('')
   const more = rows.length > shown.length
     ? `<text x="${w - 12}" y="${h - 6}" text-anchor="end" class="l">+${rows.length - shown.length} more</text>` : ''
   return head + body + more + `</g>`
 }
 
+/** Bottom-legend columns/rows/font for `labels` at card width `w`.
+ * Columns drop (3 -> 2 -> 1) until the longest entry — category plus
+ * its value/share suffix — fits whole at 8px: a fixed 3 columns
+ * truncated every long category ("Beverages and Snacks 1.…") even on
+ * a 520px donut, and the w<340 two-column cliff truncated at 340px
+ * what fit at 339px. Reserve sites and hover geometry read `rows`
+ * from here so the drawn band and the hover centre never diverge. */
+export function legendLayout(labels: readonly string[], w: number, h = Infinity): { perRow: number; rows: number; fontSize: number } {
+  const shown = Math.min(labels.length, 6)
+  // Suffix allowance for " 1.2K · 36.4%" / " 900 · 27.3% of max".
+  const longest = Math.max(...labels.slice(0, shown).map((l) => String(l).length), 1) + 16
+  let perRow = 1
+  for (const cols of [3, 2, 1]) {
+    perRow = cols
+    if ((w - 24) / cols - 20 >= longest * 8 * 0.58) break
+  }
+  const cw = (w - 24) / perRow
+  const fontSize = Math.max(8, Math.min(10, (cw - 20) / (longest * 0.58)))
+  // Rows the band can actually show at this height (legend() caps the
+  // shown entries the same way): reserving more pushed the centre of
+  // a short card above its top edge.
+  const maxRows = Math.max(1, Math.min(4, Math.floor((h - 70) / 15)))
+  return { perRow, rows: Math.max(1, Math.min(Math.ceil(shown / perRow), maxRows)), fontSize }
+}
+
 function legend(labels: string[], vals: number[], w: number, h: number, seriesName?: string, share: boolean | 'max' = false, colors?: string[], opts?: { shownCount?: number; perRow?: number; indices?: number[] }): string {
-  const perRow = opts?.perRow ?? (w < 340 ? 2 : 3), cw = (w - 24) / perRow
+  const layout = legendLayout(labels, w)
+  const perRow = opts?.perRow ?? layout.perRow, cw = (w - 24) / perRow
   // Short cards: fewer legend rows (the rest is "+N more"), never a band
   // that starts above the plot or off the card.
   const maxRows = Math.max(1, Math.floor((h - 70) / 15))
@@ -3025,9 +3327,11 @@ function legend(labels: string[], vals: number[], w: number, h: number, seriesNa
     return `${String(lab)} ${fmtSeries(seriesName, vals[i])}${pct}`
   })
   // Shrink the font before truncating: a cut value ("Burlington
-  // $14.…", "Salt Lake City …") is worse than 8.5px text.
+  // $14.…", "Salt Lake City …") is worse than 8.5px text. The layout
+  // font already accounts for the suffix; exact texts can only shrink
+  // it further, never grow it past what the columns were chosen for.
   const longest = Math.max(...texts.map((t) => t.length), 1)
-  const fs = Math.max(8, Math.min(10, (cw - 20) / (longest * 0.58)))
+  const fs = Math.max(8, Math.min(layout.fontSize, (cw - 20) / (longest * 0.58)))
   // Opaque band so legend text never sits on top of the chart itself.
   return `<rect x="6" y="${bandY - 3}" width="${w - 12}" height="${rows * 15 + 8}" rx="6" fill="${BG}" opacity=".92"/>`
     + items.map((_lab, i) => {
@@ -4060,7 +4364,7 @@ export function hoverIndexAt(
   const clampSlot = (f: number) => Math.min(n - 1, Math.max(0, Math.floor(f * n)))
   // Pictogram: cursor cell -> owning category, exact waffle geometry.
   if (chart === 'pictogram' && points.some((pt) => pt.cells)) {
-    const legendRows = Math.ceil(Math.min(n, 6) / (width < 340 ? 2 : 3))
+    const legendRows = legendLayout(points.map((pt) => pt.label), width, height).rows
     const gridH = Math.max(20, height - top - legendRows * 15 - 28)
     const side = Math.min(width - 48, gridH)
     const ox = (width - side) / 2, oy = top + 12 + (gridH - side) / 2
@@ -4187,7 +4491,11 @@ export function hoverIndexAt(
       inner = chart === 'ring' ? R * (opts.design === 'Thin' ? 0.8 : opts.design === 'Thick' ? 0.44 : 0.64)
         : opts.design === 'Pie' ? 0 : R * 0.64
     } else if (['pie', 'ring', 'sunburst', 'rose'].includes(chart)) {
-      const legendRows = Math.ceil(Math.min(n, 6) / (width < 340 ? 2 : 3))
+      // Sunburst legend lists the inner dimension, not the leaves.
+      const legendLabels = chart === 'sunburst' && points.some((pt) => pt.level === 1)
+        ? points.filter((pt) => pt.level === 1).map((pt) => pt.label)
+        : points.map((pt) => pt.label)
+      const legendRows = legendLayout(legendLabels, width, height).rows
       const legendH = legendRows * 15 + (chart === 'rose' || chart === 'sunburst' ? 10 : 4)
       R = Math.max(12, Math.min(width, height - top - legendH) / 2 - (chart === 'rose' || chart === 'sunburst' ? 10 : 4))
       cy = top + (height - top - legendH) / 2
@@ -4247,7 +4555,7 @@ export function hoverIndexAt(
   if (layout === 'ring') {
     // Real ring geometry: radial rings step 0.11R from the outer edge,
     // activity rings 0.15R with the legend band reserved below.
-    const legendRows = Math.ceil(Math.min(n, 6) / (width < 340 ? 2 : 3))
+    const legendRows = legendLayout(points.map((pt) => pt.label), width, height).rows
     const legendH = chart === 'activity' ? legendRows * 15 + 10 : 0
     const semi = chart === 'activity' && opts.design === 'Semi'
     const plotH = Math.max(20, height - top - legendH)

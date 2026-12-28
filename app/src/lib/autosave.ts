@@ -77,10 +77,26 @@ export class ReadingStateTracker {
     return this.dirty
   }
 
+  /** Signature of the newest observed reading state (capture before a write). */
+  get signature(): string {
+    return this.currentSignature
+  }
+
   /** A render landed. Returns true when auto-save should be scheduled
    * (once per new signature, not on every scroll render). */
   observe(signature: string, isDefault: boolean): boolean {
     this.currentSignature = signature
+    // The first render after an open is the state the file was saved
+    // with, selected slicer included: treating a non-default saved
+    // selection (South) as a fresh change scheduled an auto-save of a
+    // state nobody changed, and that write raced the reader's next
+    // click. A dashboard interaction marked dirty before any render
+    // is a real change and keeps its dirty flag.
+    if (this.savedSignature === null && !this.dirty) {
+      this.savedSignature = signature
+      this.scheduledSignature = signature
+      return false
+    }
     if (isDefault || signature === this.savedSignature) {
       this.savedSignature = signature
       this.dirty = false
@@ -99,11 +115,20 @@ export class ReadingStateTracker {
     return true
   }
 
-  /** The reading state was written to the file. */
-  markSaved(): void {
-    this.savedSignature = this.currentSignature
-    this.scheduledSignature = this.currentSignature
-    this.dirty = false
+  /**
+   * The reading state was written to the file. `savedSignature` is the
+   * signature captured when the write started: a selection made while
+   * the write was in flight was not in it, so it stays dirty (and
+   * re-arms scheduling) instead of being marked saved sight unseen.
+   * Returns whether unsaved reading state remains.
+   */
+  markSaved(savedSignature?: string): boolean {
+    const saved = savedSignature ?? this.currentSignature
+    this.savedSignature = saved
+    this.scheduledSignature = saved
+    this.dirty = this.currentSignature !== saved
+    if (this.dirty) this.scheduledSignature = null
+    return this.dirty
   }
 
   reset(): void {
@@ -129,4 +154,33 @@ export function selectionSignature(
     .sort((a, b) => `${a.visual}|${a.kind}`.localeCompare(`${b.visual}|${b.kind}`))
     .map((s) => [s.visual, s.kind, s.summary ?? '', ...(s.values ?? [])])
   return JSON.stringify([sorted, effectiveFilters ?? null])
+}
+
+/**
+ * What a reload must reopen after `summary` is shown, and whether the
+ * remembered draft folder still belongs to it. The draft keys are one
+ * global slot: they used to be written only by auto-save, so opening
+ * document B after editing document A (or closing A) left A's draft
+ * in the slot and a reload restored A, not the document on screen.
+ * Showing a document now claims the slot for itself: a file-backed
+ * document restores from its own path, a blank one restores nothing
+ * until auto-save materialises its draft, and a draft folder from a
+ * different document is dropped so the next auto-save cannot write
+ * this document over the previous one's draft. Published dashboards
+ * restore from their slug and never touch the slot.
+ */
+export function draftRestoreForShow(input: {
+  isWeb: boolean
+  publishedSlug: string | null
+  path: string
+  draftDir: string | null
+}): { restorePath: string | null; clearDraftDir: boolean } | null {
+  if (!input.isWeb || input.publishedSlug) return null
+  const fileBacked = /[/\\]/.test(input.path)
+  const inDraftDir =
+    !!input.draftDir && input.path.startsWith(input.draftDir.replace(/[/\\]+$/, '') + '/')
+  return {
+    restorePath: fileBacked ? input.path : null,
+    clearDraftDir: !!input.draftDir && !inDraftDir,
+  }
 }

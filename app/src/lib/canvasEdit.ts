@@ -379,6 +379,42 @@ export interface CanvasLoadKey {
   stamp: string
   dataVersion: number
   stampChanged: boolean
+  /** Document revision the trigger belongs to, when known. */
+  documentRevision?: number
+}
+
+/**
+ * Identity of a page's visuals for load coalescing: name, type, title,
+ * rect, hidden/group and bound fields. Names alone made a bind, type
+ * change, move or resize invisible to the load gate, so its
+ * same-stamp skip could swallow the repaint of that edit while an
+ * earlier load was in flight and leave the pre-edit canvas standing.
+ */
+export function pageStamp(
+  visuals: Array<{
+    name: string
+    visualType: string
+    title: string | null
+    hidden: boolean
+    parentGroup?: string | null
+    position: VisualRect
+    fields: Array<{ role?: string; field?: string | null; displayName: string; kind?: string }>
+  }>,
+): string {
+  return visuals
+    .map(
+      (v) =>
+        [
+          v.name,
+          v.visualType,
+          v.title ?? '',
+          v.hidden ? 'hidden' : '',
+          v.parentGroup ?? '',
+          `${v.position.x},${v.position.y},${v.position.width},${v.position.height}`,
+          visualFieldsKey(v.fields),
+        ].join('|'),
+    )
+    .join('\0')
 }
 
 /**
@@ -413,12 +449,18 @@ export class CanvasLoadGate {
       if (key.dataVersion <= flying.dataVersion && key.reportId === flying.reportId && key.pageId === flying.pageId)
         return 'skip'
       // The bump afterEdit makes right after the views reload that changed
-      // the stamp: the in-flight render is already post-edit.
+      // the stamp: the in-flight render is already post-edit. Only when
+      // both triggers provably belong to the same document revision: a
+      // second edit landing while that load flies bumps the data
+      // version by the same +1, and skipping it left the pre-edit
+      // canvas on screen until the next action.
       if (
         flying.stampChanged &&
         key.dataVersion === flying.dataVersion + 1 &&
         key.reportId === flying.reportId &&
-        key.pageId === flying.pageId
+        key.pageId === flying.pageId &&
+        flying.documentRevision != null &&
+        key.documentRevision === flying.documentRevision
       )
         return 'skip'
     }
