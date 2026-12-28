@@ -7,7 +7,7 @@
 import { axisCompactFormatter, compactValue } from './displayValue.ts'
 import { countryName, detectGeo, geoFallbackRows, isCountryLabel, quantileBuckets, wrapGeoNote } from './geo.ts'
 import { barEnd, barPath } from './barGeometry.ts'
-import { axisAssignment, clampLabelCentre, columnWidths, declutterLabels, textWidth, treemapTiles, usesSecondaryAxis } from './chartLayout.ts'
+import { axisAssignment, axisLabelIndices, clampLabelCentre, columnWidths, declutterLabels, horizontalBarRows, textWidth, treemapTiles, uniformLabelOrientation, usesSecondaryAxis } from './chartLayout.ts'
 
 export { isCountryLabel }
 
@@ -712,6 +712,11 @@ export function tooltipPlacement(
 export interface ChartData {
   labels: string[]
   series: { name: string; values: number[] }[]
+  /** Fields bound to the visual's Tooltips well: shown in the hover
+   * tooltip rows, never drawn as a series (Power BI parity — the
+   * fidelity renderer already excludes the Tooltips role, the
+   * animated CSV path drew Margin as a second bar series). */
+  tooltipSeries?: { name: string; values: number[] }[]
   /** Original CSV row index per drawn position, set by renderAnimated
    * after its time/share reorder. Datum `data-index`/`data-pos` are the
    * drawn position (highlight/counting contract); `data-src-index` is
@@ -813,7 +818,39 @@ export function chartData(csv: string): ChartData {
   return { labels, series, headers: header, rows: body }
 }
 
-export interface VisualFieldLike { role?: string; kind?: string; aggregation?: string | null }
+export interface VisualFieldLike {
+  role?: string; kind?: string; aggregation?: string | null
+  displayName?: string; field?: string | null
+}
+
+/**
+ * Move Tooltips-well fields out of the drawn series. The summarized
+ * CSV carries every bound field as a column and chartData turns
+ * every numeric column into a series, so a Margin bound only to
+ * Tooltips drew as bars beside Revenue (and squeezed every slot
+ * until the value labels rotated). Matching is by exact display /
+ * field name, like the format-string map; a field also bound to a
+ * value role (Y/Y2/Values/…) stays drawn.
+ */
+export function splitTooltipSeries(data: ChartData, fields: VisualFieldLike[]): ChartData {
+  const norm = (s: string | null | undefined) => (s ?? '').trim().toLowerCase()
+  const tooltipNames = new Set<string>()
+  const valueNames = new Set<string>()
+  for (const f of fields) {
+    const names = [norm(f.displayName), norm(f.field)].filter(Boolean)
+    if (/^tooltips?$/i.test(f.role ?? '')) names.forEach((n) => tooltipNames.add(n))
+    else if (f.role) names.forEach((n) => valueNames.add(n))
+  }
+  if (!tooltipNames.size) return data
+  const drawn: ChartData['series'] = []
+  const tooltip: NonNullable<ChartData['tooltipSeries']> = [...(data.tooltipSeries ?? [])]
+  for (const sr of data.series) {
+    if (tooltipNames.has(norm(sr.name)) && !valueNames.has(norm(sr.name))) tooltip.push(sr)
+    else drawn.push(sr)
+  }
+  if (drawn.length === data.series.length) return data
+  return { ...data, series: drawn, tooltipSeries: tooltip }
+}
 
 /** True when the payload can be drawn without inventing values: a
  * magnitude chart with a bound measure/aggregation must carry a real
@@ -822,10 +859,35 @@ export interface VisualFieldLike { role?: string; kind?: string; aggregation?: s
 export function visualDataReady(chart: string, fields: VisualFieldLike[], data: ChartData): boolean {
   if (data.series.length && data.series[0].values.length) return true
   if (['card', 'kpi', 'table', 'matrix', 'multirow', 'slicerpanel', 'datepicker', 'textbox'].includes(chart)) return true
-  const expects = fields.some((f) => f.kind === 'measure' || f.kind === 'aggregation' || !!f.aggregation
-    || ['Values', 'Y', 'Y2', 'X', 'Size', 'Data', 'Indicator', 'Goal', 'Value', 'Measure',
-      'MinValue', 'MaxValue', 'TargetValue', 'TrendLine'].includes(f.role ?? ''))
+  // A magnitude chart is labels-only-ready only when every bound
+  // field is category-like (the implicit Count of a category-only
+  // visual). The old allowlist of value roles missed roles it did
+  // not name (Analyze, Target, bounds, forecast…) and unknown-kind
+  // measures, so their transient labels-only payload drew the
+  // fabricated Count=1 chart until the real values landed seconds
+  // later. No fields at all is unknown binding, not category-only.
+  const categoryLike = ['Category', 'Legend', 'Series', 'Details', 'Rows', 'Columns',
+    'Tooltips', 'Play', 'SmallMultiples', 'ExplainBy', 'Field', 'Group']
+  const expects = fields.length === 0 || fields.some((f) =>
+    f.kind === 'measure' || f.kind === 'aggregation' || !!f.aggregation
+    || !categoryLike.includes(f.role ?? ''))
   return !expects
+}
+
+/**
+ * Delay before retry `attempt` (0-based) of a not-ready / failed /
+ * empty visual-data fetch, or `null` to stop. The old schedule
+ * (400 + 300·attempt, 8 attempts) held the previous chart on
+ * screen — stale values presented as current — for up to ~12s
+ * while each retry also queued on the serial ops queue. Early
+ * retries are sooner (the usual cause is a mutation/refresh
+ * landing a beat later) and the total stale hold is capped near
+ * 2s, after which the caller swaps to the fidelity visual /
+ * failure card instead of showing values known to be old.
+ */
+export function visualDataRetryDelay(attempt: number): number | null {
+  const delays = [150, 300, 600, 1000]
+  return attempt >= 0 && attempt < delays.length ? delays[attempt] : null
 }
 
 // ---------------------------------------------------------------------------
@@ -1089,16 +1151,33 @@ export function countUpText(v: number, target: number, fmt: string | null | unde
   return formatWithString(clamped, fmt)
 }
 
-/** A series value formatted with its model format string (or compact). */
-const fmtSeries = (name: string | undefined, v: number): string => {
-  // Calc-group YoY % cards carry the measure's currency format but a
-  // percent value (0.15): the title/name says %, so show +15.3% style.
-  const hint = `${name ?? ''} ${TITLE ?? ''}`
-  if (/%|yoy|growth|margin/i.test(hint) && Math.abs(v) <= 5 && !FORMATS[name ?? '']?.includes('%')) {
-    return `${v > 0 ? '+' : ''}${(v * 100).toFixed(1)}%`
-  }
-  return formatWithString(v, name ? FORMATS[name] : null)
+/**
+ * A series value formatted with its model format string (or compact),
+ * shared by the SVG renderer, the bklit island (labels + tooltip
+ * rows) and hover. A percent-shaped measure (Margin, YoY, rate…)
+ * whose format string is missing or non-percent must not leak the
+ * raw decimal: the island tooltip row read "Margin 0.12" while the
+ * SVG label read "+12.3%". Calc-group YoY % cards carry the
+ * measure's currency format but a percent value (0.15), so the
+ * name/title hint wins over a non-% format; the magnitude guard
+ * keeps a real currency Margin of 12,000 untouched.
+ */
+export function formatSeriesValue(
+  name: string | undefined,
+  v: number,
+  fmt: string | null | undefined,
+  title?: string | null,
+  exact = false,
+): string {
+  const hint = `${name ?? ''} ${title ?? ''}`
+  if (/%|yoy|growth|margin|\brate\b|\bratio\b/i.test(hint) && Math.abs(v) <= 5 && !fmt?.includes('%'))
+    return formatWithString(v, '+0.0%;-0.0%')
+  return formatWithString(v, fmt, exact)
 }
+
+/** A series value formatted with its model format string (or compact). */
+const fmtSeries = (name: string | undefined, v: number): string =>
+  formatSeriesValue(name, v, name ? FORMATS[name] : null, TITLE)
 /** Axis tick formatter: one display unit for the whole axis (the
  * fidelity axis picks Auto from the domain max), currency kept,
  * percent formats untouched. Ticks never read 625.0M beside 1.3bn. */
@@ -1370,12 +1449,14 @@ export function utilityOverlayGroup(
   }
   if (on('x-axis')) {
     const ay = geo ? xAxisY : T + ph
-    const step = Math.max(1, Math.ceil(n / 8))
+    const longestLab = Math.max(...data.labels.map((lab) => String(lab).length), 1)
+    const shownIdx = new Set(axisLabelIndices(n, pw, Math.min(longestLab * 5.8 + 8, 96)))
+    const spacing = pw / Math.max(shownIdx.size, 1)
     let ticks = ''
     data.labels.forEach((lab, i) => {
-      if (i % step && i !== n - 1) return
+      if (!shownIdx.has(i)) return
       ticks += `<line x1="${x(i).toFixed(1)}" y1="${ay}" x2="${x(i).toFixed(1)}" y2="${ay + 5}" stroke="${mut}"/>` +
-        txt(Math.max(20, Math.min(w - 20, x(i))), ay + 17, fitText(String(lab), Math.max(34, slot * step), 10), 'middle')
+        txt(Math.max(20, Math.min(w - 20, x(i))), ay + 17, fitText(String(lab), Math.max(34, spacing), 10), 'middle')
     })
     parts.push(`<g data-utility="x-axis"><line x1="${L}" y1="${ay}" x2="${L + pw}" y2="${ay}" stroke="${mut}" stroke-width="1.5"/>${ticks}</g>`)
   }
@@ -1499,23 +1580,44 @@ export function renderAnimated(
 }
 
 function axes(w: number, h: number, top: number, max: number, labels: string[], min = 0, centers = false, seriesName?: string, right?: { max: number; min: number; name?: string }): { s: string; L: number; pw: number; ph: number; T: number; y: (v: number) => number; yRight: (v: number) => number } {
-  const L = Math.min(48, Math.max(30, w * 0.16)), R = right ? 48 : 12, T = top + 6, pw = Math.max(10, w - L - R)
+  // Gutters sized to the tick labels themselves: a fixed 48px
+  // truncated "$210.0K" to "$210…" on every wide card.
+  const span0 = max - min || 1
+  const tickFmt = fmtAxisSeries(seriesName, Math.max(Math.abs(min), Math.abs(max)))
+  const tickW = Math.max(...[0, 1, 2, 3, 4].map((i) => tickFmt(min + (span0 * i) / 4).length), 1) * 5.8
+  const L = Math.min(76, Math.max(30, tickW + 10))
+  const rightTickW = right
+    ? Math.max(...[0, 1, 2, 3, 4].map((i) =>
+        fmtAxisSeries(right.name, Math.max(Math.abs(right.min), Math.abs(right.max)))(
+          right.min + ((right.max - right.min || 1) * i) / 4).length), 1) * 5.8
+    : 0
+  const R = right ? Math.min(76, Math.max(48, rightTickW + 10)) : 12
+  const T = top + 6, pw = Math.max(10, w - L - R)
   // Category labels: thin evenly until they fit whole, or rotate
   // when even a thinned slot is narrower than the longest name.
   // Rotated labels drop below their anchor by ~len*sin(28deg): the
   // bottom band is sized to that drop (a fixed 46px band clipped
   // every long name at the card edge).
   const longest = Math.max(...labels.map((lab) => String(lab).length), 1)
-  let step = Math.max(1, Math.ceil(labels.length / 8))
-  const slotFor = (st: number) => pw / Math.max(Math.ceil(labels.length / st), 1)
   // Bar categories keep their label (rotate instead of thinning a
   // bar's name away); line/area ticks thin until they fit whole.
-  const needSlot = centers ? 28 : Math.min(longest * 5.8 + 8, 96)
-  while (step < labels.length && slotFor(step) < needSlot) step++
-  const slot = slotFor(step)
+  // No artificial label cap: 12 months on a wide card show all 12
+  // (the old ceil(count/8) start step labelled only alternate
+  // months however wide the card was).
+  const needSlot = centers
+    ? Math.max(18, Math.min(28, longest * 5.8 + 6))
+    : Math.min(longest * 5.8 + 8, 96)
+  const shownIdx = new Set(axisLabelIndices(labels.length, pw, needSlot))
+  const slot = pw / Math.max(shownIdx.size, 1)
   const rotate = labels.length > 1 && longest * 5.8 > slot + 8
-  const shownChars = Math.min(longest, 20)
-  const B = rotate ? Math.round(Math.min(80, Math.max(46, 20 + shownChars * 5.8 * 0.47))) : 24
+  // Rotated labels truncate only when the bottom band truly cannot
+  // hold them: the band grows with the longest name (capped by card
+  // height) instead of a fixed 20-char cut.
+  const maxBand = Math.min(124, Math.max(46, h * 0.42))
+  const B = rotate
+    ? Math.round(Math.min(maxBand, Math.max(46, 20 + longest * 5.8 * 0.47)))
+    : 24
+  const shownChars = Math.max(8, Math.floor((B - 14) / (5.8 * 0.47)))
   const ph = Math.max(6, h - T - B)
   const plotT = Math.min(T, Math.max(top, h - B - ph))
   const span = max - min || 1
@@ -1534,7 +1636,7 @@ function axes(w: number, h: number, top: number, max: number, labels: string[], 
   }
   const maxChars = Math.max(3, Math.floor(slot / 6))
   labels.forEach((lab, i) => {
-    if (i % step) return
+    if (!shownIdx.has(i)) return
     const x = L + (centers ? (pw * (i + 0.5)) / labels.length : labels.length === 1 ? pw / 2 : (pw * i) / (labels.length - 1))
     const text = String(lab).trim() || '(Blank)'
     const shown = rotate
@@ -1955,11 +2057,18 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         // Dimension on the y axis; grouped bars per measure, or one
         // stacked bar per category when the design says so.
         const multi = d.series.length > 1
-        const rowH = stacked ? 15 : Math.max(15, d.series.length * 10 + 4)
-        const shown = Math.min(vals.length, Math.max(1, Math.floor((h - top - 34) / rowH)))
         const startY = top + 8 + (multi ? 16 : 0) + (secondary ? 16 : 0)
-        const rh = Math.max(rowH, (h - startY - 26) / Math.max(shown, 1))
-        const lx = Math.min(150, Math.max(64, w * 0.3)), tw = Math.max(20, w - lx - 62)
+        // Every category keeps its y-axis label: rows shrink toward
+        // 11px before any category drops behind "+N more" (a fixed
+        // 15px row capped a 300px card at 9 of 12 months).
+        const fit = horizontalBarRows(vals.length, h - startY - 26)
+        const shown = fit.shown
+        const rh = fit.rowHeight
+        // Gutter sized to the longest category name (font shrinks
+        // before truncating), capped so the plot keeps half the card.
+        const longestCat = Math.max(...labels.map((lab) => String(lab).length), 4)
+        const lx = Math.min(Math.max(64, longestCat * 5.8 + 12), Math.max(64, w * 0.45))
+        const tw = Math.max(20, w - lx - 62)
         const xOfAxis = (axis: number, v: number) =>
           lx + (tw * (v - extents[axis].lo)) / (extents[axis].hi - extents[axis].lo || 1)
         const xOf = (si: number, v: number) => xOfAxis(assignment[si], v)
@@ -2018,7 +2127,8 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
               label, box, priority: bw2 * bh,
             })
           })
-          return `<text x="${lx - 6}" y="${y + rh / 2 + 3}" text-anchor="end" class="l"><title>${esc(String(lab))}</title>${esc(fitText(String(lab), lx - 12, 10))}</text>`
+          const catFs = Math.max(8, Math.min(10, rh - 2, (lx - 12) / Math.max(1, String(lab).length * 0.58)))
+          return `<text x="${lx - 6}" y="${y + rh / 2 + 3}" text-anchor="end" class="l" style="font-size:${catFs.toFixed(1)}px"><title>${esc(String(lab))}</title>${esc(fitText(String(lab), lx - 12, catFs))}</text>`
         }).join('')
         return seriesLegend(legendNames, PAL, w, top + 10) + ticks + categoryLabels + decluttered(entries) + moreNote(shown)
       }
@@ -2027,6 +2137,11 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         secondary ? { max: extents[1].hi, min: extents[1].lo, name: extents[1].name } : undefined)
       const groupW = a.pw / vals.length
       const bw = stacked ? Math.max(2, groupW * 0.62) : Math.max(2, (groupW * 0.62) / d.series.length)
+      // One label orientation for the whole chart: per-bar rotation
+      // alternated horizontal/vertical labels across neighbouring
+      // bars. Majority fit decides; declutter hides collisions.
+      const labelOrientation = stacked ? 'horizontal' : uniformLabelOrientation(
+        d.series.flatMap((sr) => sr.values.map((v, i) => v === 0 || textWidth(labelOf(sr.name, v, i), 10) <= bw + 8)))
       const posAcc = labels.map(() => 0), negAcc = labels.map(() => 0)
       const entries: BarEntry[] = []
       d.series.forEach((sr, si) => sr.values.forEach((v, i) => {
@@ -2056,15 +2171,17 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
           // spilling over its neighbours (100% stacked).
           label = `<text ${labelAttrs} x="${x + bw / 2}" y="${barY + barH / 2}" text-anchor="middle" transform="rotate(-90 ${x + bw / 2} ${barY + barH / 2})">${esc(labelText)}</text>`
           box = { x: x + bw / 2 - 5, y: barY + barH / 2 - est / 2, width: 10, height: est }
-        } else if (v !== 0 && !stacked && est > bw + 8 && v >= 0 && (barY - 4 - est >= top + 8 || est <= barH - 10)) {
+        } else if (v !== 0 && !stacked && labelOrientation === 'vertical'
+          && (v >= 0 ? barY - 4 - est >= top + 8 || est <= barH - 10 : barY + barH + 4 + est <= h - 24 || est <= barH - 10)) {
           // Narrow slot: the label rises rotated from the bar end
           // (or runs down inside it) instead of colliding with the
-          // neighbouring series label.
+          // neighbouring series label. Negative bars mirror below.
           const labelX = clampLabelCentre(x + bw / 2, 10, 2, w - 2)
-          const inside = barY - 4 - est < top + 8
-          const labelY = inside ? barY + 5 : barY - 4
-          label = `<text ${inside ? labelAttrs.replace('style="', 'style="fill:#fff;') : labelAttrs} x="${labelX}" y="${labelY}" text-anchor="${inside ? 'end' : 'start'}" transform="rotate(-90 ${labelX} ${labelY})">${esc(labelText)}</text>`
-          box = { x: labelX - 5, y: inside ? labelY : labelY - est, width: 10, height: est }
+          const inside = v >= 0 ? barY - 4 - est < top + 8 : barY + barH + 4 + est > h - 24
+          const labelY = v >= 0 ? (inside ? barY + 5 : barY - 4) : (inside ? barY + barH - 5 : barY + barH + 4)
+          const anchor = v >= 0 ? (inside ? 'end' : 'start') : (inside ? 'start' : 'end')
+          label = `<text ${inside ? labelAttrs.replace('style="', 'style="fill:#fff;') : labelAttrs} x="${labelX}" y="${labelY}" text-anchor="${anchor}" transform="rotate(-90 ${labelX} ${labelY})">${esc(labelText)}</text>`
+          box = { x: labelX - 5, y: anchor === 'start' ? labelY - est : labelY, width: 10, height: est }
         } else if (v !== 0 && !stacked && (bw >= 14 || minMark)) {
           const labelX = clampLabelCentre(x + bw / 2, est, 2, w - 2)
           let labelY = v >= 0 ? barY - 4 : barY + barH + 12
@@ -2664,13 +2781,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       const lay = globeLegendLayout(labels, vals, w, h)
       // Panel column reserved right; sphere fits the rest so the
       // panel never covers the pins (same frame as island/catalog).
-      // Panel capped at 40% of the card (was 52%: 187px of the
-      // 360px default visual, covering ~40% of the sphere).
-      const pw2 = Math.min(180, Math.max(64, w * 0.4), Math.max(64, w - 16))
-      const avail = Math.max(40, w - pw2 - 16)
-      const gcx = avail / 2 + 4
-      const R = Math.max(12, Math.min(avail, h - top - lay.legendH) / 2 - 10)
-      const cy = top + (h - top - lay.legendH) / 2
+      const { pw: pw2, avail, gcx, R, cy } = globeSvgLayout(w, h, top)
       const shown = vals.length
       const ramp = DESIGN === 'Mono'
         ? ['#a1a1aa', '#71717a', '#52525b', '#3f3f46', '#09090b']
@@ -2721,11 +2832,17 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       // card caps (labelled); normal cards list every entry.
       // 13px floor: rows squeezed to 10px stacked 9.5px labels on
       // each other; overflow goes to the "+N more" note instead.
-      const fitRows = Math.max(1, Math.floor((h - top - 44) / 13))
+      // Panel box must end above the legend line (h-24) and
+      // start below the title band: rowH up to 16 with fitRows
+      // counted at 13px overflowed both ends on short cards
+      // (panel clipped at the card edge).
+      const panelAvailH = Math.max(31, h - 24 - (top + 2))
+      const fitRows = Math.max(1, Math.floor((panelAvailH - 18) / 13))
       const topRows = lay.order.slice(0, fitRows)
-      const rowH = Math.max(13, Math.min(16, (h - top - 44) / Math.max(topRows.length, 1)))
-      const panelH = 18 + topRows.length * rowH
-      const px = Math.max(8, w - pw2 - 8), py = Math.max(top + 2, h - 24 - panelH)
+      const rowH = Math.max(13, Math.min(16,
+        (panelAvailH - 18) / Math.max(topRows.length, 1)))
+      const panelH = Math.min(panelAvailH, 18 + topRows.length * rowH)
+      const px = Math.max(8, w - pw2 - 8), py = h - 24 - panelH
       const panel = `<g data-facing-panel="1"><rect x="${px}" y="${py}" width="${pw2}" height="${panelH}" rx="10" fill="${BG}" opacity=".94" stroke="#d7e1ea"/>`
         + `<text x="${px + 8}" y="${py + 13}" class="l" style="font-size:9px;font-weight:700;letter-spacing:.04em">FACING VIEWER</text>`
         + (labels.length > topRows.length ? `<text x="${px + pw2 - 8}" y="${py + 13}" text-anchor="end" class="l" style="font-size:8.5px">+${labels.length - topRows.length} more</text>` : '')
@@ -2988,7 +3105,7 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
           // Any numeric-looking cell is formatted (a mixed column used to
           // leak the raw CSV float, e.g. 25598.64999999999, verbatim).
           const shownCell = (c > 0 || numericCol[c]) && !yearLike && !Number.isNaN(num(cell)) && String(cell).trim() !== '' && d.rows?.length
-            ? formatWithString(num(cell), FORMATS[headers[c]], true) : cell
+            ? formatSeriesValue(headers[c], num(cell), FORMATS[headers[c]], null, true) : cell
           // Inline style, not a fill attribute: the .l class fill wins over
           // presentation attributes and left grey-blue text on blue cells.
           // Numeric cells get full ink; text cells a softer ink — both
@@ -3412,6 +3529,19 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
  * value (largest first): alphabetical order hid Seattle, the largest
  * store, behind "+7 more" on the unfiltered Store map. Two columns
  * under 480px so "Salt Lake City $26.5K" keeps its value. */
+/** SVG globe geometry, shared by the render and its hover centres
+ * (they disagreed: hover still used the old 52% panel column).
+ * The legend drawn under the sphere is ONE line (gradient/bucket
+ * strip at h-17), so reserve 24px for it — reserving the multi-row
+ * legendH (up to 70px) shrank the disc to ~120px in the 360x240
+ * default visual. Panel capped at 40% of the card. */
+function globeSvgLayout(w: number, h: number, top: number) {
+  const pw = Math.min(180, Math.max(64, w * 0.4), Math.max(64, w - 16))
+  const avail = Math.max(40, w - pw - 16)
+  const R = Math.max(12, Math.min(avail, h - top - 24) / 2 - 4)
+  return { pw, avail, gcx: avail / 2 + 4, R, cy: top + (h - top - 24) / 2 }
+}
+
 function globeLegendLayout(labels: string[], vals: number[], w: number, h: number) {
   const order = labels.map((_, i) => i)
     .sort((a, b) => Math.abs(vals[b] ?? 0) - Math.abs(vals[a] ?? 0) || a - b)
@@ -3893,12 +4023,8 @@ export function plotSlotGeometry(
   return null
 }
 
-const fmtHover = (name: string, v: number, formats: Record<string, string | null>, title?: string | null): string => {
-  if (!Number.isFinite(v)) return '—'
-  const hint = /%|yoy|growth|margin|\brate\b|\bratio\b/i.test(`${name} ${title ?? ''}`) &&
-    Math.abs(v) <= 5 && !formats[name]?.includes('%')
-  return hint ? formatWithString(v, '+0.0%;-0.0%') : formatWithString(v, formats[name])
-}
+const fmtHover = (name: string, v: number, formats: Record<string, string | null>, title?: string | null): string =>
+  Number.isFinite(v) ? formatSeriesValue(name, v, formats[name], title) : '—'
 
 export function hoverPoints(
   chart: string,
@@ -4338,7 +4464,8 @@ export function hoverPoints(
     // from keyboard access and cross-filter on the Store map.
     radial: 8, activity: 6, radar: 12,
   }
-  if (chart === 'bar' && (opts.design ?? '').includes('Horizontal')) caps.bar = Math.max(1, Math.floor((height - top - 34) / Math.max(16, data.series.length * 11 + 6)))
+  if (chart === 'bar' && (opts.design ?? '').includes('Horizontal'))
+    caps.bar = horizontalBarRows(data.labels.length, height - top - 8 - (data.series.length > 1 ? 16 : 0) - 26).shown
   if (chart === 'linear') caps.linear = (opts.design ?? '').includes('Vertical')
     ? Math.max(1, Math.floor((width - 40) / 26)) : fitRows(18)
   const cap = caps[chart]
@@ -4363,6 +4490,13 @@ export function hoverPoints(
         value: fmtHover(sr.name, sr.values[i] ?? 0, formats, opts.title),
         color: data.series.length > 1 ? pal[si % pal.length] : pal[pos % pal.length],
       }))
+      // Tooltips-well fields: hover rows only, never a drawn series.
+      for (const sr of data.tooltipSeries ?? [])
+        rows.push({
+          name: sr.name,
+          value: fmtHover(sr.name, sr.values[i] ?? 0, formats, opts.title),
+          color: '#8a94a6',
+        })
       if (chart === 'gantt' && data.series.length > 1) {
         const dur = Math.abs((data.series[1].values[i] ?? 0) - (data.series[0].values[i] ?? 0))
         rows.push({ name: 'Duration', value: compact(dur), color: pal[pos % pal.length] })
@@ -4409,11 +4543,7 @@ export function hoverPoints(
         if (rank < 0 || rank >= lay.shown) return undefined
         return { x: 0.5, y: (lay.y0 + rank * lay.rowH + lay.rowH / 2) / height }
       }
-      const { legendH } = globeLegendLayout(
-        data.labels.map(String), data.series[0]?.values ?? [], width, height)
-      const avail = Math.max(40, width - Math.min(196, Math.max(64, width * 0.52), width - 16) - 16)
-      const R = Math.max(12, Math.min(avail, height - top - legendH) / 2 - 10)
-      const cy = top + (height - top - legendH) / 2
+      const { avail, R, cy } = globeSvgLayout(width, height, top)
       const ang = (pos / Math.max(count, 1)) * Math.PI * 2 - Math.PI / 2
       const rr = R * (0.35 + ((pos * 37) % 55) / 100)
       return { x: (avail / 2 + 4 + rr * Math.cos(ang)) / width, y: (cy + rr * Math.sin(ang) * 0.8) / height }

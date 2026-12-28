@@ -166,3 +166,85 @@ export function columnWidths(needs: readonly number[], available: number): numbe
   }
   return capped.map((w) => (w * available) / total)
 }
+
+/**
+ * Category-axis label indices that fit `plotWidth`: every label when
+ * its slot clears `needSlot`, otherwise the smallest even step that
+ * does. The old SVG axis started at step ceil(count/8) and never
+ * stepped back down, so a 12-month bar on a wide card labelled only
+ * Jan/Mar/May/… — Apr, Jun, Aug, Oct, Dec vanished although every
+ * slot was wide enough. The last category is kept when it clears
+ * most of a step from the previous shown label (Dec must not drop
+ * off a thinned month axis).
+ */
+export function axisLabelIndices(count: number, plotWidth: number, needSlot: number): number[] {
+  if (count <= 0) return []
+  if (count === 1) return [0]
+  // How many labels clear needSlot across the plot; spread them
+  // evenly from first to last so Dec never drops off a thinned
+  // month axis (an even step from 0 ended at 57 of 60).
+  const shown = Math.min(count, Math.max(2, Math.floor(plotWidth / Math.max(needSlot, 1)) + 1))
+  if (shown >= count) return Array.from({ length: count }, (_, i) => i)
+  const indices: number[] = []
+  for (let k = 0; k < shown; k++) {
+    const i = Math.round((k * (count - 1)) / (shown - 1))
+    if (indices[indices.length - 1] !== i) indices.push(i)
+  }
+  return indices
+}
+
+/**
+ * Horizontal-bar category rows: every category gets a row (shrinking
+ * toward an 11px minimum) before any are dropped behind a "+N more"
+ * note. The old fixed 15px+ row height capped a 300px card at 9 of
+ * 12 months, so the y axis silently lost Oct–Dec.
+ */
+export function horizontalBarRows(count: number, availHeight: number): { shown: number; rowHeight: number } {
+  if (count <= 0) return { shown: 0, rowHeight: 0 }
+  const avail = Math.max(11, availHeight)
+  if (count * 11 <= avail) return { shown: count, rowHeight: avail / count }
+  const shown = Math.max(1, Math.floor(avail / 15))
+  return { shown: Math.min(count, shown), rowHeight: avail / Math.min(count, shown) }
+}
+
+/**
+ * Y-axis (horizontal bar) category label indices. Labels stay for
+ * every band down to ~8.5px (the font shrinks instead — see
+ * yAxisLabelFont); thinning by an even step halves the labels the
+ * moment the count crosses a cap, which is how Apr/May/Jul went
+ * missing from a 12-month axis. `showAll` honours the caller's
+ * explicit request, which the island used to ignore entirely.
+ */
+export function yAxisLabelIndices(
+  count: number,
+  bandHeight: number,
+  maxLabels: number,
+  showAll = false,
+): number[] {
+  if (count <= 0) return []
+  const all = Array.from({ length: count }, (_, i) => i)
+  if (showAll) return all
+  if (bandHeight >= 8.5 && count <= maxLabels) return all
+  const cap = Math.max(2, Math.min(maxLabels, Math.floor((count * bandHeight) / 8.5)))
+  if (count <= cap) return all
+  const step = Math.ceil(count / cap)
+  return all.filter((i) => i % step === 0)
+}
+
+/** Y-axis category font: shrinks with the band, never below 8px. */
+export const yAxisLabelFont = (bandHeight: number): number =>
+  Math.max(8, Math.min(11, bandHeight - 1))
+
+/**
+ * One value-label orientation for the whole grouped bar chart.
+ * Deciding per bar rotated only the labels whose text outgrew their
+ * slot, so horizontal and vertical labels alternated across the
+ * chart. Majority rules: most labels fit horizontally → all stay
+ * horizontal (declutter hides the collisions); most do not → all
+ * rotate, consistently.
+ */
+export function uniformLabelOrientation(fitsHorizontal: readonly boolean[]): 'horizontal' | 'vertical' {
+  if (!fitsHorizontal.length) return 'horizontal'
+  const fits = fitsHorizontal.filter(Boolean).length
+  return fits * 2 >= fitsHorizontal.length ? 'horizontal' : 'vertical'
+}

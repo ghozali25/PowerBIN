@@ -76,6 +76,16 @@ export function hitIdForPattern(visual: string, index: number, pattern: string |
  * checkbox flipped back when the stale response landed). `changed` holds
  * the visual names touched locally since the request began.
  */
+/**
+ * Multi-select toggle for shadcn filter pills: checking adds the value to
+ * the selection (never replaces it), unchecking removes only that value.
+ * An empty selection means All. Duplicates are impossible.
+ */
+export function toggleMultiValue(selected: readonly string[], value: string, checked: boolean): string[] {
+  if (checked) return selected.includes(value) ? [...selected] : [...selected, value]
+  return selected.filter((v) => v !== value)
+}
+
 export function mergeSlicerValues(
   local: Record<string, string[]>,
   hydrated: Record<string, string[]>,
@@ -259,5 +269,7 @@ export function slicerFitScale(
 ): number {
   const base = slicerControlScale(boardScale, stacked)
   if (stacked || !(cardHeightPx > 0) || !(neededPx > 0)) return base
-  return Math.min(base, Math.max(0.45, cardHeightPx / neededPx))
+  // No floor: a 0.45 floor still sized controls taller than a very
+  // short card, and the card's overflow hidden clipped the pill row.
+  return Math.min(base, cardHeightPx / neededPx)
 }
