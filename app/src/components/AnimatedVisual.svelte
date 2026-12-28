@@ -24,6 +24,7 @@
     brushSummary,
     cleanUtilities,
     geoIslandFailed,
+    isCountryLabel,
     utilityOverlaySvg,
     visualDataReady,
   tooltipPlacement,
@@ -32,6 +33,8 @@
   } from '../lib/animated'
   import { FX_IDS, startEffect } from '../lib/fx'
   import { shownAfterFetch, visualFieldsKey } from '../lib/canvasEdit'
+  import { geoCoverage } from '../lib/geo'
+  import { clearVisualProblems, reportVisualProblems, visualFallbackProblems, type VisualFallback } from '../lib/problems'
 
   // One visual drawn in Animated style over its fidelity rectangle. Data is
   // the engine's summarized visual data (filters/slicers applied), refetched
@@ -156,6 +159,11 @@
   let host = $state<HTMLDivElement | null>(null)
   let fxCanvas = $state<HTMLCanvasElement | null>(null)
   let loading = $state(forceAnimated)
+  /** Island module still importing after data landed: loading flips
+   * off at fetch resolve, so without this the overlay unmounted
+   * (no svg, no island, not loading) and the fidelity card under
+   * it flashed through — country-code tiles before the map. */
+  let islandPending = $state(false)
   let points = $state<HoverPoint[]>([])
   let pointsChart = $state('')
   let pointsDesign = $state<string | null>(null)
@@ -671,9 +679,41 @@
     reactMode = false
   }
 
+  const problemsKey = `visual:${reportName}/${pageName}/${visualName}`
   onDestroy(() => {
     unmountIsland()
     clearFx()
+    clearVisualProblems(problemsKey)
+  })
+
+  // Fallback diagnostics for the Problems panel: a visual drawn as
+  // something other than what was picked (non-geo list, SVG map,
+  // empty card, truncated labels) must say so there, not silently.
+  // The island reports its own non-geo/hatch states (it alone knows
+  // geocoded places and the world country count).
+  $effect(() => {
+    const fallbacks: VisualFallback[] = []
+    const name = title ?? visualName
+    const labels = lastData?.labels ?? []
+    if (!loading && loadError) {
+      fallbacks.push({ kind: 'empty', visual: name, chart: chartId, detail: loadError })
+    } else if (!loading && labels.length) {
+      const geo = chartId === 'globe' || chartId === 'globebklit' || chartId === 'choropleth'
+      if (geo && svg && !reactMode) {
+        const matched = labels.filter((l) => isCountryLabel(String(l))).length
+        if (!geoCoverage(labels.length, matched))
+          fallbacks.push({ kind: 'non-geo', visual: name, chart: chartId, total: labels.length, matched })
+        else
+          fallbacks.push({ kind: 'svg-fallback', visual: name, chart: chartId, detail: 'map data unavailable' })
+      }
+      if (['bar', 'line', 'area', 'composed', 'candlestick'].includes(chartId) && labels.length >= 4) {
+        const slot = renderW / labels.length
+        const truncated = labels.filter((l) => String(l).length * 5.8 > slot - 4).length
+        if (truncated >= 3 && truncated * 2 >= labels.length)
+          fallbacks.push({ kind: 'truncated-labels', visual: name, chart: chartId, total: labels.length, truncated })
+      }
+    }
+    reportVisualProblems(problemsKey, visualFallbackProblems(fallbacks))
   })
 
   // Cross-filter selection on an island chart: re-render the island
@@ -713,6 +753,7 @@
     const keepFidelity = ['slicer', 'advancedSlicerVisual', 'listSlicer', 'textSlicer', 'textbox', 'shape', 'basicShape', 'image', 'actionButton', 'pageNavigator', 'bookmarkNavigator', 'group'].includes(visualType) || /slicer$/i.test(visualType)
     if (keepFidelity || (!forceAnimated && fields.length === 0) || (!forceAnimated && style.mode !== 'animated')) {
       svg = null
+      islandPending = false
       unmountIsland()
       clearFx()
       loading = false
@@ -830,6 +871,7 @@
         svg = forceAnimated
           ? renderAnimated('card', { labels: [title ?? 'No data'], series: [], headers: [title ?? 'No data'], rows: [[title ?? 'No data']] }, { width, height, title: null, effect: null, gaugeVariant: null, design, theme })
           : shownAfterFetch(null, { kind: 'empty' })
+        if (forceAnimated) loadError = 'No values for the current filters.'
         return
       }
       const pal = (ANIMATED_THEMES[theme ?? 'Default'] ?? ANIMATED_THEMES.Default).pal
@@ -859,6 +901,7 @@
       // truncated/fabricated catalog compositions stay in SVG.
       const fxChart = (FX_IDS as readonly string[]).includes(chart)
       const drawSvg = () => {
+        islandPending = false
         unmountIsland()
         clearFx()
         if (!resizeOnly && !filterOnly) svgSeq = replayToken
@@ -895,6 +938,7 @@
       // still need the SVG path.
       const overlayEffect = effect === 'fx-glow'
       if (!svgForced && !fxChart && (!effect || overlayEffect) && bklitFits(chart, data)) {
+        islandPending = true
         void (async () => {
           try {
             await import('../bklit/bklit.css')
@@ -997,6 +1041,7 @@
             const catalogOpts = { title, theme, palette: pal, background: themeDef2.bg }
             lastCatalog = { chart, data: payload, design: design ?? 'Default', replayToken, opts: catalogOpts, labels, cellFirst }
             if (api?.renderCatalog(reactHost, chart, payload, design ?? 'Default', replayToken, catalogOpts)) {
+              islandPending = false
               if (overlayEffect && fxCanvas)
                 stopFx = startEffect(fxCanvas, 'fx-glow', data, { width, height, title, pal, pointer: () => fxPointer })
               // Geo islands fetch world geometry at render time.
@@ -1045,14 +1090,14 @@
   })
 </script>
 
-{#if svg || reactMode || loading || loadError}
+{#if svg || reactMode || loading || islandPending || loadError}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div
     class="animated-visual"
     class:hovering={hoverPoint !== null}
     class:facing-closed={!facingOpen}
     class:interactive={!!onpointclick}
-    class:refreshing={loading && (!!svg || reactMode)}
+    class:refreshing={(loading || islandPending) && (!!svg || reactMode)}
     bind:this={host}
     style:background={themeDef.bg}
     style:--chart-1={themeDef.pal[0]}
@@ -1060,7 +1105,7 @@
     style:--chart-3={themeDef.pal[2]}
     style:--chart-4={themeDef.pal[3]}
     style:--chart-5={themeDef.pal[4]}
-    aria-busy={loading}
+    aria-busy={loading || islandPending}
     onpointermove={updateHover}
     onpointerdown={updateHover}
     onpointerleave={clearHover}
@@ -1220,14 +1265,21 @@
         <span>{loadError}</span>
         <button type="button" onclick={() => retrySeq++}>Retry</button>
       </div>
-    {:else if loading && !svg && !reactMode}
-      <div class="skeleton" role="status" aria-label="Loading visual">
-        <div class="sk-bar" style="width:42%"></div>
-        <div class="sk-chart">
-          {#each [55, 80, 40, 90, 65, 75] as hgt, i (i)}<span style="height:{hgt}%"></span>{/each}
+    {:else if (loading || islandPending) && !svg && !reactMode}
+      {#if chartId === 'globe' || chartId === 'globebklit' || chartId === 'choropleth'}
+        <div class="skeleton geo-skeleton" role="status" aria-label="Loading map" data-geo-loading="1">
+          <div class="sk-globe" aria-hidden="true"></div>
+          <span>Loading map…</span>
         </div>
-        <div class="sk-bar" style="width:68%"></div>
-      </div>
+      {:else}
+        <div class="skeleton" role="status" aria-label="Loading visual">
+          <div class="sk-bar" style="width:42%"></div>
+          <div class="sk-chart">
+            {#each [55, 80, 40, 90, 65, 75] as hgt, i (i)}<span style="height:{hgt}%"></span>{/each}
+          </div>
+          <div class="sk-bar" style="width:68%"></div>
+        </div>
+      {/if}
     {:else if hoverPoint !== null && points[hoverPoint] && tipPos && !islandOwnsTip}
       <div
         class="point-tip"
@@ -1365,6 +1417,20 @@
     padding: 14px;
     background: #fff;
   }
+  .geo-skeleton {
+    align-items: center;
+    justify-content: center;
+    color: #64748b;
+    font-size: 12px;
+  }
+  .sk-globe {
+    width: min(72%, 340px);
+    aspect-ratio: 2 / 1;
+    border-radius: 50%;
+    background: linear-gradient(90deg, #e6edf5 25%, #f4f8fc 50%, #e6edf5 75%);
+    background-size: 200% 100%;
+    animation: shimmer 1.2s infinite;
+  }
   .sk-bar {
     height: 12px;
     border-radius: 6px;
@@ -1390,7 +1456,7 @@
     to { background-position: -200% 0; }
   }
   @media (prefers-reduced-motion: reduce) {
-    .sk-bar, .sk-chart span { animation: none; }
+    .sk-bar, .sk-chart span, .sk-globe { animation: none; }
     .point-tip, .crosshair { transition: none; }
   }
   .point-layer {
