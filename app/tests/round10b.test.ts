@@ -124,7 +124,9 @@ test('island wiring: Hatch reaches list, map and legend; labels declutter', () =
   assert.ok(src.includes('tileBackground={c}'), 'hatch over bucket colour')
   assert.ok(src.includes('bucketOf(vals[code])'), 'hatch follows the value bucket')
   assert.ok(src.includes('rgba(23,63,95,.6) 0 1.5px'), 'legend swatches hatched')
-  // Globe place labels come from the separation helper.
-  assert.ok(src.includes('globeLabelIndices('), 'globe labels decluttered')
+  // Globe labels: per-frame screen-space declutter (round 11
+  // replaced the static separation helper, which stacked labels
+  // under auto-rotation and never labelled countries).
+  assert.ok(src.includes('<GlobeLabels entries={labelEntries} />'), 'globe labels decluttered')
   assert.ok(!src.includes('placeLegend.slice(0, 5)'), 'fixed top-5 labels gone')
 })
