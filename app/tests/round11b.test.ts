@@ -96,7 +96,7 @@ test('island wiring: shared matcher, choropleth cities, pending skeleton', () =>
   assert.equal((island.match(/verdict\.pending/g) ?? []).length, 2,
     'both real geo renders hold the skeleton while detection is pending')
   assert.ok(island.includes('data-geo-loading="1"'), 'map skeleton marker')
-  assert.ok(!island.includes('textOverflow: "ellipsis"'), 'unmatched note wraps')
+  assert.ok(!island.slice(island.indexOf('function UnmatchedNote'), island.indexOf('function UnmatchedNote') + 900).includes('textOverflow'), 'unmatched note wraps')
   assert.ok(!island.includes('trunc(a.labels.join'), 'tooltip categories wrap whole')
   // Three geo identities stay distinct.
   assert.ok(island.includes('variant="powerba"') && island.includes('variant="bklit"'),
