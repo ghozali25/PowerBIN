@@ -267,12 +267,12 @@ test('matrix: heat-cell values use a high-contrast inline ink, not .l grey', () 
   // ~2.3:1) and white on the default blue is only ~2.8:1, so heat cells
   // take navy ink via inline style; a dark heat colour flips to white.
   const svg = renderAnimated('matrix', chartData(MATRIX_DATASETS.normal), { width: 560, height: 320 })
-  assert.ok(svg.includes('style="fill:#0b2a4a;font-weight:700"'), 'navy heat ink')
+  assert.ok(/style="[^"]*fill:#0b2a4a;font-weight:700"/.test(svg), 'navy heat ink')
   assert.ok(!svg.includes('fill="#fff"'), 'no presentation-attribute fill')
   const ocean = renderAnimated('matrix', chartData(MATRIX_DATASETS.normal), { width: 560, height: 320, theme: 'Ocean' })
   // Heat opacity is capped translucent (audit24), so the composited
   // cell is light enough for navy ink; either way ink is inline.
-  assert.ok(/style="fill:#(0b2a4a|ffffff);font-weight:700"/.test(ocean), 'inline heat ink on Ocean')
+  assert.ok(/style="[^"]*fill:#(0b2a4a|ffffff);font-weight:700"/.test(ocean), 'inline heat ink on Ocean')
 })
 
 test('KPI Card: all 12 PowerBA designs render distinctly', () => {

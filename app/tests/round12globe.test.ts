@@ -141,6 +141,6 @@ test('wiring: GlobeLabels is an SVG layer, facing panel shows data, legend uses 
   const groupC = readFileSync(new URL('../src/bklit/bklit-group-c.tsx', import.meta.url), 'utf8')
   assert.ok(groupC.includes('quantileBuckets(Object.values(vals), ramp)'), 'island legend degenerate-proof')
   assert.ok(groupC.includes('panel.rows[0]'), 'facing chip carries the top entry, not empty')
-  assert.ok(groupC.includes('roomy'), 'facing panel open by default at default size')
+  assert.ok(groupC.includes('globeChromeLayout'), 'facing panel layout sized to the card (round 13: chip at default size, panel when roomy)')
   assert.ok(!groupC.includes('thresholds={thresholds}'), 'old degenerate legend props gone')
 })
