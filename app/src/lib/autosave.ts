@@ -416,3 +416,44 @@ export function restorePathForBoot(input: {
   if (input.lastIdentity) return input.registry[input.lastIdentity]?.path ?? null
   return input.legacyPath
 }
+
+/**
+ * The title-bar save state. It used to read only `saving` /
+ * `saveError` / `savedAt`, so an edit sitting in the auto-save
+ * debounce (or made after the last write) still showed
+ * "Saved 14:02" / "Auto-save on" — the one indicator whose job is
+ * to say whether work is safe claimed it was. Unsaved work wins
+ * over the last saved time; a failed write wins over both (the
+ * edits are still unsaved, and the reason is in the status bar).
+ */
+export function saveStateLabel(input: {
+  isSample: boolean
+  saving: boolean
+  saveError: string
+  savedAt: string
+  dirty: boolean
+  pending: boolean
+}): string {
+  if (input.isSample) return 'Sample · read-only'
+  if (input.saving) return 'Saving…'
+  if (input.saveError) return 'Auto-save failed'
+  if (input.dirty) return input.pending ? 'Auto-save pending…' : 'Unsaved changes'
+  if (input.savedAt) return `Saved ${input.savedAt}`
+  return 'Auto-save on'
+}
+
+/**
+ * The document title on screen: the published registry title, else
+ * a title renamed before publishing, else the file name. The
+ * pre-publish rename used to be dropped on the floor — the toast
+ * promised it "will be used when you publish" while nothing stored
+ * it, the title bar kept the file name, and Publish asked again
+ * from the file name.
+ */
+export function documentTitle(input: {
+  publishedTitle: string | null
+  pendingTitle: string | null
+  fileName: string | null
+}): string | null {
+  return input.publishedTitle ?? input.pendingTitle ?? input.fileName
+}

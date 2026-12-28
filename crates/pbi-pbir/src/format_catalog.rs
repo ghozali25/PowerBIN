@@ -413,6 +413,10 @@ const LINE_STYLES: &[EnumOption] = &[
     },
 ];
 
+// Every style the slicer renderer draws (`data.mode`): list/dropdown for
+// categorical fields, Between/Before/After range and relative date/time
+// for numeric/date fields. Listing only Basic/Dropdown hid Between from
+// the Format pane, so a range slicer could never be chosen there.
 const SLICER_STYLES: &[EnumOption] = &[
     EnumOption {
         value: EnumValue::Text("Basic"),
@@ -421,6 +425,26 @@ const SLICER_STYLES: &[EnumOption] = &[
     EnumOption {
         value: EnumValue::Text("Dropdown"),
         label: "Dropdown",
+    },
+    EnumOption {
+        value: EnumValue::Text("Between"),
+        label: "Between",
+    },
+    EnumOption {
+        value: EnumValue::Text("Before"),
+        label: "Before",
+    },
+    EnumOption {
+        value: EnumValue::Text("After"),
+        label: "After",
+    },
+    EnumOption {
+        value: EnumValue::Text("Relative"),
+        label: "Relative date",
+    },
+    EnumOption {
+        value: EnumValue::Text("RelativeTime"),
+        label: "Relative time",
     },
 ];
 

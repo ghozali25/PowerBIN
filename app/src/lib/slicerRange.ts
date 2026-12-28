@@ -246,3 +246,105 @@ export function draftThumbValue(
   if (raw == null || !Number.isFinite(raw)) return null
   return Math.min(max, Math.max(min, raw))
 }
+
+/**
+ * `true` when a column format string is a date/time format (`yyyy-mm-dd`,
+ * `m/d/yyyy`, `dd mmm yyyy`, `Short Date`, …). Excel-imported date columns
+ * often keep a numeric data type with a date format: their values are
+ * OADate serials (43981), and trusting the data type alone rendered the
+ * serial in the range box and a number input instead of a date picker.
+ * Quoted literals and `[...]` sections are ignored; plain numeric formats
+ * (`#,##0`, `0.00%`, currency) never match.
+ */
+export function isDateFormatString(format: string | null | undefined): boolean {
+  if (!format) return false
+  const f = format
+    .replace(/"[^"]*"/g, '')
+    .replace(/\[[^\]]*\]/g, '')
+    .trim()
+    .toLowerCase()
+  if (!f) return false
+  if (/\b(short|long|general) date\b/.test(f) || /\b(short|long) time\b/.test(f)) return true
+  if (/y{2,4}/.test(f) || /d{1,4}/.test(f)) return true
+  if (/m{3,4}/.test(f)) return true
+  // m/d, mm-dd, m.yyyy style: an m next to a date separator.
+  return /(^|[^a-z])m{1,2}\s*[/.\-]\s*(d|m|y)/.test(f) || /(d|y)\s*[/.\-]\s*m{1,2}([^a-z]|$)/.test(f)
+}
+
+/** A range slicer is a date slicer when the engine says so or its field format is a date format. */
+export function effectiveIsDate(
+  range: Pick<RangeOut, 'isDate'> | null | undefined,
+  formatString?: string | null,
+): boolean {
+  return !!range?.isDate || isDateFormatString(formatString)
+}
+
+/**
+ * Box text for a bound value: an OADate serial becomes `YYYY-MM-DD` for a
+ * date slicer (never the raw serial, 43981), numbers stay plain.
+ */
+export function rangeBoxText(isDate: boolean, value: number | null | undefined): string {
+  if (value == null || !Number.isFinite(value)) return ''
+  return isDate ? oaDateToIso(value) : String(value)
+}
+
+/**
+ * Normalise box text coming from the engine: a date slicer's serial text
+ * (`43981`) or `m/d/yyyy` text becomes the ISO value a native date input
+ * accepts; anything else is returned trimmed, unchanged.
+ */
+export function normalizeRangeText(isDate: boolean, text: string | null | undefined): string {
+  const t = (text ?? '').trim()
+  if (!isDate || t === '') return t
+  const parsed = parseDate(t)
+  if (parsed) return parsed
+  const n = Number(t.replace(/[,\\s]/g, ''))
+  // OADate serials for plausible report dates (1900–2200).
+  if (Number.isFinite(n) && n >= 1 && n <= 110_000) return oaDateToIso(n)
+  return t
+}
+
+/**
+ * Whether a hydrate response may overwrite the local range draft. A dirty
+ * draft (the reader just picked a date) is only replaced once the engine
+ * confirms the same bounds; a stale hydrate that still shows the old or
+ * empty selection must not revert the picker — that revert is why the
+ * Date Picker appeared to not change the value.
+ */
+export function shouldAdoptHydratedDraft(
+  dirty: boolean,
+  draft: { low: string; high: string } | undefined,
+  hydrated: { low: string; high: string },
+): boolean {
+  if (!dirty) return true
+  return !!draft && draft.low === hydrated.low && draft.high === hydrated.high
+}
+
+/** Slicer Style choices of the Format pane, as Power BI lists them (values are `data.mode`). */
+export const SLICER_STYLE_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
+  { value: 'Basic', label: 'List' },
+  { value: 'Dropdown', label: 'Dropdown' },
+  { value: 'Between', label: 'Between' },
+  { value: 'Before', label: 'Before' },
+  { value: 'After', label: 'After' },
+  { value: 'Relative', label: 'Relative date' },
+  { value: 'RelativeTime', label: 'Relative time' },
+]
+
+/**
+ * Popup top for a dropdown box: below the box, flipped above it when the
+ * popup would run past the page bottom (and above fits better), clamped
+ * inside the page. A popup always drawn below clipped at the page edge
+ * and read as stuck to the wrong place.
+ */
+export function popupTop(
+  box: { y: number; height: number },
+  popupHeight: number,
+  pageHeight: number,
+): number {
+  const below = box.y + box.height + 2
+  if (below + popupHeight <= pageHeight) return below
+  const above = box.y - popupHeight - 2
+  if (above >= 0) return above
+  return Math.max(0, pageHeight - popupHeight)
+}

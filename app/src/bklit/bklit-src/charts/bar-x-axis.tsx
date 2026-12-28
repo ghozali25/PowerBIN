@@ -270,23 +270,32 @@ const BarXAxisInner = memo(function BarXAxisInner({
         deduped.push({ ...item });
       }
     }
-    // Rotated labels need ~16px of band spacing to clear the
-    // neighbouring diagonal; thin evenly below that.
+    // Rotated labels need ~13px of band spacing to clear the
+    // neighbouring diagonal; thin evenly only below that. The old
+    // 16px threshold halved the labels (even step) on cards where
+    // every month still fit rotated.
     const spacing =
       deduped.length > 1
         ? (deduped[deduped.length - 1].x - deduped[0].x) /
           (deduped.length - 1)
         : Infinity;
     const fitMax =
-      spacing < 16
-        ? Math.max(2, Math.floor((width || 320) / 16))
+      spacing < 13
+        ? Math.max(2, Math.floor((width || 320) / 13))
         : resolvedMaxLabels;
     const cap = Math.min(resolvedMaxLabels, fitMax);
     if (showAllLabels || deduped.length <= cap) {
       return deduped;
     }
     const step = Math.ceil(deduped.length / Math.max(1, cap));
-    return deduped.filter((_, i) => i % step === 0);
+    const shown = deduped.filter((_, i) => i % step === 0);
+    // Keep the last category (Dec) when it clears the previous
+    // shown label instead of dropping it off the thinned axis.
+    const lastIdx = deduped.length - 1;
+    if (lastIdx % step !== 0 && (lastIdx % step) * spacing >= 13) {
+      shown.push(deduped[lastIdx]);
+    }
+    return shown;
   }, [
     barScale,
     bandWidth,

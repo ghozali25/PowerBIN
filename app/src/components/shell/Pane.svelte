@@ -23,8 +23,9 @@
     ontogglecollapse: () => void
     onclose?: () => void
     width?: number
-    /** Document identity: when it changes, the pane scrolls back to
-     * the top instead of keeping the previous document's position. */
+    /** Identity of what the pane lists (document, report or page —
+     * see paneResetKey): when it changes, the pane scrolls back to
+     * the top instead of keeping the previous list's position. */
     resetKey?: string | null
     /** Extra controls under the title (tabs, search). */
     header?: Snippet
@@ -33,11 +34,21 @@
 
   let contentEl = $state<HTMLDivElement | null>(null)
   let lastResetKey: string | null | undefined = undefined
+  // A reset owed while collapsed: the pane is display:none then, and
+  // writing scrollTop on a non-rendered box is dropped, so the old
+  // position came back on expand (page switch while Filters was
+  // collapsed, then expand on the new page mid-list).
+  let resetOwed = false
   $effect(() => {
     const key = resetKey
+    const isCollapsed = collapsed
     untrack(() => {
-      if (lastResetKey !== undefined && lastResetKey !== key) resetPaneScroll(contentEl)
+      if (lastResetKey !== undefined && lastResetKey !== key) resetOwed = true
       lastResetKey = key
+      if (resetOwed && !isCollapsed) {
+        resetPaneScroll(contentEl)
+        resetOwed = false
+      }
     })
   })
 </script>

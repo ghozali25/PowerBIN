@@ -20,7 +20,9 @@
     onStyleChange,
     styleChangeAffects,
     plotSlotGeometry,
+    formatSeriesValue,
     formatWithString,
+    splitTooltipSeries,
     renderAnimated,
     brushSummary,
     cleanUtilities,
@@ -28,6 +30,7 @@
     isCountryLabel,
     utilityOverlaySvg,
     visualDataReady,
+    visualDataRetryDelay,
   tooltipPlacement,
     type ChartData,
     type HoverPoint,
@@ -809,9 +812,10 @@
       // Labels without the bound measure are not ready: hold the skeleton
       // (or the previous true chart) and refetch, never draw Count=1.
       if (r.ok && r.value.trim()) {
-        const probe = chartData(r.value)
+        const probe = splitTooltipSeries(chartData(r.value), fields)
         if ((probe.labels.length || probe.series.length) && !visualDataReady(chart, fields, probe)) {
-          if (attempt < 8) { timer = setTimeout(() => { if (mine === seq) start(attempt + 1) }, 400 + attempt * 300); return }
+          const retryIn = visualDataRetryDelay(attempt)
+          if (retryIn !== null) { timer = setTimeout(() => { if (mine === seq) start(attempt + 1) }, retryIn); return }
           // Retries exhausted: never leave the previous chart type
           // stuck on screen under the new pick (Globe tile over a
           // bar chart that never swaps). Editor falls back to the
@@ -836,9 +840,10 @@
         // raced it) keeps the previous true chart while it retries;
         // only a failure that persists swaps to fidelity (editor) or
         // the failure card with Retry (dashboard), never stale forever.
-        if ((svg || reactMode) && attempt < 3) {
+        const retryIn = visualDataRetryDelay(attempt)
+        if ((svg || reactMode) && retryIn !== null) {
           loading = true
-          timer = setTimeout(() => { if (mine === seq) start(attempt + 1) }, 500 + attempt * 500)
+          timer = setTimeout(() => { if (mine === seq) start(attempt + 1) }, retryIn)
           return
         }
         unmountIsland()
@@ -848,7 +853,9 @@
         points = []
         return
       }
-      const data: ChartData | null = r.value.trim() ? chartData(r.value) : null
+      // Tooltips-well fields ride along for hover rows only; they
+      // must never draw as a series (Margin bars beside Revenue).
+      const data: ChartData | null = r.value.trim() ? splitTooltipSeries(chartData(r.value), fields) : null
       if (!data || (!data.labels.length && !data.series.length)) {
         // No summarized data (textbox/image/button, or query failed):
         // in the editor leave the fidelity visual visible instead of
@@ -857,9 +864,10 @@
         // Header-only can be transient (fetch raced the refresh) or a
         // true empty result (clear/filter to nothing): keep the old
         // chart through a few retries, then swap to the empty state.
-        if ((svg || reactMode) && attempt < 3) {
+        const retryIn = visualDataRetryDelay(attempt)
+        if ((svg || reactMode) && retryIn !== null) {
           loading = true
-          timer = setTimeout(() => { if (mine === seq) start(attempt + 1) }, 500 + attempt * 500)
+          timer = setTimeout(() => { if (mine === seq) start(attempt + 1) }, retryIn)
           return
         }
         unmountIsland()
@@ -1014,8 +1022,10 @@
             ])
             const cats = labels.map((l, i) => [l, effS[0]?.values[i] ?? 0])
             const seriesNames = (ct && chart === 'heatmap' ? islandSeries : eff).map((sr) => sr?.name ?? '')
+            // Same formatter as the SVG labels/hover: a Margin row
+            // reads +12.3%, never the raw 0.12 decimal.
             const formatValue = (si: number, v: number) =>
-              formatWithString(v, fmtMap[seriesNames[si] ?? ''])
+              formatSeriesValue(seriesNames[si], v, fmtMap[seriesNames[si] ?? ''], title)
             // Unhide BEFORE rendering: Measure/ResizeObserver islands
             // (Radar, Pie, Radial) measured a hidden 0x0 host and the
             // entrance finished before the chart ever had a size.
@@ -1204,7 +1214,7 @@
       ></div>
       {#if brushInfo}
         <div class="brush-summary" role="status">
-          <span>Brush {brushInfo.label} · {brushInfo.totals.map((t) => `${t.name} ${formatWithString(t.value, null)}`).join(' · ')}</span>
+          <span>Brush {brushInfo.label} · {brushInfo.totals.map((t) => `${t.name} ${formatSeriesValue(t.name, t.value, formats[t.name], title)}`).join(' · ')}</span>
           <button type="button" aria-label="Clear brush" onclick={(e) => { e.stopPropagation(); brushRange = null }}>×</button>
         </div>
       {/if}

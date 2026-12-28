@@ -4,7 +4,7 @@
 import type { IconName } from './icons.js'
 import type { ReportThemeDto } from './bindings.js'
 
-export { resetPaneScroll, type ScrollableLike } from './paneScroll.ts'
+export { paneResetKey, resetPaneScroll, type PaneScope, type ScrollableLike } from './paneScroll.ts'
 
 /** The five Desktop views of the left rail, in Desktop order. */
 export type ViewId = 'report' | 'table' | 'model' | 'dax' | 'tmdl'

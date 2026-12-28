@@ -191,7 +191,7 @@
         </button>
         <button class="action" onclick={() => onopen('folder')} disabled={!hasBackend}>
           <Icon name="folder" size={24} />
-          <span><strong>Open a folder</strong><span class="muted">{isWeb ? 'A PBIP project or TMDL folder already on this server' : 'A PBIP project or TMDL folder (Ctrl+Shift+O)'}</span></span>
+          <span><strong>{isWeb ? 'Upload a file' : 'Open a folder'}</strong><span class="muted">{isWeb ? 'Folders cannot be opened in the browser yet — upload a PBIX, PBIT, PBIP, BIM or TMDL file instead' : 'A PBIP project or TMDL folder (Ctrl+Shift+O)'}</span></span>
         </button>
       </div>
       <h2>

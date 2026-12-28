@@ -4,6 +4,7 @@ import { m } from "motion/react";
 import { memo, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "@/lib/utils";
+import { yAxisLabelFont, yAxisLabelIndices } from "../../../lib/chartLayout";
 import {
   useChart,
   useChartPortalContainer,
@@ -55,7 +56,19 @@ function BarYAxisLabel({
           opacity: 0.7,
           color: "var(--chart-label, var(--color-zinc-500))",
         }}
-        style={{ maxWidth: Math.max(24, gutterWidth - 12), fontSize: 11 }}
+        style={{
+          maxWidth: Math.max(24, gutterWidth - 12),
+          // Font shrinks with the band so every category label stays
+          // instead of alternate months thinning away, and with the
+          // gutter so a long name fits whole before it truncates.
+          fontSize: Math.max(
+            8,
+            Math.min(
+              yAxisLabelFont(bandHeight),
+              (gutterWidth - 12) / Math.max(1, label.length * 0.58)
+            )
+          ),
+        }}
         title={label}
         transition={{ duration: 0.15 }}
       >
@@ -119,15 +132,14 @@ const BarYAxisInner = memo(function BarYAxisInner({
         deduped.push({ ...item });
       }
     }
-    const cap =
-      bandWidth && bandWidth < 13 && deduped.length > 1
-        ? Math.min(maxLabels, Math.max(2, Math.floor(deduped.length * bandWidth / 13)))
-        : maxLabels;
-    if (deduped.length <= cap) {
-      return deduped;
-    }
-    const step = Math.ceil(deduped.length / Math.max(1, cap));
-    return deduped.filter((_, i) => i % step === 0);
+    // Every label down to an 8.5px band (font shrinks); even-step
+    // thinning only below that. showAllLabels is honoured — it used
+    // to be accepted and ignored, so Apr/May/Jul vanished from a
+    // 12-month y axis whose bands were merely snug.
+    const keep = new Set(
+      yAxisLabelIndices(deduped.length, bandWidth ?? 0, maxLabels, showAllLabels)
+    );
+    return deduped.filter((_, i) => keep.has(i));
   }, [
     barScale,
     bandWidth,

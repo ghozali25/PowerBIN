@@ -134,7 +134,7 @@ test('slicer scale: layout grows with the rectangle, short slicer still fits', (
   assert.equal(chromeScale(2), 1.8)
   const dash = src('../src/components/views/DashboardView.svelte')
   assert.ok(dash.includes('--slicer-scale:${slicerScale}'))
-  assert.ok(dash.includes('calc(11.5px * var(--slicer-scale, 1))'))
+  assert.ok(dash.includes('calc(12px * var(--slicer-scale, 1))'))
 })
 
 test('focus overlap: chrome only for the focused visual, band above it', () => {

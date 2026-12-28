@@ -13,7 +13,7 @@
   import type { MenuItem } from '../../lib/shell'
   import { visualKind } from '../../lib/visuals'
   import { acceptRender, applyMoveDelta, applyResizeDelta, CanvasLoadGate, canvasLayers, chromeScale, chromeVisible, firstPaintPlaceholders, headerShown, keyboardEdit, nextPointSelection, pageStamp, nudgeDeltaForKey, shownRender, snapRect, SNAP_STEP, syncPointSelection, type CanvasLoadKey, type ResizeHandle, type VisualRect } from '../../lib/canvasEdit'
-  import { handleX, parseRangeInput, periodFor, rangeBound, rangeText, relativePeriods, snap, step, valueAt } from '../../lib/slicerRange'
+  import { effectiveIsDate, handleX, normalizeRangeText, parseRangeInput, periodFor, rangeBound, rangeText, relativePeriods, snap, step, valueAt } from '../../lib/slicerRange'
   import type { RangeBound, RangeOut, RelativeAnchorArg, RelativeOut, RelativePeriodArg } from '../../lib/ops'
 
   /*
@@ -653,13 +653,20 @@
     const hitInteraction = hit ? rendered.interactions.find((i) => i.visual === hit.visual) : undefined
     const slicerHit =
       hit && hitInteraction?.slicerMode === 'dropdown' && (hit.kind === 'slicerItem' || hit.kind === 'button') ? hit : null
-    // Clicking the open slicer's own background/header is not a click outside it.
-    if (!(hit?.kind === 'visual' && dropdownIntent.has(hit.visual)))
-      dropdownIntent = dropdownIntentAfterClick(
-        dropdownIntent,
-        slicerHit,
-        new Set(rendered.interactions.filter((i) => i.dropdownOpen).map((i) => i.visual)),
-      )
+    // Clicking the open slicer's own background/header closes it: keeping
+    // the intent there (and the backend keeping its own popup open on a
+    // visual click) made the dropdown stick — it never closed except via
+    // Esc or a click on another visual.
+    if (hit?.kind === 'visual' && dropdownIntent.has(hit.visual)) {
+      reopenFailures.clear()
+      void closeDropdowns()
+      return
+    }
+    dropdownIntent = dropdownIntentAfterClick(
+      dropdownIntent,
+      slicerHit,
+      new Set(rendered.interactions.filter((i) => i.dropdownOpen).map((i) => i.visual)),
+    )
     reopenFailures.clear()
     void click(hit?.id ?? null, modifiers(event))
   }
@@ -1166,7 +1173,8 @@
     })
   }
 
-  function commitRange(visual: string, r: RangeOut, which: 'low' | 'high', value: number) {
+  function commitRange(visual: string, r0: RangeOut, which: 'low' | 'high', value: number) {
+    const r = { ...r0, isDate: effectiveIsDate(r0, byName.get(visual)?.fields[0]?.formatString) }
     if (r.single) {
       void setRange(visual, rangeBound(r, value), null)
       return
@@ -1227,9 +1235,10 @@
   function boxChange(event: Event, visual: string, which: 'low' | 'high', r: RangeOut) {
     const input = event.currentTarget as HTMLInputElement
     const text = input.value.trim()
-    const v = text === '' ? null : parseRangeInput(r, text)
+    const isDate = effectiveIsDate(r, byName.get(visual)?.fields[0]?.formatString)
+    const v = text === '' ? null : parseRangeInput({ isDate }, text)
     if (text !== '' && v == null) {
-      input.value = which === 'low' ? r.lowText : r.highText
+      input.value = normalizeRangeText(isDate, which === 'low' ? r.lowText : r.highText)
       return
     }
     if (r.single) {
@@ -1602,15 +1611,16 @@
         {#each [['low', r.lowBox], ['high', r.highBox]] as const as [which, box] (which)}
           {#if box}
             {@const v = handleValue(visual, r, which)}
+            {@const isDate = effectiveIsDate(r, byName.get(visual)?.fields[0]?.formatString)}
             <input
               class="chrome-control range-box" disabled={readOnly} style:font-size={px(12)}
-              type="text"
+              type={isDate ? 'date' : 'text'}
               aria-label={r.single ? 'Value' : which === 'low' ? 'Start of the range' : 'End of the range'}
               style:left={px(box.x)}
               style:top={px(box.y)}
               style:width={px(box.width)}
               style:height={px(box.height)}
-              value={drag?.visual === visual && drag.which === which && v != null ? rangeText(r, v) : which === 'low' ? r.lowText : r.highText}
+              value={drag?.visual === visual && drag.which === which && v != null ? rangeText({ isDate }, v) : normalizeRangeText(isDate, which === 'low' ? r.lowText : r.highText)}
               onchange={(e) => boxChange(e, visual, which, r)}
               onkeydown={(e) => {
                 if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur()

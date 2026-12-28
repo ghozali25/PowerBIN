@@ -488,6 +488,32 @@ const COUNTRY_ALIASES: Record<string, string> = {
   'yunani': 'GRC', 'turki': 'TUR', 'rusia': 'RUS', 'ukraina': 'UKR',
   'selandia baru': 'NZL', 'afrika selatan': 'ZAF', 'mesir': 'EGY',
   'maroko': 'MAR', 'arab saudi': 'SAU', 'irak': 'IRQ',
+  // Indonesian exonyms (round 14: Afganistan/Cina/Kirgizstan/
+  // Maladewa/Rumania fell to "Not on map" while Tiongkok resolved).
+  // Sweep the whole map so the next Indonesian field does not
+  // rediscover them one country at a time.
+  'afganistan': 'AFG', 'cina': 'CHN', 'kirgizstan': 'KGZ',
+  'kirgistan': 'KGZ', 'maladewa': 'MDV', 'rumania': 'ROU',
+  'aljazair': 'DZA', 'belarusia': 'BLR', 'bosnia dan herzegovina': 'BIH',
+  'brunei darussalam': 'BRN', 'ceko': 'CZE', 'republik ceko': 'CZE',
+  'chili': 'CHL', 'dominika': 'DMA', 'republik dominika': 'DOM',
+  'ekuador': 'ECU', 'etiopia': 'ETH', 'guinea khatulistiwa': 'GNQ',
+  'hongaria': 'HUN', 'hungaria': 'HUN', 'jibuti': 'DJI',
+  'kazakstan': 'KAZ', 'kepulauan marshall': 'MHL',
+  'kepulauan solomon': 'SLB', 'kolombia': 'COL', 'komoro': 'COM',
+  'kosta rika': 'CRI', 'kroasia': 'HRV', 'kuba': 'CUB',
+  'libia': 'LBY', 'lituania': 'LTU', 'luksemburg': 'LUX',
+  'makedonia utara': 'MKD', 'monako': 'MCO', 'mozambik': 'MOZ',
+  'pantai gading': 'CIV', 'papua nugini': 'PNG',
+  'republik afrika tengah': 'CAF', 'republik demokratik kongo': 'COD',
+  'saint kitts dan nevis': 'KNA', 'santa lucia': 'LCA',
+  'saint vincent dan grenadin': 'VCT', 'siprus': 'CYP',
+  'sudan selatan': 'SDS', 'suriah': 'SYR', 'siria': 'SYR',
+  'tanjung verde': 'CPV', 'timor leste': 'TLS',
+  'trinidad dan tobago': 'TTO', 'vatikan': 'VAT',
+  'yaman': 'YEM', 'yordania': 'JOR', 'kamerun': 'CMR',
+  'madagaskar': 'MDG', 'jamaika': 'JAM', 'mikronesia': 'FSM',
+  'nikaragua': 'NIC', 'bahama': 'BHS', 'palestina': 'PSX',
 }
 
 const BY_CODE = new Map<string, { code: string; name: string }>()
@@ -836,9 +862,18 @@ export function globeChromeLayout(
   const rowsH = content.rowCount !== undefined
     ? 30 + content.rowCount * 21 + 10
     : Number.POSITIVE_INFINITY;
+  // Height cap: ~52% on roomy cards, but on a short card that
+  // left 79px for the opened panel (title wrapped, 1.5 rows,
+  // the rest clipped behind a scrollbar). The panel is bottom-
+  // anchored and only has to stay clear of the zoom controls
+  // (~44px at the top), so short cards may use h-52, floored
+  // at 150px of panel before the 52% rule takes over.
+  const heightCap = h > 0
+    ? Math.min(Math.max(h * 0.52, Math.min(150, h - 52)), Math.max(72, h - 52))
+    : 240;
   const panelMaxHeight = Math.round(Math.max(
     72,
-    Math.min(rowsH, h > 0 ? h * 0.52 : 240, h > 0 ? h - 88 : 240),
+    Math.min(rowsH, heightCap),
   ));
   const reserveRight = mode === 'panel' ? panelWidth + 16 : 0;
   const legendMaxWidth = Math.round(Math.max(
@@ -867,8 +902,11 @@ export interface GlobeFit {
  * disc ran under the facing panel. Here the disc fits the box
  * left of the reserved panel zone (and above an overlay legend
  * band when `reserveBottom` is given), centred in that box, at
- * 88% of the limiting side so toggle/zoom/chip corners stay
- * clear of the limb.
+ * 95% of the limiting side: the 88% disc read small in its card
+ * (147px in the 360x240 default visual, whose height the header/
+ * legend strips already shrink), and the corner chrome (toggle/
+ * zoom/chip) carries its own background where the limb passes
+ * under it.
  */
 export function globeFit(
   width: number,
@@ -879,7 +917,7 @@ export function globeFit(
     return { size: 0.86, offset: [-0.12, 0], radius: 0, cx: 0, cy: 0 };
   const availW = Math.max(80, width - (opts.reserveRight ?? 0));
   const availH = Math.max(80, height - (opts.reserveBottom ?? 0));
-  const radius = Math.min(availW, availH) * 0.44;
+  const radius = Math.min(availW, availH) * 0.475;
   const cx = availW / 2;
   const cy = availH / 2;
   return {

@@ -165,11 +165,13 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    height: 28px;
+    height: 32px;
     margin-bottom: 6px;
     padding: 0 8px;
     border: 1px solid var(--color-border-strong);
-    border-radius: 4px;
+    border-radius: 6px;
+    background: var(--color-pane);
+    box-shadow: 0 1px 2px rgba(0,0,0,.05);
     color: var(--color-text-muted);
   }
 
@@ -182,7 +184,8 @@
   }
 
   .search:focus-within {
-    border-color: var(--color-brand);
+    outline: 2px solid var(--color-border-strong);
+    outline-offset: 1px;
   }
 
   h3 {
@@ -191,11 +194,15 @@
     font-weight: 600;
   }
 
+  /* shadcn Card pattern (local, no dependency): border, rounded-lg,
+     subtle shadow; selected gets the ring. */
   .card {
-    margin-bottom: 6px;
-    border: 1px solid var(--color-border-strong);
-    border-radius: 4px;
+    margin-bottom: 8px;
+    border: 1px solid var(--color-border);
+    border-radius: 8px;
     background: var(--color-pane);
+    box-shadow: 0 1px 2px rgba(0,0,0,.05);
+    overflow: hidden;
   }
 
   .card.selected {
@@ -258,7 +265,7 @@
     width: 24px;
     height: 24px;
     border: none;
-    border-radius: 3px;
+    border-radius: 6px;
     background: transparent;
     color: var(--color-text);
     cursor: pointer;
@@ -300,7 +307,7 @@
     cursor: pointer;
     padding: 7px 10px;
     border: 1px dashed var(--color-border-strong);
-    border-radius: 4px;
+    border-radius: 6px;
     color: var(--color-text-subtle);
     font-size: 12px;
   }

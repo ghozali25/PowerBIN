@@ -1,9 +1,9 @@
 <script lang="ts">
   import AnimatedVisual from '../AnimatedVisual.svelte'
   import { parseCsv } from '../../lib/animated'
-  import { clampThumb, draftThumbValue, oaDateToIso, parseDate, periodFor, rangeEnds, rangeText, relativePeriods, slicerKind, step as rangeStep, thumbPercent } from '../../lib/slicerRange'
+  import { clampThumb, draftThumbValue, effectiveIsDate, normalizeRangeText, parseDate, periodFor, rangeBoxText, rangeEnds, rangeText, relativePeriods, shouldAdoptHydratedDraft, slicerKind, step as rangeStep, thumbPercent } from '../../lib/slicerRange'
   import type { RangeOut } from '../../lib/ops.gen'
-  import { mergeSlicerValues, slicerControlScale, slicerFitScale, slicerOptionLabel, slicerOptionsFromRows, slicerWireValue, svgOnlyForVisual } from '../../lib/dashboard'
+  import { mergeSlicerValues, slicerControlScale, slicerFitScale, slicerOptionLabel, slicerOptionsFromRows, slicerWireValue, svgOnlyForVisual, toggleMultiValue } from '../../lib/dashboard'
   import { visualFieldsKey } from '../../lib/canvasEdit'
   import * as backend from '../../lib/backend'
   import type { PageDto, ReportDto, VisualDto } from '../../lib/bindings'
@@ -168,8 +168,11 @@
   /** Slicers the engine resolved as relative-date (mode-less fallback). */
   let relativeKnown = $state<Record<string, boolean>>({})
   const kindOf = (v: VisualDto) => slicerKind(v.slicerMode, !!rangeInfo[v.name], !!relativeKnown[v.name])
+  /** Date slicer by engine type or by the field's date format (Excel serials). */
+  const isDateSlicer = (v: VisualDto) =>
+    effectiveIsDate(rangeInfo[v.name] ?? { isDate: rangeIsDate[v.name] ?? false }, v.fields[0]?.formatString)
   /** Unscaled control height each kind needs; short cards fit-scale to it. */
-  const slicerNeeded = (v: VisualDto) => (kindOf(v) === 'range' ? 80 : kindOf(v) === 'relative' ? 72 : 54)
+  const slicerNeeded = (v: VisualDto) => (kindOf(v) === 'range' ? 84 : kindOf(v) === 'relative' ? 96 : 62)
   const cardScale = (v: VisualDto) =>
     slicerFitScale(scale, stacked, v.position.height * scale, slicerNeeded(v))
   const slicerShort = (v: VisualDto) => !stacked && v.position.height * scale < slicerNeeded(v) * slicerScale
@@ -204,6 +207,9 @@
   }
 
   $effect(() => {
+    // Only generation/page/report/visuals trigger a hydrate. A stale response must
+    // not revert the value the reader just picked (see
+    // shouldAdoptHydratedDraft below).
     const gen = generation
     const mine = ++hydrateSeq
     const changedAtStart = new Set(locallyChanged)
@@ -251,16 +257,17 @@
       for (const it of r.value.interactions) {
         if (it.range) {
           nextRangeInfo[it.visual] = it.range
-          nextIsDate[it.visual] = it.range.isDate
+          const visual = visuals.find((x) => x.name === it.visual)
+          const isDate = effectiveIsDate(it.range, visual?.fields[0]?.formatString)
+          nextIsDate[it.visual] = isDate
           const applied = it.hasSelection
           nextApplied[it.visual] = applied
-          if (!dirtyDraft[it.visual] && busySlicer !== it.visual) {
-            nextRange[it.visual] = applied
-              ? {
-                  low: it.range.low == null ? '' : it.range.isDate ? oaDateToIso(it.range.low) : String(it.range.low),
-                  high: it.range.high == null ? '' : it.range.isDate ? oaDateToIso(it.range.high) : String(it.range.high),
-                }
-              : { low: '', high: '' }
+          const hydrated = applied
+            ? { low: rangeBoxText(isDate, it.range.low), high: rangeBoxText(isDate, it.range.high) }
+            : { low: '', high: '' }
+          if (busySlicer !== it.visual && shouldAdoptHydratedDraft(!!dirtyDraft[it.visual], rangeDraft[it.visual], hydrated)) {
+            nextRange[it.visual] = hydrated
+            if (dirtyDraft[it.visual]) dirtyDraft = { ...dirtyDraft, [it.visual]: false }
           }
         }
         if (it.relative) {
@@ -301,7 +308,9 @@
         slicerError = r.error ?? 'The filter could not be applied.'
         return false
       }
-      dirtyDraft = { ...dirtyDraft, [v.name]: false }
+      // Keep the draft dirty until a hydrate confirms the same bounds:
+      // clearing it here let the post-apply hydrate (old/empty selection)
+      // overwrite the date the reader just picked.
       oninteract?.()
       return true
     } finally {
@@ -320,7 +329,7 @@
   }
   async function toggleSlicer(v: VisualDto, opt: string, checked: boolean) {
     const before = slicerValue[v.name] ?? []
-    const next = checked ? [...before, opt] : before.filter((x) => x !== opt)
+    const next = toggleMultiValue(before, opt, checked)
     slicerValue = { ...slicerValue, [v.name]: next }
     const ok = await runSlicer(v, () =>
       !next.length
@@ -357,11 +366,11 @@
     const value = clampThumb(info, which, raw, other)
     dirtyDraft = { ...dirtyDraft, [v.name]: true }
     const draft = rangeDraft[v.name] ?? { low: '', high: '' }
-    rangeDraft = { ...rangeDraft, [v.name]: { ...draft, [which]: rangeText(info, value) } }
+    rangeDraft = { ...rangeDraft, [v.name]: { ...draft, [which]: rangeBoxText(isDateSlicer(v), value) } }
   }
-  async function applyRange(v: VisualDto) {
-    const draft = rangeDraft[v.name] ?? { low: '', high: '' }
-    const isDate = rangeInfo[v.name]?.isDate ?? rangeIsDate[v.name] ?? false
+  async function applyRange(v: VisualDto, override?: { low: string; high: string }) {
+    const draft = override ?? rangeDraft[v.name] ?? { low: '', high: '' }
+    const isDate = isDateSlicer(v)
     const ends = endsOf(v)
     const bound = (text: string) => (text.trim() === '' ? null : isDate ? parseDate(text) : Number(text))
     const low = ends.showLow ? bound(draft.low) : null
@@ -538,7 +547,7 @@
             {#if kindOf(v) === 'range'}
               {@const info = rangeInfo[v.name]}
               {@const ends = endsOf(v)}
-              {@const isDate = info?.isDate ?? rangeIsDate[v.name] ?? false}
+              {@const isDate = isDateSlicer(v)}
               {@const loThumb = thumbVal(v, 'low')}
               {@const hiThumb = thumbVal(v, 'high')}
               <div class="slicer range-slicer">
@@ -552,16 +561,16 @@
                 <div class="range-row">
                   {#if ends.showLow}
                     <input type={isDate ? 'date' : 'number'} inputmode="decimal" placeholder="Min" aria-label="Minimum"
-                      value={rangeDraft[v.name]?.low ?? ''}
+                      value={normalizeRangeText(isDate, rangeDraft[v.name]?.low ?? '')}
                       oninput={(e) => { dirtyDraft = { ...dirtyDraft, [v.name]: true }; rangeDraft = { ...rangeDraft, [v.name]: { low: (e.target as HTMLInputElement).value, high: rangeDraft[v.name]?.high ?? '' } } }}
-                      onchange={() => void applyRange(v)} />
+                      onchange={(e) => void applyRange(v, { low: (e.target as HTMLInputElement).value, high: rangeDraft[v.name]?.high ?? '' })} />
                   {/if}
                   {#if ends.showLow && ends.showHigh}<span aria-hidden="true">–</span>{/if}
                   {#if ends.showHigh}
                     <input type={isDate ? 'date' : 'number'} inputmode="decimal" placeholder="Max" aria-label="Maximum"
-                      value={rangeDraft[v.name]?.high ?? ''}
+                      value={normalizeRangeText(isDate, rangeDraft[v.name]?.high ?? '')}
                       oninput={(e) => { dirtyDraft = { ...dirtyDraft, [v.name]: true }; rangeDraft = { ...rangeDraft, [v.name]: { low: rangeDraft[v.name]?.low ?? '', high: (e.target as HTMLInputElement).value } } }}
-                      onchange={() => void applyRange(v)} />
+                      onchange={(e) => void applyRange(v, { low: rangeDraft[v.name]?.low ?? '', high: (e.target as HTMLInputElement).value })} />
                   {/if}
                 </div>
                 {#if info && info.min != null && info.max != null && info.max > info.min}
@@ -599,8 +608,10 @@
               <!-- Compact two-row layout: fits the visual's own rectangle
                    instead of growing over the KPI row below it. -->
               <div class="slicer range-slicer relative-slicer">
-                <div class="range-row">
-                  <span class="slicer-label">{v.title ?? v.fields[0]?.displayName ?? 'Date'} (relative)</span>
+                <div class="slicer-head">
+                  <span class="slicer-title">{v.title ?? v.fields[0]?.displayName ?? 'Date'} (relative)</span>
+                </div>
+                <div class="relative-controls">
                   <select aria-label="Relative anchor" value={d.anchor}
                     onchange={(e) => { const anchor = (e.target as HTMLSelectElement).value as RelativeDraft['anchor']; dirtyDraft = { ...dirtyDraft, [v.name]: true }; relativeDraft = { ...relativeDraft, [v.name]: { ...d, anchor, period: periodFor(anchor, d.time, d.period as never) } } }}>
                     <option value="last">Last</option>
@@ -636,12 +647,13 @@
                 </div>
                 <div class="slicer-options" role="group" aria-label={v.title ?? v.fields[0]?.displayName ?? 'Filter'}>
                   {#each slicerChoices(v) as opt (opt)}
-                    <label class="slicer-option">
+                    <label class="slicer-option" class:checked={slicerChecked(v, opt)}>
                       <input
                         type="checkbox"
                         checked={slicerChecked(v, opt)}
                         onchange={(e) => void toggleSlicer(v, opt, (e.target as HTMLInputElement).checked)}
                       />
+                      <span class="pill-check" aria-hidden="true">{slicerChecked(v, opt) ? '✓' : ''}</span>
                       <span title={opt}>{slicerOptionLabel(opt)}</span>
                     </label>
                   {:else}
@@ -696,7 +708,15 @@
 <style>
   /* overflow-x auto, not hidden: zoomed past fit, the board is wider
      than the surface and its right side must be scrollable to. */
-  .dashboard { padding: 18px 22px; background: linear-gradient(180deg, #eef3f9, #f7fafc); height: 100%; min-height: 0; overflow-y: auto; overflow-x: auto; box-sizing: border-box; }
+  .dashboard {
+    /* shadcn pattern, implemented locally (no shadcn/bits-ui in this
+       Svelte app): neutral tokens, border-input, ring on focus,
+       rounded-md controls, badge/toggle pills. */
+    --background: #ffffff; --foreground: #09090b; --muted-foreground: #71717a;
+    --border: #e4e4e7; --input: #e4e4e7; --ring: #a1a1aa;
+    --primary: #18181b; --primary-foreground: #fafafa;
+    --accent: #f4f4f5; --accent-foreground: #18181b;
+    padding: 18px 22px 28px; background: linear-gradient(180deg, #eef3f9, #f7fafc); height: 100%; min-height: 0; overflow-y: auto; overflow-x: auto; box-sizing: border-box; }
   header { display: flex; align-items: baseline; gap: 14px; margin-bottom: 14px; flex-wrap: wrap; }
   h1 { margin: 0; font-size: 28px; color: #0f3556; letter-spacing: -0.02em; }
   .page-name { color: #5b7186; font-size: 13px; }
@@ -707,7 +727,7 @@
   @keyframes card-in { from { opacity: 0; transform: translateY(14px) scale(.985); } to { opacity: 1; transform: none; } }
   .card {
     position: absolute; box-sizing: border-box; padding: 10px 12px;
-    background: #fff; border-radius: 14px; box-shadow: 0 6px 24px rgba(15, 53, 86, 0.10);
+    background: var(--background); color: var(--foreground); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 1px 2px rgba(0,0,0,.05);
     overflow: hidden; display: flex; flex-direction: column;
     animation: card-in .65s cubic-bezier(.22,1,.36,1) both;
   }
@@ -734,39 +754,42 @@
   @media (prefers-reduced-motion: reduce) { .card { animation: none; } }
   .card h2 { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: #173a5e; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .card-body { position: relative; flex: 1; min-height: 0; }
-  .slicer { display: flex; flex-direction: column; gap: calc(2px * var(--slicer-scale, 1)); flex: 1; min-height: 0; min-width: 0; font-size: calc(11px * var(--slicer-scale, 1)); font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #5b7186; }
+  .slicer { display: flex; flex-direction: column; gap: calc(2px * var(--slicer-scale, 1)); flex: 1; min-height: 0; min-width: 0; font-size: calc(11px * var(--slicer-scale, 1)); font-weight: 600; letter-spacing: .02em; color: var(--muted-foreground); }
   /* Chips wrap fully inside the (grown) card; only a genuinely long
      value list scrolls, capped at two chip rows so the grown card
      stays in the gap above the next row, with a visible track/thumb
      and right padding so no chip hides under it. */
-  .slicer-options { display: flex; flex-direction: row; flex-wrap: wrap; align-content: flex-start; gap: calc(3px * var(--slicer-scale, 1)); flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 1px calc(6px * var(--slicer-scale, 1)) 3px 1px; scrollbar-gutter: stable; text-transform: none; letter-spacing: 0; scrollbar-width: thin; scrollbar-color: #8fa9c2 #eef3f9; }
+  .slicer-options { display: flex; flex-direction: row; flex-wrap: wrap; align-content: flex-start; align-items: flex-start; gap: calc(4px * var(--slicer-scale, 1)); flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: calc(2px * var(--slicer-scale, 1)) calc(6px * var(--slicer-scale, 1)) calc(4px * var(--slicer-scale, 1)) calc(2px * var(--slicer-scale, 1)); scrollbar-gutter: stable; text-transform: none; letter-spacing: 0; scrollbar-width: thin; scrollbar-color: #8fa9c2 #eef3f9; }
   .slicer-options::-webkit-scrollbar { width: 8px; }
   .slicer-options::-webkit-scrollbar-track { background: #eef3f9; border-radius: 4px; }
   .slicer-options::-webkit-scrollbar-thumb { background: #8fa9c2; border-radius: 4px; }
-  .slicer-option { box-sizing: border-box; position: relative; display: inline-flex; align-items: center; font-size: calc(11.5px * var(--slicer-scale, 1)); line-height: 1.25; font-weight: 500; color: #173a5e; padding: calc(1px * var(--slicer-scale, 1)) calc(8px * var(--slicer-scale, 1)); border: 1px solid #d7e2ee; border-radius: 999px; background: #f7fafc; cursor: pointer; max-width: 100%; }
-  .slicer-option:hover { background: #eef3f9; }
-  .slicer-option:has(input:checked) { background: #fff1e6; border-color: #f0b27a; }
+  .slicer-option { box-sizing: border-box; position: relative; display: inline-flex; align-items: center; gap: calc(4px * var(--slicer-scale, 1)); flex: none; min-height: calc(24px * var(--slicer-scale, 1)); font-size: calc(12px * var(--slicer-scale, 1)); line-height: 1.2; font-weight: 500; color: var(--foreground); padding: calc(3px * var(--slicer-scale, 1)) calc(10px * var(--slicer-scale, 1)); border: 1px solid var(--input); border-radius: 999px; background: var(--background); cursor: pointer; max-width: 100%; transition: background .15s, color .15s; }
+  .slicer-option:hover { background: var(--accent); color: var(--accent-foreground); }
+  .slicer-option.checked, .slicer-option:has(input:checked) { background: var(--primary); border-color: var(--primary); color: var(--primary-foreground); }
+  .pill-check { width: calc(12px * var(--slicer-scale, 1)); flex: none; text-align: center; font-size: calc(11px * var(--slicer-scale, 1)); line-height: 1; }
   .slicer-option input { position: absolute; opacity: 0; width: 1px; height: 1px; }
-  .slicer-option:has(input:focus-visible) { outline: 2px solid #f97316; outline-offset: 1px; }
+  .slicer-option:has(input:focus-visible) { outline: 2px solid var(--ring); outline-offset: 2px; }
   .slicer-option span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .slicer-head { line-height: 1.15; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: none; flex-wrap: nowrap; }
   .slicer-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: calc(9.5px * var(--slicer-scale, 1)); letter-spacing: 0; }
-  .slicer-clear { box-sizing: border-box; white-space: nowrap; border: none; background: #eef3f9; color: #173a5e; border-radius: 999px; padding: calc(2px * var(--slicer-scale, 1)) calc(8px * var(--slicer-scale, 1)); font-size: calc(11px * var(--slicer-scale, 1)); font-weight: 600; cursor: pointer; flex: none; }
+  .slicer-clear { box-sizing: border-box; white-space: nowrap; border: 1px solid var(--input); background: var(--background); color: var(--foreground); border-radius: 6px; padding: calc(2px * var(--slicer-scale, 1)) calc(8px * var(--slicer-scale, 1)); font-size: calc(11px * var(--slicer-scale, 1)); font-weight: 600; cursor: pointer; flex: none; }
   .slicer-clear:disabled { opacity: .55; cursor: default; }
   /* Data-point buttons: available to keyboard/AT, visible on focus. */
   .point-buttons { position: absolute; left: 4px; bottom: 4px; display: flex; flex-wrap: wrap; gap: 4px; max-width: calc(100% - 8px); }
   .point-btn { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 1px solid #f0b27a; background: #fff4e8; color: #9a4a00; border-radius: 999px; padding: 2px 10px; font-size: 11px; cursor: pointer; }
   .point-btn:focus-visible { position: static; width: auto; height: auto; clip-path: none; }
   .slicer-empty { font-size: calc(12px * var(--slicer-scale, 1)); font-weight: 500; text-transform: none; letter-spacing: 0; }
-  .slicer select, .range-row input, .range-row select { box-sizing: border-box; padding: calc(4px * var(--slicer-scale, 1)) calc(7px * var(--slicer-scale, 1)); border: 1px solid #cbd8e6; border-radius: 8px; background: #fff; font-size: calc(12px * var(--slicer-scale, 1)); color: #173a5e; min-width: 0; }
-  .range-row { display: flex; align-items: center; gap: calc(6px * var(--slicer-scale, 1)); flex-wrap: wrap; }
-  .range-row input, .range-row select { flex: 1; width: 100%; }
-  .relative-slicer { gap: 5px; }
-  .relative-slicer .slicer-label { white-space: nowrap; font-size: calc(10px * var(--slicer-scale, 1)); letter-spacing: .03em; }
-  .relative-slicer .range-row input[type='number'] { flex: 0 1 calc(52px * var(--slicer-scale, 1)); }
+  .slicer select, .range-row input, .range-row select, .relative-controls select, .relative-controls input { box-sizing: border-box; height: calc(32px * var(--slicer-scale, 1)); padding: calc(4px * var(--slicer-scale, 1)) calc(8px * var(--slicer-scale, 1)); border: 1px solid var(--input); border-radius: 6px; background: var(--background); font-size: calc(12.5px * var(--slicer-scale, 1)); color: var(--foreground); min-width: 0; box-shadow: 0 1px 2px rgba(0,0,0,.05); }
+  .slicer select:focus-visible, .range-row input:focus-visible, .relative-controls select:focus-visible, .relative-controls input:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+  .range-row { display: flex; align-items: center; gap: calc(6px * var(--slicer-scale, 1)); flex-wrap: nowrap; min-width: 0; }
+  .range-row input, .range-row select { flex: 1 1 0; width: auto; min-width: 0; }
+  .relative-slicer { gap: calc(6px * var(--slicer-scale, 1)); }
+  .relative-controls { display: grid; grid-template-columns: minmax(0,1fr) calc(56px * var(--slicer-scale, 1)) minmax(0,1.2fr); gap: calc(6px * var(--slicer-scale, 1)); align-items: center; min-width: 0; }
+  .relative-controls select, .relative-controls input { width: 100%; }
+  
   .slicer-actions { display: flex; gap: 6px; margin-left: auto; flex: none; }
-  .slicer-actions button { box-sizing: border-box; white-space: nowrap; padding: calc(3px * var(--slicer-scale, 1)) calc(11px * var(--slicer-scale, 1)); border: none; border-radius: 8px; background: #f97316; color: #fff; font-size: calc(12px * var(--slicer-scale, 1)); font-weight: 600; cursor: pointer; }
-  .slicer-actions button.ghost { background: #eef3f9; color: #173a5e; }
+  .slicer-actions button { box-sizing: border-box; white-space: nowrap; height: calc(30px * var(--slicer-scale, 1)); padding: calc(3px * var(--slicer-scale, 1)) calc(12px * var(--slicer-scale, 1)); border: 1px solid var(--primary); border-radius: 6px; background: var(--primary); color: var(--primary-foreground); font-size: calc(12px * var(--slicer-scale, 1)); font-weight: 600; cursor: pointer; }
+  .slicer-actions button.ghost { background: var(--background); color: var(--foreground); border-color: var(--input); }
   .slicer-actions button:disabled { opacity: .55; cursor: default; }
   .include-today { display: flex; align-items: center; gap: calc(6px * var(--slicer-scale, 1)); font-size: calc(12px * var(--slicer-scale, 1)); text-transform: none; letter-spacing: 0; }
   .text-visual { margin: 0; font-size: 13px; line-height: 1.35; font-weight: 600; color: #173a5e; white-space: pre-wrap; overflow: hidden; max-height: 100%; }
@@ -776,14 +799,14 @@
      thumbs. Height is reserved even while bounds hydrate. */
   .range-slicer { gap: calc(3px * var(--slicer-scale, 1)); }
   .range-slider { position: relative; flex: none; height: calc(18px * var(--slicer-scale, 1)); margin: 0 calc(7px * var(--slicer-scale, 1)); }
-  .range-track { position: absolute; left: 0; right: 0; top: 50%; height: calc(3px * var(--slicer-scale, 1)); transform: translateY(-50%); border-radius: 999px; background: linear-gradient(to right, #d7e2ee var(--lo, 0%), #f97316 var(--lo, 0%), #f97316 var(--hi, 100%), #d7e2ee var(--hi, 100%)); }
+  .range-track { position: absolute; left: 0; right: 0; top: 50%; height: calc(3px * var(--slicer-scale, 1)); transform: translateY(-50%); border-radius: 999px; background: linear-gradient(to right, #d7e2ee var(--lo, 0%), var(--primary) var(--lo, 0%), var(--primary) var(--hi, 100%), #d7e2ee var(--hi, 100%)); }
   .range-slider-empty .range-track { background: #e3ebf3; }
   .range-thumb { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; appearance: none; -webkit-appearance: none; background: transparent; pointer-events: none; }
   .range-thumb::-webkit-slider-runnable-track { background: transparent; }
   .range-thumb::-moz-range-track { background: transparent; }
-  .range-thumb::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; pointer-events: auto; width: calc(14px * var(--slicer-scale, 1)); height: calc(14px * var(--slicer-scale, 1)); border-radius: 50%; background: #fff; border: calc(2px * var(--slicer-scale, 1)) solid #f97316; cursor: grab; box-shadow: 0 1px 4px rgba(15, 53, 86, .25); }
-  .range-thumb::-moz-range-thumb { pointer-events: auto; width: calc(11px * var(--slicer-scale, 1)); height: calc(11px * var(--slicer-scale, 1)); border-radius: 50%; background: #fff; border: calc(2px * var(--slicer-scale, 1)) solid #f97316; cursor: grab; }
-  .range-thumb:focus-visible { outline: 2px solid #f97316; outline-offset: 2px; border-radius: 999px; }
+  .range-thumb::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; pointer-events: auto; width: calc(14px * var(--slicer-scale, 1)); height: calc(14px * var(--slicer-scale, 1)); border-radius: 50%; background: #fff; border: calc(2px * var(--slicer-scale, 1)) solid var(--primary); cursor: grab; box-shadow: 0 1px 4px rgba(15, 53, 86, .25); }
+  .range-thumb::-moz-range-thumb { pointer-events: auto; width: calc(11px * var(--slicer-scale, 1)); height: calc(11px * var(--slicer-scale, 1)); border-radius: 50%; background: #fff; border: calc(2px * var(--slicer-scale, 1)) solid var(--primary); cursor: grab; }
+  .range-thumb:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 999px; }
   /* Short card (Acme Year/Region, 64px at fit scale): one whole pill
      row, the rest scrolls — a half-visible second row read as clipped
      pills. The title keeps its room: Clear all shortens to Clear. */
@@ -791,7 +814,7 @@
   .card.slicer-short .clear-long, .card.slicer-narrow .clear-long { display: none; }
   .card.slicer-short .clear-short, .card.slicer-narrow .clear-short { display: inline; }
   .card.slicer-short { padding: calc(4px * var(--slicer-scale, 1)) calc(7px * var(--slicer-scale, 1)); }
-  .card.slicer-short .slicer-options { flex: none; height: calc(21px * var(--slicer-scale, 1)); padding-bottom: 1px; }
+  .card.slicer-short .slicer-options { flex: 1; min-height: 0; }
   .card.slicer-short .slicer-head { gap: calc(5px * var(--slicer-scale, 1)); }
   .card.slicer-short .apply-btn { display: none; }
   .card.slicer-short .range-row input { padding-top: calc(2px * var(--slicer-scale, 1)); padding-bottom: calc(2px * var(--slicer-scale, 1)); }
@@ -808,7 +831,8 @@
     .card-body { min-width: 0; max-width: 100%; }
     .slicer { min-width: 0; }
     .slicer select { width: 100%; max-width: 100%; }
-    .range-row { flex-wrap: wrap; min-width: 0; }
+    .range-row { flex-wrap: nowrap; min-width: 0; }
+    .relative-controls { grid-template-columns: minmax(0,1fr) 56px minmax(0,1.2fr); }
     .text-visual { overflow-wrap: anywhere; }
   }
 </style>

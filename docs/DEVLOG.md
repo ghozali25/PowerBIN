@@ -7,6 +7,10 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 
 ## 2026-12-28
 
+### Round-fourteen parity (areas A-D merged)
+- **What**: tooltip field not a series + full axis labels + Margin percent (A, `3be0118`); globe fly-to centre, flat toggle, panel clip, Indonesian aliases, globe size (B, `60688e9`); date serial/picker/Between, shadcn multi-select filter pills, dropdown flip (C, `4652d2a`); stale render, autosave title/status, pane scroll scope (D, `4c7ecb8`). Merge conflicts only `app/package.json` test list (union).
+- **Why**: live `825f745` PC retest bug list from king.
+
 ### Round-thirteen area A: persistence/autosave, range slicer, Problems stability
 - **What**: draft storage is a per-document registry
   (`powerbin.drafts`, identity = slug / file path / session id) with
