@@ -9,7 +9,7 @@ import {
 } from "d3-geo";
 import { useEffect, useId, useMemo, useRef } from "react";
 import { cn } from "@/lib/utils";
-import { globeLabelOpacity, globeScreenLabels } from "../../../../lib/geo";
+import { globeChromeLayout, globeLabelOpacity, globeScreenLabels } from "../../../../lib/geo";
 import { CHART_SCALE_VARS } from "../chart-scale";
 import {
   type GlobeDrawer,
@@ -563,12 +563,20 @@ export function GlobeLabels({ entries }: { entries: GlobeLabelEntry[] }) {
     // top-right, facing chip/panel bottom-right, and (on roomy
     // tiles, where it overlays instead of sitting in a strip
     // below) the legend bottom-left.
+    // Facing zone matches the chrome layout: the open panel on
+    // roomy cards (labels used to slide under it — only the chip
+    // strip was reserved), the chip on small cards.
+    const chrome = globeChromeLayout(width, height);
+    const facingBox = chrome.mode === "panel"
+      ? { x: width - chrome.panelWidth - 8, y: height - chrome.panelMaxHeight - 8,
+          w: chrome.panelWidth + 8, h: chrome.panelMaxHeight + 8 }
+      : { x: width - 196, y: height - 38, w: 196, h: 38 };
     const reserved = [
       { x: 0, y: 0, w: 122, h: 42 },
       { x: width - 98, y: 0, w: 98, h: 42 },
-      { x: width - 168, y: height - 42, w: 168, h: 42 },
+      facingBox,
       ...(width >= 760 && height >= 560
-        ? [{ x: 0, y: height - 54, w: Math.min(300, width * 0.54), h: 54 }]
+        ? [{ x: 0, y: height - 54, w: chrome.legendMaxWidth + 20, h: 54 }]
         : []),
     ];
     const placed = globeScreenLabels(candidates, width, height, {
