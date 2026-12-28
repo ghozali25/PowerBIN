@@ -143,3 +143,106 @@ export function periodFor(anchor: RelativeAnchorArg, time: boolean, period: Rela
   if (options.includes(plain)) return plain
   return options[0]
 }
+
+/** How a slicer presents in the viewer: value pills, a range slider, or relative-date controls. */
+export type SlicerKind = 'list' | 'range' | 'relative'
+
+/**
+ * The viewer's slicer kind from the saved mode literal. Power BI range
+ * modes are Between/Before/After/Single (and a relative date picker with
+ * no relative condition renders as a range, as in the fidelity
+ * renderer); the viewer used to recognise only the exact `Between`, so
+ * Before/After/Single and mode-less numeric/date slicers fell through
+ * to the pill list and never showed a slider. A mode-less slicer takes
+ * its kind from the hydrated interaction (`hasRange`/`hasRelative`).
+ */
+export function slicerKind(
+  mode: string | null | undefined,
+  hasRange = false,
+  hasRelative = false,
+): SlicerKind {
+  switch ((mode ?? '').trim().toLowerCase()) {
+    case 'between':
+    case 'before':
+    case 'after':
+    case 'single':
+      return 'range'
+    case 'relative':
+    case 'relativetime':
+      return 'relative'
+    case 'relativedatepicker':
+      return hasRelative ? 'relative' : 'range'
+    case 'dropdown':
+    case 'basic':
+    case 'list':
+    case 'tile':
+      return 'list'
+    default:
+      return hasRange ? 'range' : hasRelative ? 'relative' : 'list'
+  }
+}
+
+/** Which ends a range mode shows: Before has no low box/thumb, After no high, Single one thumb. */
+export function rangeEnds(
+  mode: string | null | undefined,
+  single = false,
+): { showLow: boolean; showHigh: boolean } {
+  const m = (mode ?? '').trim().toLowerCase()
+  if (single || m === 'single') return { showLow: true, showHigh: false }
+  if (m === 'before') return { showLow: false, showHigh: true }
+  if (m === 'after') return { showLow: true, showHigh: false }
+  return { showLow: true, showHigh: true }
+}
+
+type Bounds = Pick<RangeOut, 'min' | 'max' | 'integer' | 'isDate'> & Partial<Pick<RangeOut, 'step'>>
+
+/** A thumb value kept inside the data range and on its side of the other thumb. */
+export function clampThumb(range: Bounds, which: 'low' | 'high', value: number, other: number | null): number {
+  const { min, max } = range
+  if (min == null || max == null || !Number.isFinite(value)) return value
+  let v = Math.min(max, Math.max(min, value))
+  if (other != null && Number.isFinite(other)) {
+    v = which === 'low' ? Math.min(v, other) : Math.max(v, other)
+  }
+  if (range.step != null && range.step > 0) {
+    v = snap({ ...range, track: null }, v)
+    // Snapping must not cross the other thumb.
+    if (other != null && Number.isFinite(other)) {
+      v = which === 'low' ? Math.min(v, other) : Math.max(v, other)
+    }
+  } else if (range.integer || range.isDate) {
+    v = Math.round(v)
+  }
+  return Math.min(max, Math.max(min, v))
+}
+
+/** Thumb position along the track, 0–100 (for the filled span). */
+export function thumbPercent(range: Pick<RangeOut, 'min' | 'max'>, value: number): number {
+  const { min, max } = range
+  if (min == null || max == null || max <= min || !Number.isFinite(value)) return 0
+  return Math.min(100, Math.max(0, ((value - min) / (max - min)) * 100))
+}
+
+/**
+ * The numeric thumb value behind a draft box text (ISO date or number),
+ * clamped to the data range; `fallback` (the applied bound, else the
+ * data end) when the box is empty or unparseable, so the slider always
+ * has a position even before the first Apply.
+ */
+export function draftThumbValue(
+  range: Bounds,
+  text: string,
+  fallback: number | null,
+): number | null {
+  const { min, max } = range
+  if (min == null || max == null) return null
+  const parsed = parseRangeInput(range, text)
+  const raw =
+    typeof parsed === 'number'
+      ? parsed
+      : typeof parsed === 'string'
+        ? isoToOaDate(parsed)
+        : fallback
+  if (raw == null || !Number.isFinite(raw)) return null
+  return Math.min(max, Math.max(min, raw))
+}

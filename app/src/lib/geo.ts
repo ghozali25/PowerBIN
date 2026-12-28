@@ -759,3 +759,134 @@ export function quantileBuckets(values: number[], ramp: string[]): {
     colorOf: (v) => colors[bucketOf(v)],
   }
 }
+
+/**
+ * Entries on the hemisphere facing the viewer, largest first.
+ * Facing means inside the visible cap: angular distance from the
+ * view centre under 90° (or the morph clip angle when that is
+ * smaller). The panel used cos(distance) > 0.3 — only the inner
+ * 72.5° — so countries plainly visible near the limb (Australia
+ * at 76° from a centre over Siberia, Canada/USA likewise while
+ * the globe auto-rotates) were missing from FACING VIEWER while
+ * their pins and land were on screen. Flat view (clipAngle null)
+ * lists every entry; when nothing faces (data centred behind the
+ * globe) the three nearest still list so the panel is never empty
+ * while entries exist. No row cap: the panel scrolls.
+ */
+export function facingEntries<T extends { coordinates: [number, number]; value: number }>(
+  entries: readonly T[],
+  centre: [number, number],
+  clipAngle: number | null,
+): T[] {
+  const byValue = (a: T, b: T) => Math.abs(b.value) - Math.abs(a.value);
+  if (clipAngle === null) return [...entries].sort(byValue);
+  const rad = Math.PI / 180;
+  const zOf = (e: T) => {
+    const dLat = (e.coordinates[1] - centre[1]) * rad;
+    const dLon = (e.coordinates[0] - centre[0]) * rad;
+    const a = Math.sin(dLat / 2) ** 2
+      + Math.cos(centre[1] * rad) * Math.cos(e.coordinates[1] * rad)
+      * Math.sin(dLon / 2) ** 2;
+    return Math.cos(2 * Math.asin(Math.min(1, Math.sqrt(a))));
+  };
+  const scored = entries.map((e) => ({ e, z: zOf(e) })).sort((a, b) => b.z - a.z);
+  const limit = Math.cos(Math.min(clipAngle, 90) * rad);
+  const facing = scored.filter((x) => x.z > limit);
+  return (facing.length ? facing : scored.slice(0, 3)).map((x) => x.e).sort(byValue);
+}
+
+export interface GlobeChromeLayout {
+  /** 'panel' = FACING VIEWER open by default; 'chip' = collapsed
+   * to the one-line chip (top entry + value) until tapped. */
+  mode: 'chip' | 'panel';
+  /** Panel width sized to its longest row, capped so it never
+   * takes more than ~36% of the card width (the fixed 224px was
+   * 52% of a 430px card and covered ~40% of the globe). */
+  panelWidth: number;
+  /** Panel height sized to its row count, capped at ~52% of the
+   * globe height and clear of the zoom controls; rows scroll. */
+  panelMaxHeight: number;
+  /** Legend box width cap: inside the card and clear of the panel. */
+  legendMaxWidth: number;
+  /** Right-hand zone the sphere must stay out of (panel + gap). */
+  reserveRight: number;
+}
+
+/**
+ * One chrome layout for every globe surface, from the measured
+ * globe box. Default visual size (360x240 card, ~360x186 globe)
+ * and anything under 560x340 collapses the facing panel to its
+ * chip; only roomy cards open the panel, and then it sizes to
+ * content within hard caps instead of the old fixed 224px /
+ * height-96px box. `contentWidth`/`rowCount` describe the rows
+ * the panel would show (estimated px of the longest row).
+ */
+export function globeChromeLayout(
+  width: number,
+  height: number,
+  content: { contentWidth?: number; rowCount?: number } = {},
+): GlobeChromeLayout {
+  const w = Math.max(0, width);
+  const h = Math.max(0, height);
+  const mode = w >= 560 && h >= 340 ? 'panel' : 'chip';
+  const panelWidth = Math.round(Math.max(
+    148,
+    Math.min(content.contentWidth ?? 196, 224, w > 0 ? w * 0.36 : 224, Math.max(148, w - 16)),
+  ));
+  const rowsH = content.rowCount !== undefined
+    ? 30 + content.rowCount * 21 + 10
+    : Number.POSITIVE_INFINITY;
+  const panelMaxHeight = Math.round(Math.max(
+    72,
+    Math.min(rowsH, h > 0 ? h * 0.52 : 240, h > 0 ? h - 88 : 240),
+  ));
+  const reserveRight = mode === 'panel' ? panelWidth + 16 : 0;
+  const legendMaxWidth = Math.round(Math.max(
+    96,
+    Math.min(280, w - reserveRight - 20, w - 20),
+  ));
+  return { mode, panelWidth, panelMaxHeight, legendMaxWidth, reserveRight };
+}
+
+export interface GlobeFit {
+  /** GlobeChart `globeSize`: radius as a fraction of min(w,h)/2. */
+  size: number;
+  /** GlobeChart `globeOffset`: centre shift as frame fractions. */
+  offset: [number, number];
+  radius: number;
+  cx: number;
+  cy: number;
+}
+
+/**
+ * Sphere placement that cannot overflow the card. The fixed
+ * globeSize 0.92 + offset -0.15 (of width) pushed the disc past
+ * the left edge whenever the card was square or tall (radius is
+ * a fraction of the short side, offset a fraction of the width:
+ * 300x300 put the left limb at -33px), and on wide cards the
+ * disc ran under the facing panel. Here the disc fits the box
+ * left of the reserved panel zone (and above an overlay legend
+ * band when `reserveBottom` is given), centred in that box, at
+ * 88% of the limiting side so toggle/zoom/chip corners stay
+ * clear of the limb.
+ */
+export function globeFit(
+  width: number,
+  height: number,
+  opts: { reserveRight?: number; reserveBottom?: number } = {},
+): GlobeFit {
+  if (!(width > 0) || !(height > 0))
+    return { size: 0.86, offset: [-0.12, 0], radius: 0, cx: 0, cy: 0 };
+  const availW = Math.max(80, width - (opts.reserveRight ?? 0));
+  const availH = Math.max(80, height - (opts.reserveBottom ?? 0));
+  const radius = Math.min(availW, availH) * 0.44;
+  const cx = availW / 2;
+  const cy = availH / 2;
+  return {
+    size: radius / (Math.min(width, height) / 2),
+    offset: [cx / width - 0.5, cy / height - 0.5],
+    radius,
+    cx,
+    cy,
+  };
+}
