@@ -17,6 +17,7 @@
     hoverIndexAt,
     hoverLayout,
     hoverPoints,
+    islandSelectedPositions,
     onStyleChange,
     styleChangeAffects,
     plotSlotGeometry,
@@ -195,15 +196,13 @@
     replayToken: number
     opts: { title?: string | null; theme?: string | null; palette?: string[]; background?: string }
     labels: string[]
-    /** Cross-tab cell source-row per island row (sunburst/sankey/heatmap). */
-    cellFirst?: number[] | null
+    /** Source row per island row (cross-tab cell, else drawn order). */
+    sourceIndices: number[]
   } | null = null
-  /** Selected datum positions in island `rows` order. */
-  const islandSelected = (labels: string[]): number[] =>
-    points
-      .filter((p) => p.index !== null && selectedSet.has(p.index))
-      .map((p) => labels.indexOf(p.label))
-      .filter((i) => i >= 0)
+  /** Selected datum positions in island `rows` order, by source
+   * index — label lookup sent duplicate labels to the first row. */
+  const islandSelected = (sourceIndices: readonly number[]): number[] =>
+    islandSelectedPositions(sourceIndices, selectedSet)
   let svgSeq = $state(0)
   let lastFetchKey = ''
   let lastStyleKey = ''
@@ -217,6 +216,17 @@
       const fmt = f.formatStringDefinition ?? f.formatString
       map[f.displayName] = fmt
       if (f.field) map[f.field] = fmt
+      // Summarized CSV headers carry the aggregation label
+      // (`Sum of Amount`, `Average of Margin`): alias the format
+      // under those names or axis/tooltip formatting missed them.
+      const aggPrefix: Record<string, string[]> = {
+        sum: ['Sum of'], average: ['Average of'], avg: ['Average of'],
+        count: ['Count of'], distinctCount: ['Count of', 'Distinct count of'],
+        min: ['Min of', 'Minimum of'], max: ['Max of', 'Maximum of'],
+      }
+      for (const prefix of aggPrefix[f.aggregation ?? ''] ?? [])
+        for (const base of [f.field, f.displayName])
+          if (base) map[`${prefix} ${base}`] = fmt
     }
     return map
   })
@@ -728,7 +738,7 @@
     api?.renderCatalog(
       reactHost,
       lastCatalog.chart,
-      { ...lastCatalog.data, selectedIndices: lastCatalog.cellFirst ? lastCatalog.cellFirst.map((f, i) => selectedSet.has(f) ? i : -1).filter((i) => i >= 0) : islandSelected(lastCatalog.labels) },
+      { ...lastCatalog.data, selectedIndices: islandSelected(lastCatalog.sourceIndices) },
       lastCatalog.design,
       lastCatalog.replayToken,
       lastCatalog.opts,
@@ -1041,12 +1051,24 @@
             const payload: Record<string, unknown> = {
               months, cats, dests: cats, series: seriesNames, formatValue,
               rows: catalogRows(islandLabels, islandSeries.filter((sr): sr is { name: string; values: number[] } => !!sr), cellFirst ?? order),
+              // Tooltips-well fields ride along for the island tooltip
+              // rows only (never a drawn series): the island owns the
+              // bar tooltip, so without this Margin vanished there
+              // while the SVG hover showed it. Values in island order.
+              tooltipSeries: (data.tooltipSeries ?? []).map((sr) => ({
+                name: sr.name,
+                values: order.map((i) => sr.values[i] ?? 0),
+              })),
+              formatTooltipValue: (si: number, v: number) => {
+                const name = data.tooltipSeries?.[si]?.name ?? ''
+                return formatSeriesValue(name, v, fmtMap[name], title)
+              },
               legendSeries,
               realData: true,
-              selectedIndices: islandSel ?? islandSelected(labels),
+              selectedIndices: islandSel ?? islandSelected(order),
             }
             const catalogOpts = { title, theme, palette: pal, background: themeDef2.bg }
-            lastCatalog = { chart, data: payload, design: design ?? 'Default', replayToken, opts: catalogOpts, labels, cellFirst }
+            lastCatalog = { chart, data: payload, design: design ?? 'Default', replayToken, opts: catalogOpts, labels, sourceIndices: cellFirst ?? order }
             if (api?.renderCatalog(reactHost, chart, payload, design ?? 'Default', replayToken, catalogOpts)) {
               islandPending = false
               if (overlayEffect && fxCanvas)
