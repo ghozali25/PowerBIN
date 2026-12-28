@@ -7,6 +7,56 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 
 ## 2026-12-28
 
+### Round-eleven retest fixes (live ecbf432), area A
+- **What**: reading-state tracking is per page (a default page render
+  no longer cancels another page's unsaved slicer selection), an
+  auto-save requested during a write queues one trailing run instead
+  of being dropped by the saving guard, `documentSaved` no longer
+  marks the current signature saved over the snapshot, persist
+  skips (persistent filters off) warn instead of silently marking
+  saved, and tab-hide flushes like pagehide. Power Query applied
+  steps persist per document + table in the browser (the M query is
+  regenerated from rows and a PBIX model cannot be written back, so
+  they cannot ride in the file), restore on reopen, migrate on
+  draft materialisation and clear on Enter-data replace. A canvas
+  load with a trailing edit queued does not paint its superseded
+  frame; equal-generation renders never repaint. Panes reset scroll
+  (descendants included) on document change and the Visualizations
+  pane remounts per document.
+- **Numbers**: app tests 438/438 (10 new round11a), svelte-check
+  0 errors (10 old warnings), build ok; harness screenshot
+  powerbin-fix-shots/round11/harness-a.png (welcome screen only, no
+  backend in the harness).
+- **Open**: live PC retest owed (slicer South reload, PQ steps
+  reopen, pane icons after document switch); PQ steps are
+  browser-local, not in the file; a PBIX model edit still blocks
+  PBIX auto-save by design (report edits included) until undone or
+  saved as a project; pagehide flush remains best-effort.
+### Round-eleven area B: geo detection, truncation, first render (live ecbf432)
+- **What**: three matchers disagreed — animated.ts knew ~85
+  countries, the island knew 241 by ISO3/feature label with no
+  ISO2, and only the globe geocoded cities; bklitFits gated the
+  choropleth on the small list while the globe always fit. One
+  table + verdict now (`geo.ts` COUNTRIES/resolveCountry/
+  detectGeo, half threshold, pending while places load) used by
+  SVG gates, hover centres, island matcher and both island
+  verdicts; choropleth geocodes cities into the parent country
+  like the globes. Note text shrinks to one line then wraps whole
+  (layout reserves the band, hover shares it); UnmatchedNote and
+  tooltip categories wrap; tiles/facing panel/pin titles print
+  plain names. AnimatedVisual keeps the overlay + map skeleton up
+  while the island module imports (loading flipped off at fetch
+  resolve and the fidelity card flashed country-code tiles), and
+  the island holds MapSkeleton while detection is pending.
+- **Numbers**: app tests 436/436 (8 new round11b), svelte-check
+  0 errors (10 old warnings); harness screenshot
+  powerbin-fix-shots/round11/harness-b.png.
+- **Open**: live PC retest owed (same Country field on filled
+  map vs choropleth vs both globes, first-render flash, narrow
+  non-geo card); island city choropleth not screenshot-verified
+  (SVG harness only).
+
+
 ### Round-ten retest fixes (live 5c75642), areas A+B+C merged
 - **What**: draft-restore slot claimed by the shown document and
   cleared on close, so reload reopens the right file; reading-state
@@ -4568,3 +4618,33 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 - Cargo workspace with 12 crates (`pbi-session` added to break the dax/engine/refresh cycle),
   Rust 1.99.1, workspace lints, Arrow 59.2 / DataFusion 55.2; `reference/` fixture root with
   optional data gitignored; offline `blob-map.json`.
+
+## Round 11 area C — globe labels + Problems fallback diagnostics
+
+Root causes: (1) country `GlobeMarker`s never got `showLabel`, so FMCG
+countries (IRQ/AZE/AFG) were unlabelled pins; place labels came from
+the static `globeLabelIndices` top-5 (7° on the sphere), which cannot
+see auto-rotation — screen distance collapses near the limb, so kept
+labels stacked and rotated-in places never gained one. (2) Problems
+only merged backend `doc.lint` findings; every renderer fallback
+(non-geo ranked list, island→SVG, hatch majority, empty card,
+truncated labels) was silent.
+
+Fix: `GlobeLabels` layer in globe-layers re-runs
+`globeScreenLabels` (lib/geo) on projected positions each frame —
+greedy by |value|, hysteresis for shown labels, E/W/NE/NW/SE/SW
+anchors, box + pin collision in pixels, cap by tile size (2–7),
+`globeLabelOpacity` hides past 82° from centre and fades 72–82°.
+Country entries use the plain geometry name (Iraq, not IRQ); values
+stay in the facing panel/tooltip. Problems: `visualFallbackProblems`
++ registry in lib/problems (VIS001–VIS005, actionable, hatch only
+≥90% no-data); islands report non-geo/hatch (realData only, they
+alone know geocoding + world count), AnimatedVisual reports
+SVG-fallback/empty/truncated, App merges deduped into panel + status
+bar. Tests: round11c (6) — FMCG cluster projection at several
+rotation centres, limb/flat/cap/hysteresis, all VIS kinds, registry,
+wiring. Full suite 434 pass; svelte-check 0 errors (13 pre-existing
+warnings). Harness: powerbin-fix-shots/round11/harness-c.png.
+
+### Round eleven merge (A+B+C)
+Merged r11-a/r11-b/r11-c into chart-bklit; geo.ts union (one country table + per-frame globe labels), island imports union minus static globeLabelIndices, package.json test list union (round11a/b/c). resetPaneScroll moved to leaf lib/paneScroll.ts (re-exported from shell.ts) so node tsc stays clean; TrailingRunner test callbacks braced. Combined: app tests 452/452, svelte-check 0 errors, tsc node clean, build ok. Live PC retest still owed after merge to main + web update.

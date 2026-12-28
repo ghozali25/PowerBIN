@@ -7,6 +7,8 @@
   import { modal } from '../lib/modal'
   import { ops, type EnterDataTypeParam } from '../lib/ops'
   import {
+    appendPqSteps,
+    loadPqSteps,
     pqAddColumn,
     pqAddColumnProblem,
     pqChangeType,
@@ -27,6 +29,7 @@
   let {
     tree,
     docId = null,
+    scope = null,
     initial,
     canEdit = false,
     onapply,
@@ -34,6 +37,8 @@
   }: {
     tree: ModelTreeDto
     docId?: string | null
+    /** Document identity for the stored applied steps (slug or path). */
+    scope?: string | null
     /** Object to show first (a parameter for Edit parameters). */
     initial: number | null
     canEdit?: boolean
@@ -52,6 +57,10 @@
   let tableId = $state<number | null>(null)
   let table = $state.raw<PqTable | null>(null)
   let steps = $state<string[]>([])
+  /** Steps applied in earlier sessions, restored on load: Close &
+   * Apply wrote the transformed rows, but the list itself was
+   * dialog-local and a reload showed "No changes yet". */
+  let savedSteps = $state<string[]>([])
   let history = $state.raw<PqTable[]>([])
   let column = $state(0)
   let loading = $state(false)
@@ -91,6 +100,7 @@
       rows: result.value.rows.map((r) => [...r]),
     }
     steps = []
+    savedSteps = loadPqSteps(scope, result.value.name)
     history = []
     notice = null
     column = 0
@@ -147,7 +157,11 @@
     const failed = await onapply(tableId, enterDataParams(grid), [...steps])
     applying = false
     if (failed) error = failed
-    else onclose()
+    else {
+      savedSteps = appendPqSteps(scope, currentName, [...steps])
+      steps = []
+      onclose()
+    }
   }
 
   function keydown(event: KeyboardEvent) {
@@ -346,10 +360,13 @@
         </div>
         <aside class="steps" aria-label="Applied steps">
           <h3>Applied steps</h3>
-          {#if steps.length === 0}
+          {#if savedSteps.length === 0 && steps.length === 0}
             <p class="muted">No changes yet{currentName ? ` for ${currentName}` : ''}.</p>
           {:else}
             <ol>
+              {#each savedSteps as step, i (`saved-${i}`)}
+                <li>{step}</li>
+              {/each}
               {#each steps as step, i (i)}
                 <li>{step}</li>
               {/each}

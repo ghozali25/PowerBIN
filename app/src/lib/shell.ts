@@ -3,6 +3,8 @@
 import type { IconName } from './icons'
 import type { ReportThemeDto } from './bindings'
 
+export { resetPaneScroll, type ScrollableLike } from './paneScroll.ts'
+
 /** The five Desktop views of the left rail, in Desktop order. */
 export type ViewId = 'report' | 'table' | 'model' | 'dax' | 'tmdl'
 
@@ -149,3 +151,4 @@ export function group(id: string, label: string, ...controls: RibbonControl[]): 
 export function tabButtons(tab: RibbonTab): RibbonButton[] {
   return tab.groups.flatMap((g) => g.controls.flatMap((c) => (c.kind === 'button' ? [c] : c.kind === 'stack' ? c.items : [])))
 }
+

@@ -68,74 +68,148 @@ export function readingStateSignature(
  * so a selection made without any edit was lost on reload.
  */
 export class ReadingStateTracker {
-  private savedSignature: string | null = null
-  private scheduledSignature: string | null = null
-  private currentSignature = ''
-  private dirty = false
+  // One entry per page (report\0page): a single global signature let
+  // navigating back to a default page mark the whole reading state
+  // clean, cancelling a slicer selection made on another page whose
+  // auto-save debounce had not fired yet — reload restored All.
+  private pages = new Map<
+    string,
+    { saved: string | null; scheduled: string | null; current: string; dirty: boolean }
+  >()
 
-  get isDirty(): boolean {
-    return this.dirty
+  private page(key: string) {
+    let entry = this.pages.get(key)
+    if (!entry) {
+      entry = { saved: null, scheduled: null, current: '', dirty: false }
+      this.pages.set(key, entry)
+    }
+    return entry
   }
 
-  /** Signature of the newest observed reading state (capture before a write). */
+  get isDirty(): boolean {
+    return [...this.pages.values()].some((e) => e.dirty)
+  }
+
+  /** Encoded snapshot of every page's newest signature (capture before a write). */
   get signature(): string {
-    return this.currentSignature
+    return JSON.stringify(
+      [...this.pages.entries()].map(([k, e]) => [k, e.current]).sort((a, b) => a[0].localeCompare(b[0])),
+    )
   }
 
   /** A render landed. Returns true when auto-save should be scheduled
    * (once per new signature, not on every scroll render). */
-  observe(signature: string, isDefault: boolean): boolean {
-    this.currentSignature = signature
+  observe(signature: string, isDefault: boolean, pageKey = ''): boolean {
+    const entry = this.page(pageKey)
+    entry.current = signature
     // The first render after an open is the state the file was saved
     // with, selected slicer included: treating a non-default saved
     // selection (South) as a fresh change scheduled an auto-save of a
     // state nobody changed, and that write raced the reader's next
     // click. A dashboard interaction marked dirty before any render
     // is a real change and keeps its dirty flag.
-    if (this.savedSignature === null && !this.dirty) {
-      this.savedSignature = signature
-      this.scheduledSignature = signature
+    if (entry.saved === null && !entry.dirty) {
+      entry.saved = signature
+      entry.scheduled = signature
       return false
     }
-    if (isDefault || signature === this.savedSignature) {
-      this.savedSignature = signature
-      this.dirty = false
+    if (isDefault || signature === entry.saved) {
+      entry.saved = signature
+      entry.dirty = false
       return false
     }
-    this.dirty = true
-    if (signature === this.scheduledSignature) return false
-    this.scheduledSignature = signature
+    entry.dirty = true
+    if (signature === entry.scheduled) return false
+    entry.scheduled = signature
     return true
   }
 
   /** A selection changed outside the canvas renders (dashboard). */
-  markDirty(): boolean {
-    if (this.dirty) return false
-    this.dirty = true
+  markDirty(pageKey = ''): boolean {
+    const entry = this.page(pageKey)
+    if (entry.dirty) return false
+    entry.dirty = true
     return true
   }
 
   /**
    * The reading state was written to the file. `savedSignature` is the
-   * signature captured when the write started: a selection made while
-   * the write was in flight was not in it, so it stays dirty (and
-   * re-arms scheduling) instead of being marked saved sight unseen.
-   * Returns whether unsaved reading state remains.
+   * snapshot captured when the write started: a selection made while
+   * the write was in flight was not in it, so its page stays dirty
+   * (and re-arms scheduling) instead of being marked saved sight
+   * unseen. Returns whether unsaved reading state remains.
    */
   markSaved(savedSignature?: string): boolean {
-    const saved = savedSignature ?? this.currentSignature
-    this.savedSignature = saved
-    this.scheduledSignature = saved
-    this.dirty = this.currentSignature !== saved
-    if (this.dirty) this.scheduledSignature = null
-    return this.dirty
+    let snapshot: Array<[string, string]> | null = null
+    if (savedSignature !== undefined) {
+      try {
+        const parsed = JSON.parse(savedSignature) as unknown
+        if (Array.isArray(parsed)) snapshot = parsed as Array<[string, string]>
+      } catch {
+        snapshot = null
+      }
+    }
+    if (snapshot === null) {
+      // No snapshot (or a legacy raw signature): the current state of
+      // every page is what was written.
+      for (const entry of this.pages.values()) {
+        entry.saved = entry.current
+        entry.scheduled = entry.current
+        entry.dirty = false
+      }
+      return false
+    }
+    for (const [key, sig] of snapshot) {
+      const entry = this.page(key)
+      entry.saved = sig
+      entry.scheduled = sig
+      entry.dirty = entry.current !== sig
+      if (entry.dirty) entry.scheduled = null
+    }
+    return this.isDirty
   }
 
   reset(): void {
-    this.savedSignature = null
-    this.scheduledSignature = null
-    this.currentSignature = ''
-    this.dirty = false
+    this.pages.clear()
+  }
+}
+
+/**
+ * Runs an auto-save task, queueing one trailing run when a request
+ * arrives while a write is in flight. The old guard (`if (saving)
+ * return`) dropped that request outright: a slicer click during a
+ * multi-second PBIX write, whose debounce fired mid-write, was never
+ * saved until the next edit — a reload in between lost it.
+ */
+export class TrailingRunner {
+  private running = false
+  private queuedTask: (() => Promise<void>) | null = null
+
+  get busy(): boolean {
+    return this.running
+  }
+
+  /** Runs `task` now, or queues it as the single trailing run. */
+  async run(task: () => Promise<void>): Promise<'ran' | 'queued'> {
+    if (this.running) {
+      this.queuedTask = task
+      return 'queued'
+    }
+    this.running = true
+    try {
+      let next: (() => Promise<void>) | null = task
+      while (next) {
+        const current = next
+        next = null
+        await current()
+        next = this.queuedTask
+        this.queuedTask = null
+      }
+      return 'ran'
+    } finally {
+      this.running = false
+      this.queuedTask = null
+    }
   }
 }
 

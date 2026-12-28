@@ -5,7 +5,8 @@
    Each renderer fills its parent; labels stay inside via chart margins. */
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { compactValue } from "../lib/displayValue";
-import { geoCoverage, geoFallbackRows, geocodePlace, globeLabelIndices, normalizePlace, parsePlaceLabel, sphericalCentre, type PlaceCandidate } from "../lib/geo";
+import { countryName, detectGeo, geoCoverage, geoFallbackRows, geocodePlace, normalizePlace, parsePlaceLabel, resolveCountry, sphericalCentre, type PlaceCandidate } from "../lib/geo";
+import { clearVisualProblems, reportVisualProblems, visualFallbackProblems, type VisualFallback } from "../lib/problems";
 import { BarChart } from "./bklit-src/charts/bar-chart";
 import { Bar } from "./bklit-src/charts/bar";
 import { BarTick, BarWhisker } from "./bklit-src/charts/bar-whisker";
@@ -53,6 +54,7 @@ import {
   GlobeChart,
   GlobeFeature,
   GlobeGraticule,
+  GlobeLabels,
   GlobeMarker,
   GlobeSphere,
   GlobeTooltip,
@@ -1463,6 +1465,7 @@ function featureName(d: Data, f: any): string {
   const code = featureCode(f);
   const raw = d.destNames?.[code]
     || (code === "ARE" ? d.destNames?.UAE : undefined)
+    || countryName(code)
     || f?.properties?.label
     || code;
   // Plain name only, never "OMN · Oman" if a source supplies a prefix.
@@ -1566,56 +1569,31 @@ function QuantileLegend({ ramp, thresholds, hatch, inline, format = compact }: {
    label, or common alias; aggregate duplicates per country. Labels with
    no country are never dropped silently: they list under the map and
    still count in the header total. */
-const COUNTRY_ALIASES: Record<string, string> = {
-  "usa": "USA", "united states": "USA", "america": "USA",
-  "uk": "GBR", "great britain": "GBR", "england": "GBR",
-  "uae": "ARE", "emirates": "ARE",
-  "korea": "KOR", "south korea": "KOR", "north korea": "PRK",
-  "russia": "RUS", "viet nam": "VNM", "iran": "IRN", "syria": "SYR",
-  "laos": "LAO", "bolivia": "BOL", "venezuela": "VEN", "moldova": "MDA",
-  "tanzania": "TZA", "brunei": "BRN", "palestine": "PSE",
-  "czech republic": "CZE", "czechia": "CZE",
-  "ivory coast": "CIV", "cote d'ivoire": "CIV",
-  "congo": "COG", "dr congo": "COD", "democratic republic of the congo": "COD",
-  "holland": "NLD", "netherlands": "NLD",
-  "myanmar": "MMR", "burma": "MMR",
-  "eswatini": "SWZ", "swaziland": "SWZ",
-  "north macedonia": "MKD", "macedonia": "MKD",
-  "bosnia": "BIH", "bosnia and herzegovina": "BIH",
-  "dominican republic": "DOM",
-  "trinidad": "TTO", "trinidad and tobago": "TTO",
-  "cape verde": "CPV", "cabo verde": "CPV",
-  "east timor": "TLS", "timor-leste": "TLS",
-  "vatican city": "VAT", "holy see": "VAT",
-  "micronesia": "FSM", "falkland islands": "FLK",
-  "hong kong": "HKG", "taiwan": "TWN",
-};
 interface CountryAgg {
   code: string; name: string; values: number[]; labels: string[]; indices: number[];
 }
 function matchCountries(geo: any, d: Data) {
   const features: any[] = geo?.features || [];
   const byCode = new Map<string, any>();
-  const byLabel = new Map<string, any>();
-  for (const f of features) {
-    byCode.set(featureCode(f).toUpperCase(), f);
-    if (f?.properties?.label) byLabel.set(String(f.properties.label).trim().toLowerCase(), f);
-  }
+  for (const f of features) byCode.set(featureCode(f).toUpperCase(), f);
   const nSeries = seriesCount(d);
   const agg = new Map<string, CountryAgg>();
   const unmatched: { label: string; value: number; values: number[]; index: number; sourceIndex: number }[] = [];
   (d.rows ?? []).forEach((r, i) => {
-    const key = r.label.trim().toLowerCase();
-    const f = byCode.get(r.label.trim().toUpperCase())
-      || byLabel.get(key)
-      || byCode.get(COUNTRY_ALIASES[key] ?? "");
-    if (!f) {
+    // The one shared matcher (geo.ts): name, ISO2 or ISO3, so the
+    // island agrees with the SVG gate and the other geo charts.
+    // This matcher used to know ISO3 + feature label only, so an
+    // ISO2 field (IQ, AZ) fell back to a code list here while the
+    // SVG fallback drew tiles for the same data.
+    const hit = resolveCountry(r.label);
+    const f = hit ? byCode.get(hit.code) : undefined;
+    if (!hit || !f) {
       unmatched.push({ label: r.label, value: r.values[0] ?? 0, values: r.values, index: i, sourceIndex: r.sourceIndex ?? i });
       return;
     }
-    const code = featureCode(f);
+    const code = hit.code;
     const cur: CountryAgg = agg.get(code) ?? {
-      code, name: String(f.properties?.label || code),
+      code, name: hit.name,
       values: Array(nSeries).fill(0), labels: [], indices: [],
     };
     for (let j = 0; j < nSeries; j++) cur.values[j] += r.values[j] ?? 0;
@@ -1625,6 +1603,46 @@ function matchCountries(geo: any, d: Data) {
   });
   return { agg, unmatched, byCode };
 }
+/** City rows geocoded offline, shared by choropleth and globe:
+ * duplicates aggregate per place, count keeps the source-row total
+ * for detectGeo. Null places = still loading (verdict pending). */
+function geocodeUnmatched(
+  matched: ReturnType<typeof matchCountries>,
+  places: Map<string, Place[]> | null,
+) {
+  if (!places) return [];
+  const context = [...matched.agg.values()].map((a) => a.name);
+  const byPlace = new Map<string, any>();
+  for (const u of matched.unmatched) {
+    const candidates = places.get(parsePlaceLabel(u.label).city) ?? [];
+    const place = geocodePlace(u.label, candidates, context);
+    if (!place) continue;
+    const key = `${place.name}|${place.admin}|${place.country}`;
+    const cur = byPlace.get(key);
+    if (cur) { cur.value += u.value; cur.count += 1; cur.values = cur.values.map((v: number, j: number) => v + (u.values[j] ?? 0)); cur.indices.push(u.index); }
+    else byPlace.set(key, { ...u, place, count: 1, indices: [u.index] });
+  }
+  return [...byPlace.values()];
+}
+
+/** Map skeleton while geometry / place detection is pending: the
+ * first render must never flash the fallback list or country-code
+ * tiles for data that is about to draw as a map. */
+function MapSkeleton() {
+  return (
+    <div data-geo-loading="1" role="status" aria-busy="true" style={{
+      ...fillBox, display: "flex", flexDirection: "column", gap: 10,
+      alignItems: "center", justifyContent: "center", padding: 16, boxSizing: "border-box",
+    }}>
+      <div aria-hidden="true" style={{
+        width: "min(72%, 340px)", aspectRatio: "2 / 1", borderRadius: "50%",
+        background: "color-mix(in oklch, var(--chart-label,#94a3b8) 18%, transparent)",
+      }} />
+      <div style={{ fontSize: 12, color: "var(--chart-label)" }}>Loading map…</div>
+    </div>
+  );
+}
+
 const geoTipContent = (d: Data, agg: Map<string, CountryAgg>) =>
   ({ feature }: any) => {
     const a = agg.get(featureCode(feature));
@@ -1639,7 +1657,7 @@ const geoTipContent = (d: Data, agg: Map<string, CountryAgg>) =>
           color: PAL[j % PAL.length], label: seriesName(d, j), value: fmtFull(d, j, v),
         })).concat(a.labels.length > 1 ? [{
           color: "var(--chart-label,#94a3b8)", label: "Categories",
-          value: trunc(a.labels.join(", "), 40),
+          value: a.labels.join(", "),
         }] : [])} />
     );
   };
@@ -1651,8 +1669,7 @@ function UnmatchedNote({ d, unmatched }: {
   return (
     <div title={`Not on map: ${text}`} style={{
       flex: "none", padding: "2px 8px", fontSize: 10, fontWeight: 600,
-      color: "var(--chart-label)", whiteSpace: "nowrap", overflow: "hidden",
-      textOverflow: "ellipsis",
+      color: "var(--chart-label)", lineHeight: 1.35, overflowWrap: "anywhere",
     }}>
       Not on map: {text}
     </div>
@@ -1675,7 +1692,7 @@ function NonGeoList({ d, note, design }: { d: Data; note: string; design?: strin
         <span title={seriesName(d, 0)} style={{ flex: 1, minWidth: 0, fontWeight: 700, fontSize: 12, color: "var(--foreground,#173f5f)", overflowWrap: "anywhere", lineHeight: 1.25 }}>{seriesName(d, 0)}</span>
         <b style={{ flex: "none", whiteSpace: "nowrap", fontSize: 12, color: "var(--foreground,#173f5f)" }}>{fmtShort(d, 0, total)}</b>
       </div>
-      <div style={{ fontSize: 11, color: "var(--chart-label)", margin: "2px 0 8px" }}>{note}</div>
+      <div style={{ fontSize: 11, color: "var(--chart-label)", margin: "2px 0 8px", lineHeight: 1.35, overflowWrap: "anywhere" }}>{note}</div>
       <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", gap: 4, overflowY: "auto" }}>
         {rows.map((r, i) => {
           const src = d.rows?.[r.sourceIndex]?.sourceIndex ?? r.sourceIndex;
@@ -1880,6 +1897,23 @@ function GlobeFacingPanel({ entries, format, compact }: {
   );
 }
 
+/** Report this island's fallback state to Problems (real visuals
+ * only — catalog demos must not pollute the panel). The island alone
+ * knows geocoded places and the world country count, so non-geo and
+ * hatch-majority diagnostics originate here; AnimatedVisual reports
+ * the SVG/empty/truncated states it owns. */
+function useFallbackReport(d: Data, chart: string, fallbacks: VisualFallback[]) {
+  const key = `island:${chart}:${d.__uid ?? 0}`;
+  const report = d.realData ? visualFallbackProblems(fallbacks) : [];
+  const signature = report.map((p) => `${p.rule}|${p.message}`).join("\n");
+  useEffect(() => {
+    if (!d.realData) return;
+    reportVisualProblems(key, report);
+    return () => clearVisualProblems(key);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, signature, d.realData]);
+}
+
 /* --------------------------------------------------------------- choropleth */
 /** Real choropleth: every matched country coloured by its real value,
  * selected countries hatched in ink over their own shape + pinned,
@@ -1892,38 +1926,79 @@ function ChoroplethReal({ d, design }: { d: Data; design: string }) {
   const ramp = design === "Teal" ? RAMPS.teal : design === "Mono" ? RAMPS.mono : RAMPS.blue;
   const hatch = design === "Hatch";
   const matched = useMemo(() => (geo ? matchCountries(geo, d) : null), [geo, d]);
+  // Cities count on the choropleth too (parent country coloured),
+  // exactly as on the globes: a City field used to draw a globe
+  // and fall back to the list here for the same data.
+  const places = usePlaces(!!matched?.unmatched.length);
+  const placeRows = useMemo(
+    () => (matched ? geocodeUnmatched(matched, places) : []), [matched, places]);
+  const agg = useMemo(() => {
+    const out = new Map<string, CountryAgg>();
+    matched?.agg.forEach((a, code) => out.set(code, {
+      ...a, values: [...a.values], labels: [...a.labels], indices: [...a.indices],
+    }));
+    for (const r of placeRows) {
+      const hit = resolveCountry(r.place.country);
+      if (!hit || !matched?.byCode.has(hit.code)) continue;
+      const cur: CountryAgg = out.get(hit.code) ?? {
+        code: hit.code, name: hit.name,
+        values: Array(seriesCount(d)).fill(0), labels: [], indices: [],
+      };
+      r.values.forEach((v: number, j: number) => { cur.values[j] = (cur.values[j] ?? 0) + v; });
+      cur.labels.push(r.label);
+      cur.indices.push(...r.indices);
+      out.set(hit.code, cur);
+    }
+    return out;
+  }, [matched, placeRows, d]);
+  const placedIndices = useMemo(
+    () => new Set(placeRows.flatMap((r: any) => r.indices as number[])), [placeRows]);
+  const unmatched = (matched?.unmatched ?? []).filter((u) => !placedIndices.has(u.index));
   const vals = useMemo(() => {
     const out: Record<string, number> = {};
-    matched?.agg.forEach((a, code) => { out[code] = a.values[0] ?? 0; });
+    agg.forEach((a, code) => { out[code] = a.values[0] ?? 0; });
     return out;
-  }, [matched]);
+  }, [agg]);
   const { thresholds, colorOf, bucketOf } = useMemo(() => quantileScale(vals, ramp), [vals, ramp]);
   const markers = useMemo(
     () => (geo ? topMarkers(geo, d, vals, 3) : []), [geo, d, vals]);
+  const reportRows = d.rows?.length ?? 0;
+  const reportMatched = matched
+    ? [...matched.agg.values()].reduce((n, a) => n + a.indices.length, 0) : 0;
+  useFallbackReport(d, "choropleth", !geo || !matched ? [] : !geoCoverage(reportRows, reportMatched)
+    ? [{ kind: "non-geo", visual: "Choropleth Chart", chart: "choropleth", total: reportRows, matched: reportMatched }]
+    : [{ kind: "no-data-majority", visual: "Choropleth Chart", chart: "choropleth",
+        matched: matched.agg.size, worldTotal: geo.features?.length ?? 0,
+        noData: (geo.features?.length ?? 0) - matched.agg.size }]);
   if (error) return <NonGeoList d={d} design={design} note={`Map data failed to load (${error}).`} />;
-  if (!geo || !matched) return <div style={centerNote}>Loading map…</div>;
-  const countryRows = [...matched.agg.values()].reduce((n, a) => n + a.indices.length, 0);
-  if (!geoCoverage(d.rows?.length ?? 0, countryRows))
+  if (!geo || !matched) return <MapSkeleton />;
+  const verdict = detectGeo(
+    (d.rows ?? []).map((r) => r.label),
+    matched.unmatched.length && places === null
+      ? null
+      : placeRows.reduce((n: number, r: any) => n + (r.count ?? 1), 0));
+  if (verdict.pending) return <MapSkeleton />;
+  if (!verdict.geographic)
     return <NonGeoList d={d} design={design} note="Categories are not geographic, so no map is drawn." />;
   const sel = selSet(d);
   const selCodes = new Set<string>();
-  matched.agg.forEach((a, code) => {
+  agg.forEach((a, code) => {
     if (a.indices.some((i) => sel.has(i))) selCodes.add(code);
   });
   const selMarkers = [...selCodes].flatMap((code) => {
     const f = matched.byCode.get(code);
     const coordinates = f ? centroidOf(f) : null;
     return coordinates
-      ? [{ code, coordinates, label: matched.agg.get(code)?.name ?? code }]
+      ? [{ code, coordinates, label: agg.get(code)?.name ?? code }]
       : [];
   });
   const total = (d.rows ?? []).reduce((s, r) => s + (r.values[0] ?? 0), 0);
-  const hoverAgg = hoverCode ? matched.agg.get(hoverCode) : undefined;
-  const selAgg = selCodes.size ? matched.agg.get([...selCodes][0]) : undefined;
+  const hoverAgg = hoverCode ? agg.get(hoverCode) : undefined;
+  const selAgg = selCodes.size ? agg.get([...selCodes][0]) : undefined;
   const headValue = hoverAgg ? hoverAgg.values[0] : selAgg ? selAgg.values[0] : total;
   const headLabel = hoverAgg ? hoverAgg.name : selAgg ? selAgg.name : seriesName(d, 0);
   const width = w || 430;
-  const mapH = Math.max(80, (h || 250) - (((h || 999) < 340 || (w || 999) < 450) ? 29 : 38) - 30 - (matched.unmatched.length ? 18 : 0));
+  const mapH = Math.max(80, (h || 250) - (((h || 999) < 340 || (w || 999) < 450) ? 29 : 38) - 30 - (unmatched.length ? 30 : 0));
   const scale = Math.max(width / (2 * Math.PI), mapH / 2.54) * 1.02;
   let lon = 15;
   if (markers.length) {
@@ -1986,7 +2061,7 @@ function ChoroplethReal({ d, design }: { d: Data; design: string }) {
             <ChoroplethMarker
               key={m.code}
               coordinates={m.coordinates}
-              label={`${matched.agg.get(m.code)?.name ?? m.label} · ${fmtShort(d, 0, m.value)}`}
+              label={`${agg.get(m.code)?.name ?? m.label} · ${fmtShort(d, 0, m.value)}`}
               shape={i === 0 ? "pin" : "circle"}
               size={i === 0 ? 11 : 7}
               color={INK}
@@ -2007,11 +2082,11 @@ function ChoroplethReal({ d, design }: { d: Data; design: string }) {
             />
           ))}
           <ChoroplethHoverReporter geo={geo} onHover={onHover} />
-          <ChoroplethTooltip content={geoTipContent(d, matched.agg)} />
+          <ChoroplethTooltip content={geoTipContent(d, agg)} />
         </ChoroplethChart>
       </div>
       <QuantileLegend ramp={ramp} thresholds={thresholds} hatch={hatch} inline format={(v: number) => fmtShort(d, 0, v)} />
-      <UnmatchedNote d={d} unmatched={matched.unmatched} />
+      <UnmatchedNote d={d} unmatched={unmatched} />
     </div>
   );
 }
@@ -2026,7 +2101,7 @@ function ChoroplethView({ d, design }: { d: Data; design: string }) {
   const markers = useMemo(
     () => (geo ? topMarkers(geo, d, vals, 3) : []), [geo, d, vals]);
   if (error) return <div style={centerNote}>Map data failed to load ({error})</div>;
-  if (!geo) return <div style={centerNote}>Loading map…</div>;
+  if (!geo) return <MapSkeleton />;
   // Upstream scale derives from width only and translate adds +50px, which
   // parks a small map at the bottom of a tall card. Size the mercator to
   // cover the card instead: scale to the larger of full-width (2π rad)
@@ -2127,35 +2202,14 @@ function GlobeReal({ d, design, variant = "bklit" }: {
   const places = usePlaces(!!matched?.unmatched.length);
   // City rows geocoded to markers; their parent country joins the
   // coloured aggregate so the land under the markers is not hatch.
-  const placeRows = useMemo(() => {
-    if (!matched || !places) return [];
-    const context = [...matched.agg.values()].map((a) => a.name);
-    const byPlace = new Map<string, any>();
-    for (const u of matched.unmatched) {
-      const candidates = places.get(parsePlaceLabel(u.label).city) ?? [];
-      const place = geocodePlace(u.label, candidates, context);
-      if (!place) continue;
-      const key = `${place.name}|${place.admin}|${place.country}`;
-      const cur = byPlace.get(key);
-      if (cur) { cur.value += u.value; cur.count += 1; cur.values = cur.values.map((v: number, j: number) => v + (u.values[j] ?? 0)); }
-      else byPlace.set(key, { ...u, place, count: 1 });
-    }
-    return [...byPlace.values()];
-  }, [matched, places]);
+  const placeRows = useMemo(
+    () => (matched ? geocodeUnmatched(matched, places) : []), [matched, places]);
   const vals = useMemo(() => {
     const out: Record<string, number> = {};
     matched?.agg.forEach((a, code) => { out[code] = a.values[0] ?? 0; });
-    if (geo) {
-      const byIso2 = new Map<string, string>();
-      for (const f of geo.features || []) {
-        // world.geo.json properties: name=ISO3, label=country name.
-        const label = String(f?.properties?.label || "").toLowerCase();
-        if (label) byIso2.set(label, featureCode(f));
-      }
-      for (const r of placeRows) {
-        const code = byIso2.get(r.place.country.toLowerCase());
-        if (code) out[code] = (out[code] ?? 0) + r.value;
-      }
+    for (const r of placeRows) {
+      const hit = resolveCountry(r.place.country);
+      if (hit) out[hit.code] = (out[hit.code] ?? 0) + r.value;
     }
     return out;
   }, [matched, placeRows, geo]);
@@ -2173,18 +2227,32 @@ function GlobeReal({ d, design, variant = "bklit" }: {
     const centre = sphericalCentre(pts);
     return centre ? [-centre[0], -centre[1]] : [-18, -24];
   }, [markers, placeRows]);
+  const reportTotal = d.rows?.length ?? 0;
+  const reportCountry = matched
+    ? [...matched.agg.values()].reduce((n, a) => n + a.indices.length, 0) : 0;
+  const reportPlaces = placeRows.reduce((n, r) => n + (r.count ?? 1), 0);
+  const reportReady = !!geo && !!matched && (places !== null || !matched.unmatched.length);
+  const globeName = variant === "powerba" ? "Globe Chart PowerBA" : "Globe Chart Bklit";
+  useFallbackReport(d, variant === "powerba" ? "globe" : "globebklit",
+    !reportReady ? [] : !geoCoverage(reportTotal, reportCountry + reportPlaces)
+      ? [{ kind: "non-geo", visual: globeName, chart: variant === "powerba" ? "globe" : "globebklit",
+          total: reportTotal, matched: reportCountry + reportPlaces }]
+      : powerba ? [] : [{ kind: "no-data-majority", visual: globeName, chart: "globebklit",
+          matched: Object.keys(vals).length, worldTotal: geo.features?.length ?? 0,
+          noData: (geo.features?.length ?? 0) - Object.keys(vals).length }]);
   if (error) return <NonGeoList d={d} design={design} note={`Map data failed to load (${error}).`} />;
-  if (!geo || !matched) return <div style={centerNote}>Loading map…</div>;
+  if (!geo || !matched) return <MapSkeleton />;
   // Non-geo guard: pins, the facing panel and the quantile legend
   // only exist for geographic categories. A product/channel field
   // (or one coincidental place-name match) gets an honest list —
   // still cross-filterable per row — never invented pins.
-  const totalRows = d.rows?.length ?? 0;
-  const countryRows = [...matched.agg.values()].reduce((n, a) => n + a.indices.length, 0);
-  const placeCount = placeRows.reduce((n, r) => n + (r.count ?? 1), 0);
-  if (places === null && matched.unmatched.length && !geoCoverage(totalRows, countryRows))
-    return <div style={centerNote}>Loading map…</div>;
-  if (!geoCoverage(totalRows, countryRows + placeCount))
+  const verdict = detectGeo(
+    (d.rows ?? []).map((r) => r.label),
+    matched.unmatched.length && places === null
+      ? null
+      : placeRows.reduce((n: number, r: any) => n + (r.count ?? 1), 0));
+  if (verdict.pending) return <MapSkeleton />;
+  if (!verdict.geographic)
     return <NonGeoList d={d} design={design} note="Categories are not geographic, so no pins are drawn." />;
   const sel = selSet(d);
   const selCodes = new Set<string>();
@@ -2208,11 +2276,8 @@ function GlobeReal({ d, design, variant = "bklit" }: {
   // aggregate into their parent country (cities listed as categories).
   const tipAgg = new Map(matched.agg);
   if (geo && placeRows.length) {
-    const codeByCountry = new Map<string, string>();
-    for (const f of geo.features || [])
-      codeByCountry.set(String(f?.properties?.label || "").toLowerCase(), featureCode(f));
     for (const r of placeRows) {
-      const code = codeByCountry.get(r.place.country.toLowerCase());
+      const code = resolveCountry(r.place.country)?.code;
       if (!code) continue;
       const cur: CountryAgg = tipAgg.get(code) ?? {
         code, name: r.place.country,
@@ -2226,10 +2291,21 @@ function GlobeReal({ d, design, variant = "bklit" }: {
   }
   const placeLegend = [...placeRows]
     .sort((a, b) => Math.abs(b.value) - Math.abs(a.value) || a.index - b.index);
-  // Labels only where they cannot stack: fixed top-5 labelled
-  // neighbouring cities on top of each other.
-  const labelledPlaces = globeLabelIndices(
-    placeRows.map((r) => ({ coordinates: r.place.coordinates, value: r.value })));
+  // Marker labels: per-frame screen-space declutter in GlobeLabels
+  // (rotation-aware). Country markers are labelled too — plain
+  // country names, not the source codes (IRQ) — the old static
+  // top-5 place-only selection left FMCG countries unlabelled and
+  // stacked labels as the globe auto-rotated.
+  const labelEntries = [
+    ...placeRows.map((r) => ({
+      key: `place-${r.index}`, label: r.label, value: r.value,
+      coordinates: r.place.coordinates as [number, number],
+    })),
+    ...markers.map((m) => ({
+      key: m.code, label: matched.agg.get(m.code)?.name ?? m.label,
+      value: m.value, coordinates: m.coordinates as [number, number],
+    })),
+  ];
   return (
     <div ref={ref} style={{ ...fillBox, display: "flex", flexDirection: "column" }}>
       <CountHeader d={d} value={headValue} label={headLabel} compact={small} />
@@ -2310,7 +2386,6 @@ function GlobeReal({ d, design, variant = "bklit" }: {
                 color={powerba ? "#f97316" : INK}
                 stem={powerba ? 10 + 20 * Math.pow(Math.abs(r.value) / max, 0.4) : 0}
                 pulse="hover"
-                showLabel={labelledPlaces.has(placeRows.indexOf(r))}
               />
             );
           })}
@@ -2327,6 +2402,7 @@ function GlobeReal({ d, design, variant = "bklit" }: {
               pulse="always"
             />
           ))}
+          <GlobeLabels entries={labelEntries} />
           <GlobeHoverReporter geo={geo} onHover={onHover} />
           <GlobeTooltip
             content={geoTipContent(d, tipAgg)}
@@ -2458,7 +2534,7 @@ function GlobeView({ d, design, variant = "bklit" }: {
     return centre ? [-centre[0], -centre[1]] : [-18, -24];
   }, [markers]);
   if (error) return <div style={centerNote}>Map data failed to load ({error})</div>;
-  if (!geo) return <div style={centerNote}>Loading map…</div>;
+  if (!geo) return <MapSkeleton />;
   return (
     <div style={{ ...fillBox, ...(glow ? { filter: "drop-shadow(0 0 10px rgba(56,189,248,0.35))" } : {}) }}>
       <GlobeChart
@@ -2518,6 +2594,10 @@ function GlobeView({ d, design, variant = "bklit" }: {
             pulse="hover"
           />
         ))}
+        <GlobeLabels entries={markers.map((m) => ({
+          key: m.code, label: m.label, value: m.value,
+          coordinates: m.coordinates as [number, number],
+        }))} />
         <GlobeTooltip
           valueLabel="Revenue"
           markerValueLabel="Revenue"

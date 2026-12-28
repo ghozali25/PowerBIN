@@ -198,3 +198,476 @@ export function globeLabelIndices(
   }
   return new Set(kept)
 }
+
+/* ------------------------------------------------------------ countries
+   ONE country table for every geo render (filled map / choropleth,
+   Globe PowerBA, Globe Bklit, SVG fallbacks, island matcher): the
+   241 world.geo.json features as [ISO3, ISO2, plain name]. Before
+   this, animated.ts knew ~85 countries, the island knew all 241 by
+   ISO3/name but no ISO2, and only the globe geocoded cities — the
+   same Country field read geographic on one chart and
+   "not geographic" on another (AZE/Azerbaijan, IQ). */
+const COUNTRIES: [string, string, string][] = [
+  ['ABW', 'AW', 'Aruba'],
+  ['AFG', 'AF', 'Afghanistan'],
+  ['AGO', 'AO', 'Angola'],
+  ['AIA', 'AI', 'Anguilla'],
+  ['ALB', 'AL', 'Albania'],
+  ['ALD', 'AX', 'Aland'],
+  ['AND', 'AD', 'Andorra'],
+  ['ARE', 'AE', 'United Arab Emirates'],
+  ['ARG', 'AR', 'Argentina'],
+  ['ARM', 'AM', 'Armenia'],
+  ['ASM', 'AS', 'American Samoa'],
+  ['ATC', '', 'Ashmore and Cartier Islands'],
+  ['ATF', 'TF', 'French Southern and Antarctic Lands'],
+  ['ATG', 'AG', 'Antigua and Barbuda'],
+  ['AUS', 'AU', 'Australia'],
+  ['AUT', 'AT', 'Austria'],
+  ['AZE', 'AZ', 'Azerbaijan'],
+  ['BDI', 'BI', 'Burundi'],
+  ['BEL', 'BE', 'Belgium'],
+  ['BEN', 'BJ', 'Benin'],
+  ['BFA', 'BF', 'Burkina Faso'],
+  ['BGD', 'BD', 'Bangladesh'],
+  ['BGR', 'BG', 'Bulgaria'],
+  ['BHR', 'BH', 'Bahrain'],
+  ['BHS', 'BS', 'Bahamas'],
+  ['BIH', 'BA', 'Bosnia and Herzegovina'],
+  ['BLM', 'BL', 'Saint Barthelemy'],
+  ['BLR', 'BY', 'Belarus'],
+  ['BLZ', 'BZ', 'Belize'],
+  ['BMU', 'BM', 'Bermuda'],
+  ['BOL', 'BO', 'Bolivia'],
+  ['BRA', 'BR', 'Brazil'],
+  ['BRB', 'BB', 'Barbados'],
+  ['BRN', 'BN', 'Brunei'],
+  ['BTN', 'BT', 'Bhutan'],
+  ['BWA', 'BW', 'Botswana'],
+  ['CAF', 'CF', 'Central African Republic'],
+  ['CAN', 'CA', 'Canada'],
+  ['CHE', 'CH', 'Switzerland'],
+  ['CHL', 'CL', 'Chile'],
+  ['CHN', 'CN', 'China'],
+  ['CIV', 'CI', 'Ivory Coast'],
+  ['CMR', 'CM', 'Cameroon'],
+  ['COD', 'CD', 'Democratic Republic of the Congo'],
+  ['COG', 'CG', 'Congo'],
+  ['COK', 'CK', 'Cook Islands'],
+  ['COL', 'CO', 'Colombia'],
+  ['COM', 'KM', 'Comoros'],
+  ['CPV', 'CV', 'Cabo Verde'],
+  ['CRI', 'CR', 'Costa Rica'],
+  ['CUB', 'CU', 'Cuba'],
+  ['CUW', 'CW', 'Curacao'],
+  ['CYM', 'KY', 'Cayman Islands'],
+  ['CYN', '', 'Northern Cyprus'],
+  ['CYP', 'CY', 'Cyprus'],
+  ['CZE', 'CZ', 'Czechia'],
+  ['DEU', 'DE', 'Germany'],
+  ['DJI', 'DJ', 'Djibouti'],
+  ['DMA', 'DM', 'Dominica'],
+  ['DNK', 'DK', 'Denmark'],
+  ['DOM', 'DO', 'Dominican Republic'],
+  ['DZA', 'DZ', 'Algeria'],
+  ['ECU', 'EC', 'Ecuador'],
+  ['EGY', 'EG', 'Egypt'],
+  ['ERI', 'ER', 'Eritrea'],
+  ['ESP', 'ES', 'Spain'],
+  ['EST', 'EE', 'Estonia'],
+  ['ETH', 'ET', 'Ethiopia'],
+  ['FIN', 'FI', 'Finland'],
+  ['FJI', 'FJ', 'Fiji'],
+  ['FLK', 'FK', 'Falkland Islands'],
+  ['FRA', 'FR', 'France'],
+  ['FRO', 'FO', 'Faroe Islands'],
+  ['FSM', 'FM', 'Micronesia'],
+  ['GAB', 'GA', 'Gabon'],
+  ['GBR', 'GB', 'United Kingdom'],
+  ['GEO', 'GE', 'Georgia'],
+  ['GGY', 'GG', 'Guernsey'],
+  ['GHA', 'GH', 'Ghana'],
+  ['GIN', 'GN', 'Guinea'],
+  ['GMB', 'GM', 'Gambia'],
+  ['GNB', 'GW', 'Guinea-Bissau'],
+  ['GNQ', 'GQ', 'Equatorial Guinea'],
+  ['GRC', 'GR', 'Greece'],
+  ['GRD', 'GD', 'Grenada'],
+  ['GRL', 'GL', 'Greenland'],
+  ['GTM', 'GT', 'Guatemala'],
+  ['GUM', 'GU', 'Guam'],
+  ['GUY', 'GY', 'Guyana'],
+  ['HKG', 'HK', 'Hong Kong'],
+  ['HMD', 'HM', 'Heard Island and McDonald Islands'],
+  ['HND', 'HN', 'Honduras'],
+  ['HRV', 'HR', 'Croatia'],
+  ['HTI', 'HT', 'Haiti'],
+  ['HUN', 'HU', 'Hungary'],
+  ['IDN', 'ID', 'Indonesia'],
+  ['IMN', 'IM', 'Isle of Man'],
+  ['IND', 'IN', 'India'],
+  ['IOA', '', 'Indian Ocean Ter.'],
+  ['IOT', 'IO', 'British Indian Ocean Territory'],
+  ['IRL', 'IE', 'Ireland'],
+  ['IRN', 'IR', 'Iran'],
+  ['IRQ', 'IQ', 'Iraq'],
+  ['ISL', 'IS', 'Iceland'],
+  ['ISR', 'IL', 'Israel'],
+  ['ITA', 'IT', 'Italy'],
+  ['JAM', 'JM', 'Jamaica'],
+  ['JEY', 'JE', 'Jersey'],
+  ['JOR', 'JO', 'Jordan'],
+  ['JPN', 'JP', 'Japan'],
+  ['KAS', '', 'Siachen Glacier'],
+  ['KAZ', 'KZ', 'Kazakhstan'],
+  ['KEN', 'KE', 'Kenya'],
+  ['KGZ', 'KG', 'Kyrgyzstan'],
+  ['KHM', 'KH', 'Cambodia'],
+  ['KIR', 'KI', 'Kiribati'],
+  ['KNA', 'KN', 'Saint Kitts and Nevis'],
+  ['KOR', 'KR', 'South Korea'],
+  ['KOS', 'XK', 'Kosovo'],
+  ['KWT', 'KW', 'Kuwait'],
+  ['LAO', 'LA', 'Laos'],
+  ['LBN', 'LB', 'Lebanon'],
+  ['LBR', 'LR', 'Liberia'],
+  ['LBY', 'LY', 'Libya'],
+  ['LCA', 'LC', 'Saint Lucia'],
+  ['LIE', 'LI', 'Liechtenstein'],
+  ['LKA', 'LK', 'Sri Lanka'],
+  ['LSO', 'LS', 'Lesotho'],
+  ['LTU', 'LT', 'Lithuania'],
+  ['LUX', 'LU', 'Luxembourg'],
+  ['LVA', 'LV', 'Latvia'],
+  ['MAC', 'MO', 'Macao'],
+  ['MAF', 'MF', 'Saint Martin'],
+  ['MAR', 'MA', 'Morocco'],
+  ['MCO', 'MC', 'Monaco'],
+  ['MDA', 'MD', 'Moldova'],
+  ['MDG', 'MG', 'Madagascar'],
+  ['MDV', 'MV', 'Maldives'],
+  ['MEX', 'MX', 'Mexico'],
+  ['MHL', 'MH', 'Marshall Islands'],
+  ['MKD', 'MK', 'North Macedonia'],
+  ['MLI', 'ML', 'Mali'],
+  ['MLT', 'MT', 'Malta'],
+  ['MMR', 'MM', 'Myanmar'],
+  ['MNE', 'ME', 'Montenegro'],
+  ['MNG', 'MN', 'Mongolia'],
+  ['MNP', 'MP', 'Northern Mariana Islands'],
+  ['MOZ', 'MZ', 'Mozambique'],
+  ['MRT', 'MR', 'Mauritania'],
+  ['MSR', 'MS', 'Montserrat'],
+  ['MUS', 'MU', 'Mauritius'],
+  ['MWI', 'MW', 'Malawi'],
+  ['MYS', 'MY', 'Malaysia'],
+  ['NAM', 'NA', 'Namibia'],
+  ['NCL', 'NC', 'New Caledonia'],
+  ['NER', 'NE', 'Niger'],
+  ['NFK', 'NF', 'Norfolk Island'],
+  ['NGA', 'NG', 'Nigeria'],
+  ['NIC', 'NI', 'Nicaragua'],
+  ['NIU', 'NU', 'Niue'],
+  ['NLD', 'NL', 'Netherlands'],
+  ['NOR', 'NO', 'Norway'],
+  ['NPL', 'NP', 'Nepal'],
+  ['NRU', 'NR', 'Nauru'],
+  ['NZL', 'NZ', 'New Zealand'],
+  ['OMN', 'OM', 'Oman'],
+  ['PAK', 'PK', 'Pakistan'],
+  ['PAN', 'PA', 'Panama'],
+  ['PCN', 'PN', 'Pitcairn Is.'],
+  ['PER', 'PE', 'Peru'],
+  ['PHL', 'PH', 'Philippines'],
+  ['PLW', 'PW', 'Palau'],
+  ['PNG', 'PG', 'Papua New Guinea'],
+  ['POL', 'PL', 'Poland'],
+  ['PRI', 'PR', 'Puerto Rico'],
+  ['PRK', 'KP', 'North Korea'],
+  ['PRT', 'PT', 'Portugal'],
+  ['PRY', 'PY', 'Paraguay'],
+  ['PSX', 'PS', 'Palestine'],
+  ['PYF', 'PF', 'French Polynesia'],
+  ['QAT', 'QA', 'Qatar'],
+  ['ROU', 'RO', 'Romania'],
+  ['RUS', 'RU', 'Russia'],
+  ['RWA', 'RW', 'Rwanda'],
+  ['SAH', 'EH', 'Western Sahara'],
+  ['SAU', 'SA', 'Saudi Arabia'],
+  ['SDN', 'SD', 'Sudan'],
+  ['SDS', 'SS', 'South Sudan'],
+  ['SEN', 'SN', 'Senegal'],
+  ['SGP', 'SG', 'Singapore'],
+  ['SGS', 'GS', 'South Georgia and the South Sandwich Islands'],
+  ['SHN', 'SH', 'Saint Helena'],
+  ['SLB', 'SB', 'Solomon Islands'],
+  ['SLE', 'SL', 'Sierra Leone'],
+  ['SLV', 'SV', 'El Salvador'],
+  ['SMR', 'SM', 'San Marino'],
+  ['SOL', '', 'Somaliland'],
+  ['SOM', 'SO', 'Somalia'],
+  ['SPM', 'PM', 'Saint Pierre and Miquelon'],
+  ['SRB', 'RS', 'Serbia'],
+  ['STP', 'ST', 'Sao Tome and Principe'],
+  ['SUR', 'SR', 'Suriname'],
+  ['SVK', 'SK', 'Slovakia'],
+  ['SVN', 'SI', 'Slovenia'],
+  ['SWE', 'SE', 'Sweden'],
+  ['SWZ', 'SZ', 'Eswatini'],
+  ['SXM', 'SX', 'Sint Maarten'],
+  ['SYC', 'SC', 'Seychelles'],
+  ['SYR', 'SY', 'Syria'],
+  ['TCA', 'TC', 'Turks and Caicos Islands'],
+  ['TCD', 'TD', 'Chad'],
+  ['TGO', 'TG', 'Togo'],
+  ['THA', 'TH', 'Thailand'],
+  ['TJK', 'TJ', 'Tajikistan'],
+  ['TKM', 'TM', 'Turkmenistan'],
+  ['TLS', 'TL', 'Timor-Leste'],
+  ['TON', 'TO', 'Tonga'],
+  ['TTO', 'TT', 'Trinidad and Tobago'],
+  ['TUN', 'TN', 'Tunisia'],
+  ['TUR', 'TR', 'Turkey'],
+  ['TUV', 'TV', 'Tuvalu'],
+  ['TWN', 'TW', 'Taiwan'],
+  ['TZA', 'TZ', 'Tanzania'],
+  ['UGA', 'UG', 'Uganda'],
+  ['UKR', 'UA', 'Ukraine'],
+  ['URY', 'UY', 'Uruguay'],
+  ['USA', 'US', 'United States of America'],
+  ['UZB', 'UZ', 'Uzbekistan'],
+  ['VAT', 'VA', 'Vatican'],
+  ['VCT', 'VC', 'Saint Vincent and the Grenadines'],
+  ['VEN', 'VE', 'Venezuela'],
+  ['VGB', 'VG', 'British Virgin Islands'],
+  ['VIR', 'VI', 'United States Virgin Islands'],
+  ['VNM', 'VN', 'Vietnam'],
+  ['VUT', 'VU', 'Vanuatu'],
+  ['WLF', 'WF', 'Wallis and Futuna Is.'],
+  ['WSM', 'WS', 'Samoa'],
+  ['YEM', 'YE', 'Yemen'],
+  ['ZAF', 'ZA', 'South Africa'],
+  ['ZMB', 'ZM', 'Zambia'],
+  ['ZWE', 'ZW', 'Zimbabwe'],
+]
+
+/** Common spellings + Indonesian names -> ISO3. Keys are matched
+ * after normalizePlace (diacritics/punctuation folded, "st" ->
+ * "saint"), so write them plain. */
+const COUNTRY_ALIASES: Record<string, string> = {
+  'usa': 'USA', 'united states': 'USA', 'america': 'USA',
+  'uk': 'GBR', 'great britain': 'GBR', 'england': 'GBR', 'inggris': 'GBR',
+  'uae': 'ARE', 'emirates': 'ARE', 'uni emirat arab': 'ARE',
+  'korea': 'KOR', 'south korea': 'KOR', 'korea selatan': 'KOR',
+  'north korea': 'PRK', 'korea utara': 'PRK',
+  'viet nam': 'VNM', 'syria': 'SYR', 'bolivia': 'BOL', 'venezuela': 'VEN',
+  'moldova': 'MDA', 'tanzania': 'TZA', 'brunei': 'BRN', 'palestine': 'PSX',
+  'czech republic': 'CZE', 'ivory coast': 'CIV', 'cote divoire': 'CIV',
+  'congo': 'COG', 'dr congo': 'COD', 'democratic republic of congo': 'COD',
+  'holland': 'NLD', 'burma': 'MMR', 'swaziland': 'SWZ',
+  'macedonia': 'MKD', 'bosnia': 'BIH', 'bosnia and herzegovina': 'BIH',
+  'cape verde': 'CPV', 'east timor': 'TLS', 'vatican city': 'VAT',
+  'holy see': 'VAT', 'micronesia': 'FSM', 'falkland islands': 'FLK',
+  'turkiye': 'TUR', 'russia': 'RUS', 'iran': 'IRN', 'laos': 'LAO',
+  'antigua and barb': 'ATG', 'ashmore and cartier is': 'ATC',
+  'bosnia and herz': 'BIH', 'br indian ocean ter': 'IOT',
+  'british virgin is': 'VGB', 'cayman is': 'CYM', 'central african rep': 'CAF',
+  'cook is': 'COK', 'dem rep congo': 'COD', 'dominican rep': 'DOM',
+  'eq guinea': 'GNQ', 'faeroe is': 'FRO', 'falkland is': 'FLK',
+  'fr polynesia': 'PYF', 'fr s antarctic lands': 'ATF',
+  'heard i and mcdonald is': 'HMD', 'marshall is': 'MHL',
+  'n cyprus': 'CYN', 'n mariana is': 'MNP', 's geo and the is': 'SGS',
+  's sudan': 'SDS', 'solomon is': 'SLB', 'turks and caicos is': 'TCA',
+  'us virgin is': 'VIR', 'w sahara': 'SAH', 'eswatini': 'SWZ',
+  'singapura': 'SGP', 'filipina': 'PHL', 'kamboja': 'KHM',
+  'tiongkok': 'CHN', 'jepang': 'JPN', 'amerika serikat': 'USA',
+  'kanada': 'CAN', 'meksiko': 'MEX', 'brasil': 'BRA', 'prancis': 'FRA',
+  'jerman': 'DEU', 'spanyol': 'ESP', 'italia': 'ITA', 'belanda': 'NLD',
+  'belgia': 'BEL', 'swiss': 'CHE', 'polandia': 'POL', 'swedia': 'SWE',
+  'norwegia': 'NOR', 'finlandia': 'FIN', 'islandia': 'ISL',
+  'yunani': 'GRC', 'turki': 'TUR', 'rusia': 'RUS', 'ukraina': 'UKR',
+  'selandia baru': 'NZL', 'afrika selatan': 'ZAF', 'mesir': 'EGY',
+  'maroko': 'MAR', 'arab saudi': 'SAU', 'irak': 'IRQ',
+}
+
+const BY_CODE = new Map<string, { code: string; name: string }>()
+const BY_NAME = new Map<string, { code: string; name: string }>()
+for (const [code, iso2, name] of COUNTRIES) {
+  const entry = { code, name }
+  BY_CODE.set(code, entry)
+  if (iso2) BY_CODE.set(iso2, entry)
+  BY_NAME.set(normalizePlace(name), entry)
+}
+for (const [alias, code] of Object.entries(COUNTRY_ALIASES)) {
+  const entry = BY_CODE.get(code)
+  if (entry) BY_NAME.set(normalizePlace(alias), entry)
+}
+
+export interface CountryMatch { code: string; name: string }
+
+/** Resolve a category label to a country by ISO3 code, ISO2 code,
+ * plain name or common alias — the only country matcher any geo
+ * render may use. "IRQ", "IQ" and "Iraq" all resolve to Iraq;
+ * "AZE", "AZ" and "Azerbaijan" to Azerbaijan. */
+export function resolveCountry(label: string): CountryMatch | null {
+  const t = String(label).trim()
+  if (!t) return null
+  return BY_CODE.get(t.toUpperCase()) ?? BY_NAME.get(normalizePlace(t)) ?? null
+}
+
+export function isCountryLabel(label: string): boolean {
+  return resolveCountry(label) !== null
+}
+
+/** Plain country name for a code or label ("IRQ" -> "Iraq"), so a
+ * fallback never has to print the raw code as a tile label. */
+export function countryName(labelOrCode: string): string | null {
+  return resolveCountry(labelOrCode)?.name ?? null
+}
+
+export interface GeoDetection {
+  total: number
+  countryMatched: number
+  /** Rows geocoded as places (cities); null while places load. */
+  placeMatched: number | null
+  matched: number
+  /** At least half the categories resolve (geoCoverage). */
+  geographic: boolean
+  /** Country rows alone are below half and places have not loaded
+   * yet, so the verdict can still flip: show the map skeleton,
+   * never the fallback list or code tiles. */
+  pending: boolean
+}
+
+/** The one geographic verdict for filled map / choropleth / both
+ * globes, island and SVG alike. Callers that can geocode cities
+ * pass placeMatched once places.tsv lands (null while pending);
+ * synchronous callers omit it and judge on countries alone. */
+export function detectGeo(
+  labels: readonly string[],
+  placeMatched?: number | null,
+): GeoDetection {
+  const total = labels.length
+  const countryMatched = labels.filter((l) => isCountryLabel(String(l))).length
+  const places = placeMatched === undefined ? 0 : placeMatched
+  const matched = countryMatched + (places ?? 0)
+  const geographic = geoCoverage(total, matched)
+  const pending = !geographic && places === null && total > countryMatched
+  return { total, countryMatched, placeMatched: places, matched, geographic, pending }
+}
+
+/** Wrap a short note on word boundaries so it reads whole instead
+ * of ellipsising mid-word ("Categories are not geographic, so no
+ * map is dra…"). Estimated glyph width 0.58em, as elsewhere. */
+export function wrapGeoNote(note: string, maxWidth: number, fontSize = 10): string[] {
+  const maxChars = Math.max(8, Math.floor(maxWidth / (fontSize * 0.58)))
+  if (note.length <= maxChars) return [note]
+  const lines: string[] = []
+  let cur = ''
+  for (const word of note.split(/\s+/).filter(Boolean)) {
+    if (cur && cur.length + 1 + word.length > maxChars) {
+      lines.push(cur)
+      cur = word
+    } else {
+      cur = cur ? `${cur} ${word}` : word
+    }
+  }
+  if (cur) lines.push(cur)
+  return lines
+}
+
+/** Label opacity by angular distance from the view centre: full to
+ * 72°, fading to hidden at 82° — near the limb orthographic
+ * compression stacks labels that are far apart on the sphere, and a
+ * back-hemisphere label must never show through. Flat view (no clip)
+ * is always full. */
+export function globeLabelOpacity(distanceDeg: number, clipAngle: number | null): number {
+  if (clipAngle === null) return 1
+  const limit = Math.min(clipAngle, 82)
+  if (distanceDeg >= limit) return 0
+  const fadeFrom = Math.min(72, limit - 8)
+  if (distanceDeg <= fadeFrom) return 1
+  return (limit - distanceDeg) / (limit - fadeFrom)
+}
+
+export interface GlobeLabelCandidate {
+  key: string
+  text: string
+  value: number
+  /** Screen position of the marker this frame (projection output). */
+  x: number
+  y: number
+  /** False on the back hemisphere / past the label horizon. */
+  visible: boolean
+}
+
+export interface PlacedGlobeLabel { x: number; y: number; anchor: 'start' | 'end'; box: LabelBox }
+
+/** How many globe labels a tile can carry: small cards get few,
+ * catalog-size tiles more. Never a fixed top-5 on every surface. */
+export function globeLabelCap(width: number, height: number): number {
+  if (width < 200 || height < 150) return 2
+  if (width < 380 || height < 260) return 3
+  if (width < 680) return 5
+  return 7
+}
+
+/**
+ * Per-frame screen-space globe label declutter. The static
+ * globeLabelIndices selection could not see rotation: labels kept
+ * for the initial centre stacked as the globe auto-rotated (screen
+ * distance shrinks near the limb) and labels for places rotating
+ * into view never appeared. This runs on projected positions each
+ * frame: greedy by |value| (labels shown last frame get a priority
+ * boost so rotation does not flicker between near-equal rivals),
+ * box collision in pixels with E/W/NE/NW/SE/SW anchors, tile-size
+ * cap, back-hemisphere candidates skipped. Returns placements by key.
+ */
+export function globeScreenLabels(
+  candidates: GlobeLabelCandidate[],
+  width: number,
+  height: number,
+  opts: { max?: number; fontSize?: number; previous?: ReadonlySet<string> } = {},
+): Map<string, PlacedGlobeLabel> {
+  const fontSize = opts.fontSize ?? 11
+  const max = opts.max ?? globeLabelCap(width, height)
+  const out = new Map<string, PlacedGlobeLabel>()
+  if (max <= 0 || width <= 0 || height <= 0) return out
+  const placed: LabelBox[] = []
+  const sorted = candidates
+    .filter((c) => c.visible && Number.isFinite(c.x) && Number.isFinite(c.y))
+    .sort((a, b) => {
+      const pa = Math.abs(a.value) * (opts.previous?.has(a.key) ? 1.3 : 1)
+      const pb = Math.abs(b.value) * (opts.previous?.has(b.key) ? 1.3 : 1)
+      return pb - pa || a.key.localeCompare(b.key)
+    })
+  for (const c of sorted) {
+    if (out.size >= max) break
+    const w = c.text.length * fontSize * 0.58 + 4
+    const h = fontSize + 3
+    const tries: { x: number; y: number; anchor: 'start' | 'end' }[] = [
+      { x: c.x + 8, y: c.y - h / 2, anchor: 'start' },
+      { x: c.x - 8 - w, y: c.y - h / 2, anchor: 'end' },
+      { x: c.x + 8, y: c.y - h - 5, anchor: 'start' },
+      { x: c.x - 8 - w, y: c.y - h - 5, anchor: 'end' },
+      { x: c.x + 8, y: c.y + 5, anchor: 'start' },
+      { x: c.x - 8 - w, y: c.y + 5, anchor: 'end' },
+    ]
+    for (const t of tries) {
+      const box = { x: t.x, y: t.y, w, h }
+      if (box.x < 2 || box.y < 2 || box.x + w > width - 2 || box.y + h > height - 2) continue
+      // 2px breathing room: touching boxes read as one stacked label.
+      if (placed.some((p) => box.x < p.x + p.w + 2 && box.x + w + 2 > p.x
+        && box.y < p.y + p.h + 2 && box.y + h + 2 > p.y)) continue
+      // A pin sitting on the letters reads as overlap too (FMCG
+      // cluster: Azerbaijan/Kuwait pins over Turkey/Iraq text).
+      if (sorted.some((o) => o.key !== c.key
+        && o.x > box.x - 4 && o.x < box.x + w + 4
+        && o.y > box.y - 4 && o.y < box.y + h + 4)) continue
+      placed.push(box)
+      out.set(c.key, { x: t.anchor === 'start' ? box.x : box.x + w, y: box.y + h - 3, anchor: t.anchor, box })
+      break
+    }
+  }
+  return out
+}

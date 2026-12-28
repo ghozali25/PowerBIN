@@ -593,7 +593,11 @@ test('bklit gate: islands only when every category and measure is drawn', () => 
   const bklitSvg = renderAnimated('globebklit', countries, { width: 420, height: 300, title: 'Sales by country' })
   assert.ok(!bklitSvg.includes('pin-head'), 'Bklit globe SVG: no orange pins')
   assert.ok(bklitFits('globebklit', chartData('Region,Sales\nWest,60\nEast,40\n')), 'globe island lists unplaced labels instead of an empty sphere')
-  assert.ok(!bklitFits('choropleth', two), 'months are not countries')
+  // Round-11: choropleth shares the globe gate — the island runs
+  // detectGeo (countries + geocoded cities) and lists non-geo
+  // categories honestly, instead of a country-only gate here that
+  // disagreed with the globe for the same field.
+  assert.ok(bklitFits('choropleth', two), 'choropleth island decides geographic vs list')
   assert.ok(bklitFits('globebklit', chartData('Country,Sales,Qty\nIndonesia,100,5\n')), 'globe tooltip lists every measure')
   // Negative slices are filtered out of share islands.
   assert.ok(!bklitFits('pie', chartData('Cat,Sales\nA,-5\nB,10\n')))

@@ -361,7 +361,11 @@
     try {
       const dto = await run(() => backend.renderPage(key.reportId, key.pageId), true)
       if (mine !== loadSeq) return
-      if (!dto && attempt === 0) {
+      // A newer load queued behind this one: painting this render
+      // would show a superseded frame (and refetch every animated
+      // visual) only for the trailing load to repaint over it.
+      if (dto && loadGate.hasTrailing(key)) return
+      if (!dto && attempt === 0 && !loadGate.hasTrailing(key)) {
         // Superseded by a render that itself returned no page (an unchanged
         // click): nothing newer will repaint, so render once more instead
         // of leaving the pre-edit canvas stale until the next interaction.
