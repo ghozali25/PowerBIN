@@ -35,10 +35,6 @@ sekeliling kanvas.
 
 ![PowerBIN report editor with Filters, Visualizations and Data panes](docs/images/powerbin-editor.png)
 
-**Globe chart** — plain country names, pins and the Facing Viewer panel.
-**Chart globe** — nama negara polos, pin dan panel Facing Viewer.
-
-![PowerBIN globe chart with country labels and Facing Viewer panel](docs/images/powerbin-globe.png)
 
 ## Get started
 
@@ -65,10 +61,6 @@ command registry. It serves:
 - **upload/publish**: post a PBIX/PBIT file with a slug and title and it
   gets its own `/d/<slug>` URL (the landing page has a form for this);
 - the full app at `/app` for opening your own file in the browser.
-
-The bundled Acme Outfitters sample is published by default at
-`/d/acme-outfitters`. A public instance runs at
-[powerbin.hiddenlab.me](https://powerbin.hiddenlab.me).
 
 ```sh
 cd app && npm ci && npm run build && cd ..
@@ -103,14 +95,6 @@ hostname. Configuration is via `POWERBIN_BIND`, `POWERBIN_DATA_DIR`,
 data/sample dirs and writes to the data dir, but treat a public instance
 as a demo, not a vault.
 
-CI runs on every push to `main` (fmt, clippy, tests on Linux/macOS/Windows,
-app build, cargo-deny) and is currently green.
-
-## Status
-
-PowerBIN is mainly a **viewer** today, with a growing set of undoable
-edits saved back to PBIP projects. Advanced modeling, most of the Format
-pane and Power Query editing are not there yet.
 
 ## Update Docker
 ```sh
