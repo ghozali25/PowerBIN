@@ -1785,7 +1785,9 @@ function GlobeFacingPanel({ entries, format, compact, layout: layoutProp }: {
     panelMaxHeight: Math.min(
       baseLayout.panelMaxHeight,
       panel ? 40 + panel.rows.length * 21 : baseLayout.panelMaxHeight,
-      height > 0 ? Math.max(72, height - 88) : baseLayout.panelMaxHeight,
+      // Clear of the zoom controls only (~44px top): h-88 left
+      // a 79px panel on the default card (1.5 rows, clipped).
+      height > 0 ? Math.max(72, height - 52) : baseLayout.panelMaxHeight,
     ),
   };
   const mode = layout.mode;
@@ -1824,11 +1826,16 @@ function GlobeFacingPanel({ entries, format, compact, layout: layoutProp }: {
           padding: compact ? "2px 7px" : "4px 10px", cursor: "pointer",
           fontSize: compact ? 9 : 10, fontWeight: 700, letterSpacing: ".04em",
           textTransform: "uppercase", color: "var(--chart-label)",
-          boxSizing: "border-box", maxWidth: "calc(100% - 16px)",
-          whiteSpace: "nowrap", overflow: "hidden",
+          boxSizing: "border-box",
+          // Chip stays a chip: the full "United States of
+          // America" made it 252px (70% of a 360px card),
+          // covering the globe and legend. Cap at ~62% and
+          // truncate the label to what that leaves.
+          maxWidth: width > 0 ? Math.min(width * 0.62, width - 16) : "calc(100% - 16px)",
+          whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
         }}
       >Facing viewer{panel.rows[0]
-        ? ` · ${trunc(panel.rows[0].label, width > 0 ? Math.max(14, Math.floor((width - 175) / 6.2)) : 18)} ${format(panel.rows[0].value)}` : ""}</button>
+        ? ` · ${trunc(panel.rows[0].label, width > 0 ? Math.max(6, Math.floor((width * 0.62 - 150) / 6.2)) : 18)} ${format(panel.rows[0].value)}` : ""}</button>
     );
   }
   return (
@@ -1854,7 +1861,10 @@ function GlobeFacingPanel({ entries, format, compact, layout: layoutProp }: {
         marginBottom: 2, position: "sticky", top: 0,
         background: "inherit",
       }}>
-        <span style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>{panel.title} · {panel.rows.length}</span>
+        <span style={{
+          flex: 1, minWidth: 0, whiteSpace: "nowrap",
+          overflow: "hidden", textOverflow: "ellipsis",
+        }}>{panel.title}{layout.panelWidth >= 170 ? ` · ${panel.rows.length}` : ""}</span>
         <button type="button" aria-label="Hide facing viewer panel"
           title="Hide panel" onClick={() => { openTouched.current = true; setOpen(false); }}
           style={{
@@ -1864,27 +1874,46 @@ function GlobeFacingPanel({ entries, format, compact, layout: layoutProp }: {
             width: 20, height: 20, flex: "none", display: "grid", placeItems: "center",
           }}>×</button>
       </div>
-      {panel.rows.map((r, i) => (
+      {panel.rows.map((r, i) => {
+        // Highlight the flown-to row, not always the largest:
+        // clicking Canada centred Canada while the panel kept
+        // highlighting United States, so the fly-to read as
+        // "not centred / did not run".
+        const active = api.focusedKey ? api.focusedKey === r.key : i === 0;
+        return (
         <button
           key={r.key}
           type="button"
           title={`Fly to ${r.label}`}
-          onClick={() => { api.setView("globe"); api.focusPoint(r.coordinates, r.key); }}
+          aria-current={api.focusedKey === r.key || undefined}
+          onClick={() => {
+            api.setView("globe");
+            // Country rows frame the country (zoom 2.2); the
+            // marker zoom 4 filled the card with Canada's
+            // interior and the pin alone at centre. City rows
+            // keep the close marker zoom.
+            api.focusPoint(r.coordinates, r.key,
+              r.key.startsWith("place-") ? 4 : 2.2);
+          }}
           style={{
             display: "flex", alignItems: "baseline", gap: 6, width: "100%",
             textAlign: "left", padding: small ? "2px 5px" : "3px 5px", border: 0, borderRadius: 6,
             cursor: "pointer", color: "inherit", boxSizing: "border-box",
-            background: i === 0 ? "rgba(17,141,255,.14)" : "transparent",
-            fontWeight: i === 0 ? 700 : 600, fontSize: small ? 10.5 : 11, lineHeight: 1.35,
+            background: active ? "rgba(17,141,255,.14)" : "transparent",
+            fontWeight: active ? 700 : 600, fontSize: small ? 10.5 : 11, lineHeight: 1.35,
           }}
         >
           <span style={{
-            overflowWrap: "anywhere", lineHeight: 1.25,
-            minWidth: 0, flex: 1,
+            // One line per row: wrapping "United States of
+            // America:" doubled its row and clipped the rest
+            // of the list behind the panel scrollbar.
+            whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
+            lineHeight: 1.25, minWidth: 0, flex: 1,
           }}>{r.label}:</span>
           <span style={{ marginLeft: "auto", fontWeight: 700, flex: "none" }}>{format(r.value)}</span>
         </button>
-      ))}
+        );
+      })}
     </div>
   );
 }
@@ -2189,6 +2218,11 @@ function GlobeReal({ d, design, variant = "bklit" }: {
   const powerba = variant === "powerba" && design !== "Mono" && design !== "Glow";
   const { geo, error } = useWorld();
   const { ref, w, h } = useBox<HTMLDivElement>();
+  // Measured globe area (card minus header/legend/unmatched
+  // strips): fitting the sphere to an estimated height made
+  // the disc small and off-centre whenever the strips were
+  // taller than the estimate (two-line unmatched note).
+  const globeBox = useBox<HTMLDivElement>();
   // Small viewer/editor cards (Store map ~305x255): overlay chrome
   // (toggle, zoom, legend, facing chip) covered the sphere. Compact
   // mode shrinks the header/controls and moves the legend into a
@@ -2322,20 +2356,22 @@ function GlobeReal({ d, design, variant = "bklit" }: {
   // left of the panel zone so it never overflows the card or
   // runs under the panel/legend. Globe area = card minus the
   // counting header and, on small cards, the legend strip below.
-  const globeH = Math.max(80, (h || 320) - (small ? 22 : 38) - (small ? 42 : 0));
-  const chrome = globeChromeLayout(w || 430, globeH, {
+  const globeW = globeBox.w || w || 430;
+  const globeH = globeBox.h
+    || Math.max(80, (h || 320) - (small ? 22 : 38) - (small ? 42 : 0));
+  const chrome = globeChromeLayout(globeW, globeH, {
     contentWidth: Math.max(...facingPanelEntries.map(
       (e) => (e.label.length + fmtShort(d, 0, e.value).length) * 6.4 + 44), 148),
     rowCount: facingPanelEntries.length,
   });
-  const fit = globeFit(w || 430, globeH, {
+  const fit = globeFit(globeW, globeH, {
     reserveRight: chrome.reserveRight,
     reserveBottom: small ? 0 : 48,
   });
   return (
     <div ref={ref} style={{ ...fillBox, display: "flex", flexDirection: "column" }}>
       <CountHeader d={d} value={headValue} label={headLabel} compact={small} />
-      <div style={{
+      <div ref={globeBox.ref} style={{
         flex: 1, minHeight: 0, position: "relative",
         ...(glow ? { filter: "drop-shadow(0 0 10px rgba(56,189,248,0.35))" } : {}),
       }}>
@@ -2544,6 +2580,7 @@ function GlobeView({ d, design, variant = "bklit" }: {
   const powerba = variant === "powerba" && design !== "Mono" && design !== "Glow";
   const { geo, error } = useWorld();
   const { ref, w, h } = useBox<HTMLDivElement>();
+  const globeBox = useBox<HTMLDivElement>();
   const vals = useMemo(() => destValues(d), [d]);
   const ramp = design === "Mono" ? RAMPS.mono : design === "Glow" ? RAMPS.glow : RAMPS.blue;
   const glow = design === "Glow";
@@ -2561,19 +2598,20 @@ function GlobeView({ d, design, variant = "bklit" }: {
   // cards had neither, so the fixed offset clipped the disc on
   // tall tiles and the 224px panel covered ~40% of the globe.
   const small = h > 0 && (h < 560 || w < 760);
-  const globeH = Math.max(80, (h || 320) - (small ? 30 : 0));
-  const chrome = globeChromeLayout(w || 430, globeH, {
+  const globeW = globeBox.w || w || 430;
+  const globeH = globeBox.h || Math.max(80, (h || 320) - (small ? 30 : 0));
+  const chrome = globeChromeLayout(globeW, globeH, {
     contentWidth: Math.max(...markers.map(
       (m) => (m.label.length + compact(m.value).length) * 6.4 + 44), 148),
     rowCount: markers.length,
   });
-  const fit = globeFit(w || 430, globeH, {
+  const fit = globeFit(globeW, globeH, {
     reserveRight: chrome.reserveRight,
     reserveBottom: small ? 0 : 48,
   });
   return (
     <div ref={ref} style={{ ...fillBox, display: "flex", flexDirection: "column", ...(glow ? { filter: "drop-shadow(0 0 10px rgba(56,189,248,0.35))" } : {}) }}>
-      <div style={{ flex: 1, minHeight: 0, position: "relative" }}>
+      <div ref={globeBox.ref} style={{ flex: 1, minHeight: 0, position: "relative" }}>
       <GlobeChart
         data={geo}
         aspectRatio=""

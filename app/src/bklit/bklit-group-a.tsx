@@ -5,7 +5,7 @@
 import React from "react";
 import { compactValue } from "../lib/displayValue";
 import { barEnd, barPath } from "../lib/barGeometry";
-import { axisAssignment, clampLabelCentre, declutterLabels, textWidth, usesSecondaryAxis, type LabelBox } from "../lib/chartLayout";
+import { axisAssignment, clampLabelCentre, declutterLabels, textWidth, uniformLabelOrientation, usesSecondaryAxis, type LabelBox } from "../lib/chartLayout";
 import { curveLinear, curveMonotoneX, curveNatural, curveStep } from "d3-shape";
 import { AreaChart } from "./bklit-src/charts/area-chart";
 import { Area } from "./bklit-src/charts/area";
@@ -254,6 +254,13 @@ export function BarValueLabels({ keys, format, stackGap = 0, axisIds }: {
   keys: string[]; format: (series: number, value: number) => string; stackGap?: number; axisIds?: readonly string[];
 }) {
   const { rects, horizontal, stacked, innerWidth, innerHeight, margin } = useBarRects(keys, stackGap, axisIds);
+  // One orientation for the whole chart: per-bar rotation alternated
+  // horizontal/vertical labels across neighbouring bars.
+  const labelOrientation = stacked || horizontal ? "horizontal" : uniformLabelOrientation(
+    rects.filter((r) => r.value).map((r) => {
+      const fs = Math.max(8, Math.min(11, r.w * 0.62 + 4));
+      return textWidth(format(r.j, r.value), fs) <= r.w + 18;
+    }));
   const candidates: BarLabelCandidate[] = [];
   for (const r of rects) {
     // Zero segments (sparse store x category rows) drew a "$0.00"
@@ -294,7 +301,7 @@ export function BarValueLabels({ keys, format, stackGap = 0, axisIds }: {
         else x = -margin.left + 4 + est;
       }
       box = { x: anchor === "start" ? x : x - est, y: y - fontSize / 2, width: est, height: fontSize };
-    } else if (est > r.w + 18) {
+    } else if (labelOrientation === "vertical") {
       // Rotated label rising from the bar end; when it would leave
       // the top of the card, run it down inside the bar instead.
       rotate = -90;
@@ -549,7 +556,7 @@ function BarReal({ d, design }: { d: Data; design: string }) {
   const longestValue = Math.max(...rows.flatMap((row) => keys.map((k, j) => fmt(j, Number(row[k]) || 0).length)), 4);
   // Rotated category labels drop ~length*sin(32deg) below the plot:
   // reserve that band instead of clipping them at the card edge.
-  const bottomMargin = Math.round(Math.min(116, Math.max(58, 20 + longestLabel * 6.4 * 0.53)));
+  const bottomMargin = Math.round(Math.min(140, Math.max(58, 20 + longestLabel * 6.4 * 0.53)));
   const patternId = `bar-pattern-${d.__uid ?? 0}`;
   const pattern = has("pattern", "stripe", "hatch", "dots") && seriesCount === 1;
   const glow = has("glow", "neon", "gradient");
@@ -584,7 +591,7 @@ function BarReal({ d, design }: { d: Data; design: string }) {
             stackGap={stackGap}
             barGap={rows.length > 24 ? 0.12 : 0.2}
             margin={horizontal
-              ? { top: secondary ? 34 : 10, right: Math.min(120, Math.max(52, longestValue * 6.4 + 14)), bottom: 28, left: Math.min(170, Math.max(64, longestLabel * 6.2 + 12)) }
+              ? { top: secondary ? 34 : 10, right: Math.min(120, Math.max(52, longestValue * 6.4 + 14)), bottom: 28, left: Math.min(200, Math.max(64, longestLabel * 6.2 + 12)) }
               : { top: 30, right: secondary ? 56 : 20, bottom: bottomMargin, left: secondary ? 58 : 20 }}
           >
             {pattern && <PatternPreset id={patternId} preset="diagonal-up" color={C[3]} opacity={0.85} />}
@@ -680,7 +687,7 @@ function renderBar(d: Data, design: string): React.ReactNode {
         margin={
           horizontal
             ? { top: 12, right: 32, bottom: 28, left: Math.min(170, Math.max(96, Math.max(...rows.map((r) => r.fullName.length), 4) * 6.2 + 12)) }
-            : { top: 16, right: 28, bottom: Math.round(Math.min(116, Math.max(58, 20 + Math.max(...rows.map((r) => r.fullName.length), 4) * 6.4 * 0.53))), left: 58 }
+            : { top: 16, right: 28, bottom: Math.round(Math.min(140, Math.max(58, 20 + Math.max(...rows.map((r) => r.fullName.length), 4) * 6.4 * 0.53))), left: 58 }
         }
       >
         {pattern && (
