@@ -1,7 +1,8 @@
+/// <reference types="vite/client" />
 // Shell types shared by the title bar, ribbon, panes and views.
 
-import type { IconName } from './icons'
-import type { ReportThemeDto } from './bindings'
+import type { IconName } from './icons.js'
+import type { ReportThemeDto } from './bindings.js'
 
 export { resetPaneScroll, type ScrollableLike } from './paneScroll.ts'
 
@@ -10,6 +11,57 @@ export type ViewId = 'report' | 'table' | 'model' | 'dax' | 'tmdl'
 
 /** View → Page view, plus a custom zoom from the status bar slider. */
 export type ZoomMode = 'fitPage' | 'fitWidth' | 'actual' | 'custom'
+
+/** A zoom the user picked: the Page view mode, plus the percent a
+ *  custom zoom uses. */
+export interface ZoomChoice {
+  mode: ZoomMode
+  percent: number
+}
+
+/** A document with no saved zoom choice opens at Actual size (100%),
+ *  never fitted to the window: the page's saved `displayOption`
+ *  (usually FitToPage) shrank a 1280px page to ~51% in a typical
+ *  canvas, which reads as a broken, half-size report. Fit stays one
+ *  click away (View → Page view, the status bar fit button). */
+export const DEFAULT_ZOOM_CHOICE: ZoomChoice = { mode: 'actual', percent: 100 }
+
+const ZOOM_MODES: ZoomMode[] = ['fitPage', 'fitWidth', 'actual', 'custom']
+
+/** The saved zoom choice for a document, or `null` when none was saved
+ *  (or the saved value is not a choice this build understands). The
+ *  percent is clamped to the status bar slider's range. */
+export function parseZoomChoice(json: string | null): ZoomChoice | null {
+  if (!json) return null
+  try {
+    const value = JSON.parse(json) as Partial<ZoomChoice>
+    if (!value.mode || !ZOOM_MODES.includes(value.mode)) return null
+    const percent = typeof value.percent === 'number' && Number.isFinite(value.percent)
+      ? Math.max(10, Math.min(400, value.percent))
+      : 100
+    return { mode: value.mode, percent }
+  } catch {
+    return null
+  }
+}
+
+/** The zoom a document opens with: the user's saved choice for it when
+ *  there is one, else Actual size (100%). New, opened and reloaded
+ *  documents all go through here. */
+export function zoomChoiceForDocument(savedJson: string | null): ZoomChoice {
+  return parseZoomChoice(savedJson) ?? { ...DEFAULT_ZOOM_CHOICE }
+}
+
+/** Storage key for a document's saved zoom choice, scoped like the
+ *  view restore (`publishedSlug ?? path`). `null` for a new, unsaved
+ *  document: its path is the bare name (`Untitled`), shared by every
+ *  new document, so a choice saved under it would leak into the next
+ *  blank report instead of that report opening at 100%. */
+export function zoomStorageKey(scope: string, kind: 'slug' | 'path' = 'path'): string | null {
+  if (!scope) return null
+  if (kind === 'path' && !/[\\/]/.test(scope) && !scope.includes('.')) return null
+  return `powerbin.zoom.${scope}`
+}
 
 /** Tooltip of every command PowerBIN does not implement. */
 export const NOT_AVAILABLE = 'Not available in PowerBIN (yet)'

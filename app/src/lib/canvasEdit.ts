@@ -603,6 +603,35 @@ export interface PageLayer {
  * mode keeps exactly the rendered set (the page's other visuals must
  * not reappear over it).
  */
+/**
+ * The render that may paint for the page on screen, or `null`. A page
+ * switch leaves the previous page's render in state until the load
+ * effect clears it; painting from it for that frame showed the old
+ * page's visuals (stale frame) over the new page. The template reads
+ * through this gate, so a render of another page never paints at all.
+ */
+export function shownRender<T extends { report: string; page: string }>(
+  rendered: T | null,
+  reportName: string,
+  pageName: string,
+): T | null {
+  return rendered && rendered.report === reportName && rendered.page === pageName ? rendered : null
+}
+
+/**
+ * Placeholder rects for the first paint of a page, from the document
+ * views (known synchronously, before the first backend render lands):
+ * one per visible top-level visual, so a reload shows the page's shape
+ * loading instead of a blank white page that the render then flashes
+ * over. Group children are skipped (their positions are group-relative,
+ * as in `canvasLayers`); the group container itself stands in.
+ */
+export function firstPaintPlaceholders(pageVisuals: PageLayer[]): Array<{ name: string; rect: VisualRect }> {
+  return pageVisuals
+    .filter((v) => !v.hidden && !v.parentGroup && v.position.width > 0 && v.position.height > 0)
+    .map((v) => ({ name: v.name, rect: { ...v.position } }))
+}
+
 export function canvasLayers(
   rendered: RenderedLayer[],
   pageVisuals: PageLayer[],
@@ -627,6 +656,30 @@ export function canvasLayers(
     })
   }
   return layers
+}
+
+/**
+ * Whether page chrome (keyboard focus targets, empty-visual
+ * placeholders, the selection outline) may show for `name`. In focus
+ * mode every other visual is hidden by the render, but chrome built
+ * from the page's visuals fell back to their original rectangles and
+ * painted focus outlines / placeholders / resize handles over the
+ * focused visual — and Tab could select and move a hidden visual.
+ */
+export function chromeVisible(name: string, focusVisual: string | null | undefined): boolean {
+  return !focusVisual || name === focusVisual
+}
+
+/**
+ * Scale for canvas chrome controls (visual header, slicer eraser/Apply,
+ * Back to report) at a page zoom. Positions are zoom-scaled page units
+ * but the controls were fixed CSS px, so at 60% zoom the header spilled
+ * past the visual's right edge and at 200% it shrank into the corner.
+ * Clamped so targets stay usable at both ends.
+ */
+export function chromeScale(zoom: number): number {
+  if (!Number.isFinite(zoom) || zoom <= 0) return 1
+  return Math.max(0.72, Math.min(1.8, zoom))
 }
 
 /**

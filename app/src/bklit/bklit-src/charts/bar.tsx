@@ -27,6 +27,7 @@ import {
 import { dataMorphTransition, transitionWithDelay } from "./motion-utils";
 import { useDrawnKeys } from "./use-drawn-keys";
 import { stackSegmentPosition } from "./y-domain-utils";
+import { barEnd, barPath, type BarEnd } from "../../../lib/barGeometry";
 
 type ScaleBand<Domain extends { toString(): string }> = D3ScaleBand<Domain>;
 
@@ -205,27 +206,6 @@ function barLayers({
   return layers;
 }
 
-/**
- * A bar box as Motion values. `attrX` / `attrY` animate the rect's x / y
- * attributes; plain `x` / `y` become a CSS translate, which also moves the
- * rect's user space, so a `userSpaceOnUse` fill laid over the bar's final box
- * (`dither`, or a `pattern`) would slide with it while the bar grows and snap
- * back when the static bar takes over.
- */
-function motionRect(rect: {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}) {
-  return {
-    attrX: rect.x,
-    attrY: rect.y,
-    width: rect.width,
-    height: rect.height,
-  };
-}
-
 /** A bar's box collapsed onto its grow origin (zero length). */
 function collapsedBarBox(bar: BarGeometry, isHorizontal: boolean) {
   return isHorizontal
@@ -257,7 +237,7 @@ interface AnimatedBarProps extends Omit<BarPaint, "fill"> {
   height: number;
   fill: string;
   rx: number;
-  ry: number;
+  end: BarEnd;
   index: number;
   isFaded: boolean;
   animationType: BarAnimationType;
@@ -287,7 +267,7 @@ function AnimatedBar({
   insideStroke,
   insideStrokeWidth,
   rx,
-  ry,
+  end,
   index,
   isFaded,
   animationType,
@@ -337,17 +317,18 @@ function AnimatedBar({
           key={`fade-${index}-${revealEpoch}`}
           transition={enterAnim}
         >
-          {layers.map((layer) => (
-            <rect
-              fill={layer.fill}
-              key={layer.key}
-              rx={Math.max(0, rx - layer.inset)}
-              ry={Math.max(0, ry - layer.inset)}
-              stroke={layer.stroke}
-              strokeWidth={layer.strokeWidth}
-              {...insetRect({ x, y, width, height }, layer.inset)}
-            />
-          ))}
+          {layers.map((layer) => {
+            const box = insetRect({ x, y, width, height }, layer.inset);
+            return (
+              <path
+                d={barPath(box.x, box.y, box.width, box.height, Math.max(0, rx - layer.inset), end, isHorizontal)}
+                fill={layer.fill}
+                key={layer.key}
+                stroke={layer.stroke}
+                strokeWidth={layer.strokeWidth}
+              />
+            );
+          })}
         </m.g>
         {label}
       </g>
@@ -366,19 +347,22 @@ function AnimatedBar({
       opacity={isFaded ? fadedOpacity : 1}
       style={{ transition: "opacity 0.15s ease-in-out" }}
     >
-      {layers.map((layer) => (
-        <m.rect
-          animate={motionRect(insetRect(target, layer.inset))}
-          fill={layer.fill}
-          initial={motionRect(insetRect(initial, layer.inset))}
-          key={`grow-${layer.key}-${index}-${revealEpoch}`}
-          rx={Math.max(0, rx - layer.inset)}
-          ry={Math.max(0, ry - layer.inset)}
-          stroke={layer.stroke}
-          strokeWidth={layer.strokeWidth}
-          transition={enterAnim}
-        />
-      ))}
+      {layers.map((layer) => {
+        const from = insetRect(initial, layer.inset);
+        const to = insetRect(target, layer.inset);
+        const r = Math.max(0, rx - layer.inset);
+        return (
+          <m.path
+            animate={{ d: barPath(to.x, to.y, to.width, to.height, r, end, isHorizontal) }}
+            fill={layer.fill}
+            initial={{ d: barPath(from.x, from.y, from.width, from.height, r, end, isHorizontal) }}
+            key={`grow-${layer.key}-${index}-${revealEpoch}`}
+            stroke={layer.stroke}
+            strokeWidth={layer.strokeWidth}
+            transition={enterAnim}
+          />
+        );
+      })}
       {label}
     </g>
   );
@@ -393,6 +377,8 @@ interface BarGeometry {
   width: number;
   height: number;
   rx: number;
+  end: BarEnd;
+  horizontal: boolean;
   growOrigin: number;
   /** Per-bar fill from `colorKey`. */
   fill?: string;
@@ -447,19 +433,20 @@ const StaticBar = memo(function StaticBar({
         {barLayers({ fill, pattern, insideStroke, insideStrokeWidth }).map(
           (layer) => {
             const rx = Math.max(0, geometry.rx - layer.inset);
+            const box = insetRect(geometry, layer.inset);
+            const d = barPath(box.x, box.y, box.width, box.height, rx, geometry.end, geometry.horizontal);
             if (morphTransition) {
+              const from = enterFrom ? insetRect(enterFrom, layer.inset) : null;
               return (
-                <m.rect
-                  animate={motionRect(insetRect(geometry, layer.inset))}
+                <m.path
+                  animate={{ d }}
                   fill={layer.fill}
                   initial={
-                    enterFrom
-                      ? motionRect(insetRect(enterFrom, layer.inset))
+                    from
+                      ? { d: barPath(from.x, from.y, from.width, from.height, rx, geometry.end, geometry.horizontal) }
                       : false
                   }
                   key={layer.key}
-                  rx={rx}
-                  ry={rx}
                   stroke={layer.stroke}
                   strokeWidth={layer.strokeWidth}
                   transition={morphTransition}
@@ -467,14 +454,12 @@ const StaticBar = memo(function StaticBar({
               );
             }
             return (
-              <rect
+              <path
+                d={d}
                 fill={layer.fill}
                 key={layer.key}
-                rx={rx}
-                ry={rx}
                 stroke={layer.stroke}
                 strokeWidth={layer.strokeWidth}
-                {...insetRect(geometry, layer.inset)}
               />
             );
           }
@@ -624,7 +609,10 @@ const BarInner = memo(function BarInner({
       return lineCap;
     }
     if (lineCap === "round" && barWidth) {
-      return Math.min(barWidth / 2, 8);
+      // A column, not a pill: a small value-end radius only (barPath
+      // rounds that end and clamps to the bar). The old barWidth/2
+      // radius on every corner made capsules floating off the axis.
+      return 4;
     }
     return 0;
   }, [lineCap, barWidth, perspective]);
@@ -640,7 +628,9 @@ const BarInner = memo(function BarInner({
     // - For non-stacked: always apply
     // - For stacked with gap: apply to all bars
     // - For stacked without gap: only apply to the last series
-    const applyRounding = !stacked || stackGap > 0 || isLastSeries;
+    // Only the outer stack segment rounds; inner segments stay square
+    // where they meet, gap or not (separated pills read as loose bars).
+    const applyRounding = !stacked || isLastSeries;
     const effectiveRx = applyRounding ? cornerRadius : 0;
     const isRange = Boolean(baseKey) && !stacked;
 
@@ -818,6 +808,7 @@ const BarInner = memo(function BarInner({
       }
       const rowFill = colorKey ? d[colorKey] : undefined;
 
+      const outer = !stacked || stackSegmentPosition(d, lineKeys, dataKey).isLast;
       result.push({
         // Use categoryValue as key since it's the unique identifier from data
         key: `bar-${categoryValue}`,
@@ -827,6 +818,10 @@ const BarInner = memo(function BarInner({
         width: barW,
         height: barHeight,
         rx: effectiveRx,
+        // Floating range bars round both ends; baseline bars only the
+        // value end, so the mark sits square on the axis.
+        end: isRange ? "both" : barEnd(value, isHorizontal, outer),
+        horizontal: isHorizontal,
         growOrigin,
         fill: typeof rowFill === "string" && rowFill ? rowFill : undefined,
         valueLabel,
@@ -979,7 +974,7 @@ const BarInner = memo(function BarInner({
               pattern={paint.pattern}
               revealEpoch={revealEpoch}
               rx={bar.rx}
-              ry={bar.rx}
+              end={bar.end}
               staggerDelay={calculatedStaggerDelay}
               valueLabel={bar.valueLabel}
               valueLabelClassName={valueLabelClassName}

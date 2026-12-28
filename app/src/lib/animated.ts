@@ -5,7 +5,8 @@
 // the visual, filters/slicers applied) — never dummy data. Convert changes
 // drawing only; fields, filters and cross-filter are untouched.
 import { axisCompactFormatter, compactValue } from './displayValue.ts'
-import { countryName, detectGeo, geoFallbackRows, isCountryLabel, wrapGeoNote } from './geo.ts'
+import { countryName, detectGeo, geoFallbackRows, isCountryLabel, quantileBuckets, wrapGeoNote } from './geo.ts'
+import { barEnd, barPath } from './barGeometry.ts'
 
 export { isCountryLabel }
 
@@ -77,7 +78,7 @@ export const ANIMATED_CHARTS: AnimatedChart[] = [
 /** Design variants per chart — PowerBA bklit-catalog DESIGNS + designs.html selectors. */
 export const ANIMATED_DESIGNS: Record<string, string[]> = {
   area: ['Gradient', 'Solid', 'Step', 'Dots', 'Glow', 'Minimal', 'Stacked', '100% Stacked'],
-  bar: ['Rounded', 'Sharp', 'Lollipop', 'Pattern', 'Horizontal', 'Stacked', 'Horizontal Stacked', 'Glow'],
+  bar: ['Rounded', 'Sharp', 'Lollipop', 'Pattern', 'Horizontal', 'Stacked', 'Horizontal Stacked', '100% Stacked', '100% Horizontal Stacked', 'Glow'],
   line: ['Smooth', 'Step', 'Dots', 'Dashed', 'Glow', 'Minimal'],
   composed: ['Bar + Line', 'Area + Line', 'Stacked Bar + Line', 'Dual Axis', 'Powerviz'],
   sparkline: ['Area', 'Line', 'Bars', 'Dots', 'Glow'],
@@ -243,6 +244,33 @@ export function animatedFor(visualType: string): string {
   if (t.includes('gauge')) return 'gauge'
   if (t.includes('text') || t.includes('shape') || t.includes('image') || t.includes('button') || t.includes('group')) return 'card'
   return 'bar'
+}
+
+/**
+ * The design that keeps a fidelity visual's identity in Animated style
+ * when the user picked none. Power BI's barChart/columnChart ARE the
+ * stacked charts (the gallery names them so) — mapping them to grouped
+ * bars, and 100% stacked to plain stacked, changed what the visual
+ * means, not just how it looks. Clustered stays grouped, donut stays
+ * donut, stacked/100% area keep their bands.
+ */
+export function defaultDesignFor(chartId: string, visualType: string): string | null {
+  if (chartId === 'bar') {
+    const horizontal = ['barChart', 'clusteredBarChart', 'stackedBarChart', 'hundredPercentStackedBarChart'].includes(visualType)
+    if (visualType.startsWith('hundredPercentStacked'))
+      return horizontal ? '100% Horizontal Stacked' : '100% Stacked'
+    if (['barChart', 'columnChart', 'stackedBarChart', 'stackedColumnChart'].includes(visualType))
+      return horizontal ? 'Horizontal Stacked' : 'Stacked'
+    return horizontal ? 'Horizontal' : null
+  }
+  if (chartId === 'pie' && visualType === 'donutChart') return 'Donut'
+  if (chartId === 'area') {
+    if (visualType === 'hundredPercentStackedAreaChart') return '100% Stacked'
+    if (visualType === 'stackedAreaChart') return 'Stacked'
+  }
+  if (chartId === 'composed' && visualType === 'lineStackedColumnComboChart')
+    return 'Stacked Bar + Line'
+  return null
 }
 
 /** Every fidelity visualType PowerBIN knows, for registry coverage tests. */
@@ -1719,21 +1747,33 @@ function wordcloudLayout(d: ChartData, w: number, h: number, top: number) {
 }
 
 /** Slicer pill layout shared by render + hover (short rectangles fit two
- * rows; values past the drawn pills are "+N more", never silent). */
-function slicerLayout(id: string, labels: string[], w: number, h: number, top: number, title: string | null) {
-  const presets = id === 'datepicker' ? ['Last 12M', 'Last 6M', 'Last 3M', 'All'] : labels.slice(0, 12).map(String)
+ * rows; values past the drawn pills are "+N more", never silent).
+ * The layout scales with the rectangle: pill height, font, gap and
+ * column count all grow with the card (focus mode / a large slicer used
+ * to keep 32px pills with 11px text in the top-left corner, capped at
+ * 3 columns and 12 values however big the visual was). */
+export function slicerLayout(id: string, labels: string[], w: number, h: number, top: number, title: string | null) {
+  const presets = id === 'datepicker' ? ['Last 12M', 'Last 6M', 'Last 3M', 'All'] : labels.map(String)
   const availH = Math.max(18, h - top - 6)
+  const scale = Math.max(0.85, Math.min(2.25, Math.min(w / 400, Math.max(availH, 60) / 240)))
+  const gap = Math.round(6 * scale * 10) / 10
+  const pad = Math.round(12 * Math.min(scale, 1.6) * 10) / 10
   const showLabel = !!title && availH >= 58
-  const labelH = showLabel ? 16 : 0
-  const footerH = id === 'slicerpanel' && availH >= 120 ? 18 : 0
+  const labelH = showLabel ? Math.round(16 * scale) : 0
+  const footerH = id === 'slicerpanel' && availH >= 120 ? Math.round(18 * scale) : 0
   const cols = id === 'datepicker' ? 4
     : availH < 58 ? Math.max(1, Math.min(presets.length, Math.max(Math.ceil(presets.length / 2), Math.floor((w - 16) / 72) || 1), Math.floor((w - 16) / 56) || 1))
-    : Math.max(1, Math.min(presets.length, Math.floor((w - 16) / 72) || 1, 3))
+    : Math.max(1, Math.min(presets.length, Math.floor((w - pad * 2 + gap) / (110 * scale + gap)) || 1))
   const rows = Math.max(1, Math.ceil(presets.length / cols))
-  const pillH = Math.max(12, Math.min(32, (availH - labelH - footerH - (rows - 1) * 6) / rows))
-  const shownCount = Math.min(presets.length, cols * Math.max(1, Math.floor((availH - labelH - footerH + 6) / (pillH + 6))))
-  const bw = (w - 24 - (cols - 1) * 6) / cols
-  return { presets, availH, showLabel, labelH, footerH, cols, pillH, shown: presets.slice(0, shownCount), bw }
+  const pillCap = Math.round(32 * scale)
+  const fillH = (availH - labelH - footerH - (rows - 1) * gap) / rows
+  // Pills keep a readable minimum in a tall card: extra values become
+  // "+N more" instead of 30 slivers squeezed to fit.
+  const pillH = Math.max(12, Math.min(pillCap, availH < 58 ? fillH : Math.max(fillH, 24 * scale)))
+  const font = Math.max(9, Math.min(11 * scale, pillH * 0.46))
+  const shownCount = Math.min(presets.length, cols * Math.max(1, Math.floor((availH - labelH - footerH + gap) / (pillH + gap))))
+  const bw = (w - pad * 2 - (cols - 1) * gap) / cols
+  return { presets, availH, scale, gap, pad, font, showLabel, labelH, footerH, cols, pillH, shown: presets.slice(0, shownCount), bw }
 }
 
 /** Calendar layout shared by render + hover. Day-dated labels get a real
@@ -1822,66 +1862,108 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
 
   switch (id) {
     case 'bar': case 'fx-glitch': {
-      const all = d.series.flatMap((sr) => sr.values)
-      const blo = Math.min(0, ...all), bhi = Math.max(0, ...all) || 1
+      // Identity: Stacked / 100% Stacked accumulate segments (the SVG
+      // fallback drew them grouped, so a stacked column changed meaning
+      // whenever the island could not run); percent segments are shares
+      // of the category total. A column rounds only its value end —
+      // Rounded more, Sharp square, default small — never a pill.
+      const percent = id === 'bar' && (DESIGN?.includes('100%') ?? false)
+      const stacked = id === 'bar' && d.series.length > 1 && ((DESIGN?.includes('Stacked') ?? false) || percent)
+      const radius = DESIGN === 'Sharp' ? 0 : DESIGN === 'Rounded' ? 8 : 4
+      const share = (v: number, i: number) => {
+        if (!percent) return v
+        const pos = d.series.reduce((sum, sr) => sum + Math.max(0, sr.values[i] ?? 0), 0)
+        const neg = d.series.reduce((sum, sr) => sum + Math.min(0, sr.values[i] ?? 0), 0)
+        return v > 0 && pos ? (v / pos) * 100 : v < 0 && neg ? (v / Math.abs(neg)) * 100 : 0
+      }
+      const drawn = d.series.map((sr) => sr.values.map((v, i) => share(v, i)))
+      const totals = labels.map((_, i) => ({
+        pos: drawn.reduce((sum, sr) => sum + Math.max(0, sr[i] ?? 0), 0),
+        neg: drawn.reduce((sum, sr) => sum + Math.min(0, sr[i] ?? 0), 0),
+      }))
+      const all = drawn.flat()
+      const blo = stacked ? Math.min(0, ...totals.map((t) => t.neg)) : Math.min(0, ...all)
+      const bhi = (stacked ? Math.max(0, ...totals.map((t) => t.pos)) : Math.max(0, ...all)) || 1
+      const outerOf = (si: number, i: number, v: number) =>
+        !stacked || !d.series.some((sr, sj) => sj > si && Math.sign(sr.values[i] ?? 0) === Math.sign(v) && (sr.values[i] ?? 0) !== 0)
+      const labelOf = (name: string, v: number, i: number) =>
+        percent ? `${Math.round(share(v, i) * 10) / 10}%` : fmtSeries(name, v)
       if (DESIGN?.includes('Horizontal') && id === 'bar') {
-        // Dimension on the y axis, one grouped bar per measure: a
-        // horizontal visual keeps its orientation and every measure.
+        // Dimension on the y axis; grouped bars per measure, or one
+        // stacked bar per category when the design says so.
         const multi = d.series.length > 1
-        const rowH = Math.max(15, d.series.length * 10 + 4)
+        const rowH = stacked ? 15 : Math.max(15, d.series.length * 10 + 4)
         const shown = Math.min(vals.length, Math.max(1, Math.floor((h - top - 34) / rowH)))
         const startY = top + 8 + (multi ? 16 : 0)
         const rh = Math.max(rowH, (h - startY - 26) / Math.max(shown, 1))
         const lx = Math.min(118, Math.max(64, w * 0.3)), tw = Math.max(20, w - lx - 62)
-        const x0 = lx + (tw * (0 - blo)) / (bhi - blo || 1)
-        const bh = Math.max(3, (rh - 6) / d.series.length)
+        const xOf = (v: number) => lx + (tw * (v - blo)) / (bhi - blo || 1)
+        const x0 = xOf(0)
+        const bh = stacked ? Math.max(3, rh - 6) : Math.max(3, (rh - 6) / d.series.length)
         // Narrow card: 3 long tick labels ("$-614.6K $154.6K $923.8K")
         // overlapped; two end ticks stay readable.
         const tickN = tw < 220 ? 2 : tw < 340 ? 3 : 5
         const ticks = Array.from({ length: tickN }, (_, i) => {
           const v = blo + ((bhi - blo) * i) / (tickN - 1)
-          const x = lx + (tw * (v - blo)) / (bhi - blo || 1)
+          const x = xOf(v)
           const anchor = i === 0 ? 'start' : i === tickN - 1 ? 'end' : 'middle'
-          return `<line x1="${x}" y1="${startY}" x2="${x}" y2="${startY + shown * rh}" stroke="rgba(23,63,95,.1)"/><text x="${x}" y="${h - 7}" text-anchor="${anchor}" class="l">${esc(fmtAxisSeries(d.series[0]?.name, Math.max(Math.abs(blo), Math.abs(bhi)))(v))}</text>`
+          const tick = percent ? `${Math.round(v)}%` : fmtAxisSeries(d.series[0]?.name, Math.max(Math.abs(blo), Math.abs(bhi)))(v)
+          return `<line x1="${x}" y1="${startY}" x2="${x}" y2="${startY + shown * rh}" stroke="rgba(23,63,95,.1)"/><text x="${x}" y="${h - 7}" text-anchor="${anchor}" class="l">${esc(tick)}</text>`
         }).join('')
         return seriesLegend(d.series.map((sr) => sr.name), PAL, w, top + 10) + ticks + labels.slice(0, shown).map((lab, i) => {
           const y = startY + i * rh
+          let posAcc = 0, negAcc = 0
           const bars = d.series.map((sr, si) => {
             const v = sr.values[i] ?? 0
-            const x1 = lx + (tw * (v - blo)) / (bhi - blo || 1)
-            const by = y + 3 + si * bh
+            const dv = drawn[si][i] ?? 0
+            const from = stacked ? (dv >= 0 ? posAcc : negAcc) : 0
+            if (stacked) { if (dv >= 0) posAcc += dv; else negAcc += dv }
+            const xa = xOf(from), xb = xOf(from + dv)
+            const by = stacked ? y + 3 : y + 3 + si * bh
             // A tiny non-zero bar gets a 3px minimum width, dashed so
             // the marker is visibly not to scale (Apparel $106.20 next
-            // to $112.1K drew nothing at all).
-            const rawW = Math.abs(x1 - x0)
-            const minMark = v !== 0 && rawW < 3
-            const label = `<text class="bar-label" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" data-format="${esc(fmtStringFor(sr.name, v))}" x="${Math.min(w - 8, Math.max(x0, x1) + (minMark ? 8 : 5))}" y="${by + bh / 2 + 3}">${esc(fmtSeries(sr.name, v))}</text>`
-            return `<rect class="fade datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}"${minMark ? ' data-min="1"' : ''} x="${v >= 0 ? x0 : x0 - Math.max(3, rawW)}" y="${by}" width="${v === 0 ? Math.max(2, rawW) : Math.max(3, rawW)}" height="${Math.max(2, bh - 2)}" rx="4" fill="url(#${GRAD}${(multi ? si : i) % 10})"${minMark ? ' stroke="#0b2a4a" stroke-width="1" stroke-dasharray="2 1.5"' : ''}><title>${esc(String(lab))} · ${esc(sr.name)}: ${fmtSeries(sr.name, v)}${minMark ? ' (minimum visible width, not to scale)' : ''}</title></rect>${label}`
+            // to $112.1K drew nothing at all). Stacked segments keep
+            // their true width: a minimum would break the total.
+            const rawW = Math.abs(xb - xa)
+            const minMark = !stacked && v !== 0 && rawW < 3
+            const bw2 = stacked ? rawW : v === 0 ? Math.max(2, rawW) : Math.max(3, rawW)
+            const bx = stacked ? Math.min(xa, xb) : v >= 0 ? x0 : x0 - bw2
+            const label = stacked
+              ? (bw2 >= 30 && bh >= 12 ? `<text class="bar-label" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${percent ? share(v, i) : v}" data-format="${percent ? '0.0"%"' : esc(fmtStringFor(sr.name, v))}" x="${bx + bw2 / 2}" y="${by + bh / 2 + 3}" text-anchor="middle">${esc(labelOf(sr.name, v, i))}</text>` : '')
+              : `<text class="bar-label" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${percent ? share(v, i) : v}" data-format="${percent ? '0.0"%"' : esc(fmtStringFor(sr.name, v))}" x="${Math.min(w - 8, Math.max(x0, xb) + (minMark ? 8 : 5))}" y="${by + bh / 2 + 3}">${esc(labelOf(sr.name, v, i))}</text>`
+            return `<path class="fade datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}"${minMark ? ' data-min="1"' : ''} d="${barPath(bx, by, bw2, Math.max(2, bh - 2), radius, barEnd(v, true, outerOf(si, i, v)), true)}" fill="url(#${GRAD}${(multi ? si : i) % 10})"${minMark ? ' stroke="#0b2a4a" stroke-width="1" stroke-dasharray="2 1.5"' : ''}><title>${esc(String(lab))} · ${esc(sr.name)}: ${labelOf(sr.name, v, i)}${percent ? ` (${fmtSeries(sr.name, v)})` : ''}${minMark ? ' (minimum visible width, not to scale)' : ''}</title></path>${label}`
           }).join('')
           return `<text x="${lx - 6}" y="${y + rh / 2 + 3}" text-anchor="end" class="l"><title>${esc(String(lab))}</title>${esc(fitText(String(lab), lx - 12, 10))}</text>${bars}`
         }).join('') + moreNote(shown)
       }
-      const a = axes(w, h, d.series.length > 1 ? top + 16 : top, bhi, labels, blo, true, d.series[0]?.name)
+      const a = axes(w, h, d.series.length > 1 ? top + 16 : top, bhi, labels, blo, true, percent ? '%' : d.series[0]?.name)
       const groupW = a.pw / vals.length
-      const bw = Math.max(2, (groupW * 0.62) / d.series.length)
+      const bw = stacked ? Math.max(2, groupW * 0.62) : Math.max(2, (groupW * 0.62) / d.series.length)
+      const posAcc = labels.map(() => 0), negAcc = labels.map(() => 0)
       return seriesLegend(d.series.map((sr) => sr.name), PAL, w, top + 10) + a.s + d.series.map((sr, si) => sr.values.map((v, i) => {
-        const x = a.L + groupW * i + groupW * 0.19 + si * bw
-        const y0 = a.y(0), y1 = a.y(v)
+        const dv = drawn[si][i] ?? 0
+        const from = stacked ? (dv >= 0 ? posAcc[i] : negAcc[i]) : 0
+        if (stacked) { if (dv >= 0) posAcc[i] += dv; else negAcc[i] += dv }
+        const x = stacked ? a.L + groupW * i + groupW * 0.19 : a.L + groupW * i + groupW * 0.19 + si * bw
+        const y0 = a.y(from), y1 = a.y(from + dv)
         const glitch = id === 'fx-glitch'
           ? `<rect x="${x - 3}" y="${Math.min(y0, y1)}" width="${bw}" height="${Math.max(1, Math.abs(y1 - y0))}" fill="#ff004c" opacity=".45"/><rect x="${x + 3}" y="${Math.min(y0, y1)}" width="${bw}" height="${Math.max(1, Math.abs(y1 - y0))}" fill="#00e5ff" opacity=".45"/>` : ''
         // Data label above (below for negative) the bar, catalog-style;
-        // skipped when the slot is too narrow to read. Hover counts it up
+        // stacked labels sit inside their segment when it can hold them.
+        // Skipped when the slot is too narrow to read. Hover counts it up
         // (AnimatedVisual reads data-value/data-format).
-        const labelText = fmtSeries(sr.name, v)
+        const labelText = labelOf(sr.name, v, i)
         // Tiny non-zero bar: 3px minimum height on the baseline, dashed
         // outline marking it as not to scale, label always shown.
         const rawH = Math.abs(y1 - y0)
-        const minMark = v !== 0 && rawH < 3
-        const barH = v === 0 ? Math.max(1, rawH) : Math.max(3, rawH)
+        const minMark = !stacked && v !== 0 && rawH < 3
+        const barH = stacked ? rawH : v === 0 ? Math.max(1, rawH) : Math.max(3, rawH)
         const barY = v >= 0 ? y0 - barH : y0
-        const label = (bw >= 18 && labelText.length * 5.8 <= groupW + 10) || minMark
-          ? `<text class="bar-label fade" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" data-format="${esc(fmtStringFor(sr.name, v))}" style="animation-delay:${i * 40 + 250}ms" x="${x + bw / 2}" y="${v >= 0 ? barY - 4 : barY + barH + 12}" text-anchor="middle">${esc(labelText)}</text>` : ''
-        return `${glitch}<rect class="bar datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}"${minMark ? ' data-min="1"' : ''} style="animation-delay:${i * 40}ms" x="${x}" y="${barY}" width="${bw}" height="${barH}" rx="4" fill="${d.series.length > 1 ? PAL[si % 10] : PAL[i % 10]}"${minMark ? ' stroke="#0b2a4a" stroke-width="1" stroke-dasharray="2 1.5"' : ''}><title>${esc(labels[i] ?? '')} · ${esc(sr.name)}: ${fmtSeries(sr.name, v)}${minMark ? ' (minimum visible height, not to scale)' : ''}</title></rect>${label}`
+        const label = stacked
+          ? (barH >= 14 && bw >= 24 ? `<text class="bar-label fade" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${percent ? share(v, i) : v}" data-format="${percent ? '0.0"%"' : esc(fmtStringFor(sr.name, v))}" style="animation-delay:${i * 40 + 250}ms" x="${x + bw / 2}" y="${barY + barH / 2 + 3}" text-anchor="middle">${esc(labelText)}</text>` : '')
+          : (bw >= 18 && labelText.length * 5.8 <= groupW + 10) || minMark
+            ? `<text class="bar-label fade" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${percent ? share(v, i) : v}" data-format="${percent ? '0.0"%"' : esc(fmtStringFor(sr.name, v))}" style="animation-delay:${i * 40 + 250}ms" x="${x + bw / 2}" y="${v >= 0 ? barY - 4 : barY + barH > h - 28 ? barY + barH - 4 : barY + barH + 12}" text-anchor="middle">${esc(labelText)}</text>` : ''
+        return `${glitch}<path class="bar datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}"${minMark ? ' data-min="1"' : ''} style="animation-delay:${i * 40}ms" d="${barPath(x, barY, bw, barH, radius, barEnd(v, false, outerOf(si, i, v)))}" fill="${d.series.length > 1 ? PAL[si % 10] : PAL[i % 10]}"${minMark ? ' stroke="#0b2a4a" stroke-width="1" stroke-dasharray="2 1.5"' : ''}><title>${esc(labels[i] ?? '')} · ${esc(sr.name)}: ${labelText}${percent ? ` (${fmtSeries(sr.name, v)})` : ''}${minMark ? ' (minimum visible height, not to scale)' : ''}</title></path>${label}`
       }).join('')).join('')
     }
     case 'line': case 'area': case 'sparkline': case 'composed': case 'live': case 'particle': case 'fx-lightband': case 'fx-aurora': {
@@ -1905,7 +1987,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
           const rawH = Math.abs(a.y(v) - a.y(0))
           const minMark = v !== 0 && rawH < 3
           const barH = v === 0 ? Math.max(1, rawH) : Math.max(3, rawH)
-          return `<rect class="bar datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}"${minMark ? ' data-min="1"' : ''} x="${a.L + (a.pw * (i + 0.5)) / vals.length - bw / 2}" y="${v >= 0 ? a.y(0) - barH : a.y(0)}" width="${bw}" height="${barH}" rx="4" fill="${PAL[0]}" opacity=".8"${minMark ? ' stroke="#0b2a4a" stroke-width="1" stroke-dasharray="2 1.5"' : ''}/>`
+          return `<path class="bar datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}"${minMark ? ' data-min="1"' : ''} d="${barPath(a.L + (a.pw * (i + 0.5)) / vals.length - bw / 2, v >= 0 ? a.y(0) - barH : a.y(0), bw, barH, DESIGN === 'Sharp' ? 0 : 4, barEnd(v, false))}" fill="${PAL[0]}" opacity=".8"${minMark ? ' stroke="#0b2a4a" stroke-width="1" stroke-dasharray="2 1.5"' : ''}/>`
         }).join('')
         if (vals2.length) {
           // Dual axis when magnitudes differ by >20x: Revenue bars at
@@ -2476,12 +2558,10 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         : DESIGN === 'Glow'
           ? ['#7dd3fc', '#38bdf8', '#0ea5e9', '#2563eb', '#7c3aed']
           : ['#93c5fd', '#60a5fa', '#3b82f6', '#1d4ed8', '#172554']
-      const sorted = [...vals].sort((a, b) => a - b)
-      const bucket = (v: number) => {
-        let i = 0
-        while (i < 4 && v > sorted[Math.min(sorted.length - 1, Math.floor(((i + 1) / 5) * sorted.length))]) i++
-        return ramp[i]
-      }
+      // Degenerate-proof buckets (geo.ts): one distinct value is
+      // one dark bucket, not five identical legend slots.
+      const qscale = quantileBuckets(vals, ramp)
+      const bucket = (v: number) => qscale.colorOf(v)
       let s = `<defs><radialGradient id="${GRAD}globe-sphere" cx="35%" cy="35%" r="80%">` +
         (powerba
           ? `<stop offset="0%" stop-color="#dbeafe"/><stop offset="100%" stop-color="#93c5fd"/>`
@@ -2551,12 +2631,19 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         : (() => {
           // Fixed 52px slots overlapped as soon as a threshold
           // formatted wide (currency): measure, then shrink.
-          const texts = ramp.map((_, i) =>
-            fmtSeries(d.series[0]?.name, sorted[Math.min(sorted.length - 1, Math.floor(((i + 1) / 5) * sorted.length))] ?? 0))
-          const need = texts.reduce((sum, t) => sum + 19 + textW(t, 8.5), 0)
-          const fs = need > w - 20 ? Math.max(7, 8.5 * (w - 20) / need) : 8.5
+          // Bucket ranges, not bare thresholds, and only buckets
+          // that exist (single value = one slot).
+          const fmt = (v: number) => fmtSeries(d.series[0]?.name, v)
+          const texts = qscale.buckets.map(({ lo, hi }) =>
+            lo !== null && lo === hi ? fmt(lo)
+              : lo === null && hi !== null ? `≤ ${fmt(hi)}`
+              : hi !== null && lo !== null ? `${fmt(lo)} – ${fmt(hi)}`
+              : lo !== null ? `${fmt(lo)}+` : '')
+          const textNeed = texts.reduce((sum, t) => sum + textW(t, 8.5), 0)
+          const textBudget = Math.max(40, w - 20 - 19 * texts.length)
+          const fs = Math.max(5.5, Math.min(8.5, 8.5 * textBudget / Math.max(textNeed, 1)))
           let lx = 10
-          return ramp.map((c, i) => {
+          return qscale.buckets.map(({ color: c }, i) => {
             const slot = `<rect x="${lx.toFixed(1)}" y="${h - 17}" width="10" height="10" rx="2" fill="${c}"/><text x="${(lx + 13).toFixed(1)}" y="${h - 8}" class="l" style="font-size:${fs.toFixed(1)}px">${esc(texts[i])}</text>`
             lx += 19 + textW(texts[i], fs)
             return slot
@@ -3146,11 +3233,11 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
       // No fake selection: the panel does not know the slicer's current
       // value, so no pill is highlighted (2024 looked selected while the
       // page was filtered to 2025). Filtering stays with the fidelity slicer.
-      const { availH, showLabel, labelH, footerH, cols, pillH, shown, bw } = slicerLayout(id, labels.map(String), w, h, top, TITLE)
-      let s = showLabel ? `<text x="12" y="${top + 11}" font-size="10" font-weight="700" letter-spacing=".06em" fill="#64748b"><title>${esc(TITLE ?? '')}</title>${esc(fitText((TITLE ?? '').toUpperCase(), w - 24, 10, 0.6))}</text>` : ''
+      const { availH, showLabel, labelH, footerH, cols, pillH, shown, bw, gap, pad, font } = slicerLayout(id, labels.map(String), w, h, top, TITLE)
+      let s = showLabel ? `<text x="${pad}" y="${top + labelH - 5}" font-size="${Math.round(font * 0.92)}" font-weight="700" letter-spacing=".06em" fill="#64748b"><title>${esc(TITLE ?? '')}</title>${esc(fitText((TITLE ?? '').toUpperCase(), w - pad * 2, font * 0.92, 0.6))}</text>` : ''
       s += shown.map((p, i) => {
-        const x = 12 + (i % cols) * (bw + 6), y = top + labelH + Math.floor(i / cols) * (pillH + 6)
-        return `<rect class="fade datum" data-index="${i}" data-pos="${i}" data-src-index="${id === 'datepicker' ? i : src(i)}" data-value="${id === 'datepicker' ? 0 : (vals[i] ?? 1)}" style="animation-delay:${i * 40}ms" x="${x}" y="${y}" width="${Math.max(10, bw)}" height="${pillH}" rx="${Math.min(16, pillH / 2)}" fill="${id === 'datepicker' && i === 0 ? PAL[0] : 'rgba(100,116,139,.14)'}"><title>${esc(p)}${id === 'slicerpanel' && d.series.length ? `: ${fmtSeries(d.series[0]?.name, vals[i] ?? 0)}` : ''}</title></rect><text x="${x + bw / 2}" y="${y + pillH / 2 + 4}" text-anchor="middle" font-size="${pillH < 20 ? 10 : 11}" font-weight="700" fill="${id === 'datepicker' && i === 0 ? '#fff' : '#64748b'}">${esc(fitText(p, bw - 10, pillH < 20 ? 10 : 11))}</text>`
+        const x = pad + (i % cols) * (bw + gap), y = top + labelH + Math.floor(i / cols) * (pillH + gap)
+        return `<rect class="fade datum" data-index="${i}" data-pos="${i}" data-src-index="${id === 'datepicker' ? i : src(i)}" data-value="${id === 'datepicker' ? 0 : (vals[i] ?? 1)}" style="animation-delay:${i * 40}ms" x="${x}" y="${y}" width="${Math.max(10, bw)}" height="${pillH}" rx="${Math.min(24, pillH / 2)}" fill="${id === 'datepicker' && i === 0 ? PAL[0] : 'rgba(100,116,139,.14)'}"><title>${esc(p)}${id === 'slicerpanel' && d.series.length ? `: ${fmtSeries(d.series[0]?.name, vals[i] ?? 0)}` : ''}</title></rect><text x="${x + bw / 2}" y="${y + pillH / 2 + font * 0.36}" text-anchor="middle" font-size="${font}" font-weight="700" fill="${id === 'datepicker' && i === 0 ? '#fff' : '#64748b'}">${esc(fitText(p, bw - 10, font))}</text>`
       }).join('')
       if (id === 'datepicker' && availH >= 120) {
         const a = axes(w, h, top + labelH + pillH + 26, hi || 1, labels, lo)
@@ -3487,7 +3574,7 @@ export function hoverLayout(chart: string, design?: string | null): HoverLayout 
   if (ANGLE_CHARTS.includes(chart)) return 'angle'
   if (chart === 'radial' || chart === 'activity') return 'ring'
   if (chart === 'heatmap' || chart === 'choropleth' || chart === 'calendar') return 'grid'
-  if (chart === 'bar' && design === 'Horizontal') return 'y'
+  if (chart === 'bar' && (design ?? '').includes('Horizontal')) return 'y'
   if (chart === 'linear' && !(design ?? '').includes('Vertical')) return 'y'
   if (Y_CHARTS.includes(chart)) return 'y'
   if (chart === 'gauge' || chart === 'boxplot' || chart === 'pictogram' || chart === 'scatter' || chart === 'fx-glow') return 'none'
@@ -3660,7 +3747,7 @@ export function plotSlotGeometry(
     return { left: left + slot * pos, top: plotTop, width: slot, height: Math.max(1, plotBottom - plotTop) }
   }
   if (layout === 'y') {
-    if (chart === 'bar' && opts.design === 'Horizontal') {
+    if (chart === 'bar' && (opts.design ?? '').includes('Horizontal')) {
       if (opts.island) {
         const slot = Math.max(1, h - 12 - 28) / count
         return { left: 96, top: 12 + slot * pos, width: Math.max(1, w - 96 - 32), height: slot }
@@ -3695,7 +3782,9 @@ export function hoverPoints(
   const formats = opts.formats ?? {}
   const height = opts.height ?? 300
   const width = opts.width ?? 420
-  const top = opts.title && chart !== 'kpi' && chart !== 'card' && chart !== 'multirow' ? 30 : 10
+  // Slicer panels print their title as the panel label (render top=10);
+  // hover must use the same top or pill centres/count drift.
+  const top = opts.title && !['kpi', 'card', 'multirow', 'slicerpanel', 'datepicker'].includes(chart) ? 30 : 10
   const fitRows = (rowH: number) => Math.max(1, Math.floor((height - top - 18) / rowH))
   const labelOf = (i: number) => String(data.labels[i] ?? '').trim() || '(Blank)'
   const make = (label: string, rows: HoverRow[], index: number | null, share: number | null = null, pos?: number): HoverPoint => ({
@@ -3974,8 +4063,8 @@ export function hoverPoints(
         { name: 'Categories', value: String(data.labels.length), color: pal[i % pal.length] },
       ], null, null, i),
       at: {
-        x: (12 + (i % lay.cols) * (lay.bw + 6) + lay.bw / 2) / width,
-        y: (top + lay.labelH + Math.floor(i / lay.cols) * (lay.pillH + 6) + lay.pillH / 2) / height,
+        x: (lay.pad + (i % lay.cols) * (lay.bw + lay.gap) + lay.bw / 2) / width,
+        y: (top + lay.labelH + Math.floor(i / lay.cols) * (lay.pillH + lay.gap) + lay.pillH / 2) / height,
       },
     }))
   }
@@ -3997,8 +4086,8 @@ export function hoverPoints(
       return {
         ...make(labelOf(i), rows, i, null, pos),
         at: {
-          x: (12 + (pos % lay.cols) * (lay.bw + 6) + lay.bw / 2) / width,
-          y: (top + lay.labelH + Math.floor(pos / lay.cols) * (lay.pillH + 6) + lay.pillH / 2) / height,
+          x: (lay.pad + (pos % lay.cols) * (lay.bw + lay.gap) + lay.bw / 2) / width,
+          y: (top + lay.labelH + Math.floor(pos / lay.cols) * (lay.pillH + lay.gap) + lay.pillH / 2) / height,
         },
       }
     })
@@ -4122,7 +4211,7 @@ export function hoverPoints(
     // from keyboard access and cross-filter on the Store map.
     radial: 8, activity: 6, radar: 12,
   }
-  if (chart === 'bar' && opts.design === 'Horizontal') caps.bar = Math.max(1, Math.floor((height - top - 34) / Math.max(16, data.series.length * 11 + 6)))
+  if (chart === 'bar' && (opts.design ?? '').includes('Horizontal')) caps.bar = Math.max(1, Math.floor((height - top - 34) / Math.max(16, data.series.length * 11 + 6)))
   if (chart === 'linear') caps.linear = (opts.design ?? '').includes('Vertical')
     ? Math.max(1, Math.floor((width - 40) / 26)) : fitRows(18)
   const cap = caps[chart]
@@ -4575,7 +4664,7 @@ export function hoverIndexAt(
     // margins; SVG horizontal bars reserve legend + value axis.
     let topPx = opts.title ? 38 : 18
     let bottomPx = 8
-    if (chart === 'bar' && opts.design === 'Horizontal') {
+    if (chart === 'bar' && (opts.design ?? '').includes('Horizontal')) {
       if (opts.island) { topPx = 12; bottomPx = 28 }
       else {
         const multi = (points[0]?.rows.length ?? 1) > 1

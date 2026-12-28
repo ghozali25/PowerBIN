@@ -559,8 +559,20 @@ export function GlobeLabels({ entries }: { entries: GlobeLabelEntry[] }) {
         visible: !!point && opacity > 0, opacity,
       };
     });
+    // Keep labels off the chrome: Globe/Map toggle top-left, zoom
+    // top-right, facing chip/panel bottom-right, and (on roomy
+    // tiles, where it overlays instead of sitting in a strip
+    // below) the legend bottom-left.
+    const reserved = [
+      { x: 0, y: 0, w: 122, h: 42 },
+      { x: width - 98, y: 0, w: 98, h: 42 },
+      { x: width - 168, y: height - 42, w: 168, h: 42 },
+      ...(width >= 760 && height >= 560
+        ? [{ x: 0, y: height - 54, w: Math.min(300, width * 0.54), h: 54 }]
+        : []),
+    ];
     const placed = globeScreenLabels(candidates, width, height, {
-      fontSize, previous: shownRef.current,
+      fontSize, previous: shownRef.current, reserved,
     });
     shownRef.current = new Set(placed.keys());
     for (const c of candidates) {

@@ -627,13 +627,19 @@ export function globeScreenLabels(
   candidates: GlobeLabelCandidate[],
   width: number,
   height: number,
-  opts: { max?: number; fontSize?: number; previous?: ReadonlySet<string> } = {},
+  opts: {
+    max?: number; fontSize?: number; previous?: ReadonlySet<string>
+    /** Chrome the labels must not cover (Globe/Map toggle, zoom,
+     * facing chip/panel, legend): boxes in tile coordinates. */
+    reserved?: LabelBox[]
+  } = {},
 ): Map<string, PlacedGlobeLabel> {
   const fontSize = opts.fontSize ?? 11
   const max = opts.max ?? globeLabelCap(width, height)
   const out = new Map<string, PlacedGlobeLabel>()
   if (max <= 0 || width <= 0 || height <= 0) return out
   const placed: LabelBox[] = []
+  const reserved = opts.reserved ?? []
   const sorted = candidates
     .filter((c) => c.visible && Number.isFinite(c.x) && Number.isFinite(c.y))
     .sort((a, b) => {
@@ -643,7 +649,7 @@ export function globeScreenLabels(
     })
   for (const c of sorted) {
     if (out.size >= max) break
-    const w = c.text.length * fontSize * 0.58 + 4
+    const w = c.text.length * fontSize * 0.6 + 6
     const h = fontSize + 3
     const tries: { x: number; y: number; anchor: 'start' | 'end' }[] = [
       { x: c.x + 8, y: c.y - h / 2, anchor: 'start' },
@@ -652,22 +658,104 @@ export function globeScreenLabels(
       { x: c.x - 8 - w, y: c.y - h - 5, anchor: 'end' },
       { x: c.x + 8, y: c.y + 5, anchor: 'start' },
       { x: c.x - 8 - w, y: c.y + 5, anchor: 'end' },
+      // Centred N/S escapes dense clusters (Indonesia's centroid
+      // sits between the Malaysia/Singapore/Brunei pins; every
+      // side anchor box contained a pin and the largest label
+      // vanished while smaller neighbours were labelled).
+      { x: c.x - w / 2, y: c.y - h - 7, anchor: 'start' },
+      { x: c.x - w / 2, y: c.y + 7, anchor: 'start' },
     ]
+    let best: { box: LabelBox; anchor: 'start' | 'end'; pins: number } | null = null
     for (const t of tries) {
       const box = { x: t.x, y: t.y, w, h }
       if (box.x < 2 || box.y < 2 || box.x + w > width - 2 || box.y + h > height - 2) continue
       // 2px breathing room: touching boxes read as one stacked label.
       if (placed.some((p) => box.x < p.x + p.w + 2 && box.x + w + 2 > p.x
         && box.y < p.y + p.h + 2 && box.y + h + 2 > p.y)) continue
-      // A pin sitting on the letters reads as overlap too (FMCG
-      // cluster: Azerbaijan/Kuwait pins over Turkey/Iraq text).
-      if (sorted.some((o) => o.key !== c.key
-        && o.x > box.x - 4 && o.x < box.x + w + 4
-        && o.y > box.y - 4 && o.y < box.y + h + 4)) continue
-      placed.push(box)
-      out.set(c.key, { x: t.anchor === 'start' ? box.x : box.x + w, y: box.y + h - 3, anchor: t.anchor, box })
-      break
+      if (reserved.some((p) => box.x < p.x + p.w && box.x + w > p.x
+        && box.y < p.y + p.h && box.y + h > p.y)) continue
+      // A pin on the letters reads as overlap, so prefer anchors
+      // with none — but as a soft score, not a hard reject: the
+      // hard reject dropped Iraq/Indonesia (largest) entirely in
+      // dense clusters. The text halo keeps a stray pin readable.
+      const pins = sorted.filter((o) => o.key !== c.key
+        && o.x > box.x + 1 && o.x < box.x + w - 1
+        && o.y > box.y + 1 && o.y < box.y + h - 1).length
+      if (!best || pins < best.pins) best = { box, anchor: t.anchor, pins }
+      if (pins === 0) break
+    }
+    if (best) {
+      placed.push(best.box)
+      out.set(c.key, {
+        x: best.anchor === 'start' ? best.box.x : best.box.x + w,
+        y: best.box.y + h - 3, anchor: best.anchor, box: best.box,
+      })
     }
   }
   return out
+}
+
+export interface QuantileBucket {
+  color: string
+  /** Exclusive lower bound; null = open (≤ hi). Equal to hi for a
+   * single distinct value. */
+  lo: number | null
+  /** Inclusive upper bound; null = open (lo+). */
+  hi: number | null
+}
+
+/**
+ * Quantile colour buckets that never degenerate: duplicate
+ * thresholds collapse, empty buckets are dropped, and a single
+ * distinct value gets one bucket in the darkest ramp colour.
+ * The old fixed 5-bucket scale rendered "≤ 100 / 100 – 100 /
+ * 100 – 100 / 100 – 100 / 100+" for one country and coloured it
+ * the lightest ramp step, near-invisible on the pale sphere.
+ * Shared by the island globes/choropleth and the SVG fallback so
+ * legend and land always agree.
+ */
+export function quantileBuckets(values: number[], ramp: string[]): {
+  thresholds: number[]
+  buckets: QuantileBucket[]
+  bucketOf: (v: number) => number
+  colorOf: (v: number) => string
+} {
+  const distinct = [...new Set(values.filter(Number.isFinite))].sort((a, b) => a - b)
+  if (!distinct.length || !ramp.length)
+    return { thresholds: [], buckets: [], bucketOf: () => 0, colorOf: () => ramp[0] ?? '#93c5fd' }
+  if (distinct.length === 1) {
+    const color = ramp[ramp.length - 1]
+    return {
+      thresholds: [],
+      buckets: [{ color, lo: distinct[0], hi: distinct[0] }],
+      bucketOf: () => 0,
+      colorOf: () => color,
+    }
+  }
+  const sorted = [...values.filter(Number.isFinite)].sort((a, b) => a - b)
+  const q = (p: number) => sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))]
+  const max = distinct[distinct.length - 1]
+  const thresholds = [...new Set([q(0.2), q(0.4), q(0.6), q(0.8)])]
+    .filter((t) => t < max)
+    .sort((a, b) => a - b)
+  const n = thresholds.length + 1
+  // Spread the used colours across the whole ramp so few buckets
+  // still read light→dark instead of clustering at the pale end.
+  const colors = Array.from({ length: n }, (_, i) =>
+    ramp[Math.round((i * (ramp.length - 1)) / Math.max(1, n - 1))])
+  const bucketOf = (v: number) => {
+    let i = 0
+    while (i < thresholds.length && v > thresholds[i]) i++
+    return i
+  }
+  return {
+    thresholds,
+    buckets: colors.map((color, i) => ({
+      color,
+      lo: i ? thresholds[i - 1] : null,
+      hi: i < thresholds.length ? thresholds[i] : null,
+    })),
+    bucketOf,
+    colorOf: (v) => colors[bucketOf(v)],
+  }
 }

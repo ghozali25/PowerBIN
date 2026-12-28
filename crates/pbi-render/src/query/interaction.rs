@@ -219,6 +219,12 @@ pub struct FocusState {
 /// Margin around a visual in focus mode (page units).
 pub const FOCUS_MARGIN: f64 = 16.0;
 
+/// Top margin in focus mode: a chrome band above the visual for the
+/// "Back to report" button and the visual header, so neither overlaps
+/// the visual's title/legend (at the plain 16-unit margin both sat on
+/// top of the chart).
+pub const FOCUS_TOP_MARGIN: f64 = 36.0;
+
 /// Where a filter card lives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FilterLevel<'a> {
@@ -464,8 +470,9 @@ impl InteractionState {
 
     fn focus_page(&self, page: &mut Page, focus: &FocusState) {
         let m = FOCUS_MARGIN;
+        let top_margin = FOCUS_TOP_MARGIN.min((page.height - m - 1.0).max(m));
         let width = (page.width - 2.0 * m).max(1.0);
-        let height = (page.height - 2.0 * m).max(1.0);
+        let height = (page.height - top_margin - m).max(1.0);
         let top = if focus.show_as_table {
             ((height - m) / 2.0).max(1.0)
         } else {
@@ -481,7 +488,7 @@ impl InteractionState {
             v.parent_group_name = None;
             v.position = Position {
                 x: m,
-                y: m,
+                y: top_margin,
                 width,
                 height: top,
                 angle: None,
@@ -494,7 +501,7 @@ impl InteractionState {
                 if let Some(sort) = self.sort.get(&v.name) {
                     t.sort.clone_from(sort);
                 }
-                t.position.y = m + top + m;
+                t.position.y = top_margin + top + m;
                 t.position.height = (height - top - m).max(1.0);
                 table = Some(t);
             }

@@ -4,6 +4,7 @@
    (width/height 100%); colours come from var(--chart-1..5). */
 import React from "react";
 import { compactValue } from "../lib/displayValue";
+import { barEnd, barPath } from "../lib/barGeometry";
 import { curveLinear, curveMonotoneX, curveNatural, curveStep } from "d3-shape";
 import { AreaChart } from "./bklit-src/charts/area-chart";
 import { Area } from "./bklit-src/charts/area";
@@ -293,17 +294,21 @@ export function BarValueLabels({ keys, format, stackGap = 0 }: {
 export function BarSelection({ keys, selected, stackGap = 0 }: {
   keys: string[]; selected: number[]; stackGap?: number;
 }) {
-  const { rects, horizontal } = useBarRects(keys, stackGap);
+  const { rects, horizontal, stacked } = useBarRects(keys, stackGap);
   const sel = new Set(selected);
   return (
     <g pointerEvents="none" aria-hidden="true">
-      {rects.filter((r) => sel.has(r.i)).map((r) => (
-        <rect key={`${r.i}-${r.j}`}
-          x={r.x - 1.5} y={r.y - 1.5} width={Math.max(0, r.w + 3)} height={Math.max(0, r.h + 3)}
-          rx={Math.min(8, (horizontal ? r.h : r.w) / 2 + 1.5)}
-          fill="none" stroke="var(--foreground,#09090b)" strokeWidth={2}
-          style={{ filter: "drop-shadow(0 3px 4px rgba(0,0,0,.35))" }} />
-      ))}
+      {rects.filter((r) => sel.has(r.i)).map((r) => {
+        // Outline follows the bar's own shape: rounded value end,
+        // square baseline / stack joint — never a pill around it.
+        const outer = !stacked || !rects.some((o) => o.i === r.i && o.j > r.j && Math.sign(o.value) === Math.sign(r.value) && o.value !== 0);
+        return (
+          <path key={`${r.i}-${r.j}`}
+            d={barPath(r.x - 1.5, r.y - 1.5, Math.max(0, r.w + 3), Math.max(0, r.h + 3), 5.5, barEnd(r.value, horizontal, outer), horizontal)}
+            fill="none" stroke="var(--foreground,#09090b)" strokeWidth={2}
+            style={{ filter: "drop-shadow(0 3px 4px rgba(0,0,0,.35))" }} />
+        );
+      })}
     </g>
   );
 }
@@ -436,7 +441,8 @@ function BarReal({ d, design }: { d: Data; design: string }) {
   const [legendHover, setLegendHover] = React.useState<number | null>(null);
   const has = matcher(design);
   const horizontal = has("horizontal");
-  const stacked = has("stack");
+  const percent = has("100%");
+  const stacked = has("stack") || percent;
   const rowsIn = d.rows ?? [];
   const seriesCount = Math.max(1, d.series?.length ?? 0, ...rowsIn.map((r) => r.values.length));
   const keys = Array.from({ length: seriesCount }, (_, j) => `s${j}`);
@@ -448,11 +454,21 @@ function BarReal({ d, design }: { d: Data; design: string }) {
       fullName: r.label, label: r.label,
       color: seriesColor(i),
     };
-    keys.forEach((k, j) => { row[k] = r.values[j] ?? 0; });
+    // 100% stacked identity: segments are shares of the category
+    // total (positive and negative stacks separately, like Power BI),
+    // while the tooltip still carries the real value.
+    const posTotal = r.values.reduce((sum, v) => sum + Math.max(0, v || 0), 0);
+    const negTotal = r.values.reduce((sum, v) => sum + Math.min(0, v || 0), 0);
+    keys.forEach((k, j) => {
+      const raw = r.values[j] ?? 0;
+      row[`raw_${k}`] = raw;
+      row[k] = percent ? (raw > 0 && posTotal ? (raw / posTotal) * 100 : raw < 0 && negTotal ? (raw / Math.abs(negTotal)) * 100 : 0) : raw;
+    });
     return row;
   });
   if (!rows.length) return empty;
   const fmt = (j: number, v: number) => {
+    if (percent) return `${Math.round(v * 10) / 10}%`;
     const full = d.formatValue ? d.formatValue(j, v) : compact(v);
     if (full.length <= 9) return full;
     const prefix = full.startsWith("$") ? "$" : "";
@@ -464,7 +480,9 @@ function BarReal({ d, design }: { d: Data; design: string }) {
   const patternId = `bar-pattern-${d.__uid ?? 0}`;
   const pattern = has("pattern", "stripe", "hatch", "dots") && seriesCount === 1;
   const glow = has("glow", "neon", "gradient");
-  const lineCap = has("sharp", "square", "flat") ? "butt" : "round";
+  // Design identity: Rounded rounds the value end more, Sharp is
+  // square, the default column is a column (small top radius).
+  const lineCap = has("sharp", "square", "flat") ? 0 : has("rounded") ? 8 : 4;
   return (
     <div style={{ ...FILL, display: "flex", flexDirection: "column", position: "relative", ["--popover" as any]: "var(--chart-tooltip-background,#111827)", ["--popover-foreground" as any]: "var(--chart-tooltip-foreground,#f9fafb)" }}>
       {fillStyleTag}
@@ -506,13 +524,24 @@ function BarReal({ d, design }: { d: Data; design: string }) {
                 {...(pattern ? { pattern: `url(#${patternId})` } : {})} />
             ))}
             {horizontal ? (
-              <><BarYAxis maxLabels={rows.length} /><BarXAxis formatValue={compact} /></>
+              <><BarYAxis maxLabels={rows.length} /><BarXAxis formatValue={percent ? (v: number) => `${Math.round(v)}%` : compact} /></>
             ) : (
               <BarXAxis maxLabels={rows.length <= 16 ? rows.length : 16} />
             )}
             <BarValueLabels keys={keys} format={fmt} stackGap={stackGap} />
             {d.selectedIndices?.length ? <BarSelection keys={keys} selected={d.selectedIndices} stackGap={stackGap} /> : null}
-            <ChartTooltip content={tipContent(d, keys.map((k, j) => [k, j, seriesColor(j)] as [string, number, string]))} />
+            <ChartTooltip content={percent
+              ? ({ point }: { point: Record<string, unknown> }) => (
+                  <TooltipContent
+                    title={String(point.label ?? point.fullName ?? point.name ?? "")}
+                    rows={keys.map((k, j) => [k, j] as const).filter(([k]) => point[k] != null).map(([k, j]) => ({
+                      color: seriesColor(j),
+                      label: names[j],
+                      value: `${d.formatValue ? d.formatValue(j, Number(point[`raw_${k}`] ?? 0)) : compact(Number(point[`raw_${k}`] ?? 0))} · ${Math.round(Number(point[k]) * 10) / 10}%`,
+                    }))}
+                  />
+                )
+              : tipContent(d, keys.map((k, j) => [k, j, seriesColor(j)] as [string, number, string]))} />
           </BarChart>
         </ChartLegendHoverProvider>
       </div>
@@ -556,7 +585,7 @@ function renderBar(d: Data, design: string): React.ReactNode {
   const gradientId = `bar-gradient-${d.__uid ?? nextId("x")}`;
   const pattern = has("pattern", "stripe", "hatch", "dots");
   const glow = has("glow", "neon", "gradient");
-  const lineCap = has("sharp", "square", "flat") ? "butt" : "round";
+  const lineCap = has("sharp", "square", "flat") ? 0 : has("rounded") ? 8 : 4;
 
   return (
     <div style={{ ...FILL, position: "relative", ["--popover" as any]: "var(--chart-tooltip-background,#111827)", ["--popover-foreground" as any]: "var(--chart-tooltip-foreground,#f9fafb)" }}>
@@ -751,7 +780,7 @@ function renderComposed(d: Data, design: string): React.ReactNode {
         <SeriesBar
           dataKey="revenue"
           yAxisId="left"
-          radius={has("sharp", "square", "flat") ? 0 : has("rounded") ? 10 : 5}
+          radius={has("sharp", "square", "flat") ? 0 : has("rounded") ? 8 : 4}
           fill={
             has("pattern", "gradient") || glow
               ? `url(#${gradientId})`

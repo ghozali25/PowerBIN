@@ -229,3 +229,15 @@ export function zoomPanAt(
   const worldY = (cursor.y - pan.y) / from
   return { x: cursor.x - worldX * to, y: cursor.y - worldY * to }
 }
+
+/**
+ * Slicer control scale in the published viewer. The board scales the
+ * slicer card with the page (fit / custom zoom) and charts re-measure
+ * their card, but slicer chips/inputs were fixed px: at fit-to-page
+ * they overflowed their shrunken card, at 200% zoom they stayed tiny
+ * in a doubled card. Clamped so text stays readable at both ends.
+ */
+export function slicerControlScale(boardScale: number, stacked = false): number {
+  if (stacked || !Number.isFinite(boardScale) || boardScale <= 0) return 1
+  return Math.max(0.72, Math.min(1.8, boardScale))
+}

@@ -198,9 +198,9 @@ pub use filter::{
     ColumnRef, FilterBuilder, FilterPlan, coerce_literal, coerce_value, parse_datetime,
 };
 pub use interaction::{
-    FOCUS_MARGIN, FilterLevel, FilterOverrides, FocusState, InteractionState, PointField,
-    PointSelection, SlicerSelection, is_slicer_type, persisted_selection, slicer_fields,
-    sync_group, synced_slicers,
+    FOCUS_MARGIN, FOCUS_TOP_MARGIN, FilterLevel, FilterOverrides, FocusState, InteractionState,
+    PointField, PointSelection, SlicerSelection, is_slicer_type, persisted_selection,
+    slicer_fields, sync_group, synced_slicers,
 };
 pub use persist::{filter_definition, filter_with, slicer_objects};
 pub use reduction::QueryReduction;

@@ -2,7 +2,7 @@
   import AnimatedVisual from '../AnimatedVisual.svelte'
   import { parseCsv } from '../../lib/animated'
   import { oaDateToIso, parseDate, periodFor, relativePeriods } from '../../lib/slicerRange'
-  import { mergeSlicerValues, slicerOptionLabel, slicerOptionsFromRows, slicerWireValue, svgOnlyForVisual } from '../../lib/dashboard'
+  import { mergeSlicerValues, slicerControlScale, slicerOptionLabel, slicerOptionsFromRows, slicerWireValue, svgOnlyForVisual } from '../../lib/dashboard'
   import { visualFieldsKey } from '../../lib/canvasEdit'
   import * as backend from '../../lib/backend'
   import type { PageDto, ReportDto, VisualDto } from '../../lib/bindings'
@@ -22,7 +22,7 @@
     title,
     generation,
     oninteract,
-    zoomMode = 'fitPage',
+    zoomMode = 'actual',
     zoomPercent = 100,
     onzoom,
     mobile = false,
@@ -110,6 +110,9 @@
   // stay SVG (see svgOnlyForVisual).
   const svgOnlyFor = (v: VisualDto) => svgOnlyForVisual(v.visualType, v.fields.length)
   const textFont = $derived(stacked ? 13 : Math.max(10, Math.min(14, 13 * scale)))
+  // Slicer controls scale with the board like the charts do (fixed-px
+  // chips overflowed a fit-shrunken card and stayed tiny at 200%).
+  const slicerScale = $derived(slicerControlScale(scale, stacked))
   // Stacked (mobile) reading order is the page layout (top-to-bottom,
   // left-to-right), not z-order: FMCG stacked Total Revenue above its
   // own title textbox because the chart's z was lower.
@@ -460,7 +463,7 @@
   <div
     class="board"
     class:stacked
-    style={stacked ? '' : `width:${page.width * scale}px;height:${page.height * scale}px`}
+    style={stacked ? `--slicer-scale:${slicerScale}` : `width:${page.width * scale}px;height:${page.height * scale}px;--slicer-scale:${slicerScale}`}
   >
     {#each displayVisuals as v, i (v.id)}
       <section
@@ -626,7 +629,7 @@
      scroll clipped over the header band. Grow to a readable width;
      the board is centred with surface margin, so the card stays on
      screen, and z-index keeps it above the band it overlaps. */
-  .card.slicer-card { z-index: 3; padding: 6px 8px; min-width: 0; }
+  .card.slicer-card { z-index: 3; padding: calc(6px * var(--slicer-scale, 1)) calc(8px * var(--slicer-scale, 1)); min-width: 0; }
   .card.slicer-card.stacked-card { height: auto; }
   /* Page header textbox sits on the report's dark header shape in
      fidelity; render the band dark with white text, not white-on-white. */
@@ -639,41 +642,41 @@
   @media (prefers-reduced-motion: reduce) { .card { animation: none; } }
   .card h2 { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: #173a5e; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .card-body { position: relative; flex: 1; min-height: 0; }
-  .slicer { display: flex; flex-direction: column; gap: 2px; flex: 1; min-height: 0; min-width: 0; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #5b7186; }
+  .slicer { display: flex; flex-direction: column; gap: calc(2px * var(--slicer-scale, 1)); flex: 1; min-height: 0; min-width: 0; font-size: calc(11px * var(--slicer-scale, 1)); font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #5b7186; }
   /* Chips wrap fully inside the (grown) card; only a genuinely long
      value list scrolls, capped at two chip rows so the grown card
      stays in the gap above the next row, with a visible track/thumb
      and right padding so no chip hides under it. */
-  .slicer-options { display: flex; flex-direction: row; flex-wrap: wrap; align-content: flex-start; gap: 3px; flex: 1; min-height: 0; overflow-y: auto; padding: 1px 6px 3px 1px; text-transform: none; letter-spacing: 0; scrollbar-width: thin; scrollbar-color: #8fa9c2 #eef3f9; }
+  .slicer-options { display: flex; flex-direction: row; flex-wrap: wrap; align-content: flex-start; gap: calc(3px * var(--slicer-scale, 1)); flex: 1; min-height: 0; overflow-y: auto; padding: 1px 6px 3px 1px; text-transform: none; letter-spacing: 0; scrollbar-width: thin; scrollbar-color: #8fa9c2 #eef3f9; }
   .slicer-options::-webkit-scrollbar { width: 8px; }
   .slicer-options::-webkit-scrollbar-track { background: #eef3f9; border-radius: 4px; }
   .slicer-options::-webkit-scrollbar-thumb { background: #8fa9c2; border-radius: 4px; }
-  .slicer-option { position: relative; display: inline-flex; align-items: center; font-size: 11.5px; line-height: 1.25; font-weight: 500; color: #173a5e; padding: 1px 8px; border: 1px solid #d7e2ee; border-radius: 999px; background: #f7fafc; cursor: pointer; max-width: 100%; }
+  .slicer-option { position: relative; display: inline-flex; align-items: center; font-size: calc(11.5px * var(--slicer-scale, 1)); line-height: 1.25; font-weight: 500; color: #173a5e; padding: calc(1px * var(--slicer-scale, 1)) calc(8px * var(--slicer-scale, 1)); border: 1px solid #d7e2ee; border-radius: 999px; background: #f7fafc; cursor: pointer; max-width: 100%; }
   .slicer-option:hover { background: #eef3f9; }
   .slicer-option:has(input:checked) { background: #fff1e6; border-color: #f0b27a; }
   .slicer-option input { position: absolute; opacity: 0; width: 1px; height: 1px; }
   .slicer-option:has(input:focus-visible) { outline: 2px solid #f97316; outline-offset: 1px; }
   .slicer-option span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .slicer-head { line-height: 1.15; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: none; flex-wrap: nowrap; }
-  .slicer-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 9.5px; letter-spacing: 0; }
-  .slicer-clear { border: none; background: #eef3f9; color: #173a5e; border-radius: 999px; padding: 2px 8px; font-size: 11px; font-weight: 600; cursor: pointer; flex: none; }
+  .slicer-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: calc(9.5px * var(--slicer-scale, 1)); letter-spacing: 0; }
+  .slicer-clear { border: none; background: #eef3f9; color: #173a5e; border-radius: 999px; padding: calc(2px * var(--slicer-scale, 1)) calc(8px * var(--slicer-scale, 1)); font-size: calc(11px * var(--slicer-scale, 1)); font-weight: 600; cursor: pointer; flex: none; }
   .slicer-clear:disabled { opacity: .55; cursor: default; }
   /* Data-point buttons: available to keyboard/AT, visible on focus. */
   .point-buttons { position: absolute; left: 4px; bottom: 4px; display: flex; flex-wrap: wrap; gap: 4px; max-width: calc(100% - 8px); }
   .point-btn { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 1px solid #f0b27a; background: #fff4e8; color: #9a4a00; border-radius: 999px; padding: 2px 10px; font-size: 11px; cursor: pointer; }
   .point-btn:focus-visible { position: static; width: auto; height: auto; clip-path: none; }
-  .slicer-empty { font-size: 12px; font-weight: 500; text-transform: none; letter-spacing: 0; }
-  .slicer select, .range-row input, .range-row select { padding: 4px 7px; border: 1px solid #cbd8e6; border-radius: 8px; background: #fff; font-size: 12px; color: #173a5e; min-width: 0; }
-  .range-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .slicer-empty { font-size: calc(12px * var(--slicer-scale, 1)); font-weight: 500; text-transform: none; letter-spacing: 0; }
+  .slicer select, .range-row input, .range-row select { padding: calc(4px * var(--slicer-scale, 1)) calc(7px * var(--slicer-scale, 1)); border: 1px solid #cbd8e6; border-radius: 8px; background: #fff; font-size: calc(12px * var(--slicer-scale, 1)); color: #173a5e; min-width: 0; }
+  .range-row { display: flex; align-items: center; gap: calc(6px * var(--slicer-scale, 1)); flex-wrap: wrap; }
   .range-row input, .range-row select { flex: 1; width: 100%; }
   .relative-slicer { gap: 5px; }
-  .relative-slicer .slicer-label { white-space: nowrap; font-size: 10px; letter-spacing: .03em; }
-  .relative-slicer .range-row input[type='number'] { flex: 0 1 52px; }
+  .relative-slicer .slicer-label { white-space: nowrap; font-size: calc(10px * var(--slicer-scale, 1)); letter-spacing: .03em; }
+  .relative-slicer .range-row input[type='number'] { flex: 0 1 calc(52px * var(--slicer-scale, 1)); }
   .slicer-actions { display: flex; gap: 6px; margin-left: auto; flex: none; }
-  .slicer-actions button { padding: 3px 11px; border: none; border-radius: 8px; background: #f97316; color: #fff; font-size: 12px; font-weight: 600; cursor: pointer; }
+  .slicer-actions button { padding: calc(3px * var(--slicer-scale, 1)) calc(11px * var(--slicer-scale, 1)); border: none; border-radius: 8px; background: #f97316; color: #fff; font-size: calc(12px * var(--slicer-scale, 1)); font-weight: 600; cursor: pointer; }
   .slicer-actions button.ghost { background: #eef3f9; color: #173a5e; }
   .slicer-actions button:disabled { opacity: .55; cursor: default; }
-  .include-today { display: flex; align-items: center; gap: 6px; font-size: 12px; text-transform: none; letter-spacing: 0; }
+  .include-today { display: flex; align-items: center; gap: calc(6px * var(--slicer-scale, 1)); font-size: calc(12px * var(--slicer-scale, 1)); text-transform: none; letter-spacing: 0; }
   .text-visual { margin: 0; font-size: 13px; line-height: 1.35; font-weight: 600; color: #173a5e; white-space: pre-wrap; overflow: hidden; max-height: 100%; }
   /* The island measures its real host and fits the card itself; the old
      padding-bottom + rotated-label hacks shrank/offset every chart. */
