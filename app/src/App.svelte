@@ -46,7 +46,7 @@
   import TmdlView from './components/views/TmdlView.svelte'
   import * as ai from './lib/ai'
   import * as backend from './lib/backend'
-  import { AutosaveGate, ReadingStateTracker, TrailingRunner, documentIdentity, draftSlotForDocument, parseDraftRegistry, readingStateSignature, restorePathForBoot, reusableDraftDir, selectionSignature, upsertDraftSlot, type DraftSlot } from './lib/autosave'
+  import { AutosaveGate, ReadingStateTracker, TrailingRunner, documentIdentity, documentTitle, saveStateLabel, draftSlotForDocument, parseDraftRegistry, readingStateSignature, restorePathForBoot, reusableDraftDir, selectionSignature, upsertDraftSlot, type DraftSlot } from './lib/autosave'
   import { clearPqSteps, migratePqSteps } from './lib/powerQuery'
   import { dashboardSlug, isWeb, newDraftDir, publishDashboard, renameDashboard, setEditMode } from './lib/web'
   import { swalConfirm, swalInfo, swalPrompt, swalToast } from './lib/swal'
@@ -99,7 +99,7 @@
   import { LatestWins, canvasStateKey, dataLoadState, defaultWellForField, deleteVisualKey, fallbackWellSpecs, idByName, nextVisualPlacement, parseViewRestore, resolveViewRestore, shouldClearCanvasState } from './lib/canvasEdit'
   import { centreSurface, restoreHeading } from './lib/boot'
   import { autosaveErrorMessage, sanitizeMessage } from './lib/errors'
-  import { DEFAULT_ZOOM_CHOICE, tabButtons, zoomChoiceForDocument, zoomStorageKey, type MenuItem, type ViewId, type ZoomMode } from './lib/shell'
+  import { DEFAULT_ZOOM_CHOICE, paneResetKey, tabButtons, zoomChoiceForDocument, zoomStorageKey, type MenuItem, type ViewId, type ZoomMode } from './lib/shell'
   import { readingNeighbour, readingPage, readingPages } from './lib/dashboard'
 
   // ---------------------------------------------------------------------------------------------
@@ -152,6 +152,9 @@
   const publishedSlug = dashboardSlug()
   /** Registry title of the published dashboard (rename target; slug stays). */
   let publishedTitle = $state<string | null>(null)
+  /** Title renamed before publishing: shown in the title bar and
+   * offered as the Publish title (it used to be discarded). */
+  let pendingTitle = $state<string | null>(null)
   let viewMode = $state(publishedSlug !== null && !new URLSearchParams(location.search).has('edit'))
   // ?edit=1 lands straight in the editor: tell the server too, or every
   // mutating op is refused as "view mode" until Edit is clicked again.
@@ -801,7 +804,12 @@
     )
     return rows.map((r) => ({ ...r, partners: rows.filter((o) => o !== r && o.field === r.field && o.page.name !== r.page.name) }))
   })
-  const windowTitle = $derived(editing.windowTitle(publishedTitle ?? (doc ? displayDocName(doc.summary.fileName) : null), !isSample && (history?.dirty ?? false)))
+  const displayTitle = $derived(documentTitle({
+    publishedTitle,
+    pendingTitle,
+    fileName: doc ? displayDocName(doc.summary.fileName) : null,
+  }))
+  const windowTitle = $derived(editing.windowTitle(displayTitle, !isSample && (history?.dirty ?? false)))
   $effect(() => {
     void backend.setWindowTitle(windowTitle)
   })
@@ -961,7 +969,7 @@
       }
       return
     }
-    const base = displayDocName(doc.summary.fileName)
+    const base = pendingTitle ?? displayDocName(doc.summary.fileName)
     const title = (await swalPrompt('Publish dashboard', base, 'Dashboard title'))?.trim()
     if (!title) return
     const slugify = (t: string) =>
@@ -984,6 +992,7 @@
       // A new document may not exist on disk yet: save it as a draft first.
       if (!(await saveDocument())) return
       const published = await publishDashboard(slug, title, doc.summary.path)
+      pendingTitle = title
       migratePqSteps(getStyleScope(), slug)
       migrateStyleScope(getStyleScope(), slug)
       const url = `${location.origin}${published.url}`
@@ -1160,10 +1169,11 @@
     }
     saveError = ''
     savedAt = ''
+    if (!sameDoc) pendingTitle = null
     selectionBaseline.clear()
     selectionLatest.clear()
     selectionDirty = false
-    if (autosaveTimer) { clearTimeout(autosaveTimer); autosaveTimer = null }
+    clearAutosaveTimer()
     security = null
     perspectives = null
     cultures = null
@@ -1301,6 +1311,7 @@
       }
     }
     history = null
+    pendingTitle = null
     resetViews()
     clearExternal()
     compare = null
@@ -1578,7 +1589,13 @@
       if (restored && restored.id !== selectedVisualId) selectedVisualId = restored.id
       else if (!restored) selectedVisualId = null
     }
-    await Promise.all([historyRefresh, dataChanged()])
+    // A save writes the same data back: bumping the data version
+    // here re-rendered the whole page and refetched every animated
+    // visual after each converting auto-save / Save as, holding
+    // stale values (and labels-only Count=1 payloads) on screen
+    // for seconds over a document that had not changed.
+    if (source === 'save') await historyRefresh
+    else await Promise.all([historyRefresh, dataChanged()])
     if (doc) autosaveGate.edited(doc.summary.docId)
     scheduleAutosave()
   }
@@ -1601,7 +1618,7 @@
   // or a reload restores the slicers to All.
   const selectionBaseline = new Map<string, string>()
   const selectionLatest = new Map<string, string>()
-  let selectionDirty = false
+  let selectionDirty = $state(false)
   /** Encoded per-page selection snapshot, captured before a write. */
   function selectionSnapshot(): string {
     return JSON.stringify([...selectionLatest.entries()].sort((a, b) => a[0].localeCompare(b[0])))
@@ -1626,6 +1643,8 @@
   }
   let savedAt = $state('')
   let saveError = $state('')
+  /** An auto-save debounce is counting down (title-bar state). */
+  let autosavePending = $state(false)
   const DRAFT_DIR_KEY = 'powerbin.draftDir'
   const DRAFT_PATH_KEY = 'powerbin.draftPath'
   const DRAFT_REGISTRY_KEY = 'powerbin.drafts'
@@ -1663,13 +1682,20 @@
       ? documentIdentity({ publishedSlug, path: doc.summary.path, docId: doc.summary.docId })
       : null
   }
+  function clearAutosaveTimer() {
+    if (autosaveTimer) { clearTimeout(autosaveTimer); autosaveTimer = null }
+    autosavePending = false
+  }
   function scheduleAutosave() {
     if (!isWeb || viewMode || isSample || !doc) return
     if (autosaveTimer) clearTimeout(autosaveTimer)
     const docId = doc.summary.docId
     const revision = history?.revision ?? 0
-    if (autosaveGate.isSuppressed(docId, revision)) return
+    if (autosaveGate.isSuppressed(docId, revision)) { autosavePending = false; return }
+    autosavePending = true
     autosaveTimer = setTimeout(() => {
+      autosaveTimer = null
+      autosavePending = false
       if (docId !== doc?.summary.docId || autosaveGate.isSuppressed(docId, history?.revision ?? 0)) return
       void autosaveGate.track(requestAutosave())
     }, 2000)
@@ -1866,8 +1892,8 @@
   /** Rename the dashboard/document title (slug unchanged). */
   async function renameTitle(name?: string) {
     if (!doc) return
-    const current = publishedTitle ?? displayDocName(doc.summary.fileName)
-    const title = (name ?? (await swalPrompt('Rename dashboard', current, 'Dashboard title')))?.trim()
+    const current = displayTitle ?? displayDocName(doc.summary.fileName)
+    const title = (name ?? (await swalPrompt(publishedSlug ? 'Rename dashboard' : 'Rename document', current, publishedSlug ? 'Dashboard title' : 'Document title')))?.trim()
     if (!title || title === current) return
     if (publishedSlug) {
       try {
@@ -1879,8 +1905,9 @@
         fail(e instanceof Error ? e.message : String(e))
       }
     } else {
-      toast('info', `Title "${title}" will be used when you publish`)
-      status = { message: `Title: ${title} (publish to register it)`, isError: false }
+      pendingTitle = title
+      toast('info', `Title set to "${title}" — Publish will offer it as the dashboard title`)
+      status = { message: `Title: ${title} (not published yet)`, isError: false }
     }
   }
 
@@ -3076,7 +3103,7 @@
     // Stop the debounce first: a pending auto-save must not write edits
     // while the prompt/chooser is open, and an in-flight write settles
     // before Don't save is offered for it.
-    if (autosaveTimer) { clearTimeout(autosaveTimer); autosaveTimer = null }
+    clearAutosaveTimer()
     autosaveGate.cancelPending()
     await autosaveGate.settle()
     const docId = doc.summary.docId
@@ -3116,6 +3143,10 @@
     // not include (defeating the snapshot markSaved in auto-save).
     // Callers mark the snapshot they actually wrote.
     clearExternal()
+    // A manual Save stamps the title bar too: it kept showing
+    // "Auto-save on" (or an older auto-save time) after Ctrl+S.
+    saveError = ''
+    savedAt = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     tmdl = null
     tmdlError = null
     tmdlSeq += 1
@@ -3263,6 +3294,8 @@
     clearExternal()
     externalUntracked = null
     await afterEdit('save')
+    saveError = ''
+    savedAt = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     void refreshRecent()
     status = { message: isWeb ? `Saved as ${cleanFileName(saved.pbipFile)}` : `Saved as ${cleanFileName(saved.pbipFile)} in ${cleanPathForDisplay(saved.projectDir)}`, isError: false }
     toast(saved.warnings.length > 0 ? 'warning' : 'info', sanitizeMessage(`Saved as ${cleanFileName(saved.pbipFile)}.${saved.warnings.map((w) => ` Note: ${w}.`).join('')}`))
@@ -4382,7 +4415,7 @@
     // the browser may still cut the write short).
     const flushOnHide = () => {
       if (!isWeb || viewMode || isSample || !doc) return
-      if (autosaveTimer) { clearTimeout(autosaveTimer); autosaveTimer = null }
+      clearAutosaveTimer()
       // Always ask: autosave re-reads dirtiness fresh, while the
       // shown history can be stale-clean over an edit still in the
       // debounce — gating on it here lost that edit on reload.
@@ -4487,7 +4520,8 @@
 <svelte:window onkeydown={handleKeydown} />
 
 {#snippet propertiesPane(closable: boolean)}
-  <Pane resetKey={doc?.summary.docId ?? null}
+  <!-- Selection-scoped: another object's properties start at the top. -->
+  <Pane resetKey={doc ? `${doc.summary.docId}:${selected ?? ''}` : null}
     title="Properties"
     icon="settings"
     collapsed={collapsed.properties}
@@ -4501,7 +4535,7 @@
 
 {#snippet explainPane()}
   {#if explainTarget}
-    <Pane resetKey={doc?.summary.docId ?? null}
+    <Pane resetKey={doc ? `${doc.summary.docId}:${explainTarget.table}:${explainTarget.measure}` : null}
       title="Explain with AI"
       icon="ai"
       collapsed={collapsed.explain}
@@ -4525,7 +4559,7 @@
 {/snippet}
 
 {#snippet dataPane(initialShowHidden: boolean)}
-  <Pane resetKey={doc?.summary.docId ?? null}
+  <Pane resetKey={paneResetKey('document', doc?.summary.docId ?? null, report?.name ?? null, page?.name ?? null)}
     title="Data"
     icon="getData"
     collapsed={collapsed.data}
@@ -4561,7 +4595,7 @@
 {/snippet}
 
 <div class="shell">
-  <TitleBar title={windowTitle} items={searchItems} {qat} docName={doc ? (publishedTitle ?? displayDocName(doc.summary.fileName)) : null} saveState={isWeb && !viewMode && doc ? (isSample ? 'Sample · read-only' : saving ? 'Saving…' : saveError ? 'Auto-save failed' : savedAt ? `Saved ${savedAt}` : 'Auto-save on') : ''} onrename={viewMode || isSample ? undefined : (n) => void renameTitle(n)} />
+  <TitleBar title={windowTitle} items={searchItems} {qat} docName={doc ? displayTitle : null} saveState={isWeb && !viewMode && doc ? saveStateLabel({ isSample, saving, saveError, savedAt, dirty: (history?.dirty ?? false) || selectionDirty, pending: autosavePending }) : ''} onrename={viewMode || isSample ? undefined : (n) => void renameTitle(n)} />
   {#if viewMode}
     <div class="view-bar">
       <span class="view-note">View mode</span><nav class="view-nav"><a href="/">Dashboards</a><a href="/visuals">Visuals</a><a href="/designs">Designs</a><a href="/app">Open app</a></nav>
@@ -4700,7 +4734,7 @@
             <p class="muted">{isWeb ? 'PBIX, PBIT, PBIP, BIM and TMDL files — uploaded to this PowerBIN server and opened there.' : 'PBIX, PBIT, PBIP, BIM and TMDL files or a PBIP / TMDL folder — read offline, nothing leaves this computer.'}</p>
             <div class="welcome-actions">
               <button onclick={() => pickAndOpen('file')} disabled={!backend.hasBackend} title="Ctrl+O"><Icon name="open" size={28} /><span>Open file</span></button>
-              <button onclick={() => pickAndOpen('folder')} disabled={!backend.hasBackend} title="Ctrl+Shift+O"><Icon name="folder" size={28} /><span>Open folder</span></button>
+              {#if isWeb}<button onclick={() => void newBlankDocument()} disabled={!backend.hasBackend} title="Start a blank report"><Icon name="document" size={28} /><span>Blank report</span></button>{:else}<button onclick={() => pickAndOpen('folder')} disabled={!backend.hasBackend} title="Ctrl+Shift+O"><Icon name="folder" size={28} /><span>Open folder</span></button>{/if}
               <button onclick={() => openBackstage('home')}><Icon name="recent" size={28} /><span>Recent files</span></button>
             </div>
             <p class="muted small">{isWeb ? 'Or drop a file on this page to upload and open it.' : 'Or drop a file on the window, or start with powerbin-app <path>.'}</p>
@@ -4709,7 +4743,7 @@
       {:else}
         {#key doc.summary.docId}
           {#if activeView === 'report' && (viewMode || mobileLayout) && report && page}
-            <DashboardView {report} {page} title={publishedTitle ?? displayDocName(doc.summary.fileName)} generation={dataVersion} oninteract={() => { dataVersion += 1; if (readingTracker.markDirty('', String(++dashboardInteractSeq)) && doc) { autosaveGate.edited(doc.summary.docId); scheduleAutosave() } }} {zoomMode} {zoomPercent} onzoom={(p) => (effectiveZoom = p)} mobile={mobileLayout} {defaultFidelity} />
+            <DashboardView {report} {page} title={displayTitle ?? displayDocName(doc.summary.fileName)} generation={dataVersion} oninteract={() => { dataVersion += 1; selectionDirty = true; if (readingTracker.markDirty('', String(++dashboardInteractSeq)) && doc) { autosaveGate.edited(doc.summary.docId); scheduleAutosave() } }} {zoomMode} {zoomPercent} onzoom={(p) => (effectiveZoom = p)} mobile={mobileLayout} {defaultFidelity} />
           {:else if activeView === 'report'}
             <ReportView
               {report}
@@ -4846,17 +4880,17 @@
       {#if activeView === 'report'}
         {#if panes.properties}{@render propertiesPane(true)}{/if}
         {#if panes.bookmarks}
-          <Pane resetKey={doc?.summary.docId ?? null} title="Bookmarks" icon="bookmarks" collapsed={collapsed.bookmarks} ontogglecollapse={() => (collapsed = { ...collapsed, bookmarks: !collapsed.bookmarks })} onclose={() => (panes = { ...panes, bookmarks: false })}>
+          <Pane resetKey={paneResetKey('report', doc?.summary.docId ?? null, report?.name ?? null, page?.name ?? null)} title="Bookmarks" icon="bookmarks" collapsed={collapsed.bookmarks} ontogglecollapse={() => (collapsed = { ...collapsed, bookmarks: !collapsed.bookmarks })} onclose={() => (panes = { ...panes, bookmarks: false })}>
             <BookmarksPane {bookmarks} error={bookmarksError} active={activeBookmark} onapply={(name) => void applyBookmark(name)} onview={() => void startSlideshow()} {canEdit} onadd={() => void addBookmark()} />
           </Pane>
         {/if}
         {#if panes.selection}
-          <Pane resetKey={doc?.summary.docId ?? null} title="Selection" icon="selection" collapsed={collapsed.selection} ontogglecollapse={() => (collapsed = { ...collapsed, selection: !collapsed.selection })} onclose={() => (panes = { ...panes, selection: false })}>
+          <Pane resetKey={paneResetKey('page', doc?.summary.docId ?? null, report?.name ?? null, page?.name ?? null)} title="Selection" icon="selection" collapsed={collapsed.selection} ontogglecollapse={() => (collapsed = { ...collapsed, selection: !collapsed.selection })} onclose={() => (panes = { ...panes, selection: false })}>
             <SelectionPane {page} selectedId={selectedVisualId} onselect={(id) => selectVisual(id)} />
           </Pane>
         {/if}
         {#if panes.performance}
-          <Pane resetKey={doc?.summary.docId ?? null} title="Performance analyzer" icon="performance" collapsed={collapsed.performance} ontogglecollapse={() => (collapsed = { ...collapsed, performance: !collapsed.performance })} onclose={() => (panes = { ...panes, performance: false })} width={260}>
+          <Pane resetKey={paneResetKey('page', doc?.summary.docId ?? null, report?.name ?? null, page?.name ?? null)} title="Performance analyzer" icon="performance" collapsed={collapsed.performance} ontogglecollapse={() => (collapsed = { ...collapsed, performance: !collapsed.performance })} onclose={() => (panes = { ...panes, performance: false })} width={260}>
             <div class="ribbon-pane">
               <p class="muted small">Page: {page?.displayName ?? '—'} · {page?.visuals.length ?? 0} visuals · {page?.width ?? 0} × {page?.height ?? 0}</p>
               <button onclick={() => { visualsPaused = false; dataVersion += 1; renderStartedAt = performance.now() }}>Refresh visuals &amp; measure</button>
@@ -4870,7 +4904,7 @@
           </Pane>
         {/if}
         {#if panes.syncSlicers}
-          <Pane resetKey={doc?.summary.docId ?? null} title="Sync slicers" icon="syncSlicers" collapsed={collapsed.syncSlicers} ontogglecollapse={() => (collapsed = { ...collapsed, syncSlicers: !collapsed.syncSlicers })} onclose={() => (panes = { ...panes, syncSlicers: false })} width={260}>
+          <Pane resetKey={paneResetKey('report', doc?.summary.docId ?? null, report?.name ?? null, page?.name ?? null)} title="Sync slicers" icon="syncSlicers" collapsed={collapsed.syncSlicers} ontogglecollapse={() => (collapsed = { ...collapsed, syncSlicers: !collapsed.syncSlicers })} onclose={() => (panes = { ...panes, syncSlicers: false })} width={260}>
             <div class="ribbon-pane">
               <p class="muted small">Sync keeps the selection of slicers over the same field in step across pages. A slicer without a same-field partner on another page cannot sync.</p>
               {#each slicerRows as r (`${r.page.name}:${r.visual.name}`)}
@@ -4895,7 +4929,7 @@
           </Pane>
         {/if}
         {#if panes.filters}
-          <Pane resetKey={doc?.summary.docId ?? null} title="Filters" icon="filter" collapsed={collapsed.filters} ontogglecollapse={() => (collapsed = { ...collapsed, filters: !collapsed.filters })} width={232}>
+          <Pane resetKey={paneResetKey('page', doc?.summary.docId ?? null, report?.name ?? null, page?.name ?? null)} title="Filters" icon="filter" collapsed={collapsed.filters} ontogglecollapse={() => (collapsed = { ...collapsed, filters: !collapsed.filters })} width={232}>
             <FiltersPane
               {report}
               {page}
@@ -4912,7 +4946,7 @@
             />
           </Pane>
         {/if}
-        <Pane resetKey={doc?.summary.docId ?? null} title="Visualizations" icon="report" collapsed={collapsed.viz} ontogglecollapse={() => (collapsed = { ...collapsed, viz: !collapsed.viz })} width={248}>
+        <Pane resetKey={paneResetKey('document', doc?.summary.docId ?? null, report?.name ?? null, page?.name ?? null)} title="Visualizations" icon="report" collapsed={collapsed.viz} ontogglecollapse={() => (collapsed = { ...collapsed, viz: !collapsed.viz })} width={248}>
           {#key doc?.summary.docId}
           <VisualizationsPane
             visual={selectedVisual}
