@@ -9,6 +9,7 @@ import {
 } from "d3-geo";
 import { useEffect, useId, useMemo, useRef } from "react";
 import { cn } from "@/lib/utils";
+import { globeLabelOpacity, globeScreenLabels } from "../../../../lib/geo";
 import { CHART_SCALE_VARS } from "../chart-scale";
 import {
   type GlobeDrawer,
@@ -519,3 +520,88 @@ export function GlobeMarker({
 }
 
 GlobeMarker.displayName = "GlobeMarker";
+
+/* -------------------------------------------------------------------------- */
+/* GlobeLabels                                                                */
+/* -------------------------------------------------------------------------- */
+
+export interface GlobeLabelEntry {
+  key: string;
+  /** Plain name shown beside the marker (value lives in the panel/tooltip). */
+  label: string;
+  value: number;
+  coordinates: [number, number];
+}
+
+/**
+ * Rotation-aware marker labels. The old static top-5 selection
+ * (globeLabelIndices, 7° apart on the sphere) stacked labels as the
+ * globe auto-rotated — screen distance collapses near the limb —
+ * and country markers got no label at all, so FMCG countries were
+ * unlabelled pins. This layer re-runs screen-space declutter on the
+ * projected positions every frame: priority by value with hysteresis
+ * for labels already shown, tile-size cap, back-hemisphere labels
+ * hidden, limb labels faded. Direct DOM writes, no React churn.
+ */
+export function GlobeLabels({ entries }: { entries: GlobeLabelEntry[] }) {
+  const { width, height } = useGlobeStable();
+  const refs = useRef(new Map<string, SVGTextElement>());
+  const shownRef = useRef<ReadonlySet<string>>(new Set());
+  const fontSize = width > 0 && width < 480 ? 10 : 11;
+  useGlobeDrawer(({ projection, clipAngle, centre }) => {
+    const candidates = entries.map((e) => {
+      const point = projection(e.coordinates);
+      const distance = (geoDistance(e.coordinates, centre) * 180) / Math.PI;
+      const opacity = globeLabelOpacity(distance, clipAngle);
+      return {
+        key: e.key, text: e.label, value: e.value,
+        x: point ? point[0] : Number.NaN, y: point ? point[1] : Number.NaN,
+        visible: !!point && opacity > 0, opacity,
+      };
+    });
+    const placed = globeScreenLabels(candidates, width, height, {
+      fontSize, previous: shownRef.current,
+    });
+    shownRef.current = new Set(placed.keys());
+    for (const c of candidates) {
+      const el = refs.current.get(c.key);
+      if (!el) continue;
+      const at = placed.get(c.key);
+      if (!at) {
+        el.setAttribute("visibility", "hidden");
+        continue;
+      }
+      el.setAttribute("visibility", "visible");
+      el.setAttribute("x", at.x.toFixed(1));
+      el.setAttribute("y", at.y.toFixed(1));
+      el.setAttribute("text-anchor", at.anchor);
+      el.setAttribute("opacity", c.opacity.toFixed(3));
+    }
+  });
+  return (
+    <g pointerEvents="none">
+      {entries.map((e) => (
+        <text
+          className="font-medium"
+          data-globe-label={e.key}
+          fill="var(--foreground)"
+          fontSize={fontSize}
+          key={e.key}
+          paintOrder="stroke"
+          ref={(el) => {
+            if (el) refs.current.set(e.key, el);
+            else refs.current.delete(e.key);
+          }}
+          stroke="var(--background)"
+          strokeLinejoin="round"
+          strokeWidth={3}
+          visibility="hidden"
+        >
+          {e.label}
+        </text>
+      ))}
+    </g>
+  );
+}
+
+GlobeLabels.displayName = "GlobeLabels";

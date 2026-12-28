@@ -27,6 +27,8 @@ export {
   type GlobeFeatureProps,
   GlobeGraticule,
   type GlobeGraticuleProps,
+  GlobeLabels,
+  type GlobeLabelEntry,
   GlobeMarker,
   type GlobeMarkerProps,
   type GlobeMarkerPulse,
