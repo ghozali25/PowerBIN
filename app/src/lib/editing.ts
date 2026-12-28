@@ -112,6 +112,63 @@ export function acceptHistory(shown: HistoryState | null, next: HistoryState): b
   return next.revision >= shown.revision
 }
 
+/**
+ * Sequencing for overlapping `doc.history` refreshes. Token order alone
+ * (latest-started wins) left the undo/redo labels one step behind whenever
+ * the newest refresh failed or was cancelled: the older refresh carrying
+ * the fresh label had already been dropped for not being newest, and
+ * nothing re-read until the next action. The gate holds an answer that
+ * lands while a newer refresh is pending and releases it if that refresh
+ * fails; the revision guard still drops answers older than the shown
+ * state. Every token ends in exactly one `offer` or `fail`.
+ */
+export class HistoryGate<T extends HistoryState = HistoryState> {
+  #seq = 0
+  #pending = new Set<number>()
+  #held: { token: number; state: T } | null = null
+
+  /** Starts a refresh; returns its token. */
+  next(): number {
+    const token = ++this.#seq
+    this.#pending.add(token)
+    return token
+  }
+
+  #newerPending(token: number): boolean {
+    for (const pending of this.#pending) if (pending > token) return true
+    return false
+  }
+
+  /**
+   * The refresh for `token` answered `next`: returns the state to show
+   * now, or `null` when a newer refresh is still pending (the answer is
+   * held as the fallback) or the revision guard drops it.
+   */
+  offer(token: number, shown: T | null, next: T): T | null {
+    this.#pending.delete(token)
+    if (!acceptHistory(shown, next)) return null
+    if (this.#newerPending(token)) {
+      if (!this.#held || token > this.#held.token) this.#held = { token, state: next }
+      return null
+    }
+    this.#held = null
+    return next
+  }
+
+  /**
+   * The refresh for `token` failed or was cancelled: returns the held
+   * fallback answer to show, or `null` when a newer refresh is still
+   * pending (it decides) or no held answer passes the revision guard.
+   */
+  fail(token: number, shown: T | null): T | null {
+    this.#pending.delete(token)
+    if (this.#newerPending(token)) return null
+    const held = this.#held
+    this.#held = null
+    return held && acceptHistory(shown, held.state) ? held.state : null
+  }
+}
+
 export function historyTitles(history: HistoryState | null, mac = false): { undo: string; redo: string } {
   const mod = mac ? '⌘' : 'Ctrl+'
   const undo = history?.canUndo ? `Undo ${history.undoLabel ?? 'the last edit'}` : 'Nothing to undo'

@@ -235,7 +235,14 @@ function sparks(f: Frame, t: number) {
  * triangle, its category labels doubled the chart's, and forcing the
  * SVG path for the effect dropped the island legend. The chart under
  * it (island or SVG) keeps its marks, labels and legend; this only
- * warms the centre. */
+ * warms the centre.
+ *
+ * The canvas sits OVER the marks (the island/SVG background is
+ * opaque, so a truly-behind layer would be invisible), so the wash
+ * stays faint and ring-free: the old .30-alpha centre plus a 10px
+ * ember ring washed the middle bars pale and drew an orange circle
+ * across the labels — the glow hid the bars it was meant to warm
+ * (round-nine audit). Peak alpha now stays under .15. */
 export function drawWarmGlow(
   ctx: Ctx, w: number, h: number, top: number, t: number,
 ) {
@@ -243,20 +250,22 @@ export function drawWarmGlow(
   const cy = top + (h - top) / 2
   const R = Math.max(24, Math.min(w, h - top) / 2 - 18)
   const pulse = 1 + Math.sin(t * 0.002) * 0.08
+  // Two soft layers (wide halo + warm core), no stroked ring.
+  const halo = ctx.createRadialGradient(cx, cy, 0, cx, cy, R * 1.35 * pulse)
+  halo.addColorStop(0, 'rgba(249,115,22,.07)')
+  halo.addColorStop(1, 'rgba(249,115,22,0)')
+  ctx.fillStyle = halo
+  ctx.beginPath()
+  ctx.arc(cx, cy, R * 1.35 * pulse, 0, 7)
+  ctx.fill()
   const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, R * pulse)
-  g.addColorStop(0, 'rgba(251,191,36,.30)')
-  g.addColorStop(0.55, 'rgba(249,115,22,.14)')
+  g.addColorStop(0, 'rgba(251,191,36,.14)')
+  g.addColorStop(0.55, 'rgba(249,115,22,.06)')
   g.addColorStop(1, 'rgba(249,115,22,0)')
   ctx.fillStyle = g
   ctx.beginPath()
   ctx.arc(cx, cy, R * pulse, 0, 7)
   ctx.fill()
-  // Soft ember ring at the glow's edge, still no geometry of its own.
-  ctx.beginPath()
-  ctx.arc(cx, cy, R * 0.82 * pulse, 0, 7)
-  ctx.strokeStyle = 'rgba(249,115,22,.18)'
-  ctx.lineWidth = 10
-  ctx.stroke()
 }
 
 function glow(f: Frame, t: number) {

@@ -8,14 +8,14 @@
     TYPE_OPTIONS,
     addColumn,
     addRow,
+    clipboardPasteText,
     columnType,
     deleteColumn,
     deleteRow,
     enterDataParams,
     gridProblem,
     moveFrom,
-    parseClipboard,
-    paste,
+    pasteTextInto,
     promoteHeaders,
     renameColumn,
     setCell,
@@ -61,6 +61,10 @@
   let busy = $state(false)
   let menu = $state<{ items: MenuItem[]; x: number; y: number } | null>(null)
   let body = $state<HTMLDivElement | null>(null)
+  /** The last focused cell: a paste that lands outside a cell (the dialog
+   * opens with no cell focused, focus on a header or the Load button)
+   * still fills the grid from here instead of being lost. */
+  let anchor = $state({ row: 0, column: 0 })
 
   async function focusCell(row: number, column: number) {
     await tick()
@@ -89,23 +93,37 @@
   }
 
   function pasteText(text: string, row: number, column: number): boolean {
-    if (!/[\t\r\n]/.test(text)) return false
-    const cells = parseClipboard(text)
-    if (cells.length === 0) return false
-    edit(paste(grid, row, column, cells))
+    const next = pasteTextInto(grid, row, column, text)
+    if (!next) return false
+    renaming = null
+    anchor = { row, column }
+    edit(next)
     void focusCell(row, column)
     return true
   }
 
-  function onpaste(event: ClipboardEvent, row: number, column: number) {
-    const text = event.clipboardData?.getData('text/plain') ?? ''
-    if (pasteText(text, row, column)) event.preventDefault()
+  /**
+   * One paste handler for the whole dialog: a TSV paste parses into the
+   * grid wherever focus sits (a cell, a column header, the type list, or
+   * nowhere yet when the dialog just opened). Per-cell handlers alone
+   * lost every paste that did not start inside a cell input, and the
+   * tabs then acted as focus moves / were stripped by the input.
+   * Plain single-cell text is left to the focused field.
+   */
+  function onpaste(event: ClipboardEvent) {
+    const target = event.target instanceof HTMLElement ? event.target : null
+    const cell = target?.closest<HTMLInputElement>('input[data-row][data-col]')
+    const row = cell ? Number(cell.dataset.row) : anchor.row
+    const column = cell ? Number(cell.dataset.col) : anchor.column
+    if (pasteText(clipboardPasteText(event.clipboardData), row, column)) event.preventDefault()
   }
 
-  // Some paste paths (synthetic insertText, IME) never fire `paste`:
-  // the tab/newline text would be stripped by the <input> and cells merge.
+  // Some paste paths never fire `paste`, and a real paste's
+  // `beforeinput` carries the text in `dataTransfer`, not `data`:
+  // without this the <input> strips the tabs/newlines and cells merge.
   function onbeforeinput(event: InputEvent, row: number, column: number) {
-    if (event.data && pasteText(event.data, row, column)) event.preventDefault()
+    const text = event.data ?? clipboardPasteText(event.dataTransfer)
+    if (text && pasteText(text, row, column)) event.preventDefault()
   }
 
   function newColumn() {
@@ -170,7 +188,7 @@
 </script>
 
 <Modal {title} width={820} {onclose}>
-  <div class="content" bind:this={body}>
+  <div class="content" bind:this={body} onpaste={onpaste}>
     <div class="scroller">
       <table aria-label="Table data">
         <thead>
@@ -181,6 +199,8 @@
                 {#if renaming === ci}
                   <input
                     class="header-name"
+                    data-row={0}
+                    data-col={ci}
                     aria-label="Column name"
                     value={column.name}
                     onkeydown={(e) => {
@@ -195,7 +215,6 @@
                       }
                     }}
                     onblur={(e) => finishRename(ci, e.currentTarget.value)}
-                    onpaste={(e) => onpaste(e, 0, ci)}
                     onbeforeinput={(e) => onbeforeinput(e, 0, ci)}
                   />
                 {:else}
@@ -223,7 +242,7 @@
                     value={cell}
                     oninput={(e) => { if (!pasteText(e.currentTarget.value, ri, ci)) edit(setCell(grid, ri, ci, e.currentTarget.value)) }}
                     onkeydown={(e) => keydown(e, ri, ci)}
-                    onpaste={(e) => onpaste(e, ri, ci)}
+                    onfocus={() => (anchor = { row: ri, column: ci })}
                     onbeforeinput={(e) => onbeforeinput(e, ri, ci)}
                   />
                 </td>

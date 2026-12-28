@@ -74,10 +74,62 @@ export function formatCellValue(text: string, formatString?: string | null, nume
   if (!numeric) return text
   const v = Number(text)
   if (!Number.isFinite(v) || text.trim() === '') return text
-  const fmt = (formatString ?? '').split(';')[0]
+  const sections = (formatString ?? '').split(';')
+  // Positive;negative;zero sections: the negative one carries its own
+  // sign or parentheses, so it formats the magnitude.
+  const fmt = (v < 0 && sections[1] ? sections[1] : v === 0 && sections[2] ? sections[2] : sections[0]) ?? ''
+  if (fmt !== '' && !/[0#]/.test(fmt)) return fmt.replaceAll('"', '')
+  const magnitude = v < 0 && sections[1] ? Math.abs(v) : v
   const decimals = /\.([0#]+)/.exec(fmt)?.[1].length
-  if (fmt.includes('%')) return `${(v * 100).toFixed(decimals ?? 1)}%`
-  const currency = /[$€£¥]/.exec(fmt)?.[0] ?? ''
-  const d = decimals ?? (Number.isInteger(v) ? 0 : 2)
-  return `${currency}${v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d })}`
+  // Scaling commas (`#,0,,"M"`): each trailing comma before the decimal
+  // point divides by a thousand; a quoted literal after the number is
+  // the suffix.
+  const scaling = /0(,+)(?:\.|[^0#,.]|$)/.exec(fmt)?.[1].length ?? 0
+  const scaled = magnitude / 1000 ** scaling
+  const suffix = /"([^"]*)"\s*$/.exec(fmt.trim())?.[1] ?? ''
+  if (fmt.includes('%')) return `${(scaled * 100).toFixed(decimals ?? 1)}%${suffix}`
+  const currency = /[$€£¥]/.exec(fmt)?.[0] ?? /^\s*"?([^"0#,.%\s()]+)"?\s*(?=[0#])/.exec(fmt)?.[1] ?? ''
+  const d = decimals ?? (Number.isInteger(scaled) ? 0 : 2)
+  const grouped = fmt === '' || fmt.includes(',')
+    ? scaled.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d })
+    : scaled.toFixed(d)
+  const parenthesised = v < 0 && sections[1] !== undefined && fmt.includes('(')
+  const body = `${currency}${grouped}${suffix}`
+  return parenthesised ? `(${body})` : body
+}
+
+/**
+ * What a measure card shows. The backend's `formatted` normally carries
+ * the measure's format string; after a reload it can come back as the
+ * raw number text while `formatString` is still on the measure, which
+ * read as "the format is gone". When the formatted text is exactly the
+ * raw value (or missing) and a format string exists, apply it here;
+ * an already-formatted text is never touched.
+ */
+export function measureDisplayValue(
+  formatted: string | null | undefined,
+  value: unknown,
+  formatString?: string | null,
+): string {
+  const shown = formatted ?? ''
+  if (!formatString || formatString.trim() === '' || typeof value !== 'number' || !Number.isFinite(value)) return shown
+  const raw = String(value)
+  if (shown !== '' && shown !== raw) return shown
+  return formatCellValue(raw, formatString)
+}
+
+/** Whether any evaluated measure carries a value: data is evidently
+ * loaded, whatever a stale table-status answer claims. */
+export function hasMeasureValues(measures: readonly { formatted?: string | null; error?: string | null }[]): boolean {
+  return measures.some((m) => m.error == null && (m.formatted ?? '') !== '')
+}
+
+/**
+ * Whether any table has data. A table with rows counts even when its
+ * `loaded` flag lags (an Enter-data / imported table materialises its
+ * rows before the flag flips): claiming "No data loaded" over visible
+ * rows was the bug.
+ */
+export function anyDataLoaded(statuses: readonly { loaded: boolean; rows: number }[]): boolean {
+  return statuses.some((s) => s.loaded || s.rows > 0)
 }

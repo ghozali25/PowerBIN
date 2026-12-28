@@ -369,6 +369,76 @@ export class LatestWins {
   }
 }
 
+/** One canvas load request: page identity, its visual-name stamp, the
+ * data version that triggered it, and whether the stamp just changed
+ * (a visual was added, deleted or restored by undo). */
+export interface CanvasLoadKey {
+  pageKey: string
+  reportId: number
+  pageId: number
+  stamp: string
+  dataVersion: number
+  stampChanged: boolean
+}
+
+/**
+ * Coalesces canvas load triggers so one edit paints once. An edit reloads
+ * the document views (new page object, sometimes new ids: a load trigger)
+ * and then bumps the data version (another trigger), and both used to run
+ * a full backend render in parallel: the generation rose twice, every
+ * animated visual refetched its data twice, and the new visual (a slicer
+ * just added) only settled after the second paint. Rules: an identical
+ * request already in flight is skipped; the data-version bump that belongs
+ * to the same edit as an in-flight stamp change is skipped (that render
+ * already shows the post-edit page); any other newer request queues as the
+ * single trailing load, so the final paint is still the latest state; a
+ * different page runs at once (the caller drops stale accepts).
+ */
+export class CanvasLoadGate {
+  #inFlight: CanvasLoadKey | null = null
+  #trailing: CanvasLoadKey | null = null
+
+  /** Whether `key` runs now, queues as the trailing load, or is redundant. */
+  request(key: CanvasLoadKey): 'run' | 'queue' | 'skip' {
+    const flying = this.#inFlight
+    if (!flying || flying.pageKey !== key.pageKey) {
+      this.#inFlight = key
+      this.#trailing = null
+      return 'run'
+    }
+    if (flying.stamp === key.stamp) {
+      // Same trigger again (effect re-fire): redundant. Remapped ids are
+      // not: the in-flight load may fail on the old id, so the new id
+      // still gets its trailing load.
+      if (key.dataVersion <= flying.dataVersion && key.reportId === flying.reportId && key.pageId === flying.pageId)
+        return 'skip'
+      // The bump afterEdit makes right after the views reload that changed
+      // the stamp: the in-flight render is already post-edit.
+      if (
+        flying.stampChanged &&
+        key.dataVersion === flying.dataVersion + 1 &&
+        key.reportId === flying.reportId &&
+        key.pageId === flying.pageId
+      )
+        return 'skip'
+    }
+    this.#trailing = key
+    return 'queue'
+  }
+
+  /**
+   * The load for `key` finished: returns the trailing load to run next
+   * (already recorded as in flight), or `null`. A superseded load (another
+   * page took over) finishing late returns `null` and clears nothing.
+   */
+  finish(key: CanvasLoadKey): CanvasLoadKey | null {
+    if (this.#inFlight !== key) return null
+    this.#inFlight = this.#trailing
+    this.#trailing = null
+    return this.#inFlight
+  }
+}
+
 /** Delete key deletes the selected visual in Report view, unless the
  * key belongs to a text field, modal, or the Data tree. */
 export function deleteVisualKey(opts: {

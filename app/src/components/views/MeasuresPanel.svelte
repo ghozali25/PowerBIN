@@ -3,6 +3,7 @@
   import * as backend from '../../lib/backend'
   import type { FilterSpec, MeasureValue, PageDto, ReportDto } from '../../lib/backend'
   import { filterSummary } from '../../lib/data'
+  import { hasMeasureValues, measureDisplayValue } from '../../lib/format'
 
   // Measures panel (PowerBIN extra, docked under the report canvas, collapsed by default): every
   // model measure evaluated by pbi-dax, by default in the canvas's filter context (report and
@@ -74,10 +75,13 @@
     if (mine !== seq) return
     loading = false
     if (result.ok) {
-      measures = result.value
+      // A reload can hand back the raw number as `formatted` while the
+      // measure's format string survives: re-apply it so the card (and
+      // the Data pane tooltips fed by `onvalues`) keep their format.
+      measures = result.value.map((m) => ({ ...m, formatted: m.error == null ? measureDisplayValue(m.formatted, m.value, m.formatString) : m.formatted }))
       applied = spec
       error = null
-      onvalues?.(result.value)
+      onvalues?.(measures)
     } else if (result.kind !== 'cancelled') {
       error = result.error
     }
@@ -134,9 +138,9 @@
       {:else if measures && measures.length === 0}
         <p class="muted none">The model has no measures.</p>
       {:else}
-        {#if measures && loaded === false}
+        {#if measures && loaded === false && !hasMeasureValues(measures)}
           <p class="muted none">No data loaded yet: use <strong>Refresh</strong> to compute the values.</p>
-        {:else if measures && loaded === null}
+        {:else if measures && loaded === null && !hasMeasureValues(measures)}
           <p class="muted none">Loading data…</p>
         {/if}
         {#each shown as m (`${m.table}[${m.name}]`)}

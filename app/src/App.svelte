@@ -87,7 +87,7 @@
   import { perspectiveTree, viewAsLabel } from './lib/perspectives'
   import { viewTranslations } from './lib/translations'
   import * as formats from './lib/formatString'
-  import { cleanFileName, cleanPathForDisplay, displayDocName, formatTimestamp, plural } from './lib/format'
+  import { anyDataLoaded, cleanFileName, cleanPathForDisplay, displayDocName, formatTimestamp, plural } from './lib/format'
   import { daxColumnRef, daxTableRef, findHierarchy, ownerTables, type LoadedDocument, type SelectedId } from './lib/model'
   import { ops, type AiPreviewParams, type AiStatusOut, type CalcGroupOut, type CreateWhatIfParams, type CultureEditOut, type DateTableValidationOut, type EnterDataOut, type DependentOut, type DiagramOperation, type FieldParameterFieldParam, type FieldParameterOut, type GroupGetOut, type KpiGetOut, type KpiSetParams, type ModelCulturesOut, type ModelDiagramOut, type ModelSynonymsOut, type PerspectiveEditOut, type PerspectiveOut, type RelationshipEditParam, type RoleEditOut } from './lib/ops'
   import { buildRibbon, type FormatTarget, type RibbonSelection } from './lib/ribbon'
@@ -377,7 +377,7 @@
   const localModel = $derived(modelStatus?.availability === 'local')
   const refreshing = $derived(run?.outcome === 'running')
   const canRefresh = $derived(backend.hasBackend && !busy && localModel && (doc?.summary.counts.tables ?? 0) > 0)
-  const dataLoaded = $derived(statuses.some((s) => s.loaded))
+  const dataLoaded = $derived(anyDataLoaded(statuses))
   const hasMeasures = $derived((doc?.summary.counts.measures ?? 0) > 0 && localModel)
   const runCounts = $derived(run ? runProgress(run) : null)
 
@@ -872,7 +872,7 @@
     }
     if (cacheNote) return { label: 'Cached data', title: `Loaded from .pbi/cache.abf${cacheNote.asOf ? ` (as of ${cacheNote.asOf})` : ''}`, tone: 'warn' }
     if (dataLoaded) {
-      const loaded = statuses.filter((s) => s.loaded)
+      const loaded = statuses.filter((s) => s.loaded || s.rows > 0)
       return { label: 'Data loaded', title: loaded.map((s) => `${s.name}: ${s.rows.toLocaleString()} rows`).join('\n'), tone: 'ok' }
     }
     if (dataLoadState(statusesKnown, dataLoaded, refreshing) === 'unknown') {
@@ -1062,6 +1062,7 @@
       statuses = []
       statusesKnown = false
       statusesGeneration = -1
+      statusesSeq++
     }
     saveError = ''
     savedAt = ''
@@ -1220,9 +1221,16 @@
   }
 
   let statusesGeneration = -1
+  let statusesSeq = 0
   /** Reloads table statuses; resolves whether any table has data
-   * (`null`: the read failed, so the caller must not assume either way). */
+   * (`null`: the read failed, so the caller must not assume either way).
+   * Only the newest read applies: model edits (Enter data, an import)
+   * materialise rows without bumping the data generation, so an older
+   * read resolving late used to overwrite the fresh statuses with its
+   * pre-edit answer and strand the status bar on "No data loaded"
+   * over data that was already there. */
   async function loadStatuses(docId = doc?.summary.docId, attempt = 0): Promise<boolean | null> {
+    const seq = ++statusesSeq
     const result = await backend.tableStatus()
     if (docId !== doc?.summary.docId) return null
     if (!result.ok) {
@@ -1234,11 +1242,12 @@
       }
       return null
     }
-    if (result.value.generation < statusesGeneration) return statuses.some((t) => t.loaded)
+    if (seq !== statusesSeq) return anyDataLoaded(statuses)
+    if (result.value.generation < statusesGeneration) return anyDataLoaded(statuses)
     statusesGeneration = result.value.generation
     statuses = result.value.tables
     statusesKnown = true
-    return statuses.some((t) => t.loaded)
+    return anyDataLoaded(statuses)
   }
 
   /** The model's roles, perspectives, cultures, synonyms and the "View as" state (`security.roles`, `model.perspectives`, `model.cultures`, `model.synonyms`; no data needed). */
@@ -1358,18 +1367,20 @@
   // Overlapping history/view reloads: only the newest started one may
   // apply (see LatestWins) — an older read resolving late repainted the
   // previous step's fields and undo/redo labels until the next action.
-  const historyReloads = new LatestWins()
+  const historyGate = new editing.HistoryGate<DocumentHistory>()
   const viewReloads = new LatestWins()
 
   async function refreshHistory() {
     const docId = doc?.summary.docId
     if (!docId || !backend.hasBackend) return
-    const mine = historyReloads.next()
+    const token = historyGate.next()
     const result = await backend.history()
-    if (docId !== doc?.summary.docId || !historyReloads.isCurrent(mine)) return
-    // A failed read keeps the last known labels; the next refresh fixes
-    // them. An answer older than the shown revision never replaces it.
-    if (result.ok && editing.acceptHistory(history, result.value)) history = result.value
+    if (docId !== doc?.summary.docId) {
+      historyGate.fail(token, history)
+      return
+    }
+    const apply = result.ok ? historyGate.offer(token, history, result.value) : historyGate.fail(token, history)
+    if (apply) history = apply
   }
 
   /** The document changed (edit, undo, redo, Save as): reload its views and keep the selection. */
@@ -1382,6 +1393,9 @@
     const pageName = page?.name ?? null
     // A selected model object the edit removed (a deleted hierarchy, a removed level) is unselected.
     const selectedModelObject = selected != null && owners.has(selected)
+    // History labels refresh in parallel with the views reload, not after
+    // it: serialising them left undo/redo one step behind on screen.
+    const historyRefresh = refreshHistory()
     const views = await backend.loadViews(docId)
     if (docId !== doc?.summary.docId) return
     // A newer edit's reload started while this one read: its views are
@@ -1420,7 +1434,7 @@
       if (restored && restored.id !== selectedVisualId) selectedVisualId = restored.id
       else if (!restored) selectedVisualId = null
     }
-    await Promise.all([refreshHistory(), dataChanged()])
+    await Promise.all([historyRefresh, dataChanged()])
     if (doc) autosaveGate.edited(doc.summary.docId)
     scheduleAutosave()
   }
@@ -2453,7 +2467,14 @@
       return
     }
     await afterEdit()
-    const selectedNew = selectVisualByName(r.value.visual)
+    // A superseded reload (newer edit in flight) leaves the old page in
+    // place, so the new visual is not findable yet: reload once more and
+    // select against the fresh page instead of leaving it unselected.
+    let selectedNew = selectVisualByName(r.value.visual)
+    if (!selectedNew) {
+      await afterEdit()
+      selectedNew = selectVisualByName(r.value.visual)
+    }
     status = {
       message: selectedNew
         ? `Added ${visualType} visual — add fields in the Visualizations pane`
@@ -2987,7 +3008,7 @@
     const pending = pendingOpenLoad
     pendingOpenLoad = null
     if (!pending || pending.docId !== doc?.summary.docId || refreshing) return
-    if (statuses.some((t) => t.loaded)) return
+    if (anyDataLoaded(statuses)) return
     void startRefresh(null, pending.source, true)
   }
 

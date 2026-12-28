@@ -84,9 +84,9 @@
   function applyAnimated(patch: Partial<{ chart: string | null; effect: string | null; gaugeVariant: string | null; design: string | null; theme: string | null; utilities: string[] }>) {
     if (!canEdit || !visual || !page || !reportName) return
     const current = getStyle(reportName, page.name, visual.name, defaultFidelity)
-    // A chart-type switch starts from the new type's default design:
-    // Glow/Rose picked for the old chart must not follow it. An
-    // explicit design/effect in the same patch still wins.
+    // A chart-type switch keeps picks that still apply to the new
+    // type (Glow design/effect survive; Rose resets). An explicit
+    // design/effect in the same patch still wins.
     const effective = current.chart ?? animatedFor(visual.visualType)
     const base = patch.chart ? styleForChartChange({ ...current, chart: effective }, patch.chart) : current
     setStyle(reportName, page.name, visual.name, { ...base, ...patch, mode: 'animated' })
@@ -533,7 +533,7 @@
         </label>
       {/if}
       {#if visual && page && reportName && visualStyle?.mode === 'animated'}
-        <button class="animated-tile" disabled={!canEdit} onclick={() => { if (canEdit && visual && page && reportName) { setStyle(reportName, page.name, visual.name, FIDELITY); onstatus?.('Fidelity style restored for the selected visual', false) } }}>
+        <button class="animated-tile fidelity-btn" disabled={!canEdit} onclick={() => { if (canEdit && visual && page && reportName) { setStyle(reportName, page.name, visual.name, FIDELITY); onstatus?.('Fidelity style restored for the selected visual', false) } }}>
           Back to Fidelity
         </button>
       {/if}
@@ -780,11 +780,25 @@
     border-color: #f97316;
     color: #f97316;
   }
+  /* Selected chart: soft tint + orange border/icon, like the
+     fidelity gallery's .tile.current. A solid orange fill turned
+     the wide geo tiles (88x54) into a giant orange block that
+     hid the icon and label (round-nine audit). */
   .animated-tile.current {
-    background: #f97316;
+    background: #fff1e6;
     border-color: #f97316;
-    color: #fff;
+    box-shadow: inset 0 0 0 1px #f97316;
+    color: #c2410c;
     font-weight: 700;
+  }
+  .animated-tile.fidelity-btn {
+    width: auto;
+    height: 30px;
+    margin-top: 8px;
+    padding: 0 12px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--color-text);
   }
   .animated-tile:disabled {
     opacity: 0.45;
