@@ -12,7 +12,7 @@
   import type { IconName } from '../../lib/icons'
   import type { MenuItem } from '../../lib/shell'
   import { visualKind } from '../../lib/visuals'
-  import { acceptRender, applyMoveDelta, applyResizeDelta, CanvasLoadGate, canvasLayers, headerShown, keyboardEdit, nextPointSelection, pageStamp, nudgeDeltaForKey, snapRect, SNAP_STEP, syncPointSelection, type CanvasLoadKey, type ResizeHandle, type VisualRect } from '../../lib/canvasEdit'
+  import { acceptRender, applyMoveDelta, applyResizeDelta, CanvasLoadGate, canvasLayers, chromeScale, chromeVisible, firstPaintPlaceholders, headerShown, keyboardEdit, nextPointSelection, pageStamp, nudgeDeltaForKey, shownRender, snapRect, SNAP_STEP, syncPointSelection, type CanvasLoadKey, type ResizeHandle, type VisualRect } from '../../lib/canvasEdit'
   import { handleX, parseRangeInput, periodFor, rangeBound, rangeText, relativePeriods, snap, step, valueAt } from '../../lib/slicerRange'
   import type { RangeBound, RangeOut, RelativeAnchorArg, RelativeOut, RelativePeriodArg } from '../../lib/ops'
 
@@ -123,13 +123,20 @@
   let loadSeq = 0
   let slowTimer: ReturnType<typeof setTimeout> | undefined
 
-  const width = $derived(rendered?.width || page.width)
-  const height = $derived(rendered?.height || page.height)
+  /** The render that may paint: a previous page's render left in state
+   * by a page switch never paints over the new page (stale frame). */
+  const shownPage = $derived(shownRender(rendered, report.name, page.name))
+  const width = $derived(shownPage?.width || page.width)
+  const height = $derived(shownPage?.height || page.height)
   const px = (v: number) => `${Math.round(v * zoom * 100) / 100}px`
   const byName = $derived(new Map(page.visuals.map((v) => [v.name, v])))
   const selectedDto = $derived(page.visuals.find((v) => v.id === selectedVisualId) ?? null)
   const selectedName = $derived(selectedDto?.name ?? null)
-  const visualInfo = $derived(new Map((rendered?.visuals ?? []).map((v) => [v.name, v])))
+  const visualInfo = $derived(new Map((shownPage?.visuals ?? []).map((v) => [v.name, v])))
+  const focusVisual = $derived(shownPage?.focus?.visual ?? null)
+  const chrome = $derived(chromeScale(zoom))
+  /** CSS px -> page units, for chrome sized in CSS px. */
+  const chromeUnits = (cssPx: number) => (cssPx * chrome) / (zoom > 0 ? zoom : 1)
 
   // Scroll replay in the editor: AnimatedVisual's own observer uses the
   // browser viewport as root, but the canvas scrolls inside its own
@@ -493,7 +500,7 @@
   // the first click after a load hit the stale SVG instead of the
   // slicer button, so the dropdown only opened on the second click.
   $effect(() => {
-    const dto = rendered
+    const dto = shownPage
     void byName
     update('page', svgHost, dto?.svg ?? null, `${report.name} › ${page.displayName}`)
     update('overlay', overlayHost, dto?.overlaySvg ?? null, 'Slicer dropdown')
@@ -839,12 +846,15 @@
     for (const name of [hoverVisual, selectedName]) {
       const info = name ? visualInfo.get(name) : undefined
       if (!info?.rect || !hasHeader(info.name) || !headerShown(info.header, canEdit)) continue
-      const w = ((info.drill ? DRILL_BUTTONS.length : 0) + 2) * 22
+      const buttons = (info.drill ? DRILL_BUTTONS.length : 0) + 2
+      const w = chromeUnits(buttons * 22 - 2)
       return {
         visual: info.name,
         drill: info.drill ?? null,
         x: info.rect.x + info.rect.width - w - 4,
-        y: info.rect.y + 2,
+        // Focus mode reserves a chrome band above the visual; the
+        // header sits in it instead of over the title/legend.
+        y: focusVisual === info.name ? info.rect.y - chromeUnits(26) : info.rect.y + 2,
         background: info.header?.background ?? null,
         foreground: info.header?.foreground ?? null,
       }
@@ -1063,7 +1073,7 @@
   let searchEdit = $state<{ visual: string; text: string } | null>(null)
   let searchInput = $state<HTMLInputElement | null>(null)
   let searchTimer: ReturnType<typeof setTimeout> | undefined
-  const searchRect = $derived(searchEdit ? (rendered?.interactions.find((i) => i.visual === searchEdit?.visual)?.search ?? null) : null)
+  const searchRect = $derived(searchEdit ? (shownPage?.interactions.find((i) => i.visual === searchEdit?.visual)?.search ?? null) : null)
 
   async function openSearch(it: CanvasInteractionOut) {
     searchEdit = { visual: it.visual, text: it.searchText }
@@ -1098,17 +1108,17 @@
 
   /** The hovered slicer's "Clear selections" eraser (right end of its header). */
   const eraser = $derived.by(() => {
-    const it = rendered?.interactions.find((i) => i.visual === hoverVisual && i.kind === 'slicer' && i.hasSelection)
-    return it?.header ? { visual: it.visual, x: it.header.x + it.header.width - 22, y: it.header.y + 1 } : null
+    const it = shownPage?.interactions.find((i) => i.visual === hoverVisual && i.kind === 'slicer' && i.hasSelection)
+    return it?.header ? { visual: it.visual, x: it.header.x + it.header.width - chromeUnits(22), y: it.header.y + 1 } : null
   })
 
   /** "Apply" buttons of slicers with a pending selection (query reduction: one per slicer). */
   const applyButtons = $derived(
-    (rendered?.interactions ?? [])
+    (shownPage?.interactions ?? [])
       .filter((i) => i.kind === 'slicer' && i.applyButton && i.pending)
       .flatMap((i) => {
         const r = visualInfo.get(i.visual)?.rect
-        return r ? [{ visual: i.visual, x: r.x + r.width - 52, y: r.y + r.height - 26 }] : []
+        return r ? [{ visual: i.visual, x: r.x + r.width - chromeUnits(52), y: r.y + r.height - chromeUnits(26) }] : []
       }),
   )
 
@@ -1134,8 +1144,8 @@
   // Range ("Between") and relative date slicers
   // ---------------------------------------------------------------------------------------------
 
-  const rangeSlicers = $derived((rendered?.interactions ?? []).flatMap((i) => (i.range ? [{ visual: i.visual, range: i.range }] : [])))
-  const relativeSlicers = $derived((rendered?.interactions ?? []).flatMap((i) => (i.relative ? [{ visual: i.visual, rel: i.relative }] : [])))
+  const rangeSlicers = $derived((shownPage?.interactions ?? []).flatMap((i) => (i.range ? [{ visual: i.visual, range: i.range }] : [])))
+  const relativeSlicers = $derived((shownPage?.interactions ?? []).flatMap((i) => (i.relative ? [{ visual: i.visual, rel: i.relative }] : [])))
   /** A handle being dragged (or stepped with the keyboard) and its value. */
   let drag = $state<{ visual: string; which: 'low' | 'high'; value: number } | null>(null)
 
@@ -1289,7 +1299,7 @@
   // before the render that first contains it lands.
   const focusables = $derived(
     page.visuals
-      .filter((v) => !v.hidden && !v.isGroup && !v.parentGroup && v.position.width > 0 && v.position.height > 0)
+      .filter((v) => chromeVisible(v.name, focusVisual) && !v.hidden && !v.isGroup && !v.parentGroup && v.position.width > 0 && v.position.height > 0)
       .map((dto) => {
         const info = visualInfo.get(dto.name)
         return {
@@ -1305,11 +1315,13 @@
       }),
   )
   const selectedRect = $derived(
-    dragState && dragState.visualId === selectedVisualId
-      ? dragState.current
-      : selectedName
-        ? (visualInfo.get(selectedName)?.rect ?? (selectedDto ? dtoRect(selectedDto) : null))
-        : null,
+    selectedName && !chromeVisible(selectedName, focusVisual)
+      ? null
+      : dragState && dragState.visualId === selectedVisualId
+        ? dragState.current
+        : selectedName
+          ? (visualInfo.get(selectedName)?.rect ?? (selectedDto ? dtoRect(selectedDto) : null))
+          : null,
   )
 
   // Wireframe (browser preview without the Rust backend).
@@ -1330,6 +1342,7 @@
   bind:this={pageEl}
   style:width={px(width)}
   style:height={px(height)}
+  style:--chrome-scale={chrome}
   role="region"
   aria-label={`${report.name} › ${page.displayName}`}
   aria-busy={pending > 0}
@@ -1366,8 +1379,8 @@
     {/each}
   {:else}
     <div class="svg-layer" bind:this={svgHost}></div>
-    {#if rendered}
-      {#each canvasLayers(rendered.visuals.map((v) => ({ name: v.name, rect: v.rect, hidden: v.hidden, visualType: v.visualType, title: v.title, sortChanged: v.sort?.changed ?? false })), page.visuals, !!rendered.focus) as info (info.name)}
+    {#if shownPage}
+      {#each canvasLayers(shownPage.visuals.map((v) => ({ name: v.name, rect: v.rect, hidden: v.hidden, visualType: v.visualType, title: v.title, sortChanged: v.sort?.changed ?? false })), page.visuals, !!shownPage.focus) as info (info.name)}
         {#if info.rect}
           <div
             class="animated-layer"
@@ -1388,7 +1401,7 @@
               title={info.title}
               width={Math.max(80, Math.round(info.rect.width))}
               height={Math.max(60, Math.round(info.rect.height))}
-              generation={rendered.generation}
+              generation={shownPage.generation}
               fields={byName.get(info.name)?.fields ?? []}
               onpointclick={(index, mods, label) => void animatedPointClick(info.name, index, mods ?? { ctrl: false, shift: false }, label)}
               onlegendclick={(series, mods, label) => void animatedLegendClick(info.name, series, mods ?? { ctrl: false, shift: false }, label)}
@@ -1404,7 +1417,8 @@
     <div class="overlay-layer" bind:this={overlayHost}></div>
 
     <div class="chrome-layer">
-      {#each page.visuals.filter((v) => !v.hidden && !v.isGroup && v.fields.length === 0 && !['textbox', 'image', 'shape', 'basicShape', 'actionButton', 'pageNavigator', 'bookmarkNavigator'].includes(v.visualType)) as v (v.id)}
+      <!-- Fieldless-visual hints wait for the first render. -->
+      {#each shownPage ? page.visuals.filter((v) => chromeVisible(v.name, focusVisual) && !v.hidden && !v.isGroup && v.fields.length === 0 && !['textbox', 'image', 'shape', 'basicShape', 'actionButton', 'pageNavigator', 'bookmarkNavigator'].includes(v.visualType)) : [] as v (v.id)}
         <div class="empty-visual" style:left={px(v.position.x)} style:top={px(v.position.y)} style:width={px(v.position.width)} style:height={px(v.position.height)}>
           <span>{visualKind(v.visualType).label}: add fields in the Visualizations pane</span>
         </div>
@@ -1498,7 +1512,7 @@
       {/each}
       {#if header}
         {@const h = header}
-        {@const focused = rendered?.focus?.visual === h.visual}
+        {@const focused = shownPage?.focus?.visual === h.visual}
         <div
           class="chrome-control drill-header"
           role="toolbar"
@@ -1547,11 +1561,11 @@
           </button>
         </div>
       {/if}
-      {#if rendered?.focus}
+      {#if shownPage?.focus}
         <button
           class="chrome-control back-to-report"
-          style:left={px(4)}
-          style:top={px(2)}
+          style:left={px(16)}
+          style:top={px(7)}
           onclick={(e) => {
             e.stopPropagation()
             void pageOp(() => backend.focusVisual(report.id, page.id, null))
@@ -1584,7 +1598,7 @@
           {#if box}
             {@const v = handleValue(visual, r, which)}
             <input
-              class="chrome-control range-box" disabled={readOnly}
+              class="chrome-control range-box" disabled={readOnly} style:font-size={px(12)}
               type="text"
               aria-label={r.single ? 'Value' : which === 'low' ? 'Start of the range' : 'End of the range'}
               style:left={px(box.x)}
@@ -1610,8 +1624,8 @@
                 aria-valuemax={r.max}
                 aria-valuenow={v}
                 aria-valuetext={rangeText(r, v)}
-                style:left={px(handleX(r, v) - 7)}
-                style:top={px(t.y + t.height / 2 - 7)}
+                style:left={px(handleX(r, v) - chromeUnits(7))}
+                style:top={px(t.y + t.height / 2 - chromeUnits(7))}
                 onpointerdown={(e) => handleDown(e, visual, which, r)}
                 onpointermove={(e) => handleMove(e, r)}
                 onpointerup={(e) => handleUp(e, r)}
@@ -1625,7 +1639,7 @@
       {/each}
       {#each relativeSlicers as { visual, rel } (visual)}
         <select
-          class="chrome-control relative-box" disabled={readOnly}
+          class="chrome-control relative-box" disabled={readOnly} style:font-size={px(12)}
           aria-label="Relative date anchor"
           style:left={px(rel.anchorBox.x)}
           style:top={px(rel.anchorBox.y)}
@@ -1641,7 +1655,7 @@
         </select>
         {#if rel.durationBox}
           <input
-            class="chrome-control relative-box" disabled={readOnly}
+            class="chrome-control relative-box" disabled={readOnly} style:font-size={px(12)}
             type="number"
             min="1"
             max="100000"
@@ -1659,7 +1673,7 @@
           />
         {/if}
         <select
-          class="chrome-control relative-box" disabled={readOnly}
+          class="chrome-control relative-box" disabled={readOnly} style:font-size={px(12)}
           aria-label="Relative date period"
           style:left={px(rel.periodBox.x)}
           style:top={px(rel.periodBox.y)}
@@ -1676,14 +1690,22 @@
       {/each}
     </div>
 
-    {#if !rendered && pending > 0}
-      <div class="shimmer" role="status" aria-label="Rendering page"><span>Rendering…</span></div>
+    {#if !shownPage && !failure}
+      <!-- First paint (reload, page switch): the page's own visual
+           rects as placeholders, known before the render lands,
+           instead of a blank white page the render flashes over. -->
+      <div class="first-paint" role="status" aria-label="Rendering page">
+        {#each firstPaintPlaceholders(page.visuals) as ph (ph.name)}
+          <div class="placeholder" aria-hidden="true" style:left={px(ph.rect.x)} style:top={px(ph.rect.y)} style:width={px(ph.rect.width)} style:height={px(ph.rect.height)}></div>
+        {/each}
+        <span class="updating">Rendering…</span>
+      </div>
     {/if}
-    {#if slow && rendered}
+    {#if slow && shownPage}
       <div class="progress" aria-hidden="true"></div>
       <div class="updating" role="status">Updating…</div>
     {/if}
-    {#if failure && !rendered}
+    {#if failure && !shownPage}
       <div class="failure" role="alert">
         <Icon name="warning" size={20} />
         <p>The page could not be rendered.</p>
@@ -1923,11 +1945,18 @@
     pointer-events: auto;
   }
 
+  .drill-button :global(svg),
+  .eraser :global(svg),
+  .back-to-report :global(svg) {
+    width: calc(12px * var(--chrome-scale, 1));
+    height: calc(12px * var(--chrome-scale, 1));
+  }
+
   .eraser {
     display: grid;
     place-items: center;
-    width: 20px;
-    height: 20px;
+    width: calc(20px * var(--chrome-scale, 1));
+    height: calc(20px * var(--chrome-scale, 1));
     padding: 0;
     border: none;
     border-radius: 2px;
@@ -1937,15 +1966,15 @@
   }
 
   .apply-slicer {
-    width: 48px;
-    height: 22px;
+    width: calc(48px * var(--chrome-scale, 1));
+    height: calc(22px * var(--chrome-scale, 1));
     padding: 0;
     border: none;
     border-radius: 2px;
     background: #117865;
     color: #fff;
     font: inherit;
-    font-size: 12px;
+    font-size: calc(12px * var(--chrome-scale, 1));
     cursor: pointer;
   }
 
@@ -1960,14 +1989,14 @@
 
   .drill-header {
     display: flex;
-    gap: 2px;
+    gap: calc(2px * var(--chrome-scale, 1));
   }
 
   .drill-button {
     display: grid;
     place-items: center;
-    width: 20px;
-    height: 20px;
+    width: calc(20px * var(--chrome-scale, 1));
+    height: calc(20px * var(--chrome-scale, 1));
     padding: 0;
     border: none;
     border-radius: 2px;
@@ -1989,15 +2018,15 @@
   .back-to-report {
     display: flex;
     align-items: center;
-    gap: 4px;
-    height: 22px;
-    padding: 0 8px;
+    gap: calc(4px * var(--chrome-scale, 1));
+    height: calc(22px * var(--chrome-scale, 1));
+    padding: 0 calc(8px * var(--chrome-scale, 1));
     border: none;
     border-radius: 2px;
     background: rgb(255 255 255 / 0.9);
     color: #252423;
     font: inherit;
-    font-size: 12px;
+    font-size: calc(12px * var(--chrome-scale, 1));
     cursor: pointer;
   }
 
@@ -2041,8 +2070,8 @@
 
   .range-handle {
     box-sizing: border-box;
-    width: 14px;
-    height: 14px;
+    width: calc(14px * var(--chrome-scale, 1));
+    height: calc(14px * var(--chrome-scale, 1));
     border: 1px solid #605e5c;
     border-radius: 50%;
     background: #fff;
@@ -2059,10 +2088,16 @@
     outline-offset: 1px;
   }
 
-  .shimmer {
+  .first-paint {
     position: absolute;
     inset: 0;
-    background: linear-gradient(100deg, #fff 30%, #f3f2f1 50%, #fff 70%);
+    pointer-events: none;
+  }
+
+  .placeholder {
+    position: absolute;
+    border-radius: 4px;
+    background: linear-gradient(100deg, #eef2f7 30%, #f7fafc 50%, #eef2f7 70%);
     background-size: 300% 100%;
     animation: shimmer 1.2s linear infinite;
   }
@@ -2074,6 +2109,10 @@
     to {
       background-position: 0 0;
     }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .placeholder { animation: none; }
   }
 
   .page.busy .svg-layer {
