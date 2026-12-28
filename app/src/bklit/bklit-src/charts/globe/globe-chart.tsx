@@ -573,9 +573,17 @@ export function GlobeChart({
         dirtyRef.current = true;
       }
 
-      // Offscreen or hidden: stop here; the next wake catches up.
+      // Offscreen or hidden: pause spin/draw, but never stall a
+      // camera flight or view morph. The old early return dropped
+      // the reschedule, so when IntersectionObserver reported the
+      // chart hidden (clipped editor canvas, screenshot surface)
+      // a panel fly-to / Globe-Map toggle froze after one frame
+      // and looked dead. Tweens keep ticking until they land.
       if (!visibleRef.current) {
         last = 0;
+        if (progressTweenRef.current || cameraTweenRef.current) {
+          raf = requestAnimationFrame(tick);
+        }
         return;
       }
 
@@ -813,8 +821,14 @@ export function GlobeChart({
   }, [setFocusState]);
 
   const focusOn = useCallback(
-    (next: Focus) => {
-      if (focusRef.current?.key === next.key) {
+    (next: Focus, toggle = false) => {
+      // Toggle-off is the click-to-zoom gesture (marker/feature
+      // click again = fly back). An explicit API fly-to (the
+      // FACING VIEWER panel row) must always centre its target:
+      // clicking Canada a second time — after a drag, or from
+      // flat view where Canada was already focused — used to
+      // reset to the whole globe instead of flying to Canada.
+      if (toggle && focusRef.current?.key === next.key) {
         resetZoom();
         return;
       }
@@ -837,7 +851,7 @@ export function GlobeChart({
           kind: "feature",
           index,
           key: globeFeatureKey(item.feature, index),
-        });
+        }, true);
       }
     },
     [focusOn]
@@ -1198,7 +1212,12 @@ export function GlobeChart({
     if (target.markerKey !== null) {
       const marker = markersRef.current.get(target.markerKey);
       if (marker) {
-        focusPoint(marker.coordinates, marker.key);
+        // Direct marker click keeps click-to-zoom toggle;
+        // focusPoint (panel/API) always flies to its target.
+        focusOn(
+          { kind: "point", key: marker.key, coordinates: marker.coordinates },
+          true
+        );
       }
     } else if (target.featureIndex === null) {
       resetZoom();
@@ -1340,26 +1359,28 @@ export function GlobeChart({
               }}
             >
               {width > 0 && height > 0 && (
-                <>
-                  <svg
-                    aria-label={ariaLabel}
-                    className="absolute inset-0 size-full"
-                    height={height}
-                    ref={svgRef}
-                    role="img"
-                    style={{
-                      opacity: ready ? 1 : 0,
-                      transition: reducedMotion
-                        ? undefined
-                        : "opacity 400ms ease-out",
-                    }}
-                    width={width}
-                  >
-                    {svg}
-                  </svg>
-                  {overlay}
-                </>
+                <svg
+                  aria-label={ariaLabel}
+                  className="absolute inset-0 size-full"
+                  height={height}
+                  ref={svgRef}
+                  role="img"
+                  style={{
+                    opacity: ready ? 1 : 0,
+                    transition: reducedMotion
+                      ? undefined
+                      : "opacity 400ms ease-out",
+                  }}
+                  width={width}
+                >
+                  {svg}
+                </svg>
               )}
+              {/* Chrome (Globe/Map toggle, zoom, facing panel) is
+                  not gated on the measured size: a 0-size first
+                  measure used to unmount the flat toggle with
+                  the sphere, and it stayed gone until a resize. */}
+              {overlay}
             </div>
           </GlobeInteractionContext.Provider>
         </GlobeApiContext.Provider>

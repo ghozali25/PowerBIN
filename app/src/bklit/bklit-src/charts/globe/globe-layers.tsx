@@ -570,7 +570,9 @@ export function GlobeLabels({ entries }: { entries: GlobeLabelEntry[] }) {
     const facingBox = chrome.mode === "panel"
       ? { x: width - chrome.panelWidth - 8, y: height - chrome.panelMaxHeight - 8,
           w: chrome.panelWidth + 8, h: chrome.panelMaxHeight + 8 }
-      : { x: width - 196, y: height - 38, w: 196, h: 38 };
+      // Chip caps at 62% of the width (bklit-group-c).
+      : { x: width - Math.min(196, width * 0.62 + 8), y: height - 38,
+          w: Math.min(196, width * 0.62 + 8), h: 38 };
     const reserved = [
       { x: 0, y: 0, w: 122, h: 42 },
       { x: width - 98, y: 0, w: 98, h: 42 },
