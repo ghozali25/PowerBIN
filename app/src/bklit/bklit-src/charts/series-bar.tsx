@@ -9,6 +9,7 @@ import { dataMorphTransition, transitionWithDelay } from "./motion-utils";
 import { computeSeriesBarWidth } from "./series-bar-layout";
 import { useDrawnKeys } from "./use-drawn-keys";
 import { stackSegmentPosition } from "./y-domain-utils";
+import { barEnd, barPath, type BarEnd } from "../../../lib/barGeometry";
 
 export function computeSeriesBarLayout(input: {
   stacked: boolean;
@@ -30,6 +31,7 @@ export function computeSeriesBarLayout(input: {
   barLeft: number;
   barHeight: number;
   effectiveRadius: number;
+  end: BarEnd;
   valueY: number;
   originY: number;
 } {
@@ -67,11 +69,12 @@ export function computeSeriesBarLayout(input: {
         ? startY - fullHeight - seriesIndex * stackGap
         : startY + fullHeight + seriesIndex * stackGap - barHeight;
     const barLeft = xCenter - barWidth / 2;
-    const applyRounding = stackGap > 0 || isLastSeries;
+    const applyRounding = isLastSeries;
     return {
       barLeft,
       barHeight,
       effectiveRadius: applyRounding ? radius : 0,
+      end: barEnd(value, false, isLastSeries),
       valueY,
       originY: value >= 0 ? zeroY : valueY,
     };
@@ -85,6 +88,7 @@ export function computeSeriesBarLayout(input: {
     barLeft: xCenter - groupWidth / 2 + seriesIndex * (barWidth + gap),
     barHeight: Math.abs(zeroY - valueY),
     effectiveRadius: radius,
+    end: barEnd(value, false),
     valueY: Math.min(zeroY, valueY),
     originY: zeroY,
   };
@@ -234,7 +238,7 @@ export function SeriesBar({
           ? stackSegmentPosition(d, barKeys, dataKey)
           : undefined;
 
-        const { barLeft, valueY, barHeight, effectiveRadius, originY } =
+        const { barLeft, valueY, barHeight, effectiveRadius, end, originY } =
           computeSeriesBarLayout({
             stacked,
             composedStackOffsets,
@@ -271,6 +275,7 @@ export function SeriesBar({
               isFaded={isFaded}
               key={`${dataKey}-${categoryLabel}-${revealEpoch}`}
               radius={effectiveRadius}
+              end={end}
               revealEpoch={revealEpoch}
               x={barLeft}
               y={valueY}
@@ -291,6 +296,7 @@ export function SeriesBar({
               key={`${categoryLabel}-morph`}
               opacity={isFaded ? fadedOpacity : 1}
               radius={effectiveRadius}
+              end={end}
               transition={morphTransition}
               x={barLeft}
               y={valueY}
@@ -299,18 +305,13 @@ export function SeriesBar({
         }
 
         return (
-          <m.rect
+          <m.path
             animate={{ opacity: isFaded ? fadedOpacity : 1 }}
+            d={barPath(barLeft, valueY, barWidth, barHeight, effectiveRadius, end)}
             fill={fill}
-            height={barHeight}
             initial={false}
             key={`${dataKey}-${categoryLabel}`}
-            rx={effectiveRadius}
-            ry={effectiveRadius}
             transition={{ opacity: { duration: 0.12 } }}
-            width={barWidth}
-            x={barLeft}
-            y={valueY}
           />
         );
       })}
@@ -332,6 +333,7 @@ function MorphingSeriesBarRect({
   baselineY,
   fill,
   radius,
+  end,
   opacity,
   isNew,
   transition,
@@ -343,18 +345,16 @@ function MorphingSeriesBarRect({
   baselineY: number;
   fill: string;
   radius: number;
+  end: BarEnd;
   opacity: number;
   isNew: boolean;
   transition: Transition;
 }) {
-  const box = { attrX: x, attrY: y, width: barWidth };
   return (
-    <m.rect
-      animate={{ ...box, height: barHeight, opacity }}
+    <m.path
+      animate={{ d: barPath(x, y, barWidth, barHeight, radius, end), opacity }}
       fill={fill}
-      initial={isNew ? { ...box, attrY: baselineY, height: 0 } : false}
-      rx={radius}
-      ry={radius}
+      initial={isNew ? { d: barPath(x, baselineY, barWidth, 0, radius, end) } : false}
       transition={{ ...transition, opacity: { duration: 0.12 } }}
     />
   );
@@ -367,6 +367,7 @@ interface SeriesBarRectProps {
   barHeight: number;
   fill: string;
   radius: number;
+  end: BarEnd;
   index: number;
   baselineY: number;
   calculatedStaggerDelay: number;
@@ -383,6 +384,7 @@ function SeriesBarRect({
   barHeight,
   fill,
   radius,
+  end,
   index,
   baselineY,
   calculatedStaggerDelay,
@@ -397,20 +399,15 @@ function SeriesBarRect({
   );
 
   return (
-    <m.rect
+    <m.path
       animate={{
-        height: barHeight,
-        y,
+        d: barPath(x, y, barWidth, barHeight, radius, end),
         opacity: isFaded ? fadedOpacity : 1,
       }}
       fill={fill}
-      initial={{ height: 0, y: baselineY, opacity: 1 }}
+      initial={{ d: barPath(x, baselineY, barWidth, 0, radius, end), opacity: 1 }}
       key={`series-bar-${index}-${revealEpoch}`}
-      rx={radius}
-      ry={radius}
       transition={enterAnim}
-      width={barWidth}
-      x={x}
     />
   );
 }
