@@ -92,11 +92,11 @@
   import { daxColumnRef, daxTableRef, findHierarchy, ownerTables, type LoadedDocument, type SelectedId } from './lib/model'
   import { ops, type AiPreviewParams, type AiStatusOut, type CalcGroupOut, type CreateWhatIfParams, type CultureEditOut, type DateTableValidationOut, type EnterDataOut, type DependentOut, type DiagramOperation, type FieldParameterFieldParam, type FieldParameterOut, type GroupGetOut, type KpiGetOut, type KpiSetParams, type ModelCulturesOut, type ModelDiagramOut, type ModelSynonymsOut, type PerspectiveEditOut, type PerspectiveOut, type RelationshipEditParam, type RoleEditOut } from './lib/ops'
   import { buildRibbon, type FormatTarget, type RibbonSelection } from './lib/ribbon'
-  import { clearStyleHistory, convertPage, getStyleScope, migrateStyleScope, onStyleHistoryChange, redoStyleChange, setStyleScope, styleHistoryState, undoStyleChange } from './lib/animated'
+  import { adoptStyleScope, clearStyleHistory, convertPage, getStyleScope, migrateStyleScope, onStyleHistoryChange, redoStyleChange, setStyleScope, styleHistoryState, undoStyleChange } from './lib/animated'
   import { uniqueMeasureName, type QuickMeasure } from './lib/quickMeasure'
   import { imageSpec, type InsertSpec } from './lib/insertVisual'
   import { GALLERY } from './lib/visuals'
-  import { LatestWins, canvasStateKey, dataLoadState, defaultWellForField, deleteVisualKey, fallbackWellSpecs, idByName, nextVisualPlacement, parseViewRestore, resolveViewRestore, shouldClearCanvasState } from './lib/canvasEdit'
+  import { LatestWins, canvasRenderIsCurrent, canvasStateKey, dataLoadState, defaultWellForField, deleteVisualKey, fallbackWellSpecs, idByName, nextVisualPlacement, parseViewRestore, resolveViewRestore, shouldClearCanvasState } from './lib/canvasEdit'
   import { centreSurface, restoreHeading } from './lib/boot'
   import { autosaveErrorMessage, sanitizeMessage } from './lib/errors'
   import { DEFAULT_ZOOM_CHOICE, paneResetKey, tabButtons, zoomChoiceForDocument, zoomStorageKey, type MenuItem, type ViewId, type ZoomMode } from './lib/shell'
@@ -1553,16 +1553,15 @@
       return
     }
     backend.setCurrent(views.value)
-    setStyleScope(publishedSlug ?? cleanPathForDisplay(views.value.summary.path))
-    doc = views.value
     // Save as / draft materialisation moved the document: its styles
     // follow it to the new path instead of resetting on reload.
+    // adoptStyleScope migrates BEFORE switching; the old order set
+    // the new scope first, so the migration check below it could
+    // never fire and every design reverted at the draft path.
     const scope = publishedSlug ?? cleanPathForDisplay(views.value.summary.path)
-    if (scope !== getStyleScope()) {
-      migratePqSteps(getStyleScope(), scope)
-      migrateStyleScope(getStyleScope(), scope)
-      setStyleScope(scope)
-    }
+    const previousScope = adoptStyleScope(scope)
+    if (previousScope !== null) migratePqSteps(previousScope, scope)
+    doc = views.value
     tmdl = null
     tmdlError = null
     tmdlSeq += 1
@@ -2971,6 +2970,32 @@
     await afterEdit()
   }
 
+  /** Filters pane card editor: set a card's values (empty = (All)). */
+  async function setFilterCard(scope: 'report' | 'page' | 'visual', filter: { name: string; displayName: string | null; field: string | null }, values: string[], inverted: boolean) {
+    if (!canEdit || !doc || !report || !page) return
+    const r = await ops.reportFilterSet({
+      docId: doc.summary.docId,
+      report: report.name,
+      page: page.name,
+      visual: scope === 'visual' ? (selectedVisual?.name ?? null) : null,
+      scope,
+      filter: filter.name,
+      values,
+      inverted,
+    })
+    if (!r.ok) {
+      fail(r.error)
+      return
+    }
+    status = {
+      message: values.length
+        ? `Filter '${filter.displayName ?? filter.name}' ${inverted ? 'excludes' : 'keeps'} ${values.join(', ')}`
+        : `Cleared filter '${filter.displayName ?? filter.name}'`,
+      isError: false,
+    }
+    await afterEdit()
+  }
+
   /** Bookmarks pane Add: capture the current page + slicer selections. */
   async function addBookmark() {
     if (!canEdit || !doc || !report || !page) return
@@ -3606,7 +3631,7 @@
   // selections and filters the panes were showing.
   let canvasKey: string | null = null
   $effect(() => {
-    const key = canvasStateKey(report?.name ?? null, page?.name ?? null)
+    const key = canvasStateKey(report?.name ?? null, page?.name ?? null, doc?.summary.docId ?? null)
     untrack(() => {
       if (shouldClearCanvasState(canvasKey, key)) {
         canvasKey = key
@@ -3633,11 +3658,14 @@
   })
 
   function canvasRendered(dto: RenderedPage) {
-    if (dto.report !== report?.name || dto.page !== page?.name) return
+    // Document id too: a late render of the previous document (same
+    // report/page names) painted its Sales/Date selections into the
+    // Filters pane of the document just opened.
+    if (!canvasRenderIsCurrent(dto, doc?.summary.docId, report?.name, page?.name)) return
     if (renderStartedAt > 0) {
       const ms = Math.round(performance.now() - renderStartedAt)
       renderStartedAt = 0
-      renderLog = [{ page: page.displayName, ms, visuals: page.visuals.length, at: new Date().toLocaleTimeString() }, ...renderLog].slice(0, 20)
+      renderLog = [{ page: dto.pageDisplayName, ms, visuals: dto.visuals.length, at: new Date().toLocaleTimeString() }, ...renderLog].slice(0, 20)
     }
     if (!canvasInfo && dto.warnings.length > 0) toast('warning', `Saved slicer selection not applied: ${dto.warnings[0]}`)
     canvasInfo = dto
@@ -4743,7 +4771,7 @@
       {:else}
         {#key doc.summary.docId}
           {#if activeView === 'report' && (viewMode || mobileLayout) && report && page}
-            <DashboardView {report} {page} title={displayTitle ?? displayDocName(doc.summary.fileName)} generation={dataVersion} oninteract={() => { dataVersion += 1; selectionDirty = true; if (readingTracker.markDirty('', String(++dashboardInteractSeq)) && doc) { autosaveGate.edited(doc.summary.docId); scheduleAutosave() } }} {zoomMode} {zoomPercent} onzoom={(p) => (effectiveZoom = p)} mobile={mobileLayout} {defaultFidelity} />
+            <DashboardView docId={doc.summary.docId} {report} {page} title={displayTitle ?? displayDocName(doc.summary.fileName)} generation={dataVersion} oninteract={() => { dataVersion += 1; selectionDirty = true; if (readingTracker.markDirty('', String(++dashboardInteractSeq)) && doc) { autosaveGate.edited(doc.summary.docId); scheduleAutosave() } }} {zoomMode} {zoomPercent} onzoom={(p) => (effectiveZoom = p)} mobile={mobileLayout} {defaultFidelity} />
           {:else if activeView === 'report'}
             <ReportView
               {report}
@@ -4930,6 +4958,7 @@
         {/if}
         {#if panes.filters}
           <Pane resetKey={paneResetKey('page', doc?.summary.docId ?? null, report?.name ?? null, page?.name ?? null)} title="Filters" icon="filter" collapsed={collapsed.filters} ontogglecollapse={() => (collapsed = { ...collapsed, filters: !collapsed.filters })} width={232}>
+            {#key doc?.summary.docId}
             <FiltersPane
               {report}
               {page}
@@ -4943,7 +4972,9 @@
               onclearfilter={(scope, f) => void clearFilterCard(scope, f)}
               {selectedField}
               onaddfilter={(scope) => void addFilterCard(scope)}
+              onsetfilter={(scope, f, values, inverted) => void setFilterCard(scope, f, values, inverted)}
             />
+            {/key}
           </Pane>
         {/if}
         <Pane resetKey={paneResetKey('document', doc?.summary.docId ?? null, report?.name ?? null, page?.name ?? null)} title="Visualizations" icon="report" collapsed={collapsed.viz} ontogglecollapse={() => (collapsed = { ...collapsed, viz: !collapsed.viz })} width={248}>
