@@ -163,7 +163,10 @@ async fn catalog_of_a_visual_type_without_a_document() {
         )
         .await;
     // The classic slicer joined the slice in round five: Style
-    // (List/Dropdown) and Select all under Slicer settings.
+    // (List/Dropdown) and Select all under Slicer settings. Round
+    // fourteen added the range styles (Between/Before/After) and
+    // relative date/time the renderer already drew, so the Format
+    // pane can actually choose them.
     assert_eq!(slicer["supported"], true);
     let style = prop(&slicer, "data.mode");
     assert_eq!(style["kind"], "enum");
@@ -175,6 +178,11 @@ async fn catalog_of_a_visual_type_without_a_document() {
         json!([
             {"value": "Basic", "label": "List"},
             {"value": "Dropdown", "label": "Dropdown"},
+            {"value": "Between", "label": "Between"},
+            {"value": "Before", "label": "Before"},
+            {"value": "After", "label": "After"},
+            {"value": "Relative", "label": "Relative date"},
+            {"value": "RelativeTime", "label": "Relative time"},
         ])
     );
     let select_all = prop(&slicer, "selection.selectAllCheckboxEnabled");
