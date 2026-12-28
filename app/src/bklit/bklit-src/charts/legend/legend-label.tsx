@@ -14,7 +14,7 @@ export function LegendLabel({
   const { item } = useLegendItem();
 
   return (
-    <span className={cn("text-legend-foreground", className)}>
+    <span className={cn("text-legend-foreground", className)} title={item.label}>
       {item.label}
     </span>
   );
