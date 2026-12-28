@@ -5,7 +5,7 @@
    Each renderer fills its parent; labels stay inside via chart margins. */
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { compactValue } from "../lib/displayValue";
-import { geoCoverage, geoFallbackRows, geocodePlace, normalizePlace, parsePlaceLabel, sphericalCentre, type PlaceCandidate } from "../lib/geo";
+import { geoCoverage, geoFallbackRows, geocodePlace, globeLabelIndices, normalizePlace, parsePlaceLabel, sphericalCentre, type PlaceCandidate } from "../lib/geo";
 import { BarChart } from "./bklit-src/charts/bar-chart";
 import { Bar } from "./bklit-src/charts/bar";
 import { BarTick, BarWhisker } from "./bklit-src/charts/bar-whisker";
@@ -1453,7 +1453,7 @@ function quantileScale(vals: Record<string, number>, ramp: string[]) {
     while (i < 4 && v > thresholds[i]) i++;
     return i;
   };
-  return { thresholds, colorOf: (v: number) => ramp[bucketOf(v)] };
+  return { thresholds, bucketOf, colorOf: (v: number) => ramp[bucketOf(v)] };
 }
 
 function featureCode(f: any): string {
@@ -1515,7 +1515,7 @@ function topMarkers(geo: any, d: Data, vals: Record<string, number>, limit: numb
     });
 }
 
-function QuantileLegend({ ramp, thresholds, inline, format = compact }: {
+function QuantileLegend({ ramp, thresholds, hatch, inline, format = compact }: {
   ramp: string[]; thresholds: number[]; hatch?: boolean; inline?: boolean;
   format?: (v: number) => string;
 }) {
@@ -1541,7 +1541,10 @@ function QuantileLegend({ ramp, thresholds, inline, format = compact }: {
           : `${format(lo)}+`;
         return (
           <span key={color} style={{ display: "flex", alignItems: "center", gap: 6, whiteSpace: "nowrap" }}>
-            <i style={{ width: 12, height: 9, borderRadius: 2, background: color, display: "inline-block", flex: "none" }} />
+            <i style={{ width: 12, height: 9, borderRadius: 2, display: "inline-block", flex: "none",
+              background: hatch
+                ? `repeating-linear-gradient(45deg, rgba(23,63,95,.6) 0 1.5px, transparent 1.5px 5px), ${color}`
+                : color }} />
             {text}
           </span>
         );
@@ -1659,17 +1662,18 @@ function UnmatchedNote({ d, unmatched }: {
  * ranked bars filling the tile (never an empty map/sphere), share +
  * value per row, selected row highlighted, click cross-filters the
  * real category via data-legend-index. */
-function NonGeoList({ d, note }: { d: Data; note: string }) {
+function NonGeoList({ d, note, design }: { d: Data; note: string; design?: string }) {
+  const hatch = design === "Hatch";
   const rows = geoFallbackRows((d.rows ?? []).map((r, i) => ({
     label: r.label, value: r.values[0] ?? 0, sourceIndex: i,
   })));
   const sel = selSet(d);
   const total = (d.rows ?? []).reduce((sum, r) => sum + (r.values[0] ?? 0), 0);
   return (
-    <div data-geo-fallback="list" style={{ ...fillBox, display: "flex", flexDirection: "column", padding: "10px 12px", boxSizing: "border-box" }}>
+    <div data-geo-fallback="list" data-hatch={hatch ? "1" : undefined} style={{ ...fillBox, display: "flex", flexDirection: "column", padding: "10px 12px", boxSizing: "border-box" }}>
       <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
-        <span style={{ flex: 1, minWidth: 0, fontWeight: 700, fontSize: 12, color: "var(--foreground,#173f5f)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{seriesName(d, 0)}</span>
-        <b style={{ fontSize: 12, color: "var(--foreground,#173f5f)" }}>{fmtShort(d, 0, total)}</b>
+        <span title={seriesName(d, 0)} style={{ flex: 1, minWidth: 0, fontWeight: 700, fontSize: 12, color: "var(--foreground,#173f5f)", overflowWrap: "anywhere", lineHeight: 1.25 }}>{seriesName(d, 0)}</span>
+        <b style={{ flex: "none", whiteSpace: "nowrap", fontSize: 12, color: "var(--foreground,#173f5f)" }}>{fmtShort(d, 0, total)}</b>
       </div>
       <div style={{ fontSize: 11, color: "var(--chart-label)", margin: "2px 0 8px" }}>{note}</div>
       <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", gap: 4, overflowY: "auto" }}>
@@ -1683,18 +1687,23 @@ function NonGeoList({ d, note }: { d: Data; note: string }) {
               data-selected={selected ? "1" : undefined}
               title={`Filter by ${r.label}`}
               style={{
-                position: "relative", flex: "1 0 22px", minHeight: 22, maxHeight: 44,
+                position: "relative", flex: "1 0 auto", minHeight: 22,
                 display: "flex", alignItems: "center", gap: 8, padding: "0 8px",
                 borderRadius: 6, cursor: "pointer", overflow: "hidden",
                 color: "var(--foreground,#173f5f)", opacity: dimmed ? 0.45 : 1,
                 outline: selected ? "2px solid var(--foreground,#173f5f)" : "none",
                 outlineOffset: -2,
               }}>
-              <span aria-hidden="true" style={{
+              <span aria-hidden="true" data-hatch={hatch ? "1" : undefined} style={{
                 position: "absolute", inset: 0, width: `${Math.max(2, r.bar * 100)}%`,
-                background: PAL[i % PAL.length], opacity: 0.28, borderRadius: 6,
+                // Hatch design must show on the list too: it was
+                // dropped entirely when categories were non-geo.
+                background: hatch
+                  ? `repeating-linear-gradient(45deg, ${PAL[i % PAL.length]} 0 2px, transparent 2px 7px)`
+                  : PAL[i % PAL.length],
+                opacity: hatch ? 0.65 : 0.28, borderRadius: 6,
               }} />
-              <span style={{ position: "relative", flex: 1, minWidth: 0, fontSize: 11.5, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.label}</span>
+              <span style={{ position: "relative", flex: 1, minWidth: 0, fontSize: 11.5, fontWeight: 600, lineHeight: 1.25, overflowWrap: "anywhere", padding: "3px 0" }}>{r.label}</span>
               <b style={{ position: "relative", fontSize: 11.5, whiteSpace: "nowrap" }}>
                 {fmtShort(d, 0, r.value)} · {(r.share * 100).toFixed(1)}%
               </b>
@@ -1861,7 +1870,7 @@ function GlobeFacingPanel({ entries, format, compact }: {
           }}
         >
           <span style={{
-            whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
+            overflowWrap: "anywhere", lineHeight: 1.25,
             minWidth: 0, flex: 1,
           }}>{r.label}:</span>
           <span style={{ marginLeft: "auto", fontWeight: 700, flex: "none" }}>{format(r.value)}</span>
@@ -1888,14 +1897,14 @@ function ChoroplethReal({ d, design }: { d: Data; design: string }) {
     matched?.agg.forEach((a, code) => { out[code] = a.values[0] ?? 0; });
     return out;
   }, [matched]);
-  const { thresholds, colorOf } = useMemo(() => quantileScale(vals, ramp), [vals, ramp]);
+  const { thresholds, colorOf, bucketOf } = useMemo(() => quantileScale(vals, ramp), [vals, ramp]);
   const markers = useMemo(
     () => (geo ? topMarkers(geo, d, vals, 3) : []), [geo, d, vals]);
-  if (error) return <NonGeoList d={d} note={`Map data failed to load (${error}).`} />;
+  if (error) return <NonGeoList d={d} design={design} note={`Map data failed to load (${error}).`} />;
   if (!geo || !matched) return <div style={centerNote}>Loading map…</div>;
   const countryRows = [...matched.agg.values()].reduce((n, a) => n + a.indices.length, 0);
   if (!geoCoverage(d.rows?.length ?? 0, countryRows))
-    return <NonGeoList d={d} note="Categories are not geographic, so no map is drawn." />;
+    return <NonGeoList d={d} design={design} note="Categories are not geographic, so no map is drawn." />;
   const sel = selSet(d);
   const selCodes = new Set<string>();
   matched.agg.forEach((a, code) => {
@@ -1924,6 +1933,7 @@ function ChoroplethReal({ d, design }: { d: Data; design: string }) {
   }
   const selPatternId = `choropleth-selected-${d.__uid ?? 0}`;
   const nodataPatternId = `choropleth-nodata-${d.__uid ?? 0}`;
+  const hatchPatternId = `choropleth-hatch-${d.__uid ?? 0}`;
   return (
     <div ref={ref} style={{ ...fillBox, display: "flex", flexDirection: "column" }}>
       <CountHeader d={d} value={headValue} label={headLabel} compact={(h || 999) < 340 || (w || 999) < 450} />
@@ -1954,11 +1964,21 @@ function ChoroplethReal({ d, design }: { d: Data; design: string }) {
                 color="var(--foreground,#09090b)" tileBackground="transparent" opacity={0.9} />
               <PatternPreset id={nodataPatternId} preset="diagonal-up"
                 color="#a1a1aa" tileBackground={NO_DATA} opacity={0.55} />
+              {/* Pattern fill replaces the country fill, so each
+                  bucket hatches over its own ramp colour. */}
+              {ramp.map((c, i) => (
+                <PatternPreset key={c} id={`${hatchPatternId}-${i}`} preset="diagonal-up"
+                  color="#173f5f" tileBackground={c} opacity={0.55} />
+              ))}
             </>}
             getFeaturePattern={(f: any) => {
               const code = featureCode(f);
               if (selCodes.has(code)) return selPatternId;
               if (vals[code] === undefined) return nodataPatternId;
+              // Hatch design: pattern over the data fill itself.
+              // The background pattern alone hid behind the opaque
+              // country fills, so Hatch read as plain Blue.
+              if (hatch) return `${hatchPatternId}-${bucketOf(vals[code])}`;
               return null;
             }}
           />
@@ -2002,7 +2022,7 @@ function ChoroplethView({ d, design }: { d: Data; design: string }) {
   const vals = useMemo(() => destValues(d), [d]);
   const ramp = design === "Teal" ? RAMPS.teal : design === "Mono" ? RAMPS.mono : RAMPS.blue;
   const hatch = design === "Hatch";
-  const { thresholds, colorOf } = useMemo(() => quantileScale(vals, ramp), [vals, ramp]);
+  const { thresholds, colorOf, bucketOf } = useMemo(() => quantileScale(vals, ramp), [vals, ramp]);
   const markers = useMemo(
     () => (geo ? topMarkers(geo, d, vals, 3) : []), [geo, d, vals]);
   if (error) return <div style={centerNote}>Map data failed to load ({error})</div>;
@@ -2044,8 +2064,13 @@ function ChoroplethView({ d, design }: { d: Data; design: string }) {
             const v = vals[featureCode(f)];
             return v === undefined ? NO_DATA : colorOf(v);
           }}
-          patterns={<PatternPreset id="choropleth-nodata" preset="diagonal-up" color="#a1a1aa" tileBackground={NO_DATA} opacity={0.55} />}
-          getFeaturePattern={(f: any) => (vals[featureCode(f)] === undefined ? "choropleth-nodata" : null)}
+          patterns={<>
+            <PatternPreset id="choropleth-nodata" preset="diagonal-up" color="#a1a1aa" tileBackground={NO_DATA} opacity={0.55} />
+            {ramp.map((c, i) => (
+              <PatternPreset key={c} id={`choropleth-hatch-${i}`} preset="diagonal-up" color="#173f5f" tileBackground={c} opacity={0.55} />
+            ))}
+          </>}
+          getFeaturePattern={(f: any) => (vals[featureCode(f)] === undefined ? "choropleth-nodata" : hatch ? `choropleth-hatch-${bucketOf(vals[featureCode(f)])}` : null)}
         />
         {markers.map((m, i) => (
           <ChoroplethMarker
@@ -2148,7 +2173,7 @@ function GlobeReal({ d, design, variant = "bklit" }: {
     const centre = sphericalCentre(pts);
     return centre ? [-centre[0], -centre[1]] : [-18, -24];
   }, [markers, placeRows]);
-  if (error) return <NonGeoList d={d} note={`Map data failed to load (${error}).`} />;
+  if (error) return <NonGeoList d={d} design={design} note={`Map data failed to load (${error}).`} />;
   if (!geo || !matched) return <div style={centerNote}>Loading map…</div>;
   // Non-geo guard: pins, the facing panel and the quantile legend
   // only exist for geographic categories. A product/channel field
@@ -2160,7 +2185,7 @@ function GlobeReal({ d, design, variant = "bklit" }: {
   if (places === null && matched.unmatched.length && !geoCoverage(totalRows, countryRows))
     return <div style={centerNote}>Loading map…</div>;
   if (!geoCoverage(totalRows, countryRows + placeCount))
-    return <NonGeoList d={d} note="Categories are not geographic, so no pins are drawn." />;
+    return <NonGeoList d={d} design={design} note="Categories are not geographic, so no pins are drawn." />;
   const sel = selSet(d);
   const selCodes = new Set<string>();
   matched.agg.forEach((a, code) => {
@@ -2201,6 +2226,10 @@ function GlobeReal({ d, design, variant = "bklit" }: {
   }
   const placeLegend = [...placeRows]
     .sort((a, b) => Math.abs(b.value) - Math.abs(a.value) || a.index - b.index);
+  // Labels only where they cannot stack: fixed top-5 labelled
+  // neighbouring cities on top of each other.
+  const labelledPlaces = globeLabelIndices(
+    placeRows.map((r) => ({ coordinates: r.place.coordinates, value: r.value })));
   return (
     <div ref={ref} style={{ ...fillBox, display: "flex", flexDirection: "column" }}>
       <CountHeader d={d} value={headValue} label={headLabel} compact={small} />
@@ -2281,7 +2310,7 @@ function GlobeReal({ d, design, variant = "bklit" }: {
                 color={powerba ? "#f97316" : INK}
                 stem={powerba ? 10 + 20 * Math.pow(Math.abs(r.value) / max, 0.4) : 0}
                 pulse="hover"
-                showLabel={placeLegend.slice(0, 5).some((x) => x.index === r.index)}
+                showLabel={labelledPlaces.has(placeRows.indexOf(r))}
               />
             );
           })}
@@ -2365,7 +2394,7 @@ function GlobeReal({ d, design, variant = "bklit" }: {
             <span>{fmtShort(d, 0, placeRows.length ? Math.max(...placeRows.map((r) => Math.abs(r.value)), 0) : Math.max(...Object.values(vals).map(Math.abs), 0))} {seriesName(d, 0)} · darker = more</span>
           </div>
         ) : small ? null : (
-          <QuantileLegend ramp={ramp} thresholds={thresholds} hatch format={(v: number) => fmtShort(d, 0, v)} />
+          <QuantileLegend ramp={ramp} thresholds={thresholds} format={(v: number) => fmtShort(d, 0, v)} />
         )}
       </div>
       {small && placeRows.length && !powerba ? (
@@ -2403,7 +2432,7 @@ function GlobeReal({ d, design, variant = "bklit" }: {
           <span>{fmtShort(d, 0, placeRows.length ? Math.max(...placeRows.map((r) => Math.abs(r.value)), 0) : Math.max(...Object.values(vals).map(Math.abs), 0))} {seriesName(d, 0)} · darker = more</span>
         </div>
       ) : small && !placeRows.length ? (
-        <QuantileLegend ramp={ramp} thresholds={thresholds} hatch inline
+        <QuantileLegend ramp={ramp} thresholds={thresholds} inline
           format={(v: number) => fmtShort(d, 0, v)} />
       ) : null}
       <UnmatchedNote d={d} unmatched={matched.unmatched.filter(
@@ -2522,7 +2551,7 @@ function GlobeView({ d, design, variant = "bklit" }: {
           <span>{compact(Math.max(...Object.values(vals).map(Math.abs), 0))} revenue · darker = more</span>
         </div>
       ) : (
-        <QuantileLegend ramp={ramp} thresholds={thresholds} hatch />
+        <QuantileLegend ramp={ramp} thresholds={thresholds} />
       )}
     </div>
   );

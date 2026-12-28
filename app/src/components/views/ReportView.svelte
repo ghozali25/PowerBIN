@@ -24,6 +24,7 @@
     canvasMode,
     filters,
     dataVersion,
+    documentRevision = 0,
     dataLoaded,
     hasMeasures,
     onmeasures,
@@ -60,6 +61,7 @@
     canvasMode: 'wireframe' | 'outline'
     filters: FilterSpec | null
     dataVersion: number
+    documentRevision?: number
     dataLoaded: boolean | null
     hasMeasures: boolean
     onmeasures: (values: MeasureValue[]) => void
@@ -144,6 +146,7 @@
           {zoom}
           {filters}
           {dataVersion}
+          {documentRevision}
           {selectedVisualId}
           {onselectvisual}
           incoming={canvasIncoming}

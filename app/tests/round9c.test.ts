@@ -90,10 +90,11 @@ const key = (over: Partial<CanvasLoadKey> = {}): CanvasLoadKey => ({
 test('load gate: adding a slicer paints once, the data bump does not re-render', () => {
   const gate = new CanvasLoadGate()
   // Views reload after the add: stamp gained the slicer, load runs.
-  const added = key({ stamp: 'bars\0slicer', stampChanged: true })
+  const added = key({ stamp: 'bars\0slicer', stampChanged: true, documentRevision: 7 })
   assert.equal(gate.request(added), 'run')
-  // afterEdit then bumps the data version: same page, same stamp, +1.
-  assert.equal(gate.request(key({ stamp: 'bars\0slicer', dataVersion: 6 })), 'skip')
+  // afterEdit then bumps the data version: same page, same stamp, +1,
+  // same document revision — provably the same edit.
+  assert.equal(gate.request(key({ stamp: 'bars\0slicer', dataVersion: 6, documentRevision: 7 })), 'skip')
   assert.equal(gate.finish(added), null)
 })
 

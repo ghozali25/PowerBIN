@@ -46,7 +46,7 @@
   import TmdlView from './components/views/TmdlView.svelte'
   import * as ai from './lib/ai'
   import * as backend from './lib/backend'
-  import { AutosaveGate, ReadingStateTracker, readingStateSignature, selectionSignature } from './lib/autosave'
+  import { AutosaveGate, ReadingStateTracker, draftRestoreForShow, readingStateSignature, selectionSignature } from './lib/autosave'
   import { dashboardSlug, isWeb, newDraftDir, publishDashboard, renameDashboard, setEditMode } from './lib/web'
   import { swalConfirm, swalInfo, swalPrompt, swalToast } from './lib/swal'
   import type {
@@ -91,7 +91,7 @@
   import { daxColumnRef, daxTableRef, findHierarchy, ownerTables, type LoadedDocument, type SelectedId } from './lib/model'
   import { ops, type AiPreviewParams, type AiStatusOut, type CalcGroupOut, type CreateWhatIfParams, type CultureEditOut, type DateTableValidationOut, type EnterDataOut, type DependentOut, type DiagramOperation, type FieldParameterFieldParam, type FieldParameterOut, type GroupGetOut, type KpiGetOut, type KpiSetParams, type ModelCulturesOut, type ModelDiagramOut, type ModelSynonymsOut, type PerspectiveEditOut, type PerspectiveOut, type RelationshipEditParam, type RoleEditOut } from './lib/ops'
   import { buildRibbon, type FormatTarget, type RibbonSelection } from './lib/ribbon'
-  import { convertPage } from './lib/animated'
+  import { clearStyleHistory, convertPage, getStyleScope, migrateStyleScope, onStyleHistoryChange, redoStyleChange, setStyleScope, styleHistoryState, undoStyleChange } from './lib/animated'
   import { uniqueMeasureName, type QuickMeasure } from './lib/quickMeasure'
   import { imageSpec, type InsertSpec } from './lib/insertVisual'
   import { GALLERY } from './lib/visuals'
@@ -282,6 +282,18 @@
   // waiting for the user (save before closing, a file changed on disk, Save as).
   type Choice = { id: string; label: string; primary?: boolean }
   let history = $state.raw<DocumentHistory | null>(null)
+  /** Document edits and style picks in the order the user made them:
+   * Ctrl+Z steps the newest of either, with its own label. */
+  const undoTimeline = new editing.UndoTimeline()
+  let timelineVersion = $state(0)
+  let styleHist = $state.raw(styleHistoryState())
+  $effect(() =>
+    onStyleHistoryChange((label) => {
+      undoTimeline.push({ kind: 'style', label })
+      timelineVersion++
+      styleHist = styleHistoryState()
+    }),
+  )
   let saving = $state(false)
   let question = $state.raw<{ title: string; text: string[]; choices: Choice[]; resolve: (id: string | null) => void } | null>(null)
   let stepping = false
@@ -544,11 +556,27 @@
 
   /** The Quick Access Toolbar: Save, Undo and Redo with the step they act on. */
   const qat = $derived.by((): { save: QatAction; undo: QatAction; redo: QatAction } => {
+    void timelineVersion
     const titles = editing.historyTitles(history, isMac)
+    // The newest step of either history decides the button: a design
+    // pick after a document edit is what Ctrl+Z undoes, and its label
+    // is what the tooltip must say. An empty timeline (fresh open)
+    // falls back to the backend history alone.
+    const undoStep = undoTimeline.peekUndo()
+    const redoStep = undoTimeline.peekRedo()
+    const mod = isMac ? '⌘' : 'Ctrl+'
+    const undoTitle = undoStep
+      ? `Undo ${undoStep.label ?? (undoStep.kind === 'style' ? styleHist.undoLabel : history?.undoLabel) ?? 'the last edit'} (${mod}Z)`
+      : titles.undo
+    const redoTitle = redoStep
+      ? `Redo ${redoStep.label ?? (redoStep.kind === 'style' ? styleHist.redoLabel : history?.redoLabel) ?? 'the last undone edit'} (${isMac ? '⌘⇧Z' : 'Ctrl+Y'})`
+      : titles.redo
+    const canUndo = undoStep ? (undoStep.kind === 'style' ? styleHist.canUndo : (history?.canUndo ?? false)) : (history?.canUndo ?? false)
+    const canRedo = redoStep ? (redoStep.kind === 'style' ? styleHist.canRedo : (history?.canRedo ?? false)) : undoTimeline.isEmpty && (history?.canRedo ?? false)
     return {
       save: { enabled: canEdit && !saving, title: isSample ? 'Sample is read-only: Save is disabled' : `Save (${isMac ? '⌘S' : 'Ctrl+S'})`, run: () => void saveDocument() },
-      undo: { enabled: canEdit && !saving && (history?.canUndo ?? false), title: isSample ? 'Sample is read-only: nothing to undo' : titles.undo, run: () => void stepHistory('undo') },
-      redo: { enabled: canEdit && !saving && (history?.canRedo ?? false), title: isSample ? 'Sample is read-only: nothing to redo' : titles.redo, run: () => void stepHistory('redo') },
+      undo: { enabled: canEdit && !saving && canUndo, title: isSample ? 'Sample is read-only: nothing to undo' : undoTitle, run: () => void stepHistory('undo') },
+      redo: { enabled: canEdit && !saving && canRedo, title: isSample ? 'Sample is read-only: nothing to redo' : redoTitle, run: () => void stepHistory('redo') },
     }
   })
 
@@ -937,6 +965,7 @@
       // A new document may not exist on disk yet: save it as a draft first.
       if (!(await saveDocument())) return
       const published = await publishDashboard(slug, title, doc.summary.path)
+      migrateStyleScope(getStyleScope(), slug)
       const url = `${location.origin}${published.url}`
       let copied = false
       try {
@@ -1031,7 +1060,34 @@
       ? { report: report.name, page: page.name, visual: selectedVisual?.name ?? null }
       : parseViewRestore(sessionStorage.getItem(viewRestoreKey(summary.path)))
     backend.setCurrent(views)
+    // Styles are scoped to this document (slug, else cleaned path):
+    // another file with the same report/page/visual names must not
+    // inherit this document's per-visual styles, or vice versa.
+    setStyleScope(publishedSlug ?? cleanPathForDisplay(summary.path))
     doc = views
+    if (!sameDoc) {
+      clearStyleHistory()
+      styleHist = styleHistoryState()
+      undoTimeline.clear()
+      timelineVersion++
+      // A reload must reopen the document on screen, not the last
+      // auto-saved draft of a document opened before it.
+      try {
+        const restore = draftRestoreForShow({
+          isWeb,
+          publishedSlug,
+          path: summary.path,
+          draftDir: localStorage.getItem(DRAFT_DIR_KEY),
+        })
+        if (restore) {
+          if (restore.restorePath) localStorage.setItem(DRAFT_PATH_KEY, restore.restorePath)
+          else localStorage.removeItem(DRAFT_PATH_KEY)
+          if (restore.clearDraftDir) localStorage.removeItem(DRAFT_DIR_KEY)
+        }
+      } catch {
+        // Storage blocked: reload falls back to the welcome screen.
+      }
+    }
     // The user already chose to save or discard the previous document's edits (`confirmDiscard`).
     if (previous && previous !== summary.docId) void backend.closeDocument(previous, true)
     const keptCanvas = sameDoc ? { info: canvasInfo, filters: canvasFilters } : null
@@ -1191,7 +1247,20 @@
     busy = false
     backstage = null
     await backend.closeDocument(undefined, true)
+    setStyleScope(null)
     doc = null
+    clearStyleHistory()
+    styleHist = styleHistoryState()
+    undoTimeline.clear()
+    timelineVersion++
+    if (isWeb && !publishedSlug) {
+      // Closed means closed: a reload must not reopen it from the draft slot.
+      try {
+        localStorage.removeItem(DRAFT_PATH_KEY)
+      } catch {
+        // Storage blocked: nothing was remembered either.
+      }
+    }
     history = null
     resetViews()
     clearExternal()
@@ -1295,6 +1364,8 @@
     }
     diagram = result.value.diagram
     status = { message: label, isError: false }
+    undoTimeline.push({ kind: 'doc', label })
+    timelineVersion++
     await refreshHistory()
     return result.value.diagram
   }
@@ -1383,9 +1454,16 @@
     if (apply) history = apply
   }
 
-  /** The document changed (edit, undo, redo, Save as): reload its views and keep the selection. */
-  async function afterEdit() {
+  /** The document changed (edit, undo, redo, Save as): reload its views and keep the selection.
+   * `source` keeps the undo timeline honest: a save-as conversion is
+   * not a new undo step, and undo/redo move the pointer in
+   * stepHistory, not here. */
+  async function afterEdit(source: 'edit' | 'undo' | 'redo' | 'save' = 'edit', label?: string) {
     if (!doc) return
+    if (source === 'edit') {
+      undoTimeline.push({ kind: 'doc', label })
+      timelineVersion++
+    }
     const mine = viewReloads.next()
     const docId = doc.summary.docId
     const selectedVisualName = selectedVisual?.name ?? null
@@ -1407,7 +1485,15 @@
       return
     }
     backend.setCurrent(views.value)
+    setStyleScope(publishedSlug ?? cleanPathForDisplay(views.value.summary.path))
     doc = views.value
+    // Save as / draft materialisation moved the document: its styles
+    // follow it to the new path instead of resetting on reload.
+    const scope = publishedSlug ?? cleanPathForDisplay(views.value.summary.path)
+    if (scope !== getStyleScope()) {
+      migrateStyleScope(getStyleScope(), scope)
+      setStyleScope(scope)
+    }
     tmdl = null
     tmdlError = null
     tmdlSeq += 1
@@ -1484,6 +1570,7 @@
     if (!publishedSlug) return autosaveDraft()
     saving = true
     const sigAtStart = selectionSig
+    const readingSigAtStart = readingTracker.signature
     let okSaved = false
     let failure = ''
     try {
@@ -1521,7 +1608,9 @@
     }
     if (docId !== doc?.summary.docId) return
     if (okSaved) {
-      readingTracker.markSaved()
+      // A selection made during the write was not in it: it stays
+      // dirty and auto-saves again instead of vanishing on reload.
+      if (readingTracker.markSaved(readingSigAtStart)) scheduleAutosave()
       noteSelectionSaved(sigAtStart)
       saveError = ''
       savedAt = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
@@ -1544,6 +1633,7 @@
     if (!doc || saving) return
     const docId = doc.summary.docId
     const sigAtStart = selectionSig
+    const readingSigAtStart = readingTracker.signature
     saving = true
     let failure = ''
     try {
@@ -1568,7 +1658,7 @@
           localStorage.setItem(DRAFT_PATH_KEY, pbip)
           // The document is a PBIP project now; refresh its summary.
           saving = false
-          await afterEdit()
+          await afterEdit('save')
           saving = true
         }
       }
@@ -1579,7 +1669,7 @@
     }
     if (docId !== doc?.summary.docId) return
     if (!failure) {
-      readingTracker.markSaved()
+      if (readingTracker.markSaved(readingSigAtStart)) scheduleAutosave()
       noteSelectionSaved(sigAtStart)
       saveError = ''
       savedAt = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
@@ -2075,15 +2165,22 @@
   async function applyPowerQuery(
     tableId: number,
     content: ReturnType<typeof enterData.enterDataParams>,
+    steps: string[] = [],
   ): Promise<string | null> {
     if (!doc || !canEdit) return 'This document cannot be edited: it has no local model.'
     const docId = doc.summary.docId
     const result = await ops.modelEnterDataUpdate({ docId, tableId, ...content })
     if (!result.ok) return result.error
     if (docId !== doc?.summary.docId) return null
-    status = { message: `Applied Power Query changes to '${result.value.name}'`, isError: false }
+    // One undo step for the whole Close & Apply, labelled as what the
+    // user did (the backend step alone reads "Change table 'X'").
+    const label = `Power Query changes to '${result.value.name}'`
+    status = {
+      message: steps.length > 0 ? `Applied ${label} (${steps.join('; ')})` : `Applied ${label}`,
+      isError: false,
+    }
     selected = result.value.tableId
-    await afterEdit()
+    await afterEdit('edit', label)
     return null
   }
 
@@ -2735,22 +2832,45 @@
       while (saving) await new Promise((r) => setTimeout(r, 50))
       await refreshHistory()
     }
+    // The newest step the user made, whichever history holds it: a
+    // design pick undoes the design, not the document edit before it.
+    const step = direction === 'undo' ? undoTimeline.peekUndo() : undoTimeline.peekRedo()
+    if (step?.kind === 'style') {
+      const label = direction === 'undo' ? undoStyleChange() : redoStyleChange()
+      styleHist = styleHistoryState()
+      if (label) {
+        if (direction === 'undo') undoTimeline.commitUndo()
+        else undoTimeline.commitRedo()
+        timelineVersion++
+        status = { message: `${direction === 'undo' ? 'Undid' : 'Redid'} ${label}`, isError: false }
+      }
+      stepping = false
+      const next = stepQueue.shift()
+      if (next) void stepHistory(next)
+      return
+    }
     const h = history
     if (!canEdit || !(direction === 'undo' ? h?.canUndo : h?.canRedo)) {
       stepping = false
       stepQueue.length = 0
       return
     }
-    const label = (direction === 'undo' ? h?.undoLabel : h?.redoLabel) ?? 'the last edit'
+    const label = step?.label ?? (direction === 'undo' ? h?.undoLabel : h?.redoLabel) ?? 'the last edit'
     const result = direction === 'undo' ? await backend.undo() : await backend.redo()
     if (result.ok) {
+      if (step) {
+        if (direction === 'undo') undoTimeline.commitUndo()
+        else undoTimeline.commitRedo()
+        timelineVersion++
+      }
       status = { message: `${direction === 'undo' ? 'Undid' : 'Redid'} ${label}`, isError: false }
-      await afterEdit()
+      await afterEdit(direction)
     } else fail(result.error)
     stepping = false
     const next = stepQueue.shift()
     if (next) void stepHistory(next)
   }
+
 
   /** Shows a question dialog; resolves the chosen id, or `null` when it is dismissed (Esc, ✕). */
   function ask(title: string, text: string[], choices: Choice[]): Promise<string | null> {
@@ -2781,7 +2901,19 @@
     await autosaveGate.settle()
     const docId = doc.summary.docId
     const result = await backend.history()
-    if (!result.ok || !result.value.dirty || docId !== doc?.summary.docId) return true
+    if (!result.ok || docId !== doc?.summary.docId) return true
+    // A slicer selection is not a document edit, so history stays
+    // clean while the selection is still only in the debounce: it
+    // used to be dropped here (timer cleared, baseline reset by the
+    // next document) and the reload restored All. Flush the pending
+    // auto-save instead; only a failed flush asks.
+    const readingDirty = readingTracker.isDirty || selectionDirty
+    if (!result.value.dirty && readingDirty && isWeb && !viewMode) {
+      await autosaveGate.track(autosave())
+      if (docId !== doc?.summary.docId) return true
+      if (!readingTracker.isDirty && !selectionDirty) return true
+    }
+    if (!result.value.dirty && (viewMode || !readingDirty)) return true
     if (editing.acceptHistory(history, result.value)) history = result.value
     const choice = await ask('Unsaved changes', [`Do you want to save your changes to ${cleanFileName(doc.summary.fileName)}?`, "Don't save discards every edit since the last save."], [
       { id: 'save', label: 'Save', primary: true },
@@ -2934,7 +3066,7 @@
     }
     clearExternal()
     externalUntracked = null
-    await afterEdit()
+    await afterEdit('save')
     void refreshRecent()
     status = { message: isWeb ? `Saved as ${cleanFileName(saved.pbipFile)}` : `Saved as ${cleanFileName(saved.pbipFile)} in ${cleanPathForDisplay(saved.projectDir)}`, isError: false }
     toast(saved.warnings.length > 0 ? 'warning' : 'info', sanitizeMessage(`Saved as ${cleanFileName(saved.pbipFile)}.${saved.warnings.map((w) => ` Note: ${w}.`).join('')}`))
@@ -4026,6 +4158,16 @@
     let unlistenClose: (() => void) | undefined
     daxTabs = [newTab(1, defaultQuery())]
     daxSeq = 1
+    // A reload inside the auto-save debounce must not lose the last
+    // edit or slicer selection: flush on page hide (best effort —
+    // the browser may still cut the write short).
+    const flushOnHide = () => {
+      if (!isWeb || viewMode || isSample || !doc) return
+      if (autosaveTimer) { clearTimeout(autosaveTimer); autosaveTimer = null }
+      if (history?.dirty || readingTracker.isDirty || selectionDirty)
+        void autosaveGate.track(autosave())
+    }
+    window.addEventListener('pagehide', flushOnHide)
 
     void (async () => {
       try {
@@ -4082,6 +4224,7 @@
     })()
 
     return () => {
+      window.removeEventListener('pagehide', flushOnHide)
       disposed = true
       unlisten?.()
       unlistenOpen?.()
@@ -4330,6 +4473,7 @@
               {canvasMode}
               filters={pageFilters}
               dataVersion={visualsPaused ? pausedDataVersion : dataVersion}
+              documentRevision={history?.revision ?? 0}
               {gridlines}
               {snapToGrid}
               locked={lockObjects}

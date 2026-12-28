@@ -7,6 +7,32 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 
 ## 2026-12-28
 
+### Round-ten retest fixes (live 5c75642), areas A+B+C merged
+- **What**: draft-restore slot claimed by the shown document and
+  cleared on close, so reload reopens the right file; reading-state
+  baseline/markSaved/flush fixes keep a saved slicer selection
+  (South) through reload and document switches. Style map scoped
+  per document (JSON-tuple keys, migrate on save-as/draft), design
+  changes are undoable style steps interleaved with document undo
+  on one timeline, Power Query steps carry a named label, and
+  HistoryGate keeps the highest-revision labels. Canvas load gate
+  distinguishes a second edit during an in-flight load and the page
+  stamp covers type/title/rect/fields, killing the stale frame.
+  Choropleth/globe: labels measured against the actual value with
+  shrink before truncation, Hatch visible on non-geo list, geo
+  tiles and legend swatches, header total/name measured apart,
+  footer band reserved, globe place labels separation-filtered
+  (>=7 degrees). Donut legend columns drop 3->2->1 before any
+  truncation, shared by reserve and hover geometry. Recent dedupes
+  by cleaned file name, so re-uploads collapse to one entry.
+- **Numbers**: app tests 428/428, svelte-check 0 errors
+  (10 old warnings), build ok; harness screenshot
+  powerbin-fix-shots/round10/harness.png.
+- **Open**: live PC retest still owed (reload/South, Ctrl+Z
+  design/PQ, island Hatch/labels); style undo is session-only and
+  pre-scope style entries reset once; desktop Recent dedupe and
+  donut island SquareLegend untouched.
+
 ### Round-nine retest fixes (live 75b718c), areas A+B+C merged
 - **What**: measure display format re-applied client-side when the
   backend returns raw text after reload; Enter-data paste handled

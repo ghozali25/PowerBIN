@@ -12,7 +12,7 @@
   import type { IconName } from '../../lib/icons'
   import type { MenuItem } from '../../lib/shell'
   import { visualKind } from '../../lib/visuals'
-  import { acceptRender, applyMoveDelta, applyResizeDelta, CanvasLoadGate, canvasLayers, headerShown, keyboardEdit, nextPointSelection, nudgeDeltaForKey, snapRect, SNAP_STEP, syncPointSelection, type CanvasLoadKey, type ResizeHandle, type VisualRect } from '../../lib/canvasEdit'
+  import { acceptRender, applyMoveDelta, applyResizeDelta, CanvasLoadGate, canvasLayers, headerShown, keyboardEdit, nextPointSelection, pageStamp, nudgeDeltaForKey, snapRect, SNAP_STEP, syncPointSelection, type CanvasLoadKey, type ResizeHandle, type VisualRect } from '../../lib/canvasEdit'
   import { handleX, parseRangeInput, periodFor, rangeBound, rangeText, relativePeriods, snap, step, valueAt } from '../../lib/slicerRange'
   import type { RangeBound, RangeOut, RelativeAnchorArg, RelativeOut, RelativePeriodArg } from '../../lib/ops'
 
@@ -61,6 +61,7 @@
     zoom,
     filters,
     dataVersion,
+    documentRevision = 0,
     selectedVisualId,
     onselectvisual,
     incoming = null,
@@ -83,6 +84,8 @@
     zoom: number
     filters: FilterSpec | null
     dataVersion: number
+    /** Document revision of the newest edit (load-gate identity only). */
+    documentRevision?: number
     selectedVisualId: number | null
     onselectvisual: (id: number | null) => void
     /** A render produced outside the canvas (reset, Filters pane): shown if it is newer. */
@@ -380,9 +383,10 @@
       pageKey: `${report.name}\0${page.name}`,
       reportId: report.id,
       pageId: page.id,
-      stamp: page.visuals.map((v) => v.name).join('\0'),
+      stamp: pageStamp(page.visuals),
       dataVersion,
       stampChanged: false,
+      documentRevision,
     }
     if (loadGate.request(key) === 'run') void load(key)
   }
@@ -394,7 +398,7 @@
     const r = report.id
     const p = page.id
     const dv = dataVersion
-    const stamp = page.visuals.map((v) => v.name).join('\0')
+    const stamp = pageStamp(page.visuals)
     const pageKey = `${report.name}\0${page.name}`
     if (wireframe) return
     untrack(() => {
@@ -415,6 +419,9 @@
         stamp,
         dataVersion: dv,
         stampChanged: lastLoadStamp !== null && lastLoadStamp !== stamp,
+        // Identity only, never a trigger: a persist-only revision bump
+        // must not repaint the page on its own.
+        documentRevision: untrack(() => documentRevision),
       }
       lastLoadStamp = stamp
       if (loadGate.request(key) === 'run') void load(key)

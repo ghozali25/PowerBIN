@@ -146,13 +146,37 @@ export class HistoryGate<T extends HistoryState = HistoryState> {
    */
   offer(token: number, shown: T | null, next: T): T | null {
     this.#pending.delete(token)
-    if (!acceptHistory(shown, next)) return null
+    if (!acceptHistory(shown, next)) {
+      // A stale answer must not strand a fresher held one: release it
+      // once nothing newer is pending.
+      return this.#newerPending(token) ? null : this.#release(shown)
+    }
     if (this.#newerPending(token)) {
       if (!this.#held || token > this.#held.token) this.#held = { token, state: next }
       return null
     }
+    // Reads race each other, not just edits: the newest-started refresh
+    // can snapshot the document before the edit the held answer already
+    // saw. Revision decides, not start order: applying the lower
+    // revision here repainted the previous undo label (and canUndo
+    // false) over the fresh one until the next action.
+    const held = this.#held
     this.#held = null
+    if (
+      held &&
+      held.state.revision != null &&
+      next.revision != null &&
+      held.state.revision > next.revision &&
+      acceptHistory(shown, held.state)
+    )
+      return held.state
     return next
+  }
+
+  #release(shown: T | null): T | null {
+    const held = this.#held
+    this.#held = null
+    return held && acceptHistory(shown, held.state) ? held.state : null
   }
 
   /**
@@ -163,9 +187,7 @@ export class HistoryGate<T extends HistoryState = HistoryState> {
   fail(token: number, shown: T | null): T | null {
     this.#pending.delete(token)
     if (this.#newerPending(token)) return null
-    const held = this.#held
-    this.#held = null
-    return held && acceptHistory(shown, held.state) ? held.state : null
+    return this.#release(shown)
   }
 }
 
@@ -214,4 +236,58 @@ export function changedValue(original: string | null | undefined, edited: string
   const before = original ?? ''
   const after = edited.trim() === '' ? '' : edited
   return after === before ? undefined : after
+}
+
+/** One undoable step: a document edit (backend history) or a style
+ * change (animated style metadata, kept outside the document). */
+export interface UndoStep {
+  kind: 'doc' | 'style'
+  /** Label override for the step (Power Query apply, design pick). */
+  label?: string
+}
+
+/**
+ * The order the user made undoable steps in, across the two histories
+ * that hold them. Style changes are not document commands, so without
+ * this timeline Ctrl+Z after a design pick undid the previous document
+ * edit instead, and the toolbar kept describing that edit. A new step
+ * truncates the redo side, whichever history it belonged to; the
+ * pointer only moves when a step actually undoes/redoes. An empty
+ * timeline (fresh open, adopted document) falls back to the backend
+ * history in the caller.
+ */
+export class UndoTimeline {
+  #steps: UndoStep[] = []
+  #at = 0
+
+  push(step: UndoStep): void {
+    this.#steps.length = this.#at
+    this.#steps.push(step)
+    this.#at++
+  }
+
+  peekUndo(): UndoStep | null {
+    return this.#at > 0 ? this.#steps[this.#at - 1] : null
+  }
+
+  peekRedo(): UndoStep | null {
+    return this.#at < this.#steps.length ? this.#steps[this.#at] : null
+  }
+
+  commitUndo(): void {
+    if (this.#at > 0) this.#at--
+  }
+
+  commitRedo(): void {
+    if (this.#at < this.#steps.length) this.#at++
+  }
+
+  get isEmpty(): boolean {
+    return this.#steps.length === 0
+  }
+
+  clear(): void {
+    this.#steps = []
+    this.#at = 0
+  }
 }

@@ -166,3 +166,35 @@ export function geoFallbackRows(
       bar: max > 0 ? Math.abs(e.value) / max : 0,
     }))
 }
+
+/**
+ * Which globe place markers may carry a text label: greedy by value,
+ * a label is kept only when its place is at least `minDegrees` from
+ * every label already kept (longitude scaled by cos(latitude), wrap
+ * at the antimeridian). Labelling the fixed top-5 stacked nearby
+ * cities (Seattle/Portland, Boise/Salt Lake City) on top of each
+ * other; unlabelled places keep their pin, panel row and tooltip.
+ * Returns indices into `entries`.
+ */
+export function globeLabelIndices(
+  entries: { coordinates: [number, number]; value: number }[],
+  max = 5,
+  minDegrees = 7,
+): Set<number> {
+  const order = entries.map((_, i) => i)
+    .sort((a, b) => Math.abs(entries[b].value) - Math.abs(entries[a].value) || a - b)
+  const kept: number[] = []
+  for (const i of order) {
+    if (kept.length >= max) break
+    const [lon, lat] = entries[i].coordinates
+    const clear = kept.every((k) => {
+      const [klon, klat] = entries[k].coordinates
+      let dLon = Math.abs(lon - klon) % 360
+      if (dLon > 180) dLon = 360 - dLon
+      const dx = dLon * Math.cos(((lat + klat) / 2) * Math.PI / 180)
+      return Math.hypot(dx, lat - klat) >= minDegrees
+    })
+    if (clear) kept.push(i)
+  }
+  return new Set(kept)
+}
