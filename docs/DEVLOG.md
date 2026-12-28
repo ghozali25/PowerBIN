@@ -7,6 +7,60 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 
 ## 2026-12-28
 
+### Round-twelve area B: column pill, slicer scale, focus overlap, identity (live 73e51c0)
+- **What**: bar marks were rects with all-corner radius (island
+  `min(barWidth/2, 8)`, SVG `rx=4`), so columns floated as pills
+  off the baseline and default/Rounded looked the same. One shared
+  `barGeometry.barPath` now rounds only the value end (baseline and
+  inner stack segments square, floating range bars both ends) for
+  the island Bar, composed SeriesBar, selection outline and SVG
+  fallback; radius default 4 / Rounded 8 / Sharp 0. Identity:
+  `defaultDesignFor` maps the fidelity type to its own design
+  (columnChart/barChart are stacked in Power BI, the 100% types get
+  new 100% Stacked / 100% Horizontal Stacked designs drawing shares
+  with real values in tooltips) and the SVG fallback stacks instead
+  of grouping. Slicer layout scales with the rectangle (pill/font/
+  gap/columns/shown count, readable minimum, +N more past the fit);
+  viewer slicer controls scale with board zoom and editor chrome
+  (header/eraser/Apply/Back/range) with page zoom, both clamped.
+  Focus mode reserves a 36-unit top chrome band in the Rust layout
+  for Back/header, and chrome built from page visuals (focus
+  targets, empty placeholders, selection outline) is gated to the
+  focused visual instead of painting hidden visuals' rectangles.
+- **Numbers**: app tests 457/457 (5 new round12b), svelte-check
+  0 errors, build ok; harness screenshot
+  powerbin-fix-shots/round12/harness-b.png (SVG surfaces: column
+  default/Rounded/Sharp, negative, stacked, 100% both orientations,
+  slicer small vs focus size).
+- **Open**: live PC retest owed (island Motion path tween and
+  pattern fill on paths, focus chrome band in the real canvas,
+  slicer at fit/200% zoom); island 100% axis domain is automatic
+  (can pass 100) since BarChart has no explicit domain prop.
+### Round-twelve area C: reload flash (live 73e51c0)
+- **What**: the shell mounted with `doc=null, busy=false`, so the
+  welcome card painted while the reload restore (workspace document,
+  startup path, saved draft) was still deciding — and seven sequential
+  shell-init awaits (version, AI, listeners, blob map, recent, drop)
+  ran in front of that decision, prolonging the flash. `restoring`
+  is now true from the first frame (`lib/boot.ts` centreSurface):
+  the centre shows the restoring skeleton (same heading/shimmer as
+  the index.html boot card) until the restore lands, welcome only
+  after a restore that found nothing, and shell init runs beside the
+  restore. A user open/close during the restore wins via the open
+  sequence, so the stale workspace/draft document cannot clobber it.
+  Canvas first paint: per-visual placeholder rects from the document
+  views replace the blank white page + full-page shimmer, fieldless
+  hints wait for the first render, and every painted layer reads
+  through `shownRender` so a previous page's render never paints
+  over the new page (stale frame).
+- **Numbers**: app tests 456/456 (4 new round12c), svelte-check
+  0 errors (13 warnings, same as baseline), build ok. Harness:
+  powerbin-fix-shots/round12/harness-c.png — API held 2.5 s, sampled
+  surface timeline boot LOADING → app LOADING (restoring) → WELCOME
+  only after the restore failed; no welcome during restore.
+- **Open**: live PC retest owed (reload with a draft/workspace
+  document, page switch first paint); canvas placeholder shape is
+  rect-only, animated visuals still fetch after the first SVG paint.
 ### Round-eleven retest fixes (live ecbf432), area A
 - **What**: reading-state tracking is per page (a default page render
   no longer cancels another page's unsaved slicer selection), an
