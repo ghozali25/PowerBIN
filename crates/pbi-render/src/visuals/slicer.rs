@@ -443,6 +443,21 @@ pub fn layout(ctx: &VisualCtx<'_>, opts: &SlicerOptions) -> SlicerLayout {
     }
 }
 
+/// Box height and track gap that fit a range slicer in `avail` height:
+/// the default gap, compressed first, then the box, so the handle
+/// (radius [`HANDLE_RADIUS`]) bottom stays inside the visual.
+fn range_fit(avail: f64, box_h: f64) -> (f64, f64) {
+    let mut h = box_h;
+    let mut track_gap = 14.0;
+    if h + track_gap + HANDLE_RADIUS > avail {
+        track_gap = (avail - h - HANDLE_RADIUS).max(HANDLE_RADIUS + 2.0);
+    }
+    if h + track_gap + HANDLE_RADIUS > avail {
+        h = (avail - track_gap - HANDLE_RADIUS).max(12.0);
+    }
+    (h, track_gap)
+}
+
 /// Geometry of a list (in an area).
 #[derive(Debug, Clone)]
 struct ListGeometry {
@@ -1065,11 +1080,14 @@ impl Slicer {
         let cols = self.tile_columns.unwrap_or(n).min(fit.max(1)).min(n).max(1);
         let tile_w = ((area.width - TILE_GAP * (cols as f64 - 1.0)) / cols as f64).max(1.0);
         let rows = n.div_ceil(cols);
+        // Tiles fit their rows inside the area: the old minimum height
+        // (line + padding) overflowed a short slicer and the last row
+        // was clipped at the visual bounds instead of shrinking.
+        let fit_h = ((area.height - TILE_GAP * (rows as f64 - 1.0)) / rows as f64).max(1.0);
         let tile_h = if self.tile_columns.is_some() {
-            lh + 2.0 * (BOX_PAD_Y + 2.0)
+            (lh + 2.0 * (BOX_PAD_Y + 2.0)).min(fit_h)
         } else {
-            ((area.height - TILE_GAP * (rows as f64 - 1.0)) / rows as f64)
-                .clamp(lh + 2.0 * BOX_PAD_Y, 3.0 * lh)
+            fit_h.clamp((lh + 2.0 * BOX_PAD_Y).min(fit_h), 3.0 * lh)
         };
         let mut tiles = Group::new().with_clip(Clip::rect(area));
         for (k, item) in self.items.iter().enumerate() {
@@ -1124,7 +1142,14 @@ impl Slicer {
         let c = self.content;
         let width = (c.width - 2.0 * INSET).max(0.0);
         let x = c.x + INSET;
-        let h = self.box_height();
+        // Fit the boxes + slider inside the visual: a 64px-tall range
+        // slicer (Acme Order date) put the track centre at
+        // header 23 + box 26 + 14 = 63, so the handle (radius 6) hung
+        // 5px past the bottom edge and was clipped away. Compress the
+        // track gap first, then the box height, so the handle's bottom
+        // stays inside the content box.
+        let avail = (c.bottom() - control_top).max(0.0);
+        let (h, track_gap) = range_fit(avail, self.box_height());
         let (low, high) = match (r.show_low, r.show_high) {
             (true, true) => {
                 let w = ((width - TILE_GAP) / 2.0).max(0.0);
@@ -1136,7 +1161,7 @@ impl Slicer {
             (true, false) => (Some(Rect::new(x, control_top, width, h)), None),
             _ => (None, Some(Rect::new(x, control_top, width, h))),
         };
-        let ty = control_top + h + 14.0;
+        let ty = control_top + h + track_gap;
         let (x0, x1) = (x + HANDLE_RADIUS, x + width - HANDLE_RADIUS);
         let track = (x1 > x0).then(|| Rect::new(x0, ty - 1.0, x1 - x0, 2.0));
         (low, high, track)
@@ -1526,6 +1551,15 @@ mod tests {
             upper: lit("2.5D"),
         };
         assert_eq!(condition_bounds(&b, None), (Some(1.5), Some(2.5)));
+        // A 64px range slicer: header leaves 41px, box 26 + gap 14 +
+        // handle radius 6 overflowed by 5 (handle clipped at the edge).
+        let (h, gap) = range_fit(41.0, 26.0);
+        assert!(h + gap + HANDLE_RADIUS <= 41.0, "h={h} gap={gap}");
+        assert_eq!(h, 26.0, "gap compresses before the box");
+        // Roomy and very short visuals.
+        assert_eq!(range_fit(90.0, 26.0), (26.0, 14.0));
+        let (h, gap) = range_fit(30.0, 26.0);
+        assert!(h + gap + HANDLE_RADIUS <= 30.0, "h={h} gap={gap}");
         assert_eq!(plain_number(3.0), "3");
         assert_eq!(plain_number(2.25), "2.25");
     }
