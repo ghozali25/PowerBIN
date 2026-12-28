@@ -97,8 +97,9 @@
   import { imageSpec, type InsertSpec } from './lib/insertVisual'
   import { GALLERY } from './lib/visuals'
   import { LatestWins, canvasStateKey, dataLoadState, defaultWellForField, deleteVisualKey, fallbackWellSpecs, idByName, nextVisualPlacement, parseViewRestore, resolveViewRestore, shouldClearCanvasState } from './lib/canvasEdit'
+  import { centreSurface, restoreHeading } from './lib/boot'
   import { autosaveErrorMessage, sanitizeMessage } from './lib/errors'
-  import { tabButtons, type MenuItem, type ViewId, type ZoomMode } from './lib/shell'
+  import { DEFAULT_ZOOM_CHOICE, tabButtons, zoomChoiceForDocument, zoomStorageKey, type MenuItem, type ViewId, type ZoomMode } from './lib/shell'
   import { readingNeighbour, readingPage, readingPages } from './lib/dashboard'
 
   // ---------------------------------------------------------------------------------------------
@@ -107,6 +108,11 @@
 
   // DTOs are replaced wholesale, never mutated: no deep reactivity needed.
   let doc = $state.raw<LoadedDocument | null>(null)
+  /** The reload restore (backend workspace, startup path, saved draft)
+   * has not decided yet. True from the first frame: painting the
+   * welcome card while it runs flashed "Open a Power BI file" on every
+   * reload before the restored document replaced it. */
+  let restoring = $state(true)
   let activeView = $state<ViewId>('report')
   let selected = $state<SelectedId>(null)
   let lastTableId = $state<number | null>(null)
@@ -213,8 +219,10 @@
   let reportId = $state<number | null>(null)
   let pageId = $state<number | null>(null)
   let selectedVisualId = $state<number | null>(null)
-  let zoomMode = $state<ZoomMode>('fitPage')
-  let zoomPercent = $state(100)
+  // Actual size (100%) until a document with a saved zoom choice is
+  // shown (showDocument applies it); never fit-to-page by default.
+  let zoomMode = $state<ZoomMode>(DEFAULT_ZOOM_CHOICE.mode)
+  let zoomPercent = $state(DEFAULT_ZOOM_CHOICE.percent)
   let effectiveZoom = $state(100)
   let canvasMode = $state<'wireframe' | 'outline'>('wireframe')
   let pageFilters = $state.raw<FilterSpec | null>(null)
@@ -1078,6 +1086,21 @@
     setStyleScope(publishedSlug ?? cleanPathForDisplay(summary.path))
     doc = views
     if (!sameDoc) {
+      // A new, opened or reloaded document starts at Actual size
+      // (100%), unless the user saved a zoom choice for this document
+      // before — that choice wins. The same document shown again
+      // (edit/undo) keeps the zoom already on screen.
+      const key = zoomStorageKey(publishedSlug ?? summary.path, publishedSlug ? 'slug' : 'path')
+      let saved: string | null = null
+      try {
+        saved = key ? localStorage.getItem(key) : null
+      } catch {
+        // Storage blocked: open at 100%.
+      }
+      const choice = zoomChoiceForDocument(saved)
+      zoomMode = choice.mode
+      zoomPercent = choice.percent
+      effectiveZoom = choice.mode === 'custom' ? choice.percent : 100
       clearStyleHistory()
       styleHist = styleHistoryState()
       undoTimeline.clear()
@@ -3695,13 +3718,25 @@
     })
   })
 
-  // The page's own Page view setting is the default zoom mode.
+  // The page's saved Page view setting (`displayOption`, usually
+  // FitToPage) deliberately does not set the zoom: a document opens
+  // at Actual size (100%) or the user's saved choice for it
+  // (showDocument), and switching pages never stomps a zoom the user
+  // picked. Fit is still View → Page view / the status bar button.
+  //
+  // Remember the user's zoom choice for this document, so reopening
+  // or reloading it lands on the same zoom instead of back at 100%.
   $effect(() => {
-    const option = page?.displayOption ?? ''
-    untrack(() => {
-      if (zoomMode === 'custom') return
-      zoomMode = option === 'FitToWidth' ? 'fitWidth' : option === 'ActualSize' ? 'actual' : 'fitPage'
-    })
+    const path = doc?.summary.path
+    const choice = { mode: zoomMode, percent: zoomPercent }
+    if (!path) return
+    const key = zoomStorageKey(publishedSlug ?? path, publishedSlug ? 'slug' : 'path')
+    if (!key) return
+    try {
+      localStorage.setItem(key, JSON.stringify(choice))
+    } catch {
+      // Storage blocked: the choice lasts for this session only.
+    }
   })
 
   function onMeasures(values: MeasureValue[]) {
@@ -4243,7 +4278,11 @@
     const flushOnHidden = () => { if (document.visibilityState === 'hidden') flushOnHide() }
     document.addEventListener('visibilitychange', flushOnHidden)
 
-    void (async () => {
+    // Shell init (version, AI, listeners, blob map, recent) runs beside
+    // the restore, never in front of it: seven sequential awaits before
+    // the restore decision kept the wrong surface up for their whole
+    // round-trip time on every reload.
+    const init = (async () => {
       try {
         version = await backend.appVersion()
         aiDemo = await ai.demoMode()
@@ -4271,17 +4310,30 @@
         })
         if (disposed) fn()
         else unlisten = fn
+      } catch (e) {
+        fail(`Startup failed: ${String(e)}`)
+      }
+    })()
+
+    void (async () => {
+      // A document the user opens (or closes) while the restore is in
+      // flight wins: the restore must not clobber it with the stale
+      // workspace/draft document when its answer lands.
+      const restoreSeq = openSeq
+      try {
         // After a webview reload the backend workspace still holds the document: show it
         // without reparsing.
         const current = await backend.currentDocument()
         if (disposed) return
         if (current) {
-          ++openSeq
-          showDocument(current)
-        } else {
+          if (openSeq === restoreSeq) {
+            ++openSeq
+            showDocument(current)
+          }
+        } else if (openSeq === restoreSeq) {
           const startup = await backend.startupPath()
-          if (startup && !disposed) await openPath(startup)
-          else if (isWeb && !publishedSlug && !disposed) {
+          if (startup && !disposed && openSeq === restoreSeq) await openPath(startup)
+          else if (isWeb && !publishedSlug && !disposed && openSeq === restoreSeq) {
             const draft = localStorage.getItem(DRAFT_PATH_KEY)
             if (draft) {
               await openPath(draft)
@@ -4289,12 +4341,16 @@
             }
           }
         }
-        if (publishedSlug && busyLabel === 'Loading dashboard…') busy = false
-        // Unsaved edits left by a session that ended without saving (Auto recovery).
-        if (!disposed) await checkRecovery()
       } catch (e) {
         fail(`Startup failed: ${String(e)}`)
+      } finally {
+        // The restore has decided: a document, or the welcome card.
+        restoring = false
+        if (publishedSlug && busyLabel === 'Loading dashboard…') busy = false
       }
+      await init
+      // Unsaved edits left by a session that ended without saving (Auto recovery).
+      if (!disposed) await checkRecovery()
     })()
 
     return () => {
@@ -4507,11 +4563,14 @@
     {#if !viewMode}<ViewRail active={activeView} onselect={setView} disabled={doc ? [] : ['table', 'model', 'dax', 'tmdl']} />{/if}
 
     <main class="center">
-      {#if !doc && publishedSlug && busy}
+      {#if centreSurface(!!doc, restoring) === 'restoring'}
         <div class="welcome" role="status" aria-busy="true">
           <div class="welcome-card">
-            <h2>Loading dashboard…</h2>
-            <p class="muted">Opening {publishedSlug} on this server.</p>
+            <h2>{restoreHeading(publishedSlug)}</h2>
+            {#if publishedSlug}<p class="muted">Opening {publishedSlug} on this server.</p>{/if}
+            <div class="boot-line" style="width:72%"></div>
+            <div class="boot-line" style="width:48%"></div>
+            <div class="boot-line" style="width:60%"></div>
           </div>
         </div>
       {:else if !doc}
@@ -5090,9 +5149,9 @@
   />
 {/if}
 
-<!-- The published-dashboard welcome card is the one loading indicator
-     before the document arrives; the busy overlay would duplicate it. -->
-{#if busy && !(!doc && publishedSlug)}
+<!-- The restoring card is the one loading indicator before the
+     document arrives; the busy overlay would duplicate it. -->
+{#if busy && !(!doc && restoring)}
   <div class="busy" role="progressbar" aria-label={busyLabel}>
     <div class="busy-card">
       <span class="spinner" aria-hidden="true"></span>
@@ -5366,6 +5425,26 @@
 
   .welcome-card p {
     margin: 0;
+  }
+
+  /* Restoring skeleton lines, same shimmer as the index.html boot card
+     so the boot-to-app swap does not change the loading surface. */
+  .boot-line {
+    height: 12px;
+    border-radius: 6px;
+    margin: 4px 0;
+    background: linear-gradient(90deg, #e6edf5 25%, #f4f8fc 50%, #e6edf5 75%);
+    background-size: 200% 100%;
+    animation: boot-shimmer 1.2s infinite;
+  }
+
+  @keyframes boot-shimmer {
+    from { background-position: 200% 0; }
+    to { background-position: -200% 0; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .boot-line { animation: none; }
   }
 
   .welcome-actions {
