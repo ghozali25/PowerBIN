@@ -156,6 +156,10 @@ const SVG_LAYER_NAMES = new Set([
   "GlobeGraticule",
   "GlobeFeature",
   "GlobeMarker",
+  // GlobeLabels draws SVG <text>: missing here it rendered in the
+  // HTML overlay, where x/y/visibility are ignored and every label
+  // painted inline, concatenated across the top over the controls.
+  "GlobeLabels",
 ]);
 
 function layerName(type: unknown): string | null {
