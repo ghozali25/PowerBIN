@@ -35,7 +35,7 @@
   import { FX_IDS, startEffect } from '../lib/fx'
   import { shownAfterFetch, visualFieldsKey } from '../lib/canvasEdit'
   import { geoCoverage } from '../lib/geo'
-  import { clearVisualProblems, reportVisualProblems, visualFallbackProblems, type VisualFallback } from '../lib/problems'
+  import { clearVisualProblems, nextVisualProblemsKey, reportVisualProblems, visualFallbackProblems, type VisualFallback } from '../lib/problems'
 
   // One visual drawn in Animated style over its fidelity rectangle. Data is
   // the engine's summarized visual data (filters/slicers applied), refetched
@@ -671,7 +671,7 @@
     reactMode = false
   }
 
-  const problemsKey = `visual:${reportName}/${pageName}/${visualName}`
+  const problemsKey = nextVisualProblemsKey(`visual:${reportName}/${pageName}/${visualName}`)
   onDestroy(() => {
     unmountIsland()
     clearFx()
@@ -684,6 +684,11 @@
   // The island reports its own non-geo/hatch states (it alone knows
   // geocoded places and the world country count).
   $effect(() => {
+    // While data or the island is still loading, keep the last
+    // reported state: reporting the transient empty/SVG state made
+    // Problems entries appear and disappear on every refetch with no
+    // change to the document.
+    if (loading || islandPending) return
     const fallbacks: VisualFallback[] = []
     const name = title ?? visualName
     const labels = lastData?.labels ?? []
