@@ -46,7 +46,8 @@
   import TmdlView from './components/views/TmdlView.svelte'
   import * as ai from './lib/ai'
   import * as backend from './lib/backend'
-  import { AutosaveGate, ReadingStateTracker, draftRestoreForShow, readingStateSignature, selectionSignature } from './lib/autosave'
+  import { AutosaveGate, ReadingStateTracker, TrailingRunner, draftRestoreForShow, readingStateSignature, selectionSignature } from './lib/autosave'
+  import { clearPqSteps, migratePqSteps } from './lib/powerQuery'
   import { dashboardSlug, isWeb, newDraftDir, publishDashboard, renameDashboard, setEditMode } from './lib/web'
   import { swalConfirm, swalInfo, swalPrompt, swalToast } from './lib/swal'
   import type {
@@ -82,7 +83,7 @@
   import * as fieldParameters from './lib/fieldParameters'
   import * as whatIf from './lib/whatIf'
   import { columnDeleteBlocker, relationshipName, type DeleteKind, type DeletionCheck } from './lib/deletion'
-  import { debounce, toProblems, type Problem } from './lib/problems'
+  import { debounce, mergeProblems, subscribeVisualProblems, toProblems, visualProblemsSnapshot, type Problem } from './lib/problems'
   import { securedTree } from './lib/ols'
   import { perspectiveTree, viewAsLabel } from './lib/perspectives'
   import { viewTranslations } from './lib/translations'
@@ -119,6 +120,16 @@
   let diagnosticsTab = $state<'diagnostics' | 'problems' | 'detection'>('diagnostics')
   /** The linter's findings on the document as edited (`doc.lint` after each edit); `null` until it ran. */
   let problems = $state.raw<Problem[] | null>(null)
+  /** Fallback diagnostics reported by mounted visuals (non-geo list,
+   * SVG map, empty card…): merged into Problems beside the lint
+   * findings, which alone never saw a silent fallback. */
+  let visualProblems = $state.raw<Problem[]>([])
+  $effect(() => subscribeVisualProblems(() => { visualProblems = visualProblemsSnapshot() }))
+  const allProblems = $derived(
+    problems === null && visualProblems.length === 0
+      ? null
+      : mergeProblems(problems ?? [], visualProblems),
+  )
   let linting = $state(false)
   /** A burst of edits (typing in the formula bar, undo after undo) lints once. */
   const LINT_DELAY_MS = 400
@@ -965,6 +976,7 @@
       // A new document may not exist on disk yet: save it as a draft first.
       if (!(await saveDocument())) return
       const published = await publishDashboard(slug, title, doc.summary.path)
+      migratePqSteps(getStyleScope(), slug)
       migrateStyleScope(getStyleScope(), slug)
       const url = `${location.origin}${published.url}`
       let copied = false
@@ -1123,8 +1135,8 @@
     saveError = ''
     savedAt = ''
     selectionBaseline.clear()
+    selectionLatest.clear()
     selectionDirty = false
-    selectionSig = ''
     if (autosaveTimer) { clearTimeout(autosaveTimer); autosaveTimer = null }
     security = null
     perspectives = null
@@ -1491,6 +1503,7 @@
     // follow it to the new path instead of resetting on reload.
     const scope = publishedSlug ?? cleanPathForDisplay(views.value.summary.path)
     if (scope !== getStyleScope()) {
+      migratePqSteps(getStyleScope(), scope)
       migrateStyleScope(getStyleScope(), scope)
       setStyleScope(scope)
     }
@@ -1539,14 +1552,29 @@
   // auto-save must persist even though the document itself is not dirty,
   // or a reload restores the slicers to All.
   const selectionBaseline = new Map<string, string>()
-  let selectionKey = ''
-  let selectionSig = ''
+  const selectionLatest = new Map<string, string>()
   let selectionDirty = false
-  function noteSelectionSaved(sigAtStart: string) {
-    selectionBaseline.clear()
-    if (selectionKey) selectionBaseline.set(selectionKey, sigAtStart)
-    selectionDirty = selectionSig !== sigAtStart
-    if (selectionDirty) scheduleAutosave()
+  /** Encoded per-page selection snapshot, captured before a write. */
+  function selectionSnapshot(): string {
+    return JSON.stringify([...selectionLatest.entries()].sort((a, b) => a[0].localeCompare(b[0])))
+  }
+  function refreshSelectionDirty() {
+    selectionDirty = [...selectionLatest.entries()].some(
+      ([key, sig]) => selectionBaseline.has(key) && selectionBaseline.get(key) !== sig,
+    )
+    return selectionDirty
+  }
+  function noteSelectionSaved(snapshotAtStart: string) {
+    // Only the pages in the snapshot were written; clearing every
+    // baseline (the old code) also forgave a selection made on
+    // another page during the write.
+    try {
+      for (const [key, sig] of JSON.parse(snapshotAtStart) as Array<[string, string]>)
+        selectionBaseline.set(key, sig)
+    } catch {
+      // Unreadable snapshot: keep baselines; dirty state re-derives.
+    }
+    if (refreshSelectionDirty()) scheduleAutosave()
   }
   let savedAt = $state('')
   let saveError = $state('')
@@ -1560,22 +1588,44 @@
     if (autosaveGate.isSuppressed(docId, revision)) return
     autosaveTimer = setTimeout(() => {
       if (docId !== doc?.summary.docId || autosaveGate.isSuppressed(docId, history?.revision ?? 0)) return
-      void autosaveGate.track(autosave())
+      void autosaveGate.track(requestAutosave())
     }, 2000)
   }
+  // One trailing auto-save queues behind a write in flight instead
+  // of being dropped by the `saving` guard (a selection made during
+  // a multi-second PBIX write was then never saved until the next
+  // edit, and a reload in between lost it).
+  const autosaveRunner = new TrailingRunner()
+  function requestAutosave(): Promise<void> {
+    return autosaveRunner.run(autosave).then(() => undefined)
+  }
+  let persistSkippedWarned = ''
+  function warnPersistSkipped(skipped: string[]) {
+    if (skipped.length === 0) return
+    const message = `Slicer selection not saved with the file: ${skipped[0]}`
+    if (message === persistSkippedWarned) return
+    persistSkippedWarned = message
+    toast('warning', message)
+  }
   async function autosave() {
-    if (!doc || saving || isSample) return
+    if (!doc || isSample) return
+    // A manual save in flight: wait it out, then re-check dirtiness
+    // (it may have written this very state).
+    while (saving) await new Promise((r) => setTimeout(r, 100))
+    if (!doc) return
     const docId = doc.summary.docId
     if (history && !history.dirty && !readingTracker.isDirty && !selectionDirty) return
     if (!publishedSlug) return autosaveDraft()
     saving = true
-    const sigAtStart = selectionSig
+    const sigAtStart = selectionSnapshot()
     const readingSigAtStart = readingTracker.signature
+    let persistSkipped: string[] = []
     let okSaved = false
     let failure = ''
     try {
       const persisted = await backend.persistState()
       if (!persisted.ok) throw new Error(persisted.error)
+      persistSkipped = persisted.value.skipped
       if ((editing.canSaveInPlace(doc.summary.format) || doc.summary.format === 'pbix') && doc.summary.path.includes('/')) {
         // PBIP saves in place; a published PBIX saves back into its own
         // .pbix on the server (report edits only, embedded data kept).
@@ -1612,6 +1662,7 @@
       // dirty and auto-saves again instead of vanishing on reload.
       if (readingTracker.markSaved(readingSigAtStart)) scheduleAutosave()
       noteSelectionSaved(sigAtStart)
+      warnPersistSkipped(persistSkipped)
       saveError = ''
       savedAt = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       status = { message: `Saved ${savedAt}`, isError: false }
@@ -1632,13 +1683,15 @@
   async function autosaveDraft() {
     if (!doc || saving) return
     const docId = doc.summary.docId
-    const sigAtStart = selectionSig
+    const sigAtStart = selectionSnapshot()
     const readingSigAtStart = readingTracker.signature
     saving = true
     let failure = ''
+    let persistSkipped: string[] = []
     try {
       const persisted = await backend.persistState()
       if (!persisted.ok) throw new Error(persisted.error)
+      persistSkipped = persisted.value.skipped
       if ((editing.canSaveInPlace(doc.summary.format) || doc.summary.format === 'pbix') && doc.summary.path.includes('/')) {
         // PBIP in place; PBIX back into its own file (embedded data
         // kept) — converting a PBIX draft to PBIP would drop its data.
@@ -1671,6 +1724,7 @@
     if (!failure) {
       if (readingTracker.markSaved(readingSigAtStart)) scheduleAutosave()
       noteSelectionSaved(sigAtStart)
+      warnPersistSkipped(persistSkipped)
       saveError = ''
       savedAt = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       status = { message: `Saved draft ${savedAt}`, isError: false }
@@ -2154,6 +2208,7 @@
     const result = tableId === null ? await ops.modelEnterData({ docId, name, ...content }) : await ops.modelEnterDataUpdate({ docId, tableId, ...content })
     if (!result.ok) return result.error
     if (docId !== doc?.summary.docId) return null
+    if (tableId !== null) clearPqSteps(publishedSlug ?? cleanPathForDisplay(doc.summary.path), result.value.name)
     status = { message: tableId === null ? `Create table '${result.value.name}'` : `Edit data of '${result.value.name}'`, isError: false }
     selected = result.value.tableId
     newObject = null
@@ -2909,7 +2964,7 @@
     // auto-save instead; only a failed flush asks.
     const readingDirty = readingTracker.isDirty || selectionDirty
     if (!result.value.dirty && readingDirty && isWeb && !viewMode) {
-      await autosaveGate.track(autosave())
+      await autosaveGate.track(requestAutosave())
       if (docId !== doc?.summary.docId) return true
       if (!readingTracker.isDirty && !selectionDirty) return true
     }
@@ -2931,7 +2986,10 @@
 
   /** Edits were written to disk: the TMDL view shows the files again, the title loses its `*`. */
   async function documentSaved() {
-    readingTracker.markSaved()
+    // Not markSaved() here: it marked the CURRENT signature saved,
+    // forgiving a selection made during the write that the write did
+    // not include (defeating the snapshot markSaved in auto-save).
+    // Callers mark the snapshot they actually wrote.
     clearExternal()
     tmdl = null
     tmdlError = null
@@ -2961,6 +3019,8 @@
     }
     if (!editing.canSaveInPlace(doc.summary.format) && !publishedPbix) return saveAsProject(true)
     const fileName = cleanFileName(doc.summary.fileName)
+    const readingSigAtStart = readingTracker.signature
+    const selectionSigAtStart = selectionSnapshot()
     saving = true
     status = { message: `Saving ${fileName}…`, isError: false }
     // Like Desktop, the file keeps the slicer and filter state it is saved with.
@@ -2996,6 +3056,9 @@
     const saved = result.value
     const deleted = saved.deleted.length > 0 ? `, ${plural(saved.deleted.length, 'file')} deleted` : ''
     status = { message: `Saved ${fileName}: ${plural(saved.written.length, 'file')} written${deleted}`, isError: false }
+    if (readingTracker.markSaved(readingSigAtStart)) scheduleAutosave()
+    noteSelectionSaved(selectionSigAtStart)
+    warnPersistSkipped(state.value.skipped)
     await documentSaved()
     return true
   }
@@ -3031,6 +3094,8 @@
     if (!folder) return false
     saving = true
     status = { message: isWeb ? 'Saving as a project…' : `Saving as a project in ${cleanPathForDisplay(folder)}…`, isError: false }
+    const readingSigAtStart = readingTracker.signature
+    const selectionSigAtStart = selectionSnapshot()
     const state = await backend.persistState()
     if (!state.ok) {
       saving = false
@@ -3064,6 +3129,9 @@
       localStorage.setItem(DRAFT_DIR_KEY, folder)
       localStorage.setItem(DRAFT_PATH_KEY, `${saved.projectDir.replace(/[\\/]+$/, '')}/${saved.pbipFile}`)
     }
+    if (readingTracker.markSaved(readingSigAtStart)) scheduleAutosave()
+    noteSelectionSaved(selectionSigAtStart)
+    warnPersistSkipped(state.value.skipped)
     clearExternal()
     externalUntracked = null
     await afterEdit('save')
@@ -3414,7 +3482,7 @@
     canvasInfo = dto
     // A selection/filter change with no document edit still has to
     // reach the file, or a reload loses it.
-    if (readingTracker.observe(readingStateSignature(dto.selections), dto.isDefault) && doc) {
+    if (readingTracker.observe(readingStateSignature(dto.selections), dto.isDefault, `${dto.report}\0${dto.page}`) && doc) {
       autosaveGate.edited(doc.summary.docId)
       scheduleAutosave()
     }
@@ -3422,13 +3490,15 @@
     if (JSON.stringify(dto.effectiveFilters) !== JSON.stringify(canvasFilters)) canvasFilters = dto.effectiveFilters
     // Reader state changed since the saved baseline: persist it (auto-save
     // writes the slicer/filter state into the file) so reload restores it.
-    selectionKey = `${doc?.summary.docId ?? ''}|${dto.report}|${dto.page}`
-    selectionSig = selectionSignature(dto.selections, dto.effectiveFilters)
+    const selectionKey = `${doc?.summary.docId ?? ''}|${dto.report}|${dto.page}`
+    const selectionSig = selectionSignature(dto.selections, dto.effectiveFilters)
+    const previousSig = selectionLatest.get(selectionKey)
+    selectionLatest.set(selectionKey, selectionSig)
     if (!selectionBaseline.has(selectionKey)) selectionBaseline.set(selectionKey, selectionSig)
-    else if (selectionBaseline.get(selectionKey) !== selectionSig && !selectionDirty) {
-      selectionDirty = true
-      scheduleAutosave()
-    }
+    // Only a changed signature schedules: re-scheduling on every
+    // scroll render would push the debounce out forever.
+    else if (previousSig !== selectionSig && refreshSelectionDirty()) scheduleAutosave()
+    else refreshSelectionDirty()
   }
 
   function canvasAction(action: CanvasAction) {
@@ -4165,9 +4235,13 @@
       if (!isWeb || viewMode || isSample || !doc) return
       if (autosaveTimer) { clearTimeout(autosaveTimer); autosaveTimer = null }
       if (history?.dirty || readingTracker.isDirty || selectionDirty)
-        void autosaveGate.track(autosave())
+        void autosaveGate.track(requestAutosave())
     }
     window.addEventListener('pagehide', flushOnHide)
+    // Tab hidden (switch, minimise, mobile background): flush now
+    // while the write can still complete, not at pagehide.
+    const flushOnHidden = () => { if (document.visibilityState === 'hidden') flushOnHide() }
+    document.addEventListener('visibilitychange', flushOnHidden)
 
     void (async () => {
       try {
@@ -4225,6 +4299,7 @@
 
     return () => {
       window.removeEventListener('pagehide', flushOnHide)
+      document.removeEventListener('visibilitychange', flushOnHidden)
       disposed = true
       unlisten?.()
       unlistenOpen?.()
@@ -4236,7 +4311,7 @@
 <svelte:window onkeydown={handleKeydown} />
 
 {#snippet propertiesPane(closable: boolean)}
-  <Pane
+  <Pane resetKey={doc?.summary.docId ?? null}
     title="Properties"
     icon="settings"
     collapsed={collapsed.properties}
@@ -4250,7 +4325,7 @@
 
 {#snippet explainPane()}
   {#if explainTarget}
-    <Pane
+    <Pane resetKey={doc?.summary.docId ?? null}
       title="Explain with AI"
       icon="ai"
       collapsed={collapsed.explain}
@@ -4274,7 +4349,7 @@
 {/snippet}
 
 {#snippet dataPane(initialShowHidden: boolean)}
-  <Pane
+  <Pane resetKey={doc?.summary.docId ?? null}
     title="Data"
     icon="getData"
     collapsed={collapsed.data}
@@ -4592,17 +4667,17 @@
       {#if activeView === 'report'}
         {#if panes.properties}{@render propertiesPane(true)}{/if}
         {#if panes.bookmarks}
-          <Pane title="Bookmarks" icon="bookmarks" collapsed={collapsed.bookmarks} ontogglecollapse={() => (collapsed = { ...collapsed, bookmarks: !collapsed.bookmarks })} onclose={() => (panes = { ...panes, bookmarks: false })}>
+          <Pane resetKey={doc?.summary.docId ?? null} title="Bookmarks" icon="bookmarks" collapsed={collapsed.bookmarks} ontogglecollapse={() => (collapsed = { ...collapsed, bookmarks: !collapsed.bookmarks })} onclose={() => (panes = { ...panes, bookmarks: false })}>
             <BookmarksPane {bookmarks} error={bookmarksError} active={activeBookmark} onapply={(name) => void applyBookmark(name)} onview={() => void startSlideshow()} {canEdit} onadd={() => void addBookmark()} />
           </Pane>
         {/if}
         {#if panes.selection}
-          <Pane title="Selection" icon="selection" collapsed={collapsed.selection} ontogglecollapse={() => (collapsed = { ...collapsed, selection: !collapsed.selection })} onclose={() => (panes = { ...panes, selection: false })}>
+          <Pane resetKey={doc?.summary.docId ?? null} title="Selection" icon="selection" collapsed={collapsed.selection} ontogglecollapse={() => (collapsed = { ...collapsed, selection: !collapsed.selection })} onclose={() => (panes = { ...panes, selection: false })}>
             <SelectionPane {page} selectedId={selectedVisualId} onselect={(id) => selectVisual(id)} />
           </Pane>
         {/if}
         {#if panes.performance}
-          <Pane title="Performance analyzer" icon="performance" collapsed={collapsed.performance} ontogglecollapse={() => (collapsed = { ...collapsed, performance: !collapsed.performance })} onclose={() => (panes = { ...panes, performance: false })} width={260}>
+          <Pane resetKey={doc?.summary.docId ?? null} title="Performance analyzer" icon="performance" collapsed={collapsed.performance} ontogglecollapse={() => (collapsed = { ...collapsed, performance: !collapsed.performance })} onclose={() => (panes = { ...panes, performance: false })} width={260}>
             <div class="ribbon-pane">
               <p class="muted small">Page: {page?.displayName ?? '—'} · {page?.visuals.length ?? 0} visuals · {page?.width ?? 0} × {page?.height ?? 0}</p>
               <button onclick={() => { visualsPaused = false; dataVersion += 1; renderStartedAt = performance.now() }}>Refresh visuals &amp; measure</button>
@@ -4616,7 +4691,7 @@
           </Pane>
         {/if}
         {#if panes.syncSlicers}
-          <Pane title="Sync slicers" icon="syncSlicers" collapsed={collapsed.syncSlicers} ontogglecollapse={() => (collapsed = { ...collapsed, syncSlicers: !collapsed.syncSlicers })} onclose={() => (panes = { ...panes, syncSlicers: false })} width={260}>
+          <Pane resetKey={doc?.summary.docId ?? null} title="Sync slicers" icon="syncSlicers" collapsed={collapsed.syncSlicers} ontogglecollapse={() => (collapsed = { ...collapsed, syncSlicers: !collapsed.syncSlicers })} onclose={() => (panes = { ...panes, syncSlicers: false })} width={260}>
             <div class="ribbon-pane">
               <p class="muted small">Sync keeps the selection of slicers over the same field in step across pages. A slicer without a same-field partner on another page cannot sync.</p>
               {#each slicerRows as r (`${r.page.name}:${r.visual.name}`)}
@@ -4641,7 +4716,7 @@
           </Pane>
         {/if}
         {#if panes.filters}
-          <Pane title="Filters" icon="filter" collapsed={collapsed.filters} ontogglecollapse={() => (collapsed = { ...collapsed, filters: !collapsed.filters })} width={232}>
+          <Pane resetKey={doc?.summary.docId ?? null} title="Filters" icon="filter" collapsed={collapsed.filters} ontogglecollapse={() => (collapsed = { ...collapsed, filters: !collapsed.filters })} width={232}>
             <FiltersPane
               {report}
               {page}
@@ -4658,7 +4733,8 @@
             />
           </Pane>
         {/if}
-        <Pane title="Visualizations" icon="report" collapsed={collapsed.viz} ontogglecollapse={() => (collapsed = { ...collapsed, viz: !collapsed.viz })} width={248}>
+        <Pane resetKey={doc?.summary.docId ?? null} title="Visualizations" icon="report" collapsed={collapsed.viz} ontogglecollapse={() => (collapsed = { ...collapsed, viz: !collapsed.viz })} width={248}>
+          {#key doc?.summary.docId}
           <VisualizationsPane
             visual={selectedVisual}
             {page}
@@ -4672,6 +4748,7 @@
             oncollapse={() => (collapsed = { ...collapsed, viz: true })}
             {defaultFidelity}
           />
+          {/key}
         </Pane>
         {@render dataPane(false)}
       {:else if activeView === 'model'}
@@ -4712,6 +4789,7 @@
     <PowerQueryDialog
       tree={doc.tree}
       docId={doc.summary.docId}
+      scope={publishedSlug ?? cleanPathForDisplay(doc.summary.path)}
       initial={powerQuery.initial}
       {canEdit}
       onapply={applyPowerQuery}
@@ -4954,7 +5032,7 @@
     <DiagnosticsPanel
       diagnostics={doc.diagnostics}
       detection={doc.detection}
-      {problems}
+      problems={allProblems}
       {linting}
       bind:tab={diagnosticsTab}
       onselect={(id) => void select(id)}
@@ -4973,7 +5051,7 @@
     hasBackend={backend.hasBackend}
     {diagnosticsOpen}
     ontoggleDiagnostics={() => (diagnosticsOpen = !diagnosticsOpen)}
-    {problems}
+    problems={allProblems}
     onproblems={() => {
       diagnosticsTab = 'problems'
       diagnosticsOpen = true
