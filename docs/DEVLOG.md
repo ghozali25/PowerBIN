@@ -7,6 +7,93 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 
 ## 2026-12-28
 
+### Round-thirteen area A: persistence/autosave, range slicer, Problems stability
+- **What**: draft storage is a per-document registry
+  (`powerbin.drafts`, identity = slug / file path / session id) with
+  the legacy keys as a pointer to the document on screen; a
+  converting auto-save only reuses its own document's folder.
+  `afterEdit` schedules auto-save before the views reload (a
+  superseded reload dropped the schedule), auto-save reads
+  `doc.history` fresh instead of trusting stale-clean state, waits
+  out in-flight saves, and re-saves edits made during a write.
+  Reading-state tracking treats a non-default first render as a
+  change (range selections set before a page was observed were
+  baselined as saved) and dashboard interactions carry a change
+  token so a change during a write is not marked saved. Problems
+  ordering/dedupe is a total order over the problem itself, visual
+  registry keys are per mounted instance, and reporters hold their
+  last state while data/the map island loads instead of reporting
+  transient empty/SVG states; choropleth counts geocoded places in
+  its non-geo report like the globe.
+- **Why**: reload lost an Excel document's added Page 2, its
+  slicer/chart and a Power Query column while zoom fit persisted;
+  range selections did not survive reload; the Problems count
+  fluctuated with no document change.
+- **Numbers**: app tests 483 pass (12 new in `round13a.test.ts`),
+  svelte-check 0 errors; new `pbi-ops` canvas test
+  `range_selection_is_saved_with_the_report`.
+- **Open**: live retest of the Excel → PBIX → reload sequence.
+### Round-thirteen area B: chart labels and clipping
+- **What**: shared `app/src/lib/chartLayout.ts` (axis assignment,
+  label declutter, squarified treemap tiles, matrix column widths)
+  drives both the bklit island and the SVG fallback. Grouped bars
+  split count-vs-revenue scales onto a secondary axis (horizontal
+  bars previously collapsed every series onto the primary scale in
+  `bar-chart`/`bar.tsx`); value labels declutter by bar size and
+  hide when they cannot fit their segment/card; rotated category
+  labels reserve a drop-sized bottom band and clamp inside the
+  card; blank categories read (Blank); dense donut legends compact;
+  matrix headers shrink before truncating; treemap hover centres
+  come from the same squarified layout the renderer draws.
+- **Numbers**: 14 new tests in `tests/round13b.test.ts`; app suite
+  and svelte-check run before commit (see commit message).
+- **Open**: live screenshot verification on the merged build.
+### Round-thirteen area C: slicer slider, clipping, label truncation
+- **What**: the viewer range slicer discarded the hydrated min/max, so
+  it could only show text boxes; and it recognised only the exact
+  `Between` mode, so Before/After/Single and mode-less numeric/date
+  slicers fell through to the pill list. Bounds are kept now and a
+  dual-thumb slider (two native range inputs over one track, filled
+  span, keyboard accessible) drives the boxes live and applies on
+  release through the existing `canvas.setRange` path. In the editor,
+  `range_geometry` put a 64px range slicer's track centre at 63px, so
+  the handle hung past the visual edge and clipped; `range_fit`
+  compresses the track gap, then the box, to fit, tiles shrink to
+  their rows, and canvas handles render from the slider ends instead
+  of inside the value-box loop. Acme Year/Region (64px cards) clipped
+  pills because the round-12 control-scale floor (0.72) decoupled
+  controls from a fit-shrunken card and pill `max-width: 100%` was
+  content-box (padding overflowed); per-card fit scale, border-box
+  pills, one whole pill row with scroll on short cards, and Clear
+  shortening so the title keeps its room. Animated slicer pills shrink
+  their label font before truncating (Year read whole).
+- **Numbers**: app tests 476/476 (5 new round13c), svelte-check
+  0 errors; harness screenshot at board scale 0.6 and 1 (Year, Region,
+  Order date Between, List price Between) with zero measured overflow
+  and whole titles.
+- **Open**: live PC retest owed (slider drag on the real Acme pages,
+  Before/After/Single slicers); range bounds still need the hydrate
+  render, so the slider row is reserved empty until it lands.
+### Round-thirteen area D: globe fit, facing panel, hemisphere list
+- **What**: three shared helpers in `app/src/lib/geo.ts` —
+  `facingEntries` (whole visible hemisphere; the panel's
+  cos(distance) > 0.3 cut at 72.5deg dropped Australia/Canada
+  near the limb), `globeChromeLayout` (panel open only on roomy
+  cards, content-sized within width/height caps, chip on small
+  cards, legend width inside the card and clear of the panel)
+  and `globeFit` (disc placed in the box left of the panel zone;
+  the fixed globeSize/offset clipped square/tall cards and ran
+  under the panel). Both globes (real + catalog) and the label
+  reserved zones use them; the SVG fallback panel is capped at
+  40% of the card (was 52%).
+- **Numbers**: app tests 476/476 (5 new in round13d), svelte-check
+  0 errors; harness screenshots at 360x240 / 320x320 / 640x420
+  show the disc inside the card, chip at default size, panel
+  clear of the globe listing Australia + Canada when roomy.
+- **Open**: `npm run check` still fails in the `tsc -p
+  tsconfig.node.json` step on pre-existing shell.ts extension
+  errors (untouched here); live retest on the merged build owed.
+
 ### README screenshots and tour GIF
 - **What**: the README had no product image beyond the logo. Added real
   captures under `docs/images/`: the published Acme Outfitters dashboard
