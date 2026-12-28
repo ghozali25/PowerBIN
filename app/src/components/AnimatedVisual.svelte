@@ -11,6 +11,7 @@
     crossTab,
     chartData,
     countUpText,
+    defaultDesignFor,
     designsFor,
     getStyle,
     hoverIndexAt,
@@ -110,25 +111,16 @@
     return getStyle(reportName, pageName, visualName, defaultFidelity)
   })
   const chartId = $derived(style.chart ?? animatedFor(visualType))
-  const HORIZONTAL_BARS = ['barChart', 'clusteredBarChart', 'stackedBarChart', 'hundredPercentStackedBarChart']
   /** A horizontal bar visual keeps its dimension on the y axis unless the
    * user picked another bar design. */
   // A design picked for another chart (KPI "Dark", Pie "Donut") must not
   // leak into this chart when the tile changes; theme/effect are global.
+  // No pick: the fidelity type's own identity (stacked bar/column are
+  // stacked, 100% stacked is percent, donut is donut).
   const effDesign = $derived(
     style.design && designsFor(chartId).includes(style.design)
       ? style.design
-      : chartId === 'bar' && /stacked/i.test(visualType)
-        ? HORIZONTAL_BARS.includes(visualType) ? 'Horizontal Stacked' : 'Stacked'
-        : chartId === 'bar' && HORIZONTAL_BARS.includes(visualType)
-          ? 'Horizontal'
-          : chartId === 'pie' && visualType === 'donutChart'
-            ? 'Donut'
-            : chartId === 'area' && visualType === 'hundredPercentStackedAreaChart'
-              ? '100% Stacked'
-              : chartId === 'area' && visualType === 'stackedAreaChart'
-                ? 'Stacked'
-                : null,
+      : defaultDesignFor(chartId, visualType),
   )
   const themeDef = $derived(ANIMATED_THEMES[style.theme ?? 'Default'] ?? ANIMATED_THEMES.Default)
   /** Legend well bound: series are legend-field category values. */
