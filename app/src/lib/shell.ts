@@ -1,7 +1,7 @@
 // Shell types shared by the title bar, ribbon, panes and views.
 
-import type { IconName } from './icons'
-import type { ReportThemeDto } from './bindings'
+import type { IconName } from './icons.js'
+import type { ReportThemeDto } from './bindings.js'
 
 export { resetPaneScroll, type ScrollableLike } from './paneScroll.ts'
 
