@@ -76,7 +76,6 @@
     reportId: number
     pageId: number
     reportName: string
-    /** Per-document style scope (hash of slug/path); styles never leak across files. */
     pageName: string
     visualName: string
     visualType: string

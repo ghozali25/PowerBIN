@@ -40,6 +40,7 @@
     onapply?: (
       tableId: number,
       content: ReturnType<typeof enterDataParams>,
+      steps: string[],
     ) => Promise<string | null>
     onclose: () => void
   } = $props()
@@ -143,7 +144,7 @@
       columns: table.columns.map((c) => ({ name: c.name, type: c.type })),
       rows: table.rows.map((r) => r.map((v) => v ?? '')),
     }
-    const failed = await onapply(tableId, enterDataParams(grid))
+    const failed = await onapply(tableId, enterDataParams(grid), [...steps])
     applying = false
     if (failed) error = failed
     else onclose()
