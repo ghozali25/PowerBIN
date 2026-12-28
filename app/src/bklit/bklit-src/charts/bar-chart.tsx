@@ -59,7 +59,6 @@ import {
   DEFAULT_Y_AXIS_ID,
   getPrimaryYScale,
   normalizeYAxisId,
-  wrapSingleYScale,
 } from "./y-axis-scales";
 import {
   collectBarValueExtents,
@@ -438,19 +437,20 @@ const ChartCore = memo(function ChartCore({
   }, [innerWidth, innerHeight, valueExtents, isHorizontal]);
 
   const yScales = useMemo(() => {
-    if (isHorizontal) {
-      return wrapSingleYScale(valueScale);
-    }
+    // Per-axis scales in both orientations: horizontal bars used to
+    // collapse every series onto the primary scale, so a secondary
+    // axis (count beside revenue) could never take effect there.
     return buildYScalesForLines({
       lines,
       data,
       innerHeight,
+      range: isHorizontal ? [0, innerWidth] : undefined,
       resolveDomain: (dataKeys) =>
         resolveBarValueDomain(
           collectBarValueExtents(data, domainKeys(dataKeys), stacked)
         ),
     });
-  }, [data, domainKeys, innerHeight, isHorizontal, lines, stacked, valueScale]);
+  }, [data, domainKeys, innerHeight, innerWidth, isHorizontal, lines, stacked]);
 
   const primaryYScale = getPrimaryYScale(yScales, valueScale);
 

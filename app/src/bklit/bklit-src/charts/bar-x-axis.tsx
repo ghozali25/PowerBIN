@@ -33,6 +33,10 @@ export interface BarXAxisProps {
   formatLargeNumbers?: boolean;
   /** Horizontal bars only: custom tick formatter. Overrides `formatLargeNumbers`. */
   formatValue?: (value: number) => string;
+  /** Horizontal bars only: which value axis to tick (secondary axis). */
+  yAxisId?: string | number;
+  /** Horizontal bars only: secondary-axis ticks sit above the plot. */
+  position?: "bottom" | "top";
 }
 
 function formatValueLabel(
@@ -57,6 +61,17 @@ interface BarXAxisLabelProps {
   tickerHalfWidth: number;
   /** Full category label wider than its band: rotate instead of clipping. */
   rotate?: boolean;
+  /** Plot bottom in container px: labels hang below it, inside the
+   * bottom margin the caller reserved (a fixed offset clipped long
+   * rotated labels at the card edge). */
+  plotBottom?: number;
+  /** Container width: edge labels clamp inside instead of centring
+   * half off the card. */
+  containerWidth?: number;
+  /** Value ticks above the plot (horizontal secondary axis). */
+  position?: "bottom" | "top";
+  /** Plot top in container px, for top ticks. */
+  plotTop?: number;
 }
 
 function BarXAxisLabel({
@@ -66,6 +81,10 @@ function BarXAxisLabel({
   isHovering,
   tickerHalfWidth,
   rotate = false,
+  plotBottom,
+  containerWidth,
+  position = "bottom",
+  plotTop = 0,
 }: BarXAxisLabelProps) {
   const fadeBuffer = 20;
   const fadeRadius = tickerHalfWidth + fadeBuffer;
@@ -80,12 +99,24 @@ function BarXAxisLabel({
     }
   }
 
+  const labelWidth = label.length * 6.4;
   if (rotate) {
     // Anchor the label's top-right end under its band centre and angle it
     // down-left: the full name stays readable, never truncated or clipped
-    // by the neighbouring band.
+    // by the neighbouring band. The first label shifts right so its
+    // tail stays on the card.
+    const extent = labelWidth * Math.cos((32 * Math.PI) / 180);
+    const left = Math.max(x, extent + 2);
     return (
-      <div className="absolute" style={{ left: x, bottom: 40, width: 0 }}>
+      <div
+        className="absolute"
+        style={{
+          left,
+          top: plotBottom != null ? plotBottom + 6 : undefined,
+          bottom: plotBottom != null ? undefined : 40,
+          width: 0,
+        }}
+      >
         <m.span
           animate={{ opacity }}
           className={cn("whitespace-nowrap text-chart-label text-[11px]")}
@@ -104,13 +135,25 @@ function BarXAxisLabel({
       </div>
     );
   }
-  // Zero-width container approach for perfect centering
+  // Zero-width container approach for perfect centering; edge labels
+  // clamp inside the card instead of centring half off it.
+  const half = labelWidth / 2;
+  const clampedX =
+    containerWidth && containerWidth > labelWidth + 4
+      ? Math.min(containerWidth - half - 2, Math.max(half + 2, x))
+      : x;
   return (
     <div
       className="absolute"
       style={{
-        left: x,
-        bottom: 12,
+        left: clampedX,
+        top:
+          position === "top"
+            ? Math.max(0, plotTop - 20)
+            : plotBottom != null
+              ? plotBottom + 6
+              : undefined,
+        bottom: plotBottom != null || position === "top" ? undefined : 12,
         width: 0,
         display: "flex",
         justifyContent: "center",
@@ -149,6 +192,8 @@ const BarXAxisInner = memo(function BarXAxisInner({
   numTicks = 5,
   formatLargeNumbers = true,
   formatValue,
+  yAxisId,
+  position = "bottom",
   container,
 }: BarXAxisProps & { container: HTMLDivElement }) {
   const {
@@ -159,12 +204,13 @@ const BarXAxisInner = memo(function BarXAxisInner({
     barXAccessor,
     data,
     width,
+    innerHeight,
     orientation,
   } = useChart();
   // Horizontal bars: categories sit on BarYAxis and the bottom axis is the
   // value scale (which runs along x there).
   const isHorizontal = orientation === "horizontal";
-  const valueScale = useYScale();
+  const valueScale = useYScale(yAxisId);
 
   const resolvedMaxLabels = useMemo(
     () => resolveResponsiveChartLabelCount(maxLabels, width, 12),
@@ -277,6 +323,10 @@ const BarXAxisInner = memo(function BarXAxisInner({
           isHovering={isHovering}
           key={`${item.label}-${item.x}`}
           label={item.label.replace(/\u200b/g, "")}
+          plotBottom={margin.top + innerHeight}
+          plotTop={margin.top}
+          position={position}
+          containerWidth={width}
           rotate={rotateLabels}
           tickerHalfWidth={tickerHalfWidth}
           x={item.x}

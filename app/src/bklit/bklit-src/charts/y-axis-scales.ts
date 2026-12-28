@@ -44,13 +44,17 @@ export function buildYScalesForLines({
   lines,
   innerHeight,
   resolveDomain,
+  range,
 }: {
   lines: LineConfig[];
   /** Passed by callers; domain is resolved via `resolveDomain`. */
   data?: Record<string, unknown>[];
   innerHeight: number;
   resolveDomain: (dataKeys: string[]) => [number, number];
+  /** Scale range; horizontal bars run the value scale along x. */
+  range?: [number, number];
 }): Record<string, YScale> {
+  const scaleRange = range ?? [innerHeight, 0];
   const groups = groupLinesByYAxisId(lines);
   const scales: Record<string, YScale> = {};
 
@@ -60,14 +64,14 @@ export function buildYScalesForLines({
     scales[axisId] = scaleLinear()
       .domain(domain)
       .nice()
-      .range([innerHeight, 0]);
+      .range(scaleRange);
   }
 
   if (!scales[DEFAULT_Y_AXIS_ID]) {
     scales[DEFAULT_Y_AXIS_ID] = scaleLinear()
       .domain([0, 100])
       .nice()
-      .range([innerHeight, 0]);
+      .range(scaleRange);
   }
 
   return scales;
