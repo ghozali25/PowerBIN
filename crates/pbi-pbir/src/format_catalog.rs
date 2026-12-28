@@ -110,8 +110,10 @@ impl Family {
 /// Renderer support of a descriptor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Status {
-    /// The renderer draws it (checked by `pbi-render`'s tests), or the app's
-    /// canvas for the visual header (checked by `pbi-ops`' tests).
+    /// The renderer draws it (checked by `pbi-render`'s tests), the app's
+    /// canvas draws it (the visual header), or it governs click behaviour
+    /// without changing the drawing (`selection.singleSelect`); the last
+    /// two are checked by `pbi-ops`' tests.
     Implemented,
     /// Stored and round-tripped, but the renderer ignores it for now.
     Planned,
