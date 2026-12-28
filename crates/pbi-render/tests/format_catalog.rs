@@ -309,6 +309,13 @@ const DATA_DEPENDENT: &[(&str, &str, &str)] = &[
 /// checks that the canvas reports them).
 const APP_DRAWN: &[&str] = &["visualHeader"];
 
+/// Properties that change click behaviour, not the drawing: they must not
+/// change the SVG either. `selection.singleSelect` ("Multi-select with
+/// Ctrl") draws the same checkboxes on or off; only a plain click differs
+/// (replace vs toggle), which `pbi-ops`'
+/// `slicer_single_select_governs_plain_clicks` checks through the canvas.
+const INTERACTION_ONLY: &[&str] = &["selection.singleSelect"];
+
 fn exempt(vt: &str, id: &str) -> bool {
     DATA_DEPENDENT.iter().any(|(t, p, _)| {
         *t == vt
@@ -334,10 +341,10 @@ fn every_descriptor_status_matches_the_renderer() {
                 continue;
             };
             let changed = list.iter().any(|t| changes(session, t, d));
-            if APP_DRAWN.contains(&d.object) {
+            if APP_DRAWN.contains(&d.object) || INTERACTION_ONLY.contains(&d.id().as_str()) {
                 if changed {
                     failures.push(format!(
-                        "{vt}: app-drawn {} changes the static render",
+                        "{vt}: non-drawn {} changes the static render",
                         d.id()
                     ));
                 }

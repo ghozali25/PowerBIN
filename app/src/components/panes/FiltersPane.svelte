@@ -3,6 +3,7 @@
   import type { FilterDto, PageDto, ReportDto, VisualDto } from '../../lib/bindings'
   import type { SelectionOut } from '../../lib/ops'
   import type { SelectedId } from '../../lib/model'
+  import { canonicalSummaryDates, filterCardValues, friendlyFilterSummary, parseFilterCardInput } from '../../lib/dashboard'
 
   // Filters pane: search, then "Filters on this visual" (with a visual
   // selected), "Filters on this page" and "Filters on all pages" filter cards. Cards hidden in
@@ -23,6 +24,7 @@
     onclearfilter,
     selectedField = null,
     onaddfilter,
+    onsetfilter,
   }: {
     report: ReportDto | null
     page: PageDto | null
@@ -41,6 +43,8 @@
     onclearfilter?: (scope: 'report' | 'page' | 'visual', filter: FilterDto) => void
     selectedField?: { label: string; ref: string } | null
     onaddfilter?: (scope: 'report' | 'page' | 'visual') => void
+    /** Sets a filter card's values (`report.filter.set`); empty = (All). */
+    onsetfilter?: (scope: 'report' | 'page' | 'visual', filter: FilterDto, values: string[], inverted: boolean) => void
   } = $props()
 
   let search = $state('')
@@ -55,18 +59,13 @@
   const title = (f: FilterDto) => f.displayName ?? f.field?.replace(/^'?([^'[]*)'?\[(.*)\]$/, '$2') ?? f.name
   const matches = (f: FilterDto) => !q || title(f).toLowerCase().includes(q) || (f.field?.toLowerCase().includes(q) ?? false)
 
-  /** `T[C] IN {"a", "b"}` → `is a or b`; `NOT IN` → `is not …`; else the condition. */
-  function friendly(f: FilterDto): string {
-    const m = /^.+?\s(NOT IN|IN)\s\{(.*)\}$/s.exec(f.summary)
-    if (!m) return f.summary || `${f.filterType} filter`
-    const values = m[2]
-      .split(/,\s*(?=(?:[^"]*"[^"]*")*[^"]*$)/)
-      .map((v) => v.trim().replace(/^"(.*)"$/, '$1'))
-      .filter((v) => v !== '')
-    if (values.length === 0) return 'is (All)'
-    const list = values.length > 3 ? `${values.slice(0, 3).join(', ')} and ${values.length - 3} more` : values.join(values.length === 2 ? ' or ' : ', ')
-    return `${m[1] === 'IN' ? 'is' : 'is not'} ${list}`
-  }
+  const friendly = (f: FilterDto): string => friendlyFilterSummary(f.summary, f.filterType)
+
+  /** Card editor drafts, keyed by scope + filter name (ids repeat across documents). */
+  let drafts = $state<Record<string, string>>({})
+  const draftKey = (scope: string, f: FilterDto) => `${scope}:${f.name}`
+  const draftOf = (scope: string, f: FilterDto) =>
+    drafts[draftKey(scope, f)] ?? (filterCardValues(f.summary)?.values.join(', ') ?? '')
 
   const sections = $derived([
     ...(visual ? [{ id: 'visual', label: 'Filters on this visual', filters: visual.filters }] : []),
@@ -95,7 +94,7 @@
             <div class="card-head">
               <button class="card-title" onclick={() => onselectvisualname?.(sel.visual)} title={`${sel.fields.join(', ')}\n${sel.summary}`}>
                 <span class="name">{sel.kind === 'slicer' ? 'Slicer' : 'Selection'}: {sel.label}</span>
-                <span class="condition">{sel.summary}</span>
+                <span class="condition">{canonicalSummaryDates(sel.summary)}</span>
               </button>
               <span class="flags">
                 <button class="chev" onclick={() => onclearselection?.(sel.visual)} title={sel.kind === 'slicer' ? 'Clear selections' : 'Clear the selection'} aria-label="Clear">
@@ -135,6 +134,32 @@
               <dt>Condition</dt>
               <dd class="mono">{f.summary || '—'}</dd>
             </dl>
+            {#if canEdit && onsetfilter && f.field}
+              {@const parsed = filterCardValues(f.summary)}
+              {#if parsed || !f.summary || f.summary === 'All values (no condition)'}
+                <div class="editor">
+                  <label>
+                    <span>{parsed?.inverted ? 'Exclude values' : 'Keep values'} (comma separated, empty = All)</span>
+                    <input
+                      type="text"
+                      value={draftOf(s.id, f)}
+                      placeholder="All"
+                      aria-label={`Values for ${title(f)}`}
+                      oninput={(e) => (drafts = { ...drafts, [draftKey(s.id, f)]: (e.target as HTMLInputElement).value })}
+                      onkeydown={(e) => {
+                        if (e.key === 'Enter') onsetfilter?.(s.id as 'report' | 'page' | 'visual', f, parseFilterCardInput(draftOf(s.id, f)), parsed?.inverted ?? false)
+                      }}
+                    />
+                  </label>
+                  <div class="editor-actions">
+                    <button type="button" onclick={() => onsetfilter?.(s.id as 'report' | 'page' | 'visual', f, parseFilterCardInput(draftOf(s.id, f)), parsed?.inverted ?? false)}>Apply</button>
+                    <button type="button" class="ghost" onclick={() => { drafts = { ...drafts, [draftKey(s.id, f)]: '' }; onsetfilter?.(s.id as 'report' | 'page' | 'visual', f, [], false) }}>Clear</button>
+                  </div>
+                </div>
+              {:else}
+                <p class="none editor-note">Range or advanced condition: change it on the slicer, or clear the card.</p>
+              {/if}
+            {/if}
           {/if}
         </div>
       {:else}
@@ -324,6 +349,38 @@
     color: var(--color-text-muted);
     font-size: 12px;
   }
+
+  .editor {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 6px 10px 8px;
+    border-top: 1px solid var(--color-border);
+    font-size: 12px;
+  }
+  .editor label { display: flex; flex-direction: column; gap: 4px; color: var(--color-text-muted); }
+  .editor input {
+    height: 28px;
+    padding: 0 8px;
+    border: 1px solid var(--color-border-strong);
+    border-radius: 6px;
+    background: var(--color-pane);
+    color: var(--color-text);
+  }
+  .editor-actions { display: flex; gap: 6px; }
+  .editor-actions button {
+    height: 26px;
+    padding: 0 12px;
+    border: 1px solid var(--color-brand);
+    border-radius: 6px;
+    background: var(--color-brand);
+    color: #fff;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .editor-actions button.ghost { background: transparent; color: var(--color-text); border-color: var(--color-border-strong); }
+  .editor-note { padding: 4px 10px 8px; }
 
   .none {
     margin: 0 0 6px;

@@ -699,11 +699,17 @@ impl Slicer {
                             .and_then(RelativeAnchor::parse)
                     })
                     .unwrap_or_default(),
-                duration: spec.map(|s| s.duration).or_else(|| {
-                    o.number("data", "relativeDuration")
-                        .filter(|n| n.is_finite() && *n >= 1.0)
-                        .map(|n| n.min(1_000_000.0) as u32)
-                }),
+                // Never blank: an unset relative slicer shows the
+                // default count 1 (the viewer's draft default), not an
+                // empty box next to Last/Months.
+                duration: spec
+                    .map(|s| s.duration)
+                    .or_else(|| {
+                        o.number("data", "relativeDuration")
+                            .filter(|n| n.is_finite() && *n >= 1.0)
+                            .map(|n| n.min(1_000_000.0) as u32)
+                    })
+                    .or(Some(1)),
                 period: spec
                     .map(|s| s.period)
                     .or_else(|| period_prop.as_deref().and_then(RelativePeriod::parse))
@@ -1400,11 +1406,12 @@ fn range_spec(
             .filter(|(n, _)| (n - v).abs() < 1e-9)
             .map(|(_, c)| c.formatted.clone());
         if is_date {
-            // A serial formatted as a plain number is not a date label.
-            match formatted {
-                Some(f) if f.chars().any(|c| c == '/' || c == '-') && parse_date_label(&f) => f,
-                _ => oa_date_label(v),
-            }
+            // One date label in the filter/slicer UI: ISO `YYYY-MM-DD`.
+            // The cell's formatted text follows the column format
+            // (`01-Mar-2025`, `3/1/2025`, a plain serial), which mixed
+            // three shapes in one screen next to the viewer's ISO
+            // boxes and the Filters pane summary.
+            oa_date_label(v)
         } else {
             formatted.unwrap_or_else(|| plain_number(v))
         }
@@ -1420,8 +1427,12 @@ fn range_spec(
         show_high,
         min: Some(min),
         max: Some(max),
-        low_value: Some(lo_v),
-        high_value: Some(hi_v),
+        // The applied bounds, `None` when unset. Reporting the data
+        // ends as applied made Between un-clearable: clearing one box
+        // re-sent the other end (the max) as a real bound, so the
+        // filter came straight back.
+        low_value: lo,
+        high_value: hi,
         is_date,
         integer,
         single,
@@ -1484,11 +1495,8 @@ pub fn is_date_format(format: &str) -> bool {
 }
 
 /// Whether `f` already reads as a date label (`6/1/2020`, `2020-06-01`).
-fn parse_date_label(f: &str) -> bool {
-    f.chars().filter(|c| c.is_ascii_digit()).count() >= 6
-}
-
-/// `m/d/yyyy` of an OADate day number (days since 1899-12-30).
+/// `YYYY-MM-DD` of an OADate day number (days since 1899-12-30): the
+/// canonical date label of the filter/slicer UI.
 fn oa_date_label(days: f64) -> String {
     // Civil-from-days (Howard Hinnant), epoch shifted to 1899-12-30.
     let z = days.floor() as i64 + 719_468 - 25_569;
@@ -1501,7 +1509,7 @@ fn oa_date_label(days: f64) -> String {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = if m <= 2 { y + 1 } else { y };
-    format!("{m}/{d}/{y}")
+    format!("{y:04}-{m:02}-{d:02}")
 }
 
 /// `1234.5` → `1234.5`, `3.0` → `3`.
@@ -1652,7 +1660,7 @@ mod tests {
         assert_eq!(plain_number(3.0), "3");
         assert_eq!(plain_number(2.25), "2.25");
         // Serial 43981 is a date, never box text.
-        assert_eq!(oa_date_label(43981.0), "5/30/2020");
+        assert_eq!(oa_date_label(43981.0), "2020-05-30");
         assert!(is_date_format("yyyy-mm-dd"));
         assert!(is_date_format("m/d/yyyy"));
         assert!(is_date_format("Short Date"));

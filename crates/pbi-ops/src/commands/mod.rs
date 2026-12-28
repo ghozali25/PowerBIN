@@ -204,6 +204,7 @@ pub fn catalog() -> Registry {
         .with::<report_edit::ReportVisualSetSyncGroup>()
         .with::<report_edit::ReportFilterClear>()
         .with::<report_edit::ReportFilterAdd>()
+        .with::<report_edit::ReportFilterSet>()
         .with::<report_edit::ReportBookmarkAdd>()
         .with::<report_edit::ReportPageUpdate>()
         .with::<edit::ReportStatePersist>()

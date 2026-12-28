@@ -60,6 +60,10 @@ export interface Data {
   legendSeries?: boolean;
   /** Format a measure value with its model format string. */
   formatValue?: (series: number, value: number) => string;
+  /** Tooltips-well fields: hover rows only, never drawn series.
+   * Values aligned with `rows` (island order). */
+  tooltipSeries?: { name: string; values: number[] }[];
+  formatTooltipValue?: (series: number, value: number) => string;
   /** Real visual rows: every category, values aligned with `series`. */
   rows?: { label: string; values: number[] }[];
   /** True when rows/series are the visual's real data (editor/view):
@@ -78,13 +82,25 @@ const tipContent = (d: Data, keys: [string, number, string][]) =>
   ({ point }: { point: Record<string, unknown> }) => (
     <TooltipContent
       title={String(point.label ?? point.fullName ?? point.name ?? "")}
-      rows={keys
-        .filter(([k]) => point[k] != null)
-        .map(([k, si, color]) => ({
-          color: typeof point.color === 'string' ? point.color : color,
-          label: d.series?.[si] || ({value:'Revenue',revenue:'Revenue',invoice:'Invoice',qty:'QTY',cat4:'Category4',cat7:'Category7',cat8:'Category8',other:'Other'} as Record<string,string>)[k] || k,
-          value: d.formatValue ? d.formatValue(si, Number(point[k])) : compact(Number(point[k])),
-        }))}
+      rows={[
+        ...keys
+          .filter(([k]) => point[k] != null)
+          .map(([k, si, color]) => ({
+            color: typeof point.color === 'string' ? point.color : color,
+            label: d.series?.[si] || ({value:'Revenue',revenue:'Revenue',invoice:'Invoice',qty:'QTY',cat4:'Category4',cat7:'Category7',cat8:'Category8',other:'Other'} as Record<string,string>)[k] || k,
+            value: d.formatValue ? d.formatValue(si, Number(point[k])) : compact(Number(point[k])),
+          })),
+        // Tooltips-well rows (Margin): present only where the rows
+        // carry tip_ values (real-data bar), never a drawn series.
+        ...(d.tooltipSeries ?? [])
+          .map((sr, j) => ({ sr, j }))
+          .filter(({ j }) => point[`tip_${j}`] != null)
+          .map(({ sr, j }) => ({
+            color: "#8a94a6",
+            label: sr.name,
+            value: d.formatTooltipValue ? d.formatTooltipValue(j, Number(point[`tip_${j}`])) : compact(Number(point[`tip_${j}`])),
+          })),
+      ]}
     />
   );
 
@@ -527,6 +543,7 @@ function BarReal({ d, design }: { d: Data; design: string }) {
     // while the tooltip still carries the real value.
     const posTotal = r.values.reduce((sum, v) => sum + Math.max(0, v || 0), 0);
     const negTotal = r.values.reduce((sum, v) => sum + Math.min(0, v || 0), 0);
+    (d.tooltipSeries ?? []).forEach((sr, j) => { row[`tip_${j}`] = sr.values[i] ?? 0; });
     keys.forEach((k, j) => {
       const raw = r.values[j] ?? 0;
       row[`raw_${k}`] = raw;
@@ -622,11 +639,19 @@ function BarReal({ d, design }: { d: Data; design: string }) {
               ? ({ point }: { point: Record<string, unknown> }) => (
                   <TooltipContent
                     title={String(point.label ?? point.fullName ?? point.name ?? "")}
-                    rows={keys.map((k, j) => [k, j] as const).filter(([k]) => point[k] != null).map(([k, j]) => ({
-                      color: seriesColor(j),
-                      label: names[j],
-                      value: `${d.formatValue ? d.formatValue(j, Number(point[`raw_${k}`] ?? 0)) : compact(Number(point[`raw_${k}`] ?? 0))} · ${Math.round(Number(point[k]) * 10) / 10}%`,
-                    }))}
+                    rows={[
+                      ...keys.map((k, j) => [k, j] as const).filter(([k]) => point[k] != null).map(([k, j]) => ({
+                        color: seriesColor(j),
+                        label: names[j],
+                        value: `${d.formatValue ? d.formatValue(j, Number(point[`raw_${k}`] ?? 0)) : compact(Number(point[`raw_${k}`] ?? 0))} · ${Math.round(Number(point[k]) * 10) / 10}%`,
+                      })),
+                      ...(d.tooltipSeries ?? []).map((sr, j) => ({ sr, j }))
+                        .filter(({ j }) => point[`tip_${j}`] != null)
+                        .map(({ sr, j }) => ({
+                          color: "#8a94a6", label: sr.name,
+                          value: d.formatTooltipValue ? d.formatTooltipValue(j, Number(point[`tip_${j}`])) : compact(Number(point[`tip_${j}`])),
+                        })),
+                    ]}
                   />
                 )
               : tipContent(d, keys.map((k, j) => [k, j, seriesColor(j)] as [string, number, string]))} />

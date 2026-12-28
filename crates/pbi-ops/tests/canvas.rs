@@ -2201,3 +2201,69 @@ async fn dropdown_slicer_stays_open_across_selection_and_rerender() {
         .await;
     assert_eq!(region(&closed["page"])["dropdownOpen"], false);
 }
+
+/// `selection.singleSelect` ("Multi-select with Ctrl") draws the same
+/// checkboxes either way, so the static render cannot verify it; the
+/// click behaviour can: with it on a plain click replaces the selection,
+/// with it off plain clicks toggle values in and out.
+#[tokio::test(flavor = "multi_thread")]
+async fn slicer_single_select_governs_plain_clicks() {
+    for (single_select, expected) in [(true, 1), (false, 2)] {
+        let dir = tmp_dir("pbi-ops-single-select-");
+        let pbip = mini_pbip(dir.path());
+        let visual_path = dir
+            .path()
+            .join("Mini.Report/definition/pages/overview/visuals/region/visual.json");
+        let mut visual: Value =
+            serde_json::from_str(&std::fs::read_to_string(&visual_path).unwrap()).unwrap();
+        visual["visual"]["objects"] = json!({
+            "selection": [{"properties": {
+                "singleSelect": {"expr": {"Literal": {"Value": single_select.to_string()}}}
+            }}]
+        });
+        std::fs::write(&visual_path, serde_json::to_string_pretty(&visual).unwrap()).unwrap();
+
+        let r = Runner::new();
+        let doc = r.open(json!({"path": pbip})).await;
+        let page = r.run("canvas.render", json!({"docId": doc})).await;
+        let items: Vec<String> = page["hitRegions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|h| h["id"].as_str())
+            .filter(|id| id.starts_with("region|slicerItem|") && !id.ends_with("4294967295"))
+            .map(str::to_owned)
+            .collect();
+        assert!(items.len() >= 2, "{page}");
+
+        let mut clicked = Value::Null;
+        for item in &items[..2] {
+            clicked = r
+                .run("canvas.click", json!({"docId": doc, "hitId": item}))
+                .await;
+        }
+        assert_eq!(
+            clicked["page"]["selections"][0]["values"]
+                .as_array()
+                .unwrap()
+                .len(),
+            expected,
+            "singleSelect={single_select}: {clicked}"
+        );
+
+        if !single_select {
+            // A plain re-click toggles the value back out.
+            let clicked = r
+                .run("canvas.click", json!({"docId": doc, "hitId": items[1]}))
+                .await;
+            assert_eq!(
+                clicked["page"]["selections"][0]["values"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                1,
+                "{clicked}"
+            );
+        }
+    }
+}

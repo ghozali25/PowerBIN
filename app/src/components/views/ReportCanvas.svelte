@@ -13,7 +13,7 @@
   import type { MenuItem } from '../../lib/shell'
   import { visualKind } from '../../lib/visuals'
   import { acceptRender, applyMoveDelta, applyResizeDelta, CanvasLoadGate, canvasLayers, chromeScale, chromeVisible, firstPaintPlaceholders, headerShown, keyboardEdit, nextPointSelection, pageStamp, nudgeDeltaForKey, shownRender, snapRect, SNAP_STEP, syncPointSelection, type CanvasLoadKey, type ResizeHandle, type VisualRect } from '../../lib/canvasEdit'
-  import { effectiveIsDate, handleX, normalizeRangeText, parseRangeInput, periodFor, rangeBound, rangeText, relativePeriods, snap, step, valueAt } from '../../lib/slicerRange'
+  import { DEFAULT_RELATIVE_DURATION, effectiveIsDate, handleX, normalizeRangeText, parseRangeInput, periodFor, rangeBound, rangeText, relativePeriods, snap, step, valueAt } from '../../lib/slicerRange'
   import type { RangeBound, RangeOut, RelativeAnchorArg, RelativeOut, RelativePeriodArg } from '../../lib/ops'
 
   /*
@@ -113,6 +113,11 @@
   let rendered = $state.raw<RenderedPage | null>(null)
   /** Local cross-highlight indices per visual, synced from each render's selections. */
   let animatedSelected = $state<Record<string, number[]>>({})
+  /** Labels behind those indices: sync validates them against the
+   * backend's selected values, so a cross-filter that moved to a
+   * different datum of the same visual clears the stale highlight
+   * instead of leaving the old bar lit. */
+  let animatedSelectedLabels = $state<Record<string, string[]>>({})
   let failure = $state<string | null>(null)
   let pending = $state(0)
   let slow = $state(false)
@@ -273,7 +278,8 @@
     if (!dto || !isShown(dto)) return false
     if (rendered && isShown(rendered) && !acceptRender(rendered, dto)) return false
     rendered = dto
-    animatedSelected = syncPointSelection(animatedSelected, dto.selections)
+    animatedSelected = syncPointSelection(animatedSelected, dto.selections, animatedSelectedLabels)
+    if (!Object.keys(animatedSelected).length) animatedSelectedLabels = {}
     failure = null
     tipCache.clear()
     onrendered?.(dto)
@@ -559,24 +565,36 @@
         return
       }
       const before = animatedSelected
+      const beforeLabels = animatedSelectedLabels
       // Power BI isolate: plain click = only this item, Ctrl/Cmd/Shift adds.
-      const next = nextPointSelection(before[visualName] ?? [], index, mods.ctrl || mods.shift)
+      const additive = mods.ctrl || mods.shift
+      const next = nextPointSelection(before[visualName] ?? [], index, additive)
+      const nextLabels = !next.length || !label
+        ? []
+        : additive
+          ? next.map((i) => i === index ? label : beforeLabels[visualName]?.[(before[visualName] ?? []).indexOf(i)] ?? '')
+          : [label]
       animatedSelected = next.length ? { [visualName]: next } : {}
+      animatedSelectedLabels = nextLabels.length && nextLabels.every(Boolean) ? { [visualName]: nextLabels } : {}
       // One canonical hit id; the transposed id selects category 0.
       const result = await run(() => backend.canvasClick(report.id, page.id, `${visualName}|dataPoint|0|${index}`, mods))
-      if (!result) { animatedSelected = before; return }
+      if (!result) { animatedSelected = before; animatedSelectedLabels = beforeLabels; return }
       accept(result.page)
       if (result.action) onaction?.(result.action)
       const sel = (result.page?.selections ?? []).find((x) => x.kind === 'crossFilter' && x.visual === visualName)
       const mismatch = next.length > 0 && label && sel?.values?.length && !sel.values.includes(label)
       if (result.page && (!!sel !== (next.length > 0) || mismatch)) {
-        // A legend/datum click is a cross-highlight, never a clear: keep
-        // the backend selection as shown and restore the local highlight
-        // to match it instead of clearing the page's selections.
-        animatedSelected = sel ? before : {}
+        // The backend selection is the truth: keep the local
+        // highlight only where it still matches its values.
+        // Restoring `before` unconditionally re-lit the previous
+        // datum after the cross-filter had moved or cleared.
+        animatedSelected = syncPointSelection(before, result.page.selections, beforeLabels)
+        if (!Object.keys(animatedSelected).length) animatedSelectedLabels = {}
+        else animatedSelectedLabels = beforeLabels
         onerror?.('The cross-filter could not be applied to that data point.')
       } else if (next.length) {
         animatedSelected = { [visualName]: next }
+        animatedSelectedLabels = nextLabels.length && nextLabels.every(Boolean) ? { [visualName]: nextLabels } : {}
       }
     })
   }
@@ -594,12 +612,14 @@
       if (result.action) onaction?.(result.action)
       const sel = (result.page?.selections ?? []).find((x) => x.kind === 'crossFilter' && x.visual === visualName)
       if (label && sel?.values?.length && !sel.values.includes(label) && !(mods.ctrl || mods.shift)) {
-        animatedSelected = before
+        animatedSelected = syncPointSelection(before, result.page?.selections ?? [], animatedSelectedLabels)
+        if (!Object.keys(animatedSelected).length) animatedSelectedLabels = {}
         onerror?.('The cross-filter could not be applied to that legend value.')
       } else if (sel) {
         // Source highlight is the legend value, not a category index:
         // clear the category isolate so no wrong datum stays lit.
         animatedSelected = {}
+        animatedSelectedLabels = {}
       }
     })
   }
@@ -1254,7 +1274,7 @@
     return enqueueCanvas(async () => {
       if (!rendered || readOnly) return
       const anchor = change.anchor ?? rel.anchor
-      const duration = Math.max(1, Math.min(100_000, Math.round(change.duration ?? rel.duration ?? 1)))
+      const duration = Math.max(1, Math.min(100_000, Math.round(change.duration ?? rel.duration ?? DEFAULT_RELATIVE_DURATION)))
       const period = periodFor(anchor, rel.time, change.period ?? rel.period)
       const { id: reportId } = report
       const { id: pageId } = page
@@ -1682,7 +1702,7 @@
             style:top={px(rel.durationBox.y)}
             style:width={px(rel.durationBox.width)}
             style:height={px(rel.durationBox.height)}
-            value={rel.duration ?? ''}
+            value={rel.duration ?? DEFAULT_RELATIVE_DURATION}
             onchange={(e) => {
               const n = Number((e.currentTarget as HTMLInputElement).value)
               if (Number.isFinite(n) && n >= 1) void setRelative(visual, rel, { duration: n })

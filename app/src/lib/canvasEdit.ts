@@ -214,9 +214,16 @@ export function fallbackWellSpecs(visualType: string): WellMetadata[] {
 export function buildWellRows<F extends { role: string }>(fields: F[], specs: WellMetadata[]): WellRow<F>[] {
   const grouped = new Map<string, Array<{ dto: F; roleIndex: number }>>()
   for (const dto of fields) {
-    const bucket = grouped.get(dto.role) ?? []
+    // A visual with a single well (a slicer's Field well) owns every
+    // bound field, whatever role the file stored it under: a slicer
+    // whose projection role is not `Values` showed an empty Field
+    // well (plus a stray role row) though the field was bound and
+    // filtering. The backend resolves the well role back to the
+    // stored projection role on remove/move.
+    const role = specs.length === 1 ? specs[0].role : dto.role
+    const bucket = grouped.get(role) ?? []
     bucket.push({ dto, roleIndex: bucket.length })
-    grouped.set(dto.role, bucket)
+    grouped.set(role, bucket)
   }
 
   const rows: WellRow<F>[] = []
@@ -546,13 +553,26 @@ export function nextPointSelection(current: number[], index: number, additive: b
  * the newest render: cleared when the cross-filter is gone (Esc,
  * eraser, filter change, undo) or belongs to another visual, so the
  * next click isolates instead of toggling a stale selection off.
+ * When the caller knows the labels behind the local indices and the
+ * backend reports the selected values, they must agree: a fidelity
+ * click (or undo/filter change) that moved the cross-filter to a
+ * different datum of the SAME visual used to keep the old index lit
+ * — the highlight sat stale on the wrong bar, most visible on a
+ * small visual where one slot is a large share of the card.
  */
 export function syncPointSelection(
   local: Record<string, number[]>,
-  selections: Array<{ kind: string; visual: string }>,
+  selections: Array<{ kind: string; visual: string; values?: string[] }>,
+  localLabels?: Record<string, string[]>,
 ): Record<string, number[]> {
-  const source = selections.find((s) => s.kind === 'crossFilter')?.visual
+  const sel = selections.find((s) => s.kind === 'crossFilter')
+  const source = sel?.visual
   if (!source || !local[source]?.length) return {}
+  const labels = localLabels?.[source]
+  if (labels?.length && sel.values?.length) {
+    const want = new Set(sel.values.map((v) => v.trim()))
+    if (labels.length !== want.size || labels.some((l) => !want.has(l.trim()))) return {}
+  }
   return { [source]: local[source] }
 }
 
@@ -696,11 +716,30 @@ export function shownAfterFetch<T>(
 }
 
 /** Identity of the canvas state (selections, effective filters): the
- * report and page NAMES. Object ids can change across an edit/undo or
- * a reload of the same page; keying the clear on ids wiped the saved
- * selections and filters the Filters pane was showing. */
-export function canvasStateKey(reportName: string | null, pageName: string | null): string | null {
-  return reportName && pageName ? `${reportName}\0${pageName}` : null
+ * DOCUMENT id plus the report and page NAMES. Object ids can change
+ * across an edit/undo or a reload of the same page; keying the clear
+ * on ids wiped the saved selections and filters the Filters pane was
+ * showing. Names alone leaked across documents: two files both have a
+ * "Report"/"Page1" (or Sales/Date pages), so the previous document's
+ * selections stayed in the Filters pane of the next one. */
+export function canvasStateKey(
+  reportName: string | null,
+  pageName: string | null,
+  docId: string | null = null,
+): string | null {
+  return reportName && pageName ? `${docId ?? ''}\0${reportName}\0${pageName}` : null
+}
+
+/** A canvas render belongs to the document on screen: a render of the
+ * previous document that lands after a new one opened (same report and
+ * page names) must not paint its selections into the new document. */
+export function canvasRenderIsCurrent(
+  dto: { docId: string; report: string; page: string },
+  docId: string | null | undefined,
+  reportName: string | null | undefined,
+  pageName: string | null | undefined,
+): boolean {
+  return !!docId && dto.docId === docId && dto.report === reportName && dto.page === pageName
 }
 
 /** Whether moving from `previous` to `next` canvas state drops it. */

@@ -51,11 +51,11 @@ export class AutosaveGate {
  * The cross-filter is not saved with the file, so it must not mark the
  * reading state dirty or trigger an auto-save by itself. */
 export function readingStateSignature(
-  selections: Array<{ kind: string; visual: string; summary: string; values?: string[] }>,
+  selections: Array<{ kind: string; visual: string; summary: string; values?: string[]; inverted?: boolean }>,
 ): string {
   return selections
     .filter((s) => s.kind === 'slicer')
-    .map((s) => `${s.visual}=${s.summary}|${(s.values ?? []).join(',')}`)
+    .map((s) => `${s.visual}=${s.inverted ? 'not:' : ''}${s.summary}|${(s.values ?? []).join(',')}`)
     .sort()
     .join('\n')
 }
@@ -245,12 +245,12 @@ export class TrailingRunner {
  * first render of the page (the saved state) and auto-saves on a change.
  */
 export function selectionSignature(
-  selections: Array<{ visual: string; kind: string; summary?: string; values?: string[] }>,
+  selections: Array<{ visual: string; kind: string; summary?: string; values?: string[]; inverted?: boolean }>,
   effectiveFilters: unknown,
 ): string {
   const sorted = [...selections]
     .sort((a, b) => `${a.visual}|${a.kind}`.localeCompare(`${b.visual}|${b.kind}`))
-    .map((s) => [s.visual, s.kind, s.summary ?? '', ...(s.values ?? [])])
+    .map((s) => [s.visual, s.kind, s.inverted ? 'not' : '', s.summary ?? '', ...(s.values ?? [])])
   return JSON.stringify([sorted, effectiveFilters ?? null])
 }
 

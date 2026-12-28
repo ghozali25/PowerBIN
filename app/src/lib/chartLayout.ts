@@ -208,6 +208,29 @@ export function horizontalBarRows(count: number, availHeight: number): { shown: 
 }
 
 /**
+ * Table/matrix (and multi-row card, donut side-legend) rows: every row
+ * gets a line, shrinking toward a 12px minimum, before any are dropped
+ * behind a "+N more" footer. The old cap derived `shown` from a 16px
+ * row while the drawn rows then stretched to 17px+, so a dashboard
+ * matrix dropped its last category row (OMN) even though compressing
+ * to ~15px fit every row — and the footer promised "scroll for all"
+ * inside an SVG that cannot scroll. `footerHeight` is reserved only
+ * when rows really are dropped, so the footer never overlaps the
+ * last drawn row.
+ */
+export function tableRows(
+  count: number,
+  availHeight: number,
+  footerHeight = 16,
+): { shown: number; rowHeight: number } {
+  if (count <= 0) return { shown: 0, rowHeight: 0 }
+  const avail = Math.max(12, availHeight)
+  if (count * 12 <= avail) return { shown: count, rowHeight: avail / count }
+  const shown = Math.max(1, Math.min(count, Math.floor((avail - footerHeight) / 12)))
+  return { shown, rowHeight: Math.max(8, (avail - footerHeight) / shown) }
+}
+
+/**
  * Y-axis (horizontal bar) category label indices. Labels stay for
  * every band down to ~8.5px (the font shrinks instead — see
  * yAxisLabelFont); thinning by an even step halves the labels the

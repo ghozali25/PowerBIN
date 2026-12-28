@@ -41,7 +41,7 @@ test('serial 43981 renders as a date, never as the serial', () => {
   // Rust mirrors: format-driven is_date + date label, ISO bound to serial.
   const slicer = src('../../crates/pbi-render/src/visuals/slicer.rs')
   assert.match(slicer, /format_string\.is_some_and\(is_date_format\)/)
-  assert.match(slicer, /oa_date_label\(43981\.0\), "5\/30\/2020"/)
+  assert.match(slicer, /oa_date_label\(43981\.0\), "2020-05-30"/) // canonical ISO (round 15c)
   assert.match(src('../../crates/pbi-ops/src/canvas.rs'), /signed_duration_since\(epoch\)/)
 })
 

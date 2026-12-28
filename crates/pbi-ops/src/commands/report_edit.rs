@@ -747,6 +747,22 @@ impl Command for ReportVisualAddField {
     }
 }
 
+/// The stored projection role behind a well role: a single-well visual
+/// (a slicer's Field well) may store its field under another role, and
+/// the pane addresses it by the well role (`Values`). Removing by the
+/// well role alone found nothing and the bound field could not be
+/// unbound. Only a visual whose projections live in exactly one other
+/// role resolves this way; anything ambiguous keeps the given role.
+fn resolve_well_role(visual: &pbi_model::Visual, role: &str) -> String {
+    if visual.projections_for(role).next().is_some() {
+        return role.to_owned();
+    }
+    match visual.roles().as_slice() {
+        [only] => (*only).to_owned(),
+        _ => role.to_owned(),
+    }
+}
+
 /// `report.visual.removeField`.
 #[derive(Debug)]
 pub struct ReportVisualRemoveField;
@@ -798,6 +814,7 @@ impl Command for ReportVisualRemoveField {
             .ok_or_else(|| OpError::not_found("no such visual"))?;
         let name = visual.name.clone();
         let id = visual.id;
+        let role = resolve_well_role(visual, &p.role);
         apply_visual_edit(
             ws,
             ctx,
@@ -807,7 +824,7 @@ impl Command for ReportVisualRemoveField {
             &name,
             RemoveVisualField {
                 visual: id,
-                role: p.role,
+                role,
                 index: p.index,
             },
         )
@@ -875,6 +892,10 @@ impl Command for ReportVisualMoveField {
         }
         let name = visual.name.clone();
         let id = visual.id;
+        let role = resolve_well_role(visual, &p.role);
+        let to_role = p
+            .to_role
+            .map(|r| if r == p.role { role.clone() } else { r });
         apply_visual_edit(
             ws,
             ctx,
@@ -884,9 +905,9 @@ impl Command for ReportVisualMoveField {
             &name,
             MoveVisualField {
                 visual: id,
-                role: p.role,
+                role,
                 index: p.index,
-                to_role: p.to_role,
+                to_role,
                 to_index: p.to_index,
             },
         )
@@ -1725,6 +1746,255 @@ impl Command for ReportFilterAdd {
             dirty: edit.dirty,
             changed_object_ids: edit.changed_object_ids,
             filter: filter_name,
+            scope: p.scope,
+        })
+    }
+}
+
+/// `report.filter.set` (Filters pane card editor): sets one filter
+/// card's values (`IN {…}`, or `NOT IN` with `inverted`); an empty
+/// list clears the condition, like `report.filter.clear`. Values are
+/// display text converted by the field's data type (dates accept
+/// `YYYY-MM-DD`, `m/d/yyyy` and `01-Mar-2025`, stored as ISO).
+#[derive(Debug)]
+pub struct ReportFilterSet;
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FilterSetParams {
+    pub doc_id: String,
+    #[serde(default)]
+    pub report: Option<String>,
+    #[serde(default)]
+    pub page: Option<String>,
+    /// The visual holding the card (`scope: "visual"`).
+    #[serde(default)]
+    pub visual: Option<String>,
+    /// `report`, `page` or `visual`.
+    pub scope: String,
+    /// Internal filter name (as `report.filters` returns it).
+    pub filter: String,
+    /// The values to keep (empty clears the card to (All)).
+    #[serde(default)]
+    pub values: Vec<String>,
+    /// Keep everything except `values` (`NOT IN`).
+    #[serde(default)]
+    pub inverted: bool,
+}
+
+/// One typed literal for a filter value, by the field's data type.
+fn filter_literal(
+    model: &pbi_model::Model,
+    field: &FieldExpr,
+    text: &str,
+) -> Result<pbi_model::Literal, OpError> {
+    use pbi_model::{DataType, Literal};
+    let t = text.trim();
+    let data_type = match field {
+        FieldExpr::Column { entity, property } => {
+            model.column(entity, property).map(|c| c.data_type.clone())
+        }
+        FieldExpr::Measure { .. } => Some(DataType::Double),
+        _ => None,
+    };
+    let bad = |want: &str| OpError::invalid_params(format!("filter value '{text}' is not {want}"));
+    Ok(match data_type {
+        Some(DataType::Int64) => Literal::integer(
+            t.replace([',', ' '], "")
+                .parse::<i64>()
+                .map_err(|_| bad("a whole number"))?,
+        ),
+        Some(DataType::Double) => Literal::double(
+            t.replace([',', ' '], "")
+                .parse::<f64>()
+                .map_err(|_| bad("a number"))?,
+        ),
+        Some(DataType::Decimal) => Literal::decimal(
+            t.replace([',', ' '], "")
+                .parse::<f64>()
+                .map_err(|_| bad("a number"))?,
+        ),
+        Some(DataType::Boolean) => match t.to_ascii_lowercase().as_str() {
+            "true" => Literal::boolean(true),
+            "false" => Literal::boolean(false),
+            _ => return Err(bad("true or false")),
+        },
+        Some(DataType::DateTime) => {
+            let iso = parse_filter_date(t).ok_or_else(|| bad("a date (YYYY-MM-DD)"))?;
+            Literal::datetime(&format!("{iso}T00:00:00"))
+        }
+        _ => Literal::text(t),
+    })
+}
+
+/// `YYYY-MM-DD`, `m/d/yyyy` or `01-Mar-2025` → `YYYY-MM-DD`.
+fn parse_filter_date(t: &str) -> Option<String> {
+    let t = t
+        .strip_prefix("dt\"")
+        .and_then(|s| s.strip_suffix('"'))
+        .unwrap_or(t);
+    let date_part = t.get(..10).unwrap_or(t);
+    if let Ok(d) = chrono::NaiveDate::parse_from_str(date_part, "%Y-%m-%d") {
+        return Some(d.to_string());
+    }
+    for fmt in ["%m/%d/%Y", "%d-%b-%Y", "%d %b %Y", "%b %d, %Y"] {
+        if let Ok(d) = chrono::NaiveDate::parse_from_str(t, fmt) {
+            return Some(d.to_string());
+        }
+    }
+    None
+}
+
+impl Command for ReportFilterSet {
+    type Params = FilterSetParams;
+    type Output = FilterClearOut;
+
+    fn meta() -> CommandMeta {
+        CommandMeta {
+            id: "report.filter.set",
+            title: "Set a filter card's values",
+            summary: "Sets one report, page or visual filter card to the given values (IN, or NOT IN when inverted; empty clears to (All)) as one undoable edit.",
+            category: Category::Edit,
+            mutates_document: true,
+            examples: &[(
+                "Keep only the West and East regions on the page",
+                r#"{"docId": "d1", "page": "1", "scope": "page", "filter": "Region", "values": ["West", "East"]}"#,
+            )],
+            since: SINCE_0_6_0,
+            ..BASE
+        }
+    }
+
+    async fn run(ws: &Workspace, p: Self::Params, ctx: &Ctx) -> Result<Self::Output, OpError> {
+        let entry = doc(ws, &p.doc_id)?;
+        let session = entry.session();
+        let (rep, _, pg) = page_target(session, p.report.as_deref(), p.page.as_deref())?;
+        let model = session.revision_snapshot().model;
+        let values: Vec<String> = p
+            .values
+            .iter()
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+            .collect();
+        let set = |f: &Filter| -> Result<Filter, OpError> {
+            let field = f.field.clone().ok_or_else(|| {
+                OpError::invalid_params(format!(
+                    "filter '{}' has no field to set values on",
+                    f.name
+                ))
+            })?;
+            let condition = if values.is_empty() {
+                None
+            } else {
+                let rows = values
+                    .iter()
+                    .map(|v| filter_literal(&model, &field, v).map(|l| vec![l]))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let inner = pbi_model::Condition::In {
+                    exprs: vec![field],
+                    values: rows,
+                };
+                Some(if p.inverted {
+                    pbi_model::Condition::Not(Box::new(inner))
+                } else {
+                    inner
+                })
+            };
+            pbi_render::query::persist::filter_with(f, condition.as_ref()).map_err(|e| {
+                OpError::invalid_params(format!("filter '{}' cannot be set: {e}", f.name))
+            })
+        };
+        let (items, label) = match p.scope.as_str() {
+            "report" => {
+                let f = rep
+                    .filters
+                    .iter()
+                    .find(|f| f.name == p.filter)
+                    .ok_or_else(|| {
+                        OpError::not_found(format!("no report filter '{}'", p.filter))
+                    })?;
+                let mut filters = rep.filters.clone();
+                for x in &mut filters {
+                    if x.name == p.filter {
+                        *x = set(x)?;
+                    }
+                }
+                (
+                    vec![Snapshot::ReportFilters {
+                        report: rep.id,
+                        filters,
+                    }],
+                    format!(
+                        "Set filter '{}'",
+                        f.display_name.as_deref().unwrap_or(&f.name)
+                    ),
+                )
+            }
+            "page" => {
+                let f = pg
+                    .filters
+                    .iter()
+                    .find(|f| f.name == p.filter)
+                    .ok_or_else(|| OpError::not_found(format!("no page filter '{}'", p.filter)))?;
+                let mut filters = pg.filters.clone();
+                for x in &mut filters {
+                    if x.name == p.filter {
+                        *x = set(x)?;
+                    }
+                }
+                (
+                    vec![Snapshot::PageFilters {
+                        page: pg.id,
+                        filters,
+                    }],
+                    format!(
+                        "Set filter '{}'",
+                        f.display_name.as_deref().unwrap_or(&f.name)
+                    ),
+                )
+            }
+            "visual" => {
+                let visual_name = p.visual.as_deref().ok_or_else(|| {
+                    OpError::invalid_params("scope \"visual\" needs the visual name")
+                })?;
+                let mut v = pg
+                    .visual(visual_name)
+                    .ok_or_else(|| OpError::not_found(format!("no visual '{visual_name}'")))?
+                    .clone();
+                let f = v
+                    .filters
+                    .iter()
+                    .find(|f| f.name == p.filter)
+                    .ok_or_else(|| {
+                        OpError::not_found(format!("no visual filter '{}'", p.filter))
+                    })?;
+                let label = format!(
+                    "Set filter '{}'",
+                    f.display_name.as_deref().unwrap_or(&f.name)
+                );
+                for x in &mut v.filters {
+                    if x.name == p.filter {
+                        *x = set(x)?;
+                    }
+                }
+                (vec![Snapshot::Visual(v)], label)
+            }
+            other => {
+                return Err(OpError::invalid_params(format!(
+                    "scope must be report, page or visual, not '{other}'"
+                )));
+            }
+        };
+        let result = session
+            .execute_document_command(ReplaceObjects { label, items })
+            .await?;
+        let edit = DocumentEditOut::committed(ctx, &entry, &result);
+        Ok(FilterClearOut {
+            changed: edit.changed,
+            revision: edit.revision,
+            dirty: edit.dirty,
+            changed_object_ids: edit.changed_object_ids,
+            filter: p.filter,
             scope: p.scope,
         })
     }

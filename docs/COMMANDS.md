@@ -204,6 +204,7 @@ Flags: **M** mutates an open document (ordered per document) · **L** long-runni
 | [`report.visual.setSyncGroup`](#reportvisualsetsyncgroup) | Puts every slicer over the same field(s) into one sync group (or removes the group), so a selection on one page applies on all, as one undoable edit. | M A |
 | [`report.filter.clear`](#reportfilterclear) | Clears one report, page or visual filter card's condition (the card stays, showing (All)) as one undoable edit. | M A |
 | [`report.filter.add`](#reportfilteradd) | Adds an (All) filter card for a field at report, page or visual scope, as one undoable edit. | M A |
+| [`report.filter.set`](#reportfilterset) | Sets one report, page or visual filter card to the given values (IN, or NOT IN when inverted; empty clears to (All)) as one undoable edit. | M A |
 | [`report.bookmark.add`](#reportbookmarkadd) | Adds a bookmark capturing the current page and its slicer selections, as one undoable edit. | M A |
 | [`report.page.update`](#reportpageupdate) | Sets a page's size, background color and wallpaper color as one undoable edit. | M A |
 | [`report.state.persist`](#reportstatepersist) | Writes applied slicer selections and changed filters into the report without an undo step, so a save keeps them and undo reverts the last real edit; refused when persistent filters are off. | M A |
@@ -6428,6 +6429,40 @@ Result:
 Examples:
 
 - Add a page Region filter: `{"docId":"d1","page":"1","scope":"page","field":"Sales[Region]"}`
+
+### `report.filter.set`
+
+**Set a filter card's values.** Sets one report, page or visual filter card to the given values (IN, or NOT IN when inverted; empty clears to (All)) as one undoable edit.
+
+_mutates the document, agent-safe; since 0.6.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `report` (optional) | string \| null |  |
+| `page` (optional) | string \| null |  |
+| `visual` (optional) | string \| null | The visual holding the card (`scope: "visual"`). |
+| `scope` | string | `report`, `page` or `visual`. |
+| `filter` | string | Internal filter name (as `report.filters` returns it). |
+| `values` (optional) | string[] | The values to keep (empty clears the card to (All)). |
+| `inverted` (optional) | boolean | Keep everything except `values` (`NOT IN`). |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `filter` | string | The filter card that was cleared (it stays, showing (All)). |
+| `scope` | string |  |
+
+Examples:
+
+- Keep only the West and East regions on the page: `{"docId":"d1","page":"1","scope":"page","filter":"Region","values":["West","East"]}`
 
 ### `report.bookmark.add`
 

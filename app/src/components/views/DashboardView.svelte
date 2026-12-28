@@ -1,9 +1,9 @@
 <script lang="ts">
   import AnimatedVisual from '../AnimatedVisual.svelte'
   import { parseCsv } from '../../lib/animated'
-  import { clampThumb, draftThumbValue, effectiveIsDate, normalizeRangeText, parseDate, periodFor, rangeBoxText, rangeEnds, rangeText, relativePeriods, shouldAdoptHydratedDraft, slicerKind, step as rangeStep, thumbPercent } from '../../lib/slicerRange'
+  import { DEFAULT_RELATIVE_DURATION, clampThumb, draftThumbValue, effectiveIsDate, normalizeRangeText, parseDate, periodFor, rangeBoxText, rangeEnds, rangeText, relativePeriods, shouldAdoptHydratedDraft, shouldAdoptRelativeDraft, slicerKind, step as rangeStep, thumbPercent } from '../../lib/slicerRange'
   import type { RangeOut } from '../../lib/ops.gen'
-  import { mergeSlicerValues, slicerControlScale, slicerFitScale, slicerOptionLabel, slicerOptionsFromRows, slicerWireValue, svgOnlyForVisual, toggleMultiValue } from '../../lib/dashboard'
+  import { dashboardBoardScale, isDropdownMode, mergeSlicerStates, slicerCheckedValues, slicerDropdownSummary, slicerControlScale, slicerFitScale, slicerOptionChecked, slicerOptionLabel, slicerOptionsFromRows, slicerSelectedCount, slicerStateKey, slicerStatesFromSelections, slicerWireValue, svgOnlyForVisual, toggleMultiValue, type SlicerSelectionState } from '../../lib/dashboard'
   import { visualFieldsKey } from '../../lib/canvasEdit'
   import * as backend from '../../lib/backend'
   import type { PageDto, ReportDto, VisualDto } from '../../lib/bindings'
@@ -18,6 +18,7 @@
   // relative-date controls all drive the engine. Bar/slice clicks
   // cross-highlight through the canvas hit regions.
   let {
+    docId = null,
     report,
     page,
     title,
@@ -29,6 +30,8 @@
     mobile = false,
     defaultFidelity = false,
   }: {
+    /** Document identity: slicer state never crosses documents. */
+    docId?: string | null
     report: ReportDto
     page: PageDto
     title: string
@@ -63,22 +66,15 @@
   // effective percent so the status bar label is the real zoom.
   let surfaceW = $state(0)
   let surfaceH = $state(0)
+  let headerH = $state(0)
   const stacked = $derived(mobile || (surfaceW > 0 && surfaceW < 640))
-  const scale = $derived.by(() => {
-    if (stacked || surfaceW <= 0 || page.width <= 0) return 1
-    const availW = Math.max(200, surfaceW - 52)
-    const availH = Math.max(80, surfaceH - 118)
-    switch (zoomMode) {
-      case 'fitPage':
-        return Math.min(1, availW / page.width, availH / page.height)
-      case 'fitWidth':
-        return Math.min(1, availW / page.width)
-      case 'actual':
-        return 1
-      case 'custom':
-        return Math.max(0.1, zoomPercent / 100)
-    }
-  })
+  // Fit measures the real header (it wraps with a long title): the old
+  // fixed 118px allowance left the board's bottom card clipped below
+  // the fold at fit-to-page whenever the header wrapped.
+  const scale = $derived(dashboardBoardScale({
+    mode: zoomMode, percent: zoomPercent, surfaceW, surfaceH, headerH,
+    pageW: page.width, pageH: page.height, stacked,
+  }))
   $effect(() => {
     if (!stacked && surfaceW > 0) onzoom?.(Math.round(scale * 1000) / 10)
   })
@@ -145,17 +141,33 @@
   // Seeded from each slicer's saved selection (VisualDto) so a reload shows
   // the restored values immediately, never an unselected/All flash while
   // the page hydrates; the hydrate merge then confirms the live state.
-  // Inverted ("select all" minus …) selections cannot seed checked values
-  // without the option list, so those hydrate as before.
-  const seedSlicerValues = () => {
-    const seed: Record<string, string[]> = {}
+  // Inverted ("select all" minus …) selections seed their excluded
+  // values plus the inverted flag: checked is every option NOT listed,
+  // so no option list is needed to draw them right.
+  const seedSlicerStates = (): Record<string, SlicerSelectionState> => {
+    const seed: Record<string, SlicerSelectionState> = {}
     for (const v of page.visuals) {
-      if (v.slicerSelection?.length && !v.slicerSelectionInverted) seed[v.name] = [...v.slicerSelection]
+      if (v.slicerSelection?.length || v.slicerSelectionInverted) {
+        seed[v.name] = { values: [...(v.slicerSelection ?? [])], inverted: !!v.slicerSelectionInverted }
+      }
     }
     return seed
   }
+  const seedSlicerValues = () =>
+    Object.fromEntries(Object.entries(seedSlicerStates()).map(([n, st]) => [n, st.values]))
   let slicerValue = $state<Record<string, string[]>>(seedSlicerValues())
+  /** Slicers in inverted ("Select all" minus …) mode: slicerValue holds
+   *  the excluded values, every other option is checked. */
+  let slicerInverted = $state<Record<string, boolean>>(
+    Object.fromEntries(Object.entries(seedSlicerStates()).map(([n, st]) => [n, st.inverted])),
+  )
+  const slicerStateOf = (name: string): SlicerSelectionState => ({
+    values: slicerValue[name] ?? [],
+    inverted: !!slicerInverted[name],
+  })
   let busySlicer = $state<string | null>(null)
+  /** The dropdown slicer whose popover is open (one at a time). */
+  let openDropdown = $state<string | null>(null)
   let slicerError = $state<string | null>(null)
   /** Slicers with an applied range/relative filter (Clear stays enabled). */
   let appliedSlicer = $state<Record<string, boolean>>({})
@@ -180,7 +192,7 @@
   type RelativeDraft = { anchor: 'last' | 'next' | 'this'; duration: number; period: string; includeToday: boolean; time: boolean }
   let relativeDraft = $state<Record<string, RelativeDraft>>({})
   const relOf = (v: VisualDto): RelativeDraft =>
-    relativeDraft[v.name] ?? { anchor: 'last', duration: 3, period: 'months', includeToday: true, time: false }
+    relativeDraft[v.name] ?? { anchor: 'last', duration: DEFAULT_RELATIVE_DURATION, period: 'months', includeToday: true, time: false }
   let hydrateSeq = 0
   let dirtyDraft = $state<Record<string, boolean>>({})
   /** List slicers whose options arrived (else still loading, not "No values"). */
@@ -212,7 +224,6 @@
     // shouldAdoptHydratedDraft below).
     const gen = generation
     const mine = ++hydrateSeq
-    const changedAtStart = new Set(locallyChanged)
     const reportId = report.id
     const pageId = page.id
     for (const v of visuals.filter((x) => !isSlicer(x) && !isText(x) && clickableEarly(x))) {
@@ -243,11 +254,19 @@
       if (mine !== hydrateSeq) return
       hydrating = false
       if (!r.ok) { slicerError = r.error; return }
-      const nextValue: Record<string, string[]> = {}
-      for (const sel of r.value.selections) {
-        if (sel.kind === 'slicer' && sel.values?.length) nextValue[sel.visual] = [...sel.values]
+      // Inverted selections hydrate as excluded values + flag, never as
+      // checked values. Locally changed slicers keep their state until
+      // a hydrate confirms it: a hydrate reading the pre-apply applied
+      // selection overwrote a fresh multi-select with the old single
+      // value (checkboxes unchecked though selected, lost on reload).
+      const localStates: Record<string, SlicerSelectionState> = {}
+      for (const name of new Set([...Object.keys(slicerValue), ...Object.keys(slicerInverted)])) {
+        localStates[name] = slicerStateOf(name)
       }
-      slicerValue = mergeSlicerValues(slicerValue, nextValue, new Set([...locallyChanged].filter((n) => !changedAtStart.has(n))))
+      const merged = mergeSlicerStates(localStates, slicerStatesFromSelections(r.value.selections), locallyChanged)
+      for (const name of merged.confirmed) locallyChanged.delete(name)
+      slicerValue = Object.fromEntries(Object.entries(merged.state).map(([n, st]) => [n, st.values]))
+      slicerInverted = Object.fromEntries(Object.entries(merged.state).map(([n, st]) => [n, st.inverted]))
       const nextApplied: Record<string, boolean> = {}
       const nextRangeInfo: Record<string, RangeOut> = { ...rangeInfo }
       const nextRelativeKnown: Record<string, boolean> = { ...relativeKnown }
@@ -273,14 +292,20 @@
         if (it.relative) {
           nextRelativeKnown[it.visual] = true
           nextApplied[it.visual] = it.relative.active
-          if (!dirtyDraft[it.visual] && busySlicer !== it.visual) {
-            nextRel[it.visual] = {
-              anchor: it.relative.anchor,
-              duration: it.relative.duration ?? 1,
-              period: periodFor(it.relative.anchor, it.relative.time, it.relative.period),
-              includeToday: it.relative.includeToday,
-              time: it.relative.time,
-            }
+          const hydratedRel = {
+            anchor: it.relative.anchor,
+            duration: it.relative.duration ?? DEFAULT_RELATIVE_DURATION,
+            period: periodFor(it.relative.anchor, it.relative.time, it.relative.period),
+            includeToday: it.relative.includeToday,
+            time: it.relative.time,
+          }
+          // Same dirty rule as the range draft: a dirty relative draft
+          // is adopted only once the engine confirms it, and then the
+          // flag clears. It never cleared before, so Clear left the
+          // old setting on screen and no hydrate could replace it.
+          if (busySlicer !== it.visual && shouldAdoptRelativeDraft(!!dirtyDraft[it.visual], relativeDraft[it.visual], hydratedRel)) {
+            nextRel[it.visual] = hydratedRel
+            if (dirtyDraft[it.visual]) dirtyDraft = { ...dirtyDraft, [it.visual]: false }
           }
         }
       }
@@ -293,7 +318,10 @@
     })
   })
 
-  async function runSlicer(v: VisualDto, run: () => Promise<{ ok: boolean; error?: string }>): Promise<boolean> {
+  async function runSlicer(
+    v: VisualDto,
+    run: () => Promise<{ ok: boolean; error?: string; value?: { interactions?: Array<{ visual: string; pending?: boolean }> } }>,
+  ): Promise<boolean> {
     // In-flight visual-data fetches carry the old filter context; left
     // running, one slow visual query blocks the serial ops queue and
     // this mutation (and every chart refetch) waits behind it, so the
@@ -308,6 +336,19 @@
         slicerError = r.error ?? 'The filter could not be applied.'
         return false
       }
+      // A report with an Apply button (query reduction) stages the
+      // dashboard's selection as pending. The dashboard has no Apply
+      // button of its own, so a staged multi-select was never applied,
+      // never persisted, and the next hydrate reverted it to the old
+      // applied value. Apply this slicer's pending selection at once;
+      // the editor canvas keeps Power BI's Apply-button behaviour.
+      if (r.value?.interactions?.some((i) => i.visual === v.name && i.pending)) {
+        const applied = await enqueue(() => backend.applySlicers(report.id, page.id, v.name))
+        if (!applied.ok) {
+          slicerError = applied.error ?? 'The filter could not be applied.'
+          return false
+        }
+      }
       // Keep the draft dirty until a hydrate confirms the same bounds:
       // clearing it here let the post-apply hydrate (old/empty selection)
       // overwrite the date the reader just picked.
@@ -321,28 +362,48 @@
   // List slicers are real multi-select: every checked value is sent to
   // the engine together (setSlicer replaces the selection), unchecking
   // the last value clears the slicer.
-  const slicerChecked = (v: VisualDto, opt: string) => (slicerValue[v.name] ?? []).includes(opt)
+  const slicerChecked = (v: VisualDto, opt: string) => slicerOptionChecked(slicerStateOf(v.name), opt)
   const slicerChoices = (v: VisualDto) => {
     const opts = [...new Set(slicerOptions[v.name] ?? [])]
-    for (const val of slicerValue[v.name] ?? []) if (!opts.includes(val)) opts.push(val)
+    // Explicit selections missing from the option list stay visible;
+    // excluded values of an inverted slicer are not extra options.
+    if (!slicerInverted[v.name]) {
+      for (const val of slicerValue[v.name] ?? []) if (!opts.includes(val)) opts.push(val)
+    }
     return opts
   }
+  const slicerCount = (v: VisualDto) => slicerSelectedCount(slicerChoices(v), slicerStateOf(v.name))
+  const dropdownLabel = (v: VisualDto) =>
+    slicerOptionLabel(slicerDropdownSummary(slicerChoices(v), slicerStateOf(v.name)))
   async function toggleSlicer(v: VisualDto, opt: string, checked: boolean) {
-    const before = slicerValue[v.name] ?? []
+    const beforeValues = slicerValue[v.name] ?? []
+    const beforeInverted = !!slicerInverted[v.name]
+    // Convert through the checked list: toggling an inverted slicer
+    // sends the explicit checked set, never the excluded set flipped.
+    const before = slicerCheckedValues(slicerChoices(v), slicerStateOf(v.name))
     const next = toggleMultiValue(before, opt, checked)
     slicerValue = { ...slicerValue, [v.name]: next }
+    slicerInverted = { ...slicerInverted, [v.name]: false }
     const ok = await runSlicer(v, () =>
       !next.length
         ? backend.clearSelections(report.id, page.id, v.name)
         : backend.setSlicer(report.id, page.id, v.name, next.map(slicerWireValue)),
     )
-    if (!ok) slicerValue = { ...slicerValue, [v.name]: before }
+    if (!ok) {
+      slicerValue = { ...slicerValue, [v.name]: beforeValues }
+      slicerInverted = { ...slicerInverted, [v.name]: beforeInverted }
+    }
   }
   async function clearSlicer(v: VisualDto) {
     const before = slicerValue[v.name] ?? []
+    const beforeInverted = !!slicerInverted[v.name]
     slicerValue = { ...slicerValue, [v.name]: [] }
+    slicerInverted = { ...slicerInverted, [v.name]: false }
     const ok = await runSlicer(v, () => backend.clearSelections(report.id, page.id, v.name))
-    if (!ok) slicerValue = { ...slicerValue, [v.name]: before }
+    if (!ok) {
+      slicerValue = { ...slicerValue, [v.name]: before }
+      slicerInverted = { ...slicerInverted, [v.name]: beforeInverted }
+    }
   }
 
   // Range slicers (Between/Before/After/Single): dual-thumb slider plus
@@ -388,9 +449,11 @@
       appliedSlicer = { ...appliedSlicer, [v.name]: low !== null || high !== null }
   }
   async function clearRange(v: VisualDto) {
-    rangeDraft = { ...rangeDraft, [v.name]: { low: '', high: '' } }
-    if (await runSlicer(v, () => backend.setRange(report.id, page.id, v.name, null, null)))
+    if (await runSlicer(v, () => backend.setRange(report.id, page.id, v.name, null, null))) {
+      rangeDraft = { ...rangeDraft, [v.name]: { low: '', high: '' } }
+      dirtyDraft = { ...dirtyDraft, [v.name]: false }
       appliedSlicer = { ...appliedSlicer, [v.name]: false }
+    }
   }
 
   // Relative-date slicers: anchor + duration + period (canvas.setRelativeDate).
@@ -407,8 +470,15 @@
     )) appliedSlicer = { ...appliedSlicer, [v.name]: true }
   }
   async function clearRelative(v: VisualDto) {
-    if (await runSlicer(v, () => backend.setRelativeDate(report.id, page.id, v.name, null)))
+    if (await runSlicer(v, () => backend.setRelativeDate(report.id, page.id, v.name, null))) {
+      // Back to the unset default and clean, so the next hydrate (the
+      // saved props, inactive) can adopt instead of the cleared
+      // setting sticking on screen.
+      const { [v.name]: _gone, ...rest } = relativeDraft
+      relativeDraft = rest
+      dirtyDraft = { ...dirtyDraft, [v.name]: false }
       appliedSlicer = { ...appliedSlicer, [v.name]: false }
+    }
   }
 
   // Cross-highlight: click a bar/slice, the engine cross-filters the page
@@ -421,17 +491,34 @@
   // indices dimmed unrelated bars and left a stale "Clear cross-filter".
   let crossPageKey = ''
   $effect(() => {
-    const key = `${report.id}|${page.id}`
+    // Document id included: report/page ids repeat across documents,
+    // and every map below is keyed by visual name alone. Reset ALL of
+    // them: options/drafts/errors left behind showed the previous
+    // document's Sales/Date labels in the next document.
+    const key = slicerStateKey(docId, report.id, page.id)
     if (key !== crossPageKey) {
       crossPageKey = key
       selected = {}
       slicerValue = seedSlicerValues()
+      slicerInverted = Object.fromEntries(
+        Object.entries(seedSlicerStates()).map(([n, st]) => [n, st.inverted]),
+      )
+      slicerOptions = {}
+      pointOptions = {}
+      pointFetched.clear()
       rangeInfo = {}
+      rangeIsDate = {}
       relativeKnown = {}
       rangeDraft = {}
+      relativeDraft = {}
+      dirtyDraft = {}
       appliedSlicer = {}
       locallyChanged.clear()
       optionsLoaded = {}
+      optionsError = {}
+      slicerError = null
+      busySlicer = null
+      openDropdown = null
       hydrating = true
     }
   })
@@ -505,8 +592,14 @@
     ].includes(v.visualType)
 </script>
 
+<svelte:window
+  onclick={(e) => {
+    if (openDropdown && !(e.target as HTMLElement).closest('[data-slicer-dropdown]')) openDropdown = null
+  }}
+  onkeydown={(e) => { if (e.key === 'Escape') openDropdown = null }}
+/>
 <div class="dashboard" bind:this={dashboardEl} bind:clientWidth={surfaceW} bind:clientHeight={surfaceH} aria-busy={hydrating || busySlicer !== null}>
-  <header>
+  <header bind:clientHeight={headerH}>
     <h1>{title}</h1>
     <span class="page-name">{page.displayName}</span>
     {#if hasCross}
@@ -526,8 +619,10 @@
       <section
         class="card"
         class:slicer-card={isSlicer(v)}
+        class:dropdown-open={openDropdown === v.name}
         class:slicer-short={isSlicer(v) && slicerShort(v)}
         class:slicer-narrow={isSlicer(v) && !stacked && v.position.width * scale < 250}
+        class:slicer-dropdown-open={openDropdown === v.name}
         class:header-card={isHeaderText(v)}
         class:stacked-card={stacked}
         style={stacked
@@ -609,7 +704,7 @@
                    instead of growing over the KPI row below it. -->
               <div class="slicer range-slicer relative-slicer">
                 <div class="slicer-head">
-                  <span class="slicer-title">{v.title ?? v.fields[0]?.displayName ?? 'Date'} (relative)</span>
+                  <span class="slicer-title">{v.title ?? v.fields[0]?.displayName ?? 'Date'} (relative){appliedSlicer[v.name] ? '' : ' · not applied'}</span>
                 </div>
                 <div class="relative-controls">
                   <select aria-label="Relative anchor" value={d.anchor}
@@ -618,7 +713,7 @@
                     <option value="next">Next</option>
                     <option value="this">This</option>
                   </select>
-                  <input type="number" min="1" aria-label="Duration" value={d.duration}
+                  <input type="number" min="1" aria-label="Duration" value={d.duration > 0 ? d.duration : ''} placeholder={String(DEFAULT_RELATIVE_DURATION)}
                     oninput={(e) => { dirtyDraft = { ...dirtyDraft, [v.name]: true }; relativeDraft = { ...relativeDraft, [v.name]: { ...d, duration: Number((e.target as HTMLInputElement).value) } } }} />
                   <select aria-label="Period" value={d.period}
                     onchange={(e) => { dirtyDraft = { ...dirtyDraft, [v.name]: true }; relativeDraft = { ...relativeDraft, [v.name]: { ...d, period: (e.target as HTMLSelectElement).value } } }}>
@@ -642,9 +737,54 @@
             {:else}
               <div class="slicer">
                 <div class="slicer-head">
-                  <span class="slicer-title" title={`${v.title ?? v.fields[0]?.displayName ?? 'Filter'}${(slicerValue[v.name]?.length ?? 0) > 0 ? ` (${slicerValue[v.name].length} selected)` : ''}`}>{v.title ?? v.fields[0]?.displayName ?? 'Filter'}{(slicerValue[v.name]?.length ?? 0) > 0 ? ` (${slicerValue[v.name].length} selected)` : ''}</span>
-                  <button type="button" class="slicer-clear" disabled={(slicerValue[v.name]?.length ?? 0) === 0} title="Remove every selection in this slicer" onclick={() => void clearSlicer(v)} aria-label="Clear all"><span class="clear-long">Clear all</span><span class="clear-short">Clear</span></button>
+                  <span class="slicer-title" title={`${v.title ?? v.fields[0]?.displayName ?? 'Filter'}${slicerCount(v) > 0 ? ` (${slicerCount(v)} selected)` : ''}`}>{v.title ?? v.fields[0]?.displayName ?? 'Filter'}{slicerCount(v) > 0 ? ` (${slicerCount(v)} selected)` : ''}</span>
+                  <button type="button" class="slicer-clear" disabled={slicerCount(v) === 0 && !slicerInverted[v.name]} title="Remove every selection in this slicer" onclick={() => void clearSlicer(v)} aria-label="Clear all"><span class="clear-long">Clear all</span><span class="clear-short">Clear</span></button>
                 </div>
+                {#if isDropdownMode(v.slicerMode)}
+                  <!-- Style = Dropdown: a real shadcn dropdown — bordered
+                       trigger with chevron, popover panel, multi-select
+                       checkbox rows. Not filter pills. -->
+                  <div class="slicer-dropdown" data-slicer-dropdown>
+                    <button
+                      type="button"
+                      class="dropdown-trigger dropdown-btn"
+                      aria-haspopup="listbox"
+                      aria-expanded={openDropdown === v.name}
+                      aria-label={v.title ?? v.fields[0]?.displayName ?? 'Filter'}
+                      onclick={() => (openDropdown = openDropdown === v.name ? null : v.name)}
+                    >
+                      <span class="dropdown-value" class:is-all={dropdownLabel(v) === 'All'}>{dropdownLabel(v)}</span>
+                      <svg class="dropdown-chevron" class:open={openDropdown === v.name} width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                    </button>
+                    {#if openDropdown === v.name}
+                      <div class="dropdown-popover" role="listbox" aria-multiselectable="true" aria-label={v.title ?? v.fields[0]?.displayName ?? 'Filter'}>
+                        {#each slicerChoices(v) as opt (opt)}
+                          <label class="dropdown-item" class:checked={slicerChecked(v, opt)}>
+                            <input
+                              type="checkbox"
+                              checked={slicerChecked(v, opt)}
+                              onchange={(e) => void toggleSlicer(v, opt, (e.target as HTMLInputElement).checked)}
+                            />
+                            <span class="dropdown-checkbox" aria-hidden="true">
+                              {#if slicerChecked(v, opt)}
+                                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+                              {/if}
+                            </span>
+                            <span class="dropdown-item-label" title={opt}>{slicerOptionLabel(opt)}</span>
+                          </label>
+                        {:else}
+                          {#if !boardLoading && (optionsError[v.name] || optionsLoaded[v.name])}
+                            <span class="slicer-empty dropdown-empty">{optionsError[v.name] ? `Values could not load: ${optionsError[v.name]}` : 'No values'}</span>
+                          {/if}
+                        {/each}
+                        <div class="dropdown-footer">
+                          <span>{slicerCount(v)} selected</span>
+                          <button type="button" class="dropdown-clear" disabled={slicerCount(v) === 0 && !slicerInverted[v.name]} onclick={() => void clearSlicer(v)}>Clear all</button>
+                        </div>
+                      </div>
+                    {/if}
+                  </div>
+                {:else}
                 <div class="slicer-options" role="group" aria-label={v.title ?? v.fields[0]?.displayName ?? 'Filter'}>
                   {#each slicerChoices(v) as opt (opt)}
                     <label class="slicer-option" class:checked={slicerChecked(v, opt)}>
@@ -664,6 +804,7 @@
                     {/if}
                   {/each}
                 </div>
+                {/if}
               </div>
             {/if}
           {:else if isText(v)}
@@ -716,7 +857,7 @@
     --border: #e4e4e7; --input: #e4e4e7; --ring: #a1a1aa;
     --primary: #18181b; --primary-foreground: #fafafa;
     --accent: #f4f4f5; --accent-foreground: #18181b;
-    padding: 18px 22px 28px; background: linear-gradient(180deg, #eef3f9, #f7fafc); height: 100%; min-height: 0; overflow-y: auto; overflow-x: auto; box-sizing: border-box; }
+    padding: 18px 22px 28px; background: linear-gradient(180deg, #eef3f9, #f7fafc); height: 100%; min-height: 0; overflow-y: auto; overflow-x: auto; scrollbar-gutter: stable; box-sizing: border-box; }
   header { display: flex; align-items: baseline; gap: 14px; margin-bottom: 14px; flex-wrap: wrap; }
   h1 { margin: 0; font-size: 28px; color: #0f3556; letter-spacing: -0.02em; }
   .page-name { color: #5b7186; font-size: 13px; }
@@ -741,7 +882,7 @@
      scroll clipped over the header band. Grow to a readable width;
      the board is centred with surface margin, so the card stays on
      screen, and z-index keeps it above the band it overlaps. */
-  .card.slicer-card { z-index: 3; padding: calc(6px * var(--slicer-scale, 1)) calc(8px * var(--slicer-scale, 1)); min-width: 0; }
+  .card.slicer-card { overflow: visible; z-index: 3; padding: calc(6px * var(--slicer-scale, 1)) calc(8px * var(--slicer-scale, 1)); min-width: 0; }
   .card.slicer-card.stacked-card { height: auto; }
   /* Page header textbox sits on the report's dark header shape in
      fidelity; render the band dark with white text, not white-on-white. */
@@ -774,10 +915,67 @@
   .slicer-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: calc(9.5px * var(--slicer-scale, 1)); letter-spacing: 0; }
   .slicer-clear { box-sizing: border-box; white-space: nowrap; border: 1px solid var(--input); background: var(--background); color: var(--foreground); border-radius: 6px; padding: calc(2px * var(--slicer-scale, 1)) calc(8px * var(--slicer-scale, 1)); font-size: calc(11px * var(--slicer-scale, 1)); font-weight: 600; cursor: pointer; flex: none; }
   .slicer-clear:disabled { opacity: .55; cursor: default; }
+  /* Dropdown slicer (shadcn): trigger, chevron, popover, checkbox rows. */
+  .card.slicer-dropdown-open { z-index: 40; }
+  .slicer-dropdown { position: relative; flex: none; min-width: 0; }
+  .dropdown-trigger { box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; height: calc(32px * var(--slicer-scale, 1)); padding: calc(4px * var(--slicer-scale, 1)) calc(10px * var(--slicer-scale, 1)); border: 1px solid var(--input); border-radius: 6px; background: var(--background); color: var(--foreground); font-size: calc(12.5px * var(--slicer-scale, 1)); font-weight: 500; cursor: pointer; box-shadow: 0 1px 2px rgba(0,0,0,.05); text-transform: none; letter-spacing: 0; }
+  .dropdown-trigger:hover { background: var(--accent); color: var(--accent-foreground); }
+  .dropdown-trigger:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+  .dropdown-value { flex: 1; min-width: 0; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .dropdown-value.is-all { color: var(--muted-foreground); }
+  .dropdown-chevron { flex: none; opacity: .55; transition: transform .15s; }
+  .dropdown-chevron.open { transform: rotate(180deg); }
+  .dropdown-popover { position: absolute; top: calc(100% + 4px); left: 0; z-index: 50; box-sizing: border-box; min-width: 100%; width: max-content; max-width: min(280px, 90vw); max-height: 240px; overflow-y: auto; padding: 4px; border: 1px solid var(--border); border-radius: 8px; background: var(--background); color: var(--foreground); box-shadow: 0 10px 15px -3px rgba(0,0,0,.12), 0 4px 6px -4px rgba(0,0,0,.12); text-transform: none; letter-spacing: 0; }
+  .dropdown-item { position: relative; display: flex; align-items: center; gap: 8px; padding: calc(5px * var(--slicer-scale, 1)) calc(8px * var(--slicer-scale, 1)); border-radius: 6px; font-size: calc(12.5px * var(--slicer-scale, 1)); font-weight: 500; cursor: pointer; white-space: nowrap; }
+  .dropdown-item:hover { background: var(--accent); color: var(--accent-foreground); }
+  .dropdown-item input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+  .dropdown-item:has(input:focus-visible) { outline: 2px solid var(--ring); outline-offset: -2px; }
+  .dropdown-checkbox { box-sizing: border-box; flex: none; display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; border: 1px solid var(--primary); border-radius: 4px; background: var(--background); color: var(--primary-foreground); }
+  .dropdown-item.checked .dropdown-checkbox { background: var(--primary); }
+  .dropdown-item-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .dropdown-empty { display: block; padding: 6px 8px; }
+  .dropdown-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 4px; padding: 6px 8px 2px; border-top: 1px solid var(--border); font-size: 11.5px; font-weight: 500; color: var(--muted-foreground); }
+  .dropdown-clear { border: 0; background: none; padding: 0; font-size: 11.5px; font-weight: 600; color: var(--foreground); cursor: pointer; }
+  .dropdown-clear:disabled { opacity: .45; cursor: default; }
   /* Data-point buttons: available to keyboard/AT, visible on focus. */
   .point-buttons { position: absolute; left: 4px; bottom: 4px; display: flex; flex-wrap: wrap; gap: 4px; max-width: calc(100% - 8px); }
   .point-btn { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 1px solid #f0b27a; background: #fff4e8; color: #9a4a00; border-radius: 999px; padding: 2px 10px; font-size: 11px; cursor: pointer; }
   .point-btn:focus-visible { position: static; width: auto; height: auto; clip-path: none; }
+  .card.dropdown-open { overflow: visible; z-index: 30; }
+  .dropdown-wrap { position: relative; }
+  .dropdown-btn {
+    box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    width: 100%; height: calc(32px * var(--slicer-scale, 1)); padding: 0 calc(10px * var(--slicer-scale, 1));
+    border: 1px solid var(--input); border-radius: 6px; background: var(--background);
+    color: var(--foreground); font-size: calc(12.5px * var(--slicer-scale, 1)); font-weight: 500;
+    box-shadow: 0 1px 2px rgba(0,0,0,.05); cursor: pointer; text-align: left;
+  }
+  .dropdown-btn:hover { background: var(--accent); }
+  .dropdown-btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+  .dropdown-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dropdown-chevron { flex: none; color: var(--muted-foreground); transition: transform .15s; }
+  .dropdown-chevron.open { transform: rotate(180deg); }
+  .dropdown-popover {
+    position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 40;
+    max-height: 240px; overflow-y: auto; padding: 4px;
+    border: 1px solid var(--border); border-radius: 8px; background: var(--background);
+    box-shadow: 0 10px 24px rgba(0,0,0,.16), 0 2px 6px rgba(0,0,0,.08);
+  }
+  .dropdown-item {
+    display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px;
+    font-size: calc(12.5px * var(--slicer-scale, 1)); font-weight: 500; color: var(--foreground);
+    cursor: pointer; text-transform: none; letter-spacing: 0;
+  }
+  .dropdown-item:hover { background: var(--accent); }
+  .dropdown-item input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+  .dropdown-check {
+    box-sizing: border-box; display: grid; place-items: center; flex: none;
+    width: 16px; height: 16px; border: 1px solid var(--input); border-radius: 4px;
+    background: var(--background); color: var(--primary-foreground); font-size: 11px; line-height: 1;
+  }
+  .dropdown-item.checked .dropdown-check { background: var(--primary); border-color: var(--primary); }
+  .dropdown-item:has(input:focus-visible) { outline: 2px solid var(--ring); outline-offset: -1px; }
+  .dropdown-item span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .slicer-empty { font-size: calc(12px * var(--slicer-scale, 1)); font-weight: 500; text-transform: none; letter-spacing: 0; }
   .slicer select, .range-row input, .range-row select, .relative-controls select, .relative-controls input { box-sizing: border-box; height: calc(32px * var(--slicer-scale, 1)); padding: calc(4px * var(--slicer-scale, 1)) calc(8px * var(--slicer-scale, 1)); border: 1px solid var(--input); border-radius: 6px; background: var(--background); font-size: calc(12.5px * var(--slicer-scale, 1)); color: var(--foreground); min-width: 0; box-shadow: 0 1px 2px rgba(0,0,0,.05); }
   .slicer select:focus-visible, .range-row input:focus-visible, .relative-controls select:focus-visible, .relative-controls input:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
