@@ -17,6 +17,29 @@ Desktop, no Windows VM, no sign-in.
   CLI, a JSON-RPC server and an MCP server for AI agents all run the same
   code.
 
+## Screenshots
+
+![PowerBIN tour: dashboard, editor and globe chart](docs/images/powerbin-tour.gif)
+
+**Published dashboard** — the bundled Acme Outfitters sample in view mode,
+with slicers, KPI cards and animated charts.
+**Dashboard terbit** — contoh Acme Outfitters dalam mode lihat, dengan
+slicer, kartu KPI dan chart beranimasi.
+
+![Acme Outfitters dashboard in PowerBIN view mode](docs/images/powerbin-dashboard.png)
+
+**Report editor** — ribbon, Filters, Visualizations and Data panes around
+the canvas.
+**Editor laporan** — ribbon, panel Filters, Visualizations dan Data di
+sekeliling kanvas.
+
+![PowerBIN report editor with Filters, Visualizations and Data panes](docs/images/powerbin-editor.png)
+
+**Globe chart** — plain country names, pins and the Facing Viewer panel.
+**Chart globe** — nama negara polos, pin dan panel Facing Viewer.
+
+![PowerBIN globe chart with country labels and Facing Viewer panel](docs/images/powerbin-globe.png)
+
 ## Get started
 
 Needs Rust ([rustup](https://rustup.rs)) for the CLI and the app, and

@@ -7,6 +7,20 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 
 ## 2026-12-28
 
+### README screenshots and tour GIF
+- **What**: the README had no product image beyond the logo. Added real
+  captures under `docs/images/`: the published Acme Outfitters dashboard
+  in view mode (live instance, browser chrome and toast cropped out),
+  the report editor with Filters/Visualizations/Data panes, and the
+  globe chart with plain country names and the Facing Viewer panel.
+  `powerbin-tour.gif` (960x540, 12 frames) crossfades the same three
+  captures. Captions in the README are English and Indonesian; no
+  existing README content was removed.
+- **Numbers**: dashboard 1873x783 (181 KB), editor 1440x862 (242 KB),
+  globe 1330x420 (144 KB), GIF 1.56 MB.
+- **Open**: editor and globe captures predate round eleven/twelve;
+  refresh them from the live instance once it runs the merged build.
+
 ### Round-twelve area B: column pill, slicer scale, focus overlap, identity (live 73e51c0)
 - **What**: bar marks were rects with all-corner radius (island
   `min(barWidth/2, 8)`, SVG `rx=4`), so columns floated as pills
