@@ -404,7 +404,21 @@ fn render_interactive_visual(
     ctx: &VisualCtx<'_>,
     vs: Option<&VisualViewState>,
     grids: Option<(&VisualCache, u64)>,
+    page_height: f64,
 ) -> CachedVisual {
+    // The dropdown popup flips above its box near the page bottom.
+    let owned;
+    let vs = match vs {
+        Some(v) if v.slicer.page_height != page_height => {
+            owned = {
+                let mut v = v.clone();
+                v.slicer.page_height = page_height;
+                v
+            };
+            Some(&owned)
+        }
+        other => other,
+    };
     if let Some((cache, base)) = grids
         && let Some(out) = render_prepared_grid(ctx, vs, cache, base)
     {
@@ -522,15 +536,15 @@ fn render_page_data(
                             }
                             None => cache.insert(
                                 key,
-                                render_interactive_visual(&ctx, vs, Some((cache, base))),
+                                render_interactive_visual(&ctx, vs, Some((cache, base)), page.height),
                             ),
                         },
                         None => {
                             cache.note_uncacheable();
-                            Arc::new(render_interactive_visual(&ctx, vs, None))
+                            Arc::new(render_interactive_visual(&ctx, vs, None, page.height))
                         }
                     },
-                    None => Arc::new(render_interactive_visual(&ctx, vs, None)),
+                    None => Arc::new(render_interactive_visual(&ctx, vs, None, page.height)),
                 };
                 if let Some(info) = &rendered.interaction {
                     interactions.push(info.clone());

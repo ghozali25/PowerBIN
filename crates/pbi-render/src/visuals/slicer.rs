@@ -150,6 +150,14 @@ pub struct SlicerOptions {
     pub search: String,
     /// Scroll offset of the list / popup rows (page units; clamped).
     pub scroll: f64,
+    /// Page height (page units) for flipping the dropdown popup above
+    /// its box near the page bottom; 0 = unknown (always below).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub page_height: f64,
+}
+
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
 }
 
 /// Rectangles of a slicer (page units) for the interactive canvas.
@@ -671,6 +679,7 @@ impl Slicer {
                 dv,
                 mode_text.as_deref().unwrap_or("between"),
                 first_meta.and_then(|m| m.data_type.as_ref()),
+                first_meta.and_then(|m| m.format_string.as_deref()),
             )
         });
         let relative = (mode == SlicerMode::Relative).then(|| {
@@ -865,12 +874,19 @@ impl Slicer {
         } else {
             0.0
         };
-        Rect::new(
-            b.x,
-            b.bottom() + 2.0,
-            b.width,
-            rows_h + search_h + 2.0 + 8.0,
-        )
+        let height = rows_h + search_h + 2.0 + 8.0;
+        // Flip above the box when below would run past the page bottom
+        // (the popup clipped at the page edge and read as stuck in the
+        // wrong place); clamp inside the page when neither side fits.
+        let below = b.bottom() + 2.0;
+        let y = if opts.page_height <= 0.0 || below + height <= opts.page_height {
+            below
+        } else if b.y - height - 2.0 >= 0.0 {
+            b.y - height - 2.0
+        } else {
+            (opts.page_height - height).max(0.0)
+        };
+        Rect::new(b.x, y, b.width, height)
     }
 
     fn shows_select_all(&self, opts: &SlicerOptions) -> bool {
@@ -1316,6 +1332,7 @@ fn range_spec(
     dv: Option<&DataView>,
     mode: &str,
     data_type: Option<&pbi_model::DataType>,
+    format_string: Option<&str>,
 ) -> RangeSpec {
     let cells: Vec<&CellValue> = dv
         .and_then(|d| d.categorical.as_ref())
@@ -1339,7 +1356,10 @@ fn range_spec(
         .shown_selection(&ctx.visual.name)
         .and_then(|s| s.condition.as_ref());
     let (mut lo, mut hi) = condition.map_or((None, None), |c| condition_bounds(c, data_type));
-    let is_date = data_type == Some(&pbi_model::DataType::DateTime);
+    // Excel-imported dates keep a numeric type with a date format; their
+    // OADate serials (43981) must still render as dates, not numbers.
+    let is_date = data_type == Some(&pbi_model::DataType::DateTime)
+        || format_string.is_some_and(is_date_format);
     let integer = data_type == Some(&pbi_model::DataType::Int64);
     let single = mode == "single";
     let show_low = mode != "before";
@@ -1374,12 +1394,20 @@ fn range_spec(
         .then(|| value_step(numeric.iter().map(|(n, _)| *n)))
         .flatten();
     let text_of = |v: f64| {
-        numeric
+        let formatted = numeric
             .iter()
             .min_by(|a, b| (a.0 - v).abs().total_cmp(&(b.0 - v).abs()))
             .filter(|(n, _)| (n - v).abs() < 1e-9)
-            .map(|(_, c)| c.formatted.clone())
-            .unwrap_or_else(|| plain_number(v))
+            .map(|(_, c)| c.formatted.clone());
+        if is_date {
+            // A serial formatted as a plain number is not a date label.
+            match formatted {
+                Some(f) if f.chars().any(|c| c == '/' || c == '-') && parse_date_label(&f) => f,
+                _ => oa_date_label(v),
+            }
+        } else {
+            formatted.unwrap_or_else(|| plain_number(v))
+        }
     };
     let span = max - min;
     let pos = |v: f64| if span > 0.0 { (v - min) / span } else { 0.0 };
@@ -1413,6 +1441,61 @@ fn value_step(values: impl Iterator<Item = f64>) -> Option<f64> {
             _ => None,
         })
         .min_by(f64::total_cmp)
+}
+
+/// Whether a column format string is a date/time format (`yyyy-mm-dd`,
+/// `m/d/yyyy`, `Short Date`, …); quoted literals are ignored and plain
+/// numeric formats never match. Mirrors `isDateFormatString` in the app.
+pub fn is_date_format(format: &str) -> bool {
+    let mut f = String::new();
+    let mut quoted = false;
+    for c in format.chars() {
+        match c {
+            '"' => quoted = !quoted,
+            _ if !quoted => f.push(c.to_ascii_lowercase()),
+            _ => {}
+        }
+    }
+    let f = f.trim();
+    if f.is_empty() {
+        return false;
+    }
+    if ["short date", "long date", "general date", "short time", "long time"]
+        .iter()
+        .any(|named| f.contains(named))
+    {
+        return true;
+    }
+    if f.contains("yy") || f.contains('d') || f.contains("mmm") {
+        return true;
+    }
+    // m/d, mm-dd style: an m next to a date separator.
+    let b = f.as_bytes();
+    b.windows(3).any(|w| {
+        (w[0] == b'm' && matches!(w[1], b'/' | b'.' | b'-') && matches!(w[2], b'd' | b'm' | b'y'))
+            || (matches!(w[0], b'd' | b'y') && matches!(w[1], b'/' | b'.' | b'-') && w[2] == b'm')
+    })
+}
+
+/// Whether `f` already reads as a date label (`6/1/2020`, `2020-06-01`).
+fn parse_date_label(f: &str) -> bool {
+    f.chars().filter(|c| c.is_ascii_digit()).count() >= 6
+}
+
+/// `m/d/yyyy` of an OADate day number (days since 1899-12-30).
+fn oa_date_label(days: f64) -> String {
+    // Civil-from-days (Howard Hinnant), epoch shifted to 1899-12-30.
+    let z = days.floor() as i64 + 719_468 - 25_569;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    format!("{m}/{d}/{y}")
 }
 
 /// `1234.5` → `1234.5`, `3.0` → `3`.
@@ -1562,5 +1645,12 @@ mod tests {
         assert!(h + gap + HANDLE_RADIUS <= 30.0, "h={h} gap={gap}");
         assert_eq!(plain_number(3.0), "3");
         assert_eq!(plain_number(2.25), "2.25");
+        // Serial 43981 is a date, never box text.
+        assert_eq!(oa_date_label(43981.0), "5/30/2020");
+        assert!(is_date_format("yyyy-mm-dd"));
+        assert!(is_date_format("m/d/yyyy"));
+        assert!(is_date_format("Short Date"));
+        assert!(!is_date_format("#,##0"));
+        assert!(!is_date_format("0.00%"));
     }
 }
