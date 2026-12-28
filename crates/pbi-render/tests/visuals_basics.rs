@@ -16,7 +16,8 @@ use pbi_render::dataview::{
 use pbi_render::images::{ImageResource, ImageSource, decode_image};
 use pbi_render::layout::{FrameOptions, PageLayout, render_page_with};
 use pbi_render::query::{
-    FOCUS_MARGIN, FOCUS_TOP_MARGIN, FocusState, InteractionState, VisualQueryError, apply_bookmark, data_table_name,
+    FOCUS_MARGIN, FOCUS_TOP_MARGIN, FocusState, InteractionState, VisualQueryError, apply_bookmark,
+    data_table_name,
 };
 use pbi_render::scene::{
     Color, Group, HitId, HitKind, Node, PathNode, Rect, Scene, TextAnchor, TextNode,
