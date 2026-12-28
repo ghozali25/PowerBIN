@@ -2880,7 +2880,14 @@ fn bound_date(b: &RangeBound) -> Option<chrono::NaiveDate> {
 fn bound_number(b: &RangeBound) -> Option<f64> {
     match b {
         RangeBound::Number(n) => Some(*n),
-        RangeBound::Text(t) => t.trim().parse().ok(),
+        // An ISO date bound for a numeric column with a date format
+        // (Excel serials): the OADate day number, so picking a date in
+        // the date input applies instead of erroring as "not a number".
+        RangeBound::Text(t) => t.trim().parse().ok().or_else(|| {
+            let day = chrono::NaiveDate::parse_from_str(t.trim().get(..10)?, "%Y-%m-%d").ok()?;
+            let epoch = chrono::NaiveDate::from_ymd_opt(1899, 12, 30)?;
+            Some(day.signed_duration_since(epoch).num_days() as f64)
+        }),
     }
     .filter(|n: &f64| n.is_finite())
 }
