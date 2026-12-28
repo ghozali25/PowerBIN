@@ -5,7 +5,7 @@
    Each renderer fills its parent; labels stay inside via chart margins. */
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { compactValue } from "../lib/displayValue";
-import { countryName, detectGeo, geoCoverage, geoFallbackRows, geocodePlace, normalizePlace, parsePlaceLabel, resolveCountry, sphericalCentre, type PlaceCandidate } from "../lib/geo";
+import { countryName, detectGeo, geoCoverage, geoFallbackRows, geocodePlace, normalizePlace, parsePlaceLabel, quantileBuckets, resolveCountry, sphericalCentre, type PlaceCandidate, type QuantileBucket } from "../lib/geo";
 import { clearVisualProblems, reportVisualProblems, visualFallbackProblems, type VisualFallback } from "../lib/problems";
 import { BarChart } from "./bklit-src/charts/bar-chart";
 import { Bar } from "./bklit-src/charts/bar";
@@ -102,8 +102,9 @@ export interface Data {
 const PAL = ["var(--chart-1)", "var(--chart-2)", "var(--chart-3)", "var(--chart-4)", "var(--chart-5)", "var(--chart-1)", "var(--chart-2)", "var(--chart-3)", "var(--chart-4)", "var(--chart-5)"];
 const INK = "var(--chart-foreground)";
 /* Land with no data: slate, not near-white — #e4e4e7 on the pale
-   ocean read as a blank white globe. */
-const NO_DATA = "#cbd5e1";
+   ocean read as a blank white globe. #cbd5e1 still washed out at
+   default visual size under the hatch; one step darker. */
+const NO_DATA = "#b6c2d2";
 
 const compact = compactValue;
 const signed = (v: number) => (v > 0 ? "+" : v < 0 ? "-" : "") + compact(Math.abs(v));
@@ -1444,18 +1445,12 @@ function destValues(d: Data) {
   return vals;
 }
 
-/** 5 quantile buckets over destination values (bklit analytics scale). */
+/** Quantile buckets over destination values (bklit analytics
+ * scale), degenerate-proof via geo.ts: duplicate thresholds
+ * collapse and a single distinct value is one dark bucket, not
+ * five identical legend rows in the lightest colour. */
 function quantileScale(vals: Record<string, number>, ramp: string[]) {
-  const sorted = [...new Set(Object.values(vals))].sort((a, b) => a - b);
-  const q = (p: number) =>
-    sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))] : 0;
-  const thresholds = [q(0.2), q(0.4), q(0.6), q(0.8)];
-  const bucketOf = (v: number) => {
-    let i = 0;
-    while (i < 4 && v > thresholds[i]) i++;
-    return i;
-  };
-  return { thresholds, bucketOf, colorOf: (v: number) => ramp[bucketOf(v)] };
+  return quantileBuckets(Object.values(vals), ramp);
 }
 
 function featureCode(f: any): string {
@@ -1518,8 +1513,8 @@ function topMarkers(geo: any, d: Data, vals: Record<string, number>, limit: numb
     });
 }
 
-function QuantileLegend({ ramp, thresholds, hatch, inline, format = compact }: {
-  ramp: string[]; thresholds: number[]; hatch?: boolean; inline?: boolean;
+function QuantileLegend({ buckets, hatch, inline, format = compact }: {
+  buckets: QuantileBucket[]; hatch?: boolean; inline?: boolean;
   format?: (v: number) => string;
 }) {
   return (
@@ -1536,14 +1531,13 @@ function QuantileLegend({ ramp, thresholds, hatch, inline, format = compact }: {
       background: "color-mix(in oklch, var(--background) 82%, transparent)",
       borderRadius: 8, padding: "6px 8px",
     }}>
-      {ramp.map((color, i) => {
-        const lo = i ? thresholds[i - 1] : 0;
-        const hi = i < 4 ? thresholds[i] : null;
-        const text = i === 0 && hi !== null ? `≤ ${format(hi)}`
-          : hi !== null ? `${format(lo)} – ${format(hi)}`
-          : `${format(lo)}+`;
+      {buckets.map(({ color, lo, hi }) => {
+        const text = lo !== null && lo === hi ? format(lo)
+          : lo === null && hi !== null ? `≤ ${format(hi)}`
+          : hi !== null && lo !== null ? `${format(lo)} – ${format(hi)}`
+          : lo !== null ? `${format(lo)}+` : "";
         return (
-          <span key={color} style={{ display: "flex", alignItems: "center", gap: 6, whiteSpace: "nowrap" }}>
+          <span key={color + text} style={{ display: "flex", alignItems: "center", gap: 6, whiteSpace: "nowrap" }}>
             <i style={{ width: 12, height: 9, borderRadius: 2, display: "inline-block", flex: "none",
               background: hatch
                 ? `repeating-linear-gradient(45deg, rgba(23,63,95,.6) 0 1.5px, transparent 1.5px 5px), ${color}`
@@ -1555,7 +1549,7 @@ function QuantileLegend({ ramp, thresholds, hatch, inline, format = compact }: {
       <span style={{ display: "flex", alignItems: "center", gap: 6, whiteSpace: "nowrap" }}>
         <i style={{
           width: 12, height: 9, borderRadius: 2, display: "inline-block", flex: "none",
-          background: "repeating-linear-gradient(45deg, #a1a1aa 0 1px, #e4e4e7 1px 4px)",
+          background: `repeating-linear-gradient(45deg, #8fa1b5 0 1px, ${NO_DATA} 1px 4px)`,
         }} />
         No data
       </span>
@@ -1772,13 +1766,14 @@ function GlobeFacingPanel({ entries, format, compact }: {
   const [panel, setPanel] = useState<{ title: string; rows: FacingEntry[] } | null>(null);
   const [open, setOpen] = useState(true);
   const openTouched = useRef(false);
-  // Small cards start as a chip so the panel never covers the sphere;
-  // the user can open it, and closing returns to the chip.
+  // Roomy cards (default visual size and up) start with the panel
+  // open showing rows; only truly small cards start as a chip so
+  // the panel never covers the sphere. Starting as a bare chip at
+  // every size read as an empty FACING control with no data.
+  const roomy = width >= 380 && height >= 240;
   useEffect(() => {
-    // Compact cards start as a chip at any height: an open panel
-    // covered most of the sphere (and the pins) on a 305px card.
-    if (!openTouched.current && height > 0) setOpen(!small);
-  }, [height, small]);
+    if (!openTouched.current && height > 0) setOpen(roomy || !small);
+  }, [height, small, roomy]);
   entries = entries.filter((e) => validCoordinates(e.coordinates));
   const last = useRef({ key: "", at: 0 });
   useEffect(() => registerDrawer(({ centre, clipAngle }) => {
@@ -1833,8 +1828,10 @@ function GlobeFacingPanel({ entries, format, compact }: {
           padding: compact ? "2px 7px" : "4px 10px", cursor: "pointer",
           fontSize: compact ? 9 : 10, fontWeight: 700, letterSpacing: ".04em",
           textTransform: "uppercase", color: "var(--chart-label)",
+          maxWidth: "calc(100% - 16px)", whiteSpace: "nowrap",
         }}
-      >Facing viewer</button>
+      >Facing viewer{panel.rows[0]
+        ? ` · ${trunc(panel.rows[0].label, 18)} ${format(panel.rows[0].value)}` : ""}</button>
     );
   }
   return (
@@ -1959,7 +1956,7 @@ function ChoroplethReal({ d, design }: { d: Data; design: string }) {
     agg.forEach((a, code) => { out[code] = a.values[0] ?? 0; });
     return out;
   }, [agg]);
-  const { thresholds, colorOf, bucketOf } = useMemo(() => quantileScale(vals, ramp), [vals, ramp]);
+  const { buckets, colorOf, bucketOf } = useMemo(() => quantileScale(vals, ramp), [vals, ramp]);
   const markers = useMemo(
     () => (geo ? topMarkers(geo, d, vals, 3) : []), [geo, d, vals]);
   const reportRows = d.rows?.length ?? 0;
@@ -2041,7 +2038,7 @@ function ChoroplethReal({ d, design }: { d: Data; design: string }) {
                 color="#a1a1aa" tileBackground={NO_DATA} opacity={0.55} />
               {/* Pattern fill replaces the country fill, so each
                   bucket hatches over its own ramp colour. */}
-              {ramp.map((c, i) => (
+              {buckets.map(({ color: c }, i) => (
                 <PatternPreset key={c} id={`${hatchPatternId}-${i}`} preset="diagonal-up"
                   color="#173f5f" tileBackground={c} opacity={0.55} />
               ))}
@@ -2085,7 +2082,7 @@ function ChoroplethReal({ d, design }: { d: Data; design: string }) {
           <ChoroplethTooltip content={geoTipContent(d, agg)} />
         </ChoroplethChart>
       </div>
-      <QuantileLegend ramp={ramp} thresholds={thresholds} hatch={hatch} inline format={(v: number) => fmtShort(d, 0, v)} />
+      <QuantileLegend buckets={buckets} hatch={hatch} inline format={(v: number) => fmtShort(d, 0, v)} />
       <UnmatchedNote d={d} unmatched={unmatched} />
     </div>
   );
@@ -2097,7 +2094,7 @@ function ChoroplethView({ d, design }: { d: Data; design: string }) {
   const vals = useMemo(() => destValues(d), [d]);
   const ramp = design === "Teal" ? RAMPS.teal : design === "Mono" ? RAMPS.mono : RAMPS.blue;
   const hatch = design === "Hatch";
-  const { thresholds, colorOf, bucketOf } = useMemo(() => quantileScale(vals, ramp), [vals, ramp]);
+  const { buckets, colorOf, bucketOf } = useMemo(() => quantileScale(vals, ramp), [vals, ramp]);
   const markers = useMemo(
     () => (geo ? topMarkers(geo, d, vals, 3) : []), [geo, d, vals]);
   if (error) return <div style={centerNote}>Map data failed to load ({error})</div>;
@@ -2141,7 +2138,7 @@ function ChoroplethView({ d, design }: { d: Data; design: string }) {
           }}
           patterns={<>
             <PatternPreset id="choropleth-nodata" preset="diagonal-up" color="#a1a1aa" tileBackground={NO_DATA} opacity={0.55} />
-            {ramp.map((c, i) => (
+            {buckets.map(({ color: c }, i) => (
               <PatternPreset key={c} id={`choropleth-hatch-${i}`} preset="diagonal-up" color="#173f5f" tileBackground={c} opacity={0.55} />
             ))}
           </>}
@@ -2167,7 +2164,7 @@ function ChoroplethView({ d, design }: { d: Data; design: string }) {
         />
       </ChoroplethChart>
       </div>
-      <QuantileLegend ramp={ramp} thresholds={thresholds} hatch={hatch} inline />
+      <QuantileLegend buckets={buckets} hatch={hatch} inline />
     </div>
   );
 }
@@ -2213,7 +2210,7 @@ function GlobeReal({ d, design, variant = "bklit" }: {
     }
     return out;
   }, [matched, placeRows, geo]);
-  const { thresholds, colorOf } = useMemo(() => quantileScale(vals, ramp), [vals, ramp]);
+  const { buckets, colorOf } = useMemo(() => quantileScale(vals, ramp), [vals, ramp]);
   // Place pins are ink (legend dots match): the lightest quantile
   // bucket (#93c5fd) vanished on the pale land.
   const countryMarkers = useMemo(
@@ -2332,7 +2329,10 @@ function GlobeReal({ d, design, variant = "bklit" }: {
           <GlobeSphere
             fill={glow ? "color-mix(in oklch, #0ea5e9 16%, transparent)"
               : powerba ? "#93c5fd" : "var(--muted, var(--chart-grid))"}
-            fillOpacity={powerba ? 0.75 : 0.55}
+            // Bklit ocean at 0.55 over white washed the whole
+            // sphere out at default visual size (land, hatch and
+            // the lightest bucket all read as blank).
+            fillOpacity={powerba ? 0.75 : 0.95}
             stroke={glow ? "#38bdf8" : undefined}
             strokeWidth={1}
           />
@@ -2470,7 +2470,7 @@ function GlobeReal({ d, design, variant = "bklit" }: {
             <span>{fmtShort(d, 0, placeRows.length ? Math.max(...placeRows.map((r) => Math.abs(r.value)), 0) : Math.max(...Object.values(vals).map(Math.abs), 0))} {seriesName(d, 0)} · darker = more</span>
           </div>
         ) : small ? null : (
-          <QuantileLegend ramp={ramp} thresholds={thresholds} format={(v: number) => fmtShort(d, 0, v)} />
+          <QuantileLegend buckets={buckets} format={(v: number) => fmtShort(d, 0, v)} />
         )}
       </div>
       {small && placeRows.length && !powerba ? (
@@ -2508,7 +2508,7 @@ function GlobeReal({ d, design, variant = "bklit" }: {
           <span>{fmtShort(d, 0, placeRows.length ? Math.max(...placeRows.map((r) => Math.abs(r.value)), 0) : Math.max(...Object.values(vals).map(Math.abs), 0))} {seriesName(d, 0)} · darker = more</span>
         </div>
       ) : small && !placeRows.length ? (
-        <QuantileLegend ramp={ramp} thresholds={thresholds} inline
+        <QuantileLegend buckets={buckets} inline
           format={(v: number) => fmtShort(d, 0, v)} />
       ) : null}
       <UnmatchedNote d={d} unmatched={matched.unmatched.filter(
@@ -2525,7 +2525,7 @@ function GlobeView({ d, design, variant = "bklit" }: {
   const vals = useMemo(() => destValues(d), [d]);
   const ramp = design === "Mono" ? RAMPS.mono : design === "Glow" ? RAMPS.glow : RAMPS.blue;
   const glow = design === "Glow";
-  const { thresholds, colorOf } = useMemo(() => quantileScale(vals, ramp), [vals, ramp]);
+  const { buckets, colorOf } = useMemo(() => quantileScale(vals, ramp), [vals, ramp]);
   const markers = useMemo(
     () => (geo ? topMarkers(geo, d, vals, Number.MAX_SAFE_INTEGER) : []),
     [geo, vals]);
@@ -2556,7 +2556,7 @@ function GlobeView({ d, design, variant = "bklit" }: {
         <GlobeSphere
           fill={glow ? "color-mix(in oklch, #0ea5e9 16%, transparent)"
             : powerba ? "#93c5fd" : "var(--muted, var(--chart-grid))"}
-          fillOpacity={powerba ? 0.75 : 0.55}
+          fillOpacity={powerba ? 0.75 : 0.95}
           stroke={glow ? "#38bdf8" : undefined}
           strokeWidth={1}
         />
@@ -2631,7 +2631,7 @@ function GlobeView({ d, design, variant = "bklit" }: {
           <span>{compact(Math.max(...Object.values(vals).map(Math.abs), 0))} revenue · darker = more</span>
         </div>
       ) : (
-        <QuantileLegend ramp={ramp} thresholds={thresholds} />
+        <QuantileLegend buckets={buckets} />
       )}
     </div>
   );
