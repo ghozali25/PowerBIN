@@ -7,6 +7,49 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 
 ## 2026-12-28
 
+### Round-fifteen merge (areas A-D)
+- **What**: merged r15a (style-scope migration, tooltip series,
+  selection sync), r15b (inverted/pending multi-select persist,
+  second slicer well, shadcn dropdown trigger/popover/checkboxes),
+  r15c (editable filter cards, cross-document leak guards, unstuck
+  Between/Relative, ISO dates, shadcn dropdown) and r15d
+  (matrix/KPI/donut row compression, measured-header fit, canvas
+  fit scroll). Duplicate dropdown implementations from B/C unified
+  on B's inverted-aware branch; merge fix for a duplicated
+  `openDropdown` declaration and a missing brace in
+  `dropdownSummary`.
+- **Numbers**: `npm test` 566/566, `npm run check` 0 errors,
+  `npm run build` ok, `cargo check -p pbi-ops -p pbi-render` ok,
+  rustfmt clean on touched Rust files (two pre-existing local
+  fmt diffs in query/mod.rs + visuals_basics.rs are the known
+  main-vs-local divergence, untouched).
+- **Open**: live PC retest after merge+deploy (king); golden
+  slicer render may shift with ISO date boxes — CI to confirm.
+
+### Round-fifteen area A: style-scope migration, tooltip series, selection sync
+- **What**: `adoptStyleScope` migrates per-visual styles before the
+  scope switches on draft materialisation/Save as (`afterEdit` set
+  the new scope first, so its migration check was dead code and a
+  reload at the draft path reverted to fidelity/default globe);
+  migration no longer overwrites a newer destination pick.
+  `splitTooltipSeries` canonicalises aggregation labels
+  (`Average of Margin` CSV header vs `Margin` field DTO), tooltip
+  values reorder with their category, the bklit bar island tooltip
+  carries tooltip-well rows, and labels-only magnitude charts never
+  fabricate Count=1 (axis/tooltip) — category-only included.
+  `syncPointSelection` validates local indices against backend
+  selected values; island selection positions follow source indices
+  instead of `labels.indexOf` (duplicate labels on small visuals).
+- **Why**: live `f0f80da` bug list area A.
+- **Numbers**: 10 new tests in `app/tests/round15a.test.ts`;
+  related suites (animated, round5/6/10a/10c/14a/14d, canvasEdit,
+  round15a) 134 pass. Screenshot harness
+  `powerbin-fix-shots/round15a/bar-tooltip-count.png` (SVG surface;
+  island tooltip covered by source-assert tests, not a live shot).
+- **Open**: live retest after merge; tooltip rows on non-bar
+  islands (area/line/composed) still rely on the SVG hover model.
+
+
 ### Round-fourteen parity (areas A-D merged)
 - **What**: tooltip field not a series + full axis labels + Margin percent (A, `3be0118`); globe fly-to centre, flat toggle, panel clip, Indonesian aliases, globe size (B, `60688e9`); date serial/picker/Between, shadcn multi-select filter pills, dropdown flip (C, `4652d2a`); stale render, autosave title/status, pane scroll scope (D, `4c7ecb8`). Merge conflicts only `app/package.json` test list (union).
 - **Why**: live `825f745` PC retest bug list from king.
