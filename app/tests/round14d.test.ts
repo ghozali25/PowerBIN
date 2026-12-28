@@ -11,7 +11,7 @@ import { paneResetKey } from '../src/lib/paneScroll.ts'
 // promised a folder the browser cannot open; (3) pane scroll
 // carried across a page switch (or reset where it should not).
 
-test('labels-only payload: only category-only visuals may draw Count', () => {
+test('labels-only payload: no visual may draw a fabricated Count', () => {
   const labelsOnly = chartData('Category,Sales\nOnline,\nRetail,\n')
   // Roles the old value-role allowlist did not name, and unknown
   // kinds: their transient payload drew Count=1 per label.
@@ -23,10 +23,12 @@ test('labels-only payload: only category-only visuals may draw Count', () => {
   ]) {
     assert.equal(visualDataReady('bar', fields, labelsOnly), false, JSON.stringify(fields))
   }
-  // Category-only keeps the implicit count; real series are ready.
-  assert.equal(visualDataReady('bar', [{ role: 'Category', kind: 'column' }], labelsOnly), true)
+  // Category-only has no true value either (round 15): the
+  // summarized rows are distinct categories, so Count=1 fabricated
+  // the axis and tooltip. Real series are ready.
+  assert.equal(visualDataReady('bar', [{ role: 'Category', kind: 'column' }], labelsOnly), false)
   assert.equal(visualDataReady('bar',
-    [{ role: 'Category', kind: 'column' }, { role: 'Legend', kind: 'column' }], labelsOnly), true)
+    [{ role: 'Category', kind: 'column' }, { role: 'Legend', kind: 'column' }], labelsOnly), false)
   assert.equal(visualDataReady('bar',
     [{ role: 'Category', kind: 'column' }, { role: 'Analyze', kind: 'unknown' }],
     chartData('Category,Sales\nOnline,10\nRetail,5\n')), true)

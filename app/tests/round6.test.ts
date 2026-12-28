@@ -35,7 +35,7 @@ test('transient Count: labels-only with any measure well is not ready', () => {
   const data = chartData('Category,Sales\nOnline,\nRetail,\n')
   for (const role of ['Y', 'Y2', 'Values', 'Data', 'Indicator', 'Size', 'X', 'Goal', 'TargetValue'])
     assert.equal(visualDataReady('bar', [{ role, kind: 'column' }], data), false, role)
-  assert.equal(visualDataReady('bar', [{ role: 'Category', kind: 'column' }], data), true)
+  assert.equal(visualDataReady('bar', [{ role: 'Category', kind: 'column' }], data), false, 'category-only: no fabricated Count (round 15)')
 })
 
 test('legend indices are source rows (sunburst drawn order), click highlights that category', () => {
