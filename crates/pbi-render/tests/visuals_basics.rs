@@ -16,7 +16,7 @@ use pbi_render::dataview::{
 use pbi_render::images::{ImageResource, ImageSource, decode_image};
 use pbi_render::layout::{FrameOptions, PageLayout, render_page_with};
 use pbi_render::query::{
-    FOCUS_MARGIN, FocusState, InteractionState, VisualQueryError, apply_bookmark, data_table_name,
+    FOCUS_MARGIN, FOCUS_TOP_MARGIN, FocusState, InteractionState, VisualQueryError, apply_bookmark, data_table_name,
 };
 use pbi_render::scene::{
     Color, Group, HitId, HitKind, Node, PathNode, Rect, Scene, TextAnchor, TextNode,
@@ -871,6 +871,7 @@ fn maximize_bookmarks_and_focus_mode_fill_the_page() {
     let b = focused.visual("b").unwrap();
     assert!(a.is_hidden && !b.is_hidden);
     let m = FOCUS_MARGIN;
+    // Top chrome band: Back/header sit above the visual, never on it.
     assert_eq!(
         (
             b.position.x,
@@ -878,7 +879,12 @@ fn maximize_bookmarks_and_focus_mode_fill_the_page() {
             b.position.width,
             b.position.height
         ),
-        (m, m, 1280.0 - 2.0 * m, 720.0 - 2.0 * m)
+        (
+            m,
+            FOCUS_TOP_MARGIN,
+            1280.0 - 2.0 * m,
+            720.0 - FOCUS_TOP_MARGIN - m
+        )
     );
     let render = |state: &InteractionState| {
         render_report_page(
