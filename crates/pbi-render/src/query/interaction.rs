@@ -559,7 +559,15 @@ pub fn persisted_selection(visual: &Visual) -> Result<Option<SlicerSelection>, S
 
 /// The fields a slicer filters: its active `Values` projections.
 pub fn slicer_fields(visual: &Visual) -> Vec<FieldExpr> {
-    let all: Vec<_> = visual.projections_for("Values").collect();
+    let mut all: Vec<_> = visual.projections_for("Values").collect();
+    if all.is_empty() {
+        // A slicer whose field is stored under another role (the query
+        // plan groups every slicer projection as its category, so the
+        // value list shows) still filters and persists by that field:
+        // Values-only here made persist refuse the selection
+        // ("does not match the slicer's fields") and a reload lost it.
+        all = visual.projections.iter().collect();
+    }
     let any_active = all.iter().any(|p| p.active == Some(true));
     all.into_iter()
         .filter(|p| !any_active || p.active == Some(true))
