@@ -227,11 +227,18 @@
     flex: 1;
     min-height: 0;
     overflow: auto;
+    /* Reserve the scrollbar track: an overlay scrollbar covered the
+       page's right edge (KPI/donut/matrix) at 100% with the Filters
+       pane open, reading as a clipped report. */
+    scrollbar-gutter: stable;
     background: var(--color-canvas);
   }
 
+  /* Fit-to-page normally fits exactly, but the 10% zoom floor (or a
+     stale viewport measure while panes toggle) must scroll, never
+     clip the page's right/bottom unreachable. */
   .surround.fit {
-    overflow: hidden;
+    overflow: auto;
   }
 
   .pad {
