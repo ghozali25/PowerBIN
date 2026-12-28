@@ -1180,20 +1180,35 @@ export async function applyEdits(edits: EditOperation[], label: string): Promise
  * that cannot keep it (persistent filters off, legacy layouts) are skipped. Resolves to the
  * number of visuals and filters written.
  */
-export async function persistState(): Promise<Outcome<number>> {
+export interface PersistedState {
+  /** Visuals and filters written into the document. */
+  written: number
+  /** Selections that could not be saved, with the reason (persistent
+   * filters off, a slicer shape the save cannot write). Callers must
+   * surface these: silently skipping them marked the reading state
+   * saved and the selection vanished on reload with no warning. */
+  skipped: string[]
+}
+
+export async function persistState(): Promise<Outcome<PersistedState>> {
   const doc = current?.docId
   if (!doc) return NO_DOCUMENT
   let written = 0
+  const skipped: string[] = []
   for (const [index, report] of (current?.reports ?? []).entries()) {
     const target = names(report.id, null)
     const result = await ops.reportStatePersist({ docId: doc, report: target?.report ?? String(index + 1) })
     if (!result.ok) {
-      if (result.kind === 'unsupported') continue
+      if (result.kind === 'unsupported') {
+        skipped.push(result.error)
+        continue
+      }
       return result
     }
     written += result.value.visuals.length + result.value.filters.length
+    skipped.push(...result.value.skipped)
   }
-  return { ok: true, value: written }
+  return { ok: true, value: { written, skipped } }
 }
 
 /**

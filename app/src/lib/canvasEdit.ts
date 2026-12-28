@@ -473,6 +473,13 @@ export class CanvasLoadGate {
    * (already recorded as in flight), or `null`. A superseded load (another
    * page took over) finishing late returns `null` and clears nothing.
    */
+  /** Whether a newer load is queued behind `key`: painting `key`'s
+   * render would show a superseded frame (and refetch every animated
+   * visual) only for the trailing load to repaint over it. */
+  hasTrailing(key: CanvasLoadKey): boolean {
+    return this.#inFlight === key && this.#trailing !== null
+  }
+
   finish(key: CanvasLoadKey): CanvasLoadKey | null {
     if (this.#inFlight !== key) return null
     this.#inFlight = this.#trailing
@@ -516,7 +523,11 @@ export function acceptRender(shown: RenderIdentity | null, next: RenderIdentity)
   if (next.documentRevision !== shown.documentRevision)
     return next.documentRevision > shown.documentRevision
   const diff = (next.generation - shown.generation) >>> 0
-  return diff === 0 || diff < 0x80000000
+  // Equal generation is the render already shown (the backend bumps
+  // the generation per render): accepting it again repainted the
+  // pre-click selections for a frame when a load and a click result
+  // carried the same generation.
+  return diff !== 0 && diff < 0x80000000
 }
 
 /**

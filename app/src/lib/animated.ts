@@ -5,7 +5,9 @@
 // the visual, filters/slicers applied) — never dummy data. Convert changes
 // drawing only; fields, filters and cross-filter are untouched.
 import { axisCompactFormatter, compactValue } from './displayValue.ts'
-import { geoCoverage, geoFallbackRows } from './geo.ts'
+import { countryName, detectGeo, geoFallbackRows, isCountryLabel, wrapGeoNote } from './geo.ts'
+
+export { isCountryLabel }
 
 export interface AnimatedChart {
   id: string
@@ -2281,10 +2283,9 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       // the globe, never a tile grid that reads as a treemap and
       // invents regions. Country labels keep the tile fallback
       // (the island draws the real map when geometry loads).
-      const countryMatched = labels.filter((l) => isCountryLabel(String(l))).length
-      if (!geoCoverage(labels.length, countryMatched))
+      if (!detectGeo(labels.map(String)).geographic)
         return geoListSvg(labels, vals, labels.map((_, i) => src(i)), d.series[0]?.name, w, h, top,
-          'Categories are not geographic, so no map is drawn.')
+          GEO_NOTE_MAP)
       const cols = Math.ceil(Math.sqrt(vals.length * (w / Math.max(h - top, 1))))
       const rows = Math.ceil(vals.length / cols)
       const cw = (w - 24) / cols, ch = (h - top - 16) / rows
@@ -2296,11 +2297,14 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       return hatchDefs + vals.map((v, i) => {
         const x = 12 + (i % cols) * cw, y = top + 8 + Math.floor(i / cols) * ch
         const t = Math.abs(v) / max
-        const lab = String(labels[i] ?? '')
-        const fs = shrinkFs(lab, cw - 8, 10)
+        // Plain name, never the raw code: an IRQ/AZE tile read as a
+        // broken first render before the map arrived.
+        const lab = countryName(String(labels[i] ?? '')) ?? String(labels[i] ?? '')
+        const lines = wrapGeoNote(lab, cw - 8, 10).slice(0, 2)
+        const fs = Math.min(...lines.map((line) => shrinkFs(line, cw - 8, 10)))
         const hatchRect = DESIGN === 'Hatch'
           ? `<rect data-hatch="1" x="${x + 2}" y="${y + 2}" width="${Math.max(1, cw - 4)}" height="${Math.max(1, ch - 4)}" rx="6" fill="url(#${GRAD}geo-hatch)" pointer-events="none"/>` : ''
-        return `<rect class="fade datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" style="animation-delay:${i * 30}ms" x="${x + 2}" y="${y + 2}" width="${Math.max(1, cw - 4)}" height="${Math.max(1, ch - 4)}" rx="6" fill="${tileFill}" opacity="${0.15 + t * 0.85}"><title>${esc(labels[i] ?? '')}: ${fmtSeries(d.series[0]?.name, v)}</title></rect>${hatchRect}<text x="${x + cw / 2}" y="${y + ch / 2 + 3}" text-anchor="middle" font-size="${fs}" font-weight="700" fill="${t > 0.55 ? '#fff' : '#173f5f'}" style="paint-order:stroke;stroke:${t > 0.55 ? 'rgba(23,63,95,.45)' : '#fff'};stroke-width:2.5px"><title>${esc(lab)}</title>${esc(fitText(lab, cw - 8, fs))}</text>`
+        return `<rect class="fade datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" style="animation-delay:${i * 30}ms" x="${x + 2}" y="${y + 2}" width="${Math.max(1, cw - 4)}" height="${Math.max(1, ch - 4)}" rx="6" fill="${tileFill}" opacity="${0.15 + t * 0.85}"><title>${esc(labels[i] ?? '')}: ${fmtSeries(d.series[0]?.name, v)}</title></rect>${hatchRect}<text x="${x + cw / 2}" y="${y + ch / 2 + 3 - (lines.length - 1) * fs * 0.6}" text-anchor="middle" font-size="${fs}" font-weight="700" fill="${t > 0.55 ? '#fff' : '#173f5f'}" style="paint-order:stroke;stroke:${t > 0.55 ? 'rgba(23,63,95,.45)' : '#fff'};stroke-width:2.5px"><title>${esc(lab)}</title>${lines.map((line, li) => `<tspan x="${x + cw / 2}" dy="${li ? fs * 1.2 : 0}">${esc(line)}</tspan>`).join('')}</text>`
       }).join('')
     }
     case 'boxplot': {
@@ -2449,8 +2453,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       // the honest ranked list, never an empty sphere with invented
       // pin positions. City labels also list here: only the island
       // geocodes places, and a list beats fake coordinates.
-      const countryMatched = labels.filter((l) => isCountryLabel(String(l))).length
-      if (!geoCoverage(labels.length, countryMatched))
+      if (!detectGeo(labels.map(String)).geographic)
         return geoListSvg(labels, vals, labels.map((_, i) => src(i)), d.series[0]?.name, w, h, top)
       // Globe fallback (island unavailable). The two globes stay
       // distinct even here: PowerBA = blue ocean sphere + orange
@@ -2495,7 +2498,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         const ang = (i / Math.max(shown, 1)) * Math.PI * 2 - Math.PI / 2
         const rr = R * (0.35 + ((i * 37) % 55) / 100)
         const x = gcx + rr * Math.cos(ang), y = cy + rr * Math.sin(ang) * 0.8
-        const title = `<title>${esc(labels[i] ?? '')}: ${fmtSeries(d.series[0]?.name, v)}</title>`
+        const title = `<title>${esc(countryName(String(labels[i] ?? '')) ?? String(labels[i] ?? ''))}: ${fmtSeries(d.series[0]?.name, v)}</title>`
         if (powerba) {
           // Orange pin (PowerBA reference): small anchor dot at the
           // place, stem outward from the sphere centre, bullet head
@@ -2533,10 +2536,11 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
           // shrunk before truncating: the fixed pw2-52 cut names
           // that fit and let wide values run over short ones.
           const labAvail = Math.max(24, pw2 - 24 - textW(valueText, 10))
-          const labFs = shrinkFs(`${labels[i]}:`, labAvail, 9.5)
+          const plain = countryName(String(labels[i])) ?? String(labels[i])
+          const labFs = shrinkFs(`${plain}:`, labAvail, 9.5)
           return (r === 0
             ? `<rect x="${px + 4}" y="${py + 16}" width="${pw2 - 8}" height="${rowH}" rx="5" fill="rgba(17,141,255,.14)"/>` : '')
-            + `<text x="${px + 8}" y="${py + 16 + r * rowH + rowH - 3}" class="l" style="font-size:${labFs}px;${r === 0 ? 'font-weight:700' : ''}"><title>${esc(String(labels[i]))}</title>${esc(fitText(`${labels[i]}:`, labAvail, labFs))}</text>`
+            + `<text x="${px + 8}" y="${py + 16 + r * rowH + rowH - 3}" class="l" style="font-size:${labFs}px;${r === 0 ? 'font-weight:700' : ''}"><title>${esc(plain)}</title>${esc(fitText(`${plain}:`, labAvail, labFs))}</text>`
             + `<text x="${px + pw2 - 8}" y="${py + 16 + r * rowH + rowH - 3}" text-anchor="end" class="l" style="font-size:10px;font-weight:700">${esc(valueText)}</text>`
         }).join('') + `</g>`
       const legendSvg = powerba
@@ -3209,9 +3213,17 @@ function globeLegendLayout(labels: string[], vals: number[], w: number, h: numbe
 
 /** Non-geographic globe fallback layout, shared by the SVG list and
  * hover centres so a click/hover lands on the row actually drawn. */
-export function geoListLayout(count: number, w: number, h: number, top: number) {
+export function geoListLayout(count: number, w: number, h: number, top: number, note = GEO_NOTE_PINS) {
   const compact = h - top < 110
-  const y0 = top + (compact ? 18 : 40)
+  // The note reads whole: shrink it to one line first (9.3px on a
+  // 305px card), wrap on word boundaries below the 8.5px floor —
+  // never "…so no map is dra…". Reserve one 13px band per line so
+  // rows and hover centres start below the last line; wrapping
+  // unconditionally ate two Store-map rows.
+  const noteFs = Math.round(Math.max(8.5, Math.min(10,
+    (w - 24) / Math.max(note.length * 0.58, 1))) * 10) / 10
+  const noteLines = compact ? 0 : wrapGeoNote(note, w - 24, noteFs).length
+  const y0 = top + (compact ? 18 : 27 + noteLines * 13)
   let avail = Math.max(13, h - y0 - 6)
   let shown = Math.max(1, Math.min(count, Math.floor(avail / 13) || 1))
   if (count > shown) {
@@ -3221,7 +3233,7 @@ export function geoListLayout(count: number, w: number, h: number, top: number) 
     shown = Math.max(1, Math.min(count, Math.floor(avail / 13) || 1))
   }
   const rowH = Math.min(36, avail / Math.max(shown, 1))
-  return { shown, rowH, y0, compact, w }
+  return { shown, rowH, y0, compact, w, noteLines, noteFs }
 }
 
 /** Estimated text width (0.58em average glyph, as fitText). */
@@ -3240,12 +3252,12 @@ const geoHatchDefs = (): string =>
 function geoListSvg(
   labels: string[], vals: number[], indices: number[],
   seriesName: string | undefined, w: number, h: number, top: number,
-  note = 'Categories are not geographic, so no pins are drawn.',
+  note = GEO_NOTE_PINS,
 ): string {
   const rows = geoFallbackRows(labels.map((label, i) => ({
     label: String(label), value: vals[i] ?? 0, sourceIndex: indices[i] ?? i,
   })))
-  const lay = geoListLayout(rows.length, w, h, top)
+  const lay = geoListLayout(rows.length, w, h, top, note)
   const shown = rows.slice(0, lay.shown)
   const total = vals.reduce((a, v) => a + v, 0)
   const totalText = fmtSeries(seriesName, total)
@@ -3259,7 +3271,8 @@ function geoListSvg(
   const head = `<g data-geo-fallback="list">${hatch ? geoHatchDefs() : ''}`
     + `<text x="12" y="${top + 14}" class="v" style="font-size:${nameFs}px"><title>${esc(seriesName ?? 'Value')}</title>${esc(fitText(seriesName ?? 'Value', nameAvail, nameFs))}</text>`
     + `<text x="${w - 12}" y="${top + 14}" text-anchor="end" class="v" style="font-size:${totalFs}px">${esc(totalText)}</text>`
-    + (lay.compact ? '' : `<text x="12" y="${top + 30}" class="l">${esc(fitText(note, w - 24, 10))}</text>`)
+    + (lay.compact ? '' : wrapGeoNote(note, w - 24, lay.noteFs).map((line, li) =>
+        `<text x="12" y="${top + 30 + li * 13}" class="l" style="font-size:${lay.noteFs}px">${esc(line)}</text>`).join(''))
   const body = shown.map((r, i) => {
     const y = lay.y0 + i * lay.rowH
     const bh = Math.max(10, lay.rowH - 6)
@@ -3495,39 +3508,13 @@ export function bklitHasTooltip(chart: string): boolean {
     'waterfall', 'boxplot', 'heatmap', 'gantt', 'scatter', 'choropleth', 'globe', 'globebklit'].includes(chart)
 }
 
-/** Country labels for the map islands: ISO alpha-2/alpha-3 codes and
- * common country names (EN + ID). A category that is not a country
- * (product, region, month) must not be plotted on a world map, so the
- * choropleth/globe islands only fit when every label is a country. */
-const COUNTRY_CODES = new Set(('ID IDN MY MYS SG SGP TH THA VN VNM PH PHL BN BRN KH KHM LA LAO MM MMR TL TLS ' +
-  'CN CHN JP JPN KR KOR KP PRK TW TWN HK HKG IN IND PK PAK BD BGD LK LKA NP NPL BT BTN MV MDV AF AFG ' +
-  'US USA CA CAN MX MEX BR BRA AR ARG CL CHL CO COL PE PER VE VEN EC ECU BO BOL PY PRY UY URY ' +
-  'GB GBR IE IRL FR FRA DE DEU ES ESP IT ITA PT PRT NL NLD BE BEL CH CHE AT AUT PL POL SE SWE NO NOR ' +
-  'DK DNK FI FIN IS ISL GR GRC TR TUR RU RUS UA UKR CZ CZE SK SVK HU HUN RO ROU BG BGR HR HRV RS SRB ' +
-  'AU AUS NZ NZL PG PNG FJ FJI ZA ZAF NG NGA KE KEN EG EGY MA MAR DZ DZA TN TUN GH GHA ET ETH AO AGO ' +
-  'SA SAU AE ARE QA QAT KW KWT OM OMN IL ISR IQ IRQ IR IRN').split(' '))
-const COUNTRY_NAMES = new Set([
-  'indonesia', 'malaysia', 'singapore', 'singapura', 'thailand', 'vietnam', 'philippines', 'filipina',
-  'brunei', 'cambodia', 'kamboja', 'laos', 'myanmar', 'timor-leste', 'east timor',
-  'china', 'tiongkok', 'japan', 'jepang', 'south korea', 'korea selatan', 'north korea', 'korea utara',
-  'taiwan', 'hong kong', 'india', 'pakistan', 'bangladesh', 'sri lanka', 'nepal', 'bhutan', 'maldives',
-  'afghanistan', 'united states', 'united states of america', 'usa', 'amerika serikat', 'canada', 'kanada',
-  'mexico', 'meksiko', 'brazil', 'brasil', 'argentina', 'chile', 'colombia', 'peru', 'venezuela',
-  'ecuador', 'bolivia', 'paraguay', 'uruguay', 'united kingdom', 'inggris', 'ireland', 'irlandia',
-  'france', 'prancis', 'germany', 'jerman', 'spain', 'spanyol', 'italy', 'italia', 'portugal',
-  'netherlands', 'belanda', 'belgium', 'belgia', 'switzerland', 'swiss', 'austria', 'poland', 'polandia',
-  'sweden', 'swedia', 'norway', 'norwegia', 'denmark', 'finland', 'finlandia', 'iceland', 'islandia',
-  'greece', 'yunani', 'turkey', 'turki', 'türkiye', 'russia', 'rusia', 'ukraine', 'ukraina',
-  'czechia', 'czech republic', 'slovakia', 'hungary', 'hungaria', 'romania', 'bulgaria', 'croatia',
-  'serbia', 'australia', 'new zealand', 'selandia baru', 'papua new guinea', 'fiji',
-  'south africa', 'afrika selatan', 'nigeria', 'kenya', 'egypt', 'mesir', 'morocco', 'maroko',
-  'algeria', 'tunisia', 'ghana', 'ethiopia', 'angola', 'saudi arabia', 'arab saudi',
-  'united arab emirates', 'uni emirat arab', 'qatar', 'kuwait', 'oman', 'israel', 'iraq', 'irak', 'iran',
-])
-export function isCountryLabel(label: string): boolean {
-  const t = String(label).trim()
-  return COUNTRY_CODES.has(t.toUpperCase()) || COUNTRY_NAMES.has(t.toLowerCase())
-}
+/* Country detection lives in geo.ts (detectGeo / resolveCountry):
+   one table + one threshold for filled map, choropleth and both
+   globes. The local ~85-country list here disagreed with the
+   island's 241-feature matcher, so AZE/Azerbaijan read geographic
+   on the globe and "not geographic" on the choropleth. */
+const GEO_NOTE_MAP = 'Categories are not geographic, so no map is drawn.'
+const GEO_NOTE_PINS = 'Categories are not geographic, so no pins are drawn.'
 
 /** The bklit catalog is a demo composition: several charts truncate to a
  * top-N, drop a second measure, or synthesise their geometry (gauge =
@@ -3581,19 +3568,14 @@ export function bklitFits(chart: string, data: ChartData): boolean {
   if (chart === 'boxplot' || chart === 'waterfall') return s === 1
   if (chart === 'heatmap') return crossTab(data) ? s === 1 : true
   if (chart === 'gantt') return s <= 2
-  if (chart === 'choropleth') {
-    // Colour buckets use the first measure; the island tooltip lists
-    // every measure, so extra measures are shown, never dropped.
-    const matched = data.labels.filter((l) => isCountryLabel(String(l))).length
-    return matched > 0 && matched * 2 >= data.labels.length
-  }
-  if (chart === 'globe' || chart === 'globebklit') {
-    // City/place labels (Acme Store map: Boise, Seattle, …) are not
-    // countries, so the country gate sent them to the SVG fallback: a
-    // pale empty sphere with invented dot positions and no land. The
-    // island geocodes places offline (places.tsv), colours the parent
-    // country, and lists anything it cannot place under the map —
-    // never an empty globe. Tooltip lists every measure.
+  if (chart === 'choropleth' || chart === 'globe' || chart === 'globebklit') {
+    // One gate for all three geo renders: the island decides with
+    // detectGeo once world geometry + places land (countries by
+    // name/ISO2/ISO3, cities geocoded to their parent country,
+    // anything else an honest ranked list). Gating the choropleth
+    // here on a country-only list sent city data and countries the
+    // list missed (AZE) to the SVG list while the globe drew the
+    // map for the same field. Tooltip lists every measure.
     return true
   }
   if (chart === 'scatter') return s >= 2 && s <= 3
@@ -4202,13 +4184,12 @@ export function hoverPoints(
     if (chart === 'globe' || chart === 'globebklit') {
       // Non-geo list fallback: centre is the ranked row drawn for
       // this category, not an invented sphere position.
-      const matched = data.labels.filter((l) => isCountryLabel(String(l))).length
-      if (!geoCoverage(data.labels.length, matched)) {
+      if (!detectGeo(data.labels.map(String)).geographic) {
         const rows = geoFallbackRows(data.labels.map((label, i) => ({
           label: String(label), value: data.series[0]?.values[i] ?? 0, sourceIndex: i,
         })))
         const rank = rows.findIndex((r) => r.sourceIndex === srcIdx)
-        const lay = geoListLayout(rows.length, width, height, top)
+        const lay = geoListLayout(rows.length, width, height, top, GEO_NOTE_PINS)
         if (rank < 0 || rank >= lay.shown) return undefined
         return { x: 0.5, y: (lay.y0 + rank * lay.rowH + lay.rowH / 2) / height }
       }
@@ -4251,13 +4232,12 @@ export function hoverPoints(
     }
     if (chart === 'choropleth') {
       // Non-geo list fallback: centre is the ranked row drawn.
-      const matched = data.labels.filter((l) => isCountryLabel(String(l))).length
-      if (!geoCoverage(data.labels.length, matched)) {
+      if (!detectGeo(data.labels.map(String)).geographic) {
         const rows = geoFallbackRows(data.labels.map((label, i) => ({
           label: String(label), value: data.series[0]?.values[i] ?? 0, sourceIndex: i,
         })))
         const rank = rows.findIndex((r) => r.sourceIndex === srcIdx)
-        const lay = geoListLayout(rows.length, width, height, top)
+        const lay = geoListLayout(rows.length, width, height, top, GEO_NOTE_MAP)
         if (rank < 0 || rank >= lay.shown) return undefined
         return { x: 0.5, y: (lay.y0 + rank * lay.rowH + lay.rowH / 2) / height }
       }
@@ -4328,11 +4308,11 @@ export function hoverPoints(
     ]
   }
   const geoList = (chart === 'globe' || chart === 'globebklit' || chart === 'choropleth')
-    && !geoCoverage(data.labels.length, data.labels.filter((l) => isCountryLabel(String(l))).length)
+    && !detectGeo(data.labels.map(String)).geographic
   const drawn = geoList
     ? geoFallbackRows(data.labels.map((label, i) => ({
         label: String(label), value: data.series[0]?.values[i] ?? 0, sourceIndex: i,
-      }))).slice(0, geoListLayout(data.labels.length, width, height, top).shown)
+      }))).slice(0, geoListLayout(data.labels.length, width, height, top, chart === 'choropleth' ? GEO_NOTE_MAP : GEO_NOTE_PINS).shown)
         .map((r) => r.sourceIndex)
     : cap !== undefined ? order.slice(0, cap) : order
   return drawn.map((i, pos) => withCentre(pointFor(i, pos), pos, drawn.length, i))

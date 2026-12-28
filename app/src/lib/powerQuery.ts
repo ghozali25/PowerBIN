@@ -526,3 +526,92 @@ export function pqReplaceValues(
   }
   return next
 }
+
+// -------------------------------------------------------------------------------------------------
+// Applied steps persistence. Close & Apply writes the transformed rows
+// into the table, but the step list itself lived only in the dialog:
+// reopening Power Query (or reloading the page) showed "No changes
+// yet" for a table that had been transformed. The M query is
+// regenerated from the rows on every apply (and a PBIX model cannot be
+// written back at all), so the steps cannot ride inside the file;
+// they are kept per document + table in this browser, like the
+// per-visual styles, and restored when the dialog reopens.
+// -------------------------------------------------------------------------------------------------
+
+const PQ_STEPS_KEY = 'powerbin.powerQuerySteps'
+
+type PqStepsMap = Record<string, string[]>
+
+function pqStepsMap(): PqStepsMap {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(PQ_STEPS_KEY) ?? '{}') as unknown
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    const map: PqStepsMap = {}
+    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (Array.isArray(value)) map[key] = value.filter((v): v is string => typeof v === 'string')
+    }
+    return map
+  } catch {
+    return {}
+  }
+}
+
+function pqStepsStore(map: PqStepsMap): void {
+  try {
+    localStorage.setItem(PQ_STEPS_KEY, JSON.stringify(map))
+  } catch {
+    // Storage blocked: steps stay session-only, as before.
+  }
+}
+
+/** Storage key for one table's steps: document scope + table name. */
+export function pqStepsKey(scope: string | null, tableName: string): string | null {
+  return scope && tableName ? JSON.stringify([scope, tableName]) : null
+}
+
+/** Steps applied to this table in earlier sessions, oldest first. */
+export function loadPqSteps(scope: string | null, tableName: string): string[] {
+  const key = pqStepsKey(scope, tableName)
+  return key ? [...(pqStepsMap()[key] ?? [])] : []
+}
+
+/** Appends a Close & Apply's steps to the stored list; returns the full list. */
+export function appendPqSteps(scope: string | null, tableName: string, steps: string[]): string[] {
+  const key = pqStepsKey(scope, tableName)
+  if (!key || steps.length === 0) return loadPqSteps(scope, tableName)
+  const map = pqStepsMap()
+  map[key] = [...(map[key] ?? []), ...steps]
+  pqStepsStore(map)
+  return [...map[key]]
+}
+
+/** Drops a table's stored steps (its content was replaced outside Power Query). */
+export function clearPqSteps(scope: string | null, tableName: string): void {
+  const key = pqStepsKey(scope, tableName)
+  if (!key) return
+  const map = pqStepsMap()
+  if (!(key in map)) return
+  delete map[key]
+  pqStepsStore(map)
+}
+
+/** Moves stored steps when the document's scope changes (draft materialisation). */
+export function migratePqSteps(fromScope: string | null, toScope: string | null): void {
+  if (!fromScope || !toScope || fromScope === toScope) return
+  const map = pqStepsMap()
+  let changed = false
+  for (const key of Object.keys(map)) {
+    try {
+      const [scope, table] = JSON.parse(key) as [string, string]
+      if (scope !== fromScope) continue
+      const next = pqStepsKey(toScope, table)
+      if (!next) continue
+      map[next] = [...(map[next] ?? []), ...map[key]]
+      delete map[key]
+      changed = true
+    } catch {
+      // Not a steps key this version wrote; leave it.
+    }
+  }
+  if (changed) pqStepsStore(map)
+}
