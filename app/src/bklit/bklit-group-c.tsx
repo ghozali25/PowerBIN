@@ -5,7 +5,7 @@
    Each renderer fills its parent; labels stay inside via chart margins. */
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { compactValue } from "../lib/displayValue";
-import { countryName, detectGeo, geoCoverage, geoFallbackRows, geocodePlace, normalizePlace, parsePlaceLabel, quantileBuckets, resolveCountry, sphericalCentre, type PlaceCandidate, type QuantileBucket } from "../lib/geo";
+import { countryName, detectGeo, facingEntries, geoCoverage, geoFallbackRows, geocodePlace, globeChromeLayout, globeFit, normalizePlace, parsePlaceLabel, quantileBuckets, resolveCountry, sphericalCentre, type GlobeChromeLayout, type PlaceCandidate, type QuantileBucket } from "../lib/geo";
 import { clearVisualProblems, reportVisualProblems, visualFallbackProblems, type VisualFallback } from "../lib/problems";
 import { BarChart } from "./bklit-src/charts/bar-chart";
 import { Bar } from "./bklit-src/charts/bar";
@@ -216,7 +216,7 @@ function FloatTip({ x, y, w, title, rows }: {
     }}>
       <div style={{ fontWeight: 700, marginBottom: 2 }}>{title}</div>
       {rows.map((r, i) => (
-        <div key={i} style={{ display: "flex", alignItems: "center", gap: 6, whiteSpace: "nowrap" }}>
+        <div key={i} style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0, maxWidth: "100%", overflowWrap: "anywhere" }}>
           <i style={{ width: 8, height: 8, borderRadius: 2, background: r.color, flex: "none" }} />
           <span style={{ opacity: 0.75 }}>{r.label}</span>
           <b style={{ marginLeft: "auto", paddingLeft: 12 }}>{r.value}</b>
@@ -1520,13 +1520,17 @@ function QuantileLegend({ buckets, hatch, inline, format = compact }: {
   return (
     <div style={inline ? {
       flex: "none", display: "flex", flexWrap: "wrap", gap: "2px 7px",
-      alignItems: "center", padding: "4px 8px 2px",
+      alignItems: "center", padding: "4px 8px 2px", boxSizing: "border-box",
+      maxWidth: "100%", minWidth: 0, overflowWrap: "anywhere",
       fontSize: 9.5, fontWeight: 600, color: "var(--chart-label)",
     } : {
       position: "absolute", left: 10, bottom: 8, zIndex: 6, pointerEvents: "none",
       // Row-wrap, not a 6-row column: in a dashboard-height card the
       // column legend covered the sphere's lower-left quadrant.
-      display: "flex", flexWrap: "wrap", gap: "2px 7px", maxWidth: "min(280px, 52%)", minWidth: 0, overflowWrap: "anywhere",
+      // Inside the card edge even when a bucket label is wide:
+      // the 52% cap plus nowrap spans clipped at the card edge.
+      display: "flex", flexWrap: "wrap", gap: "2px 7px", boxSizing: "border-box",
+      maxWidth: "min(280px, calc(100% - 20px))", minWidth: 0, overflowWrap: "anywhere",
       fontSize: 9.5, fontWeight: 600, color: "var(--chart-label)",
       background: "color-mix(in oklch, var(--background) 82%, transparent)",
       borderRadius: 8, padding: "6px 8px",
@@ -1537,7 +1541,7 @@ function QuantileLegend({ buckets, hatch, inline, format = compact }: {
           : hi !== null && lo !== null ? `${format(lo)} – ${format(hi)}`
           : lo !== null ? `${format(lo)}+` : "";
         return (
-          <span key={color + text} style={{ display: "flex", alignItems: "center", gap: 6, whiteSpace: "nowrap" }}>
+          <span key={color + text} style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0, maxWidth: "100%", overflowWrap: "anywhere" }}>
             <i style={{ width: 12, height: 9, borderRadius: 2, display: "inline-block", flex: "none",
               background: hatch
                 ? `repeating-linear-gradient(45deg, rgba(23,63,95,.6) 0 1.5px, transparent 1.5px 5px), ${color}`
@@ -1546,7 +1550,7 @@ function QuantileLegend({ buckets, hatch, inline, format = compact }: {
           </span>
         );
       })}
-      <span style={{ display: "flex", alignItems: "center", gap: 6, whiteSpace: "nowrap" }}>
+      <span style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0, maxWidth: "100%", overflowWrap: "anywhere" }}>
         <i style={{
           width: 12, height: 9, borderRadius: 2, display: "inline-block", flex: "none",
           background: `repeating-linear-gradient(45deg, #8fa1b5 0 1px, ${NO_DATA} 1px 4px)`,
@@ -1754,26 +1758,41 @@ interface FacingEntry {
  * destinations by value. Rows fly to the destination. Updates are
  * throttled and only re-render when the facing set changes, so the
  * auto-spin does not churn React every frame. */
-function GlobeFacingPanel({ entries, format, compact }: {
+function GlobeFacingPanel({ entries, format, compact, layout: layoutProp }: {
   entries: FacingEntry[]; format: (v: number) => string; compact?: boolean;
+  /** Chrome layout from the parent's measured box, so the sphere
+   * fit reserves exactly the zone this panel occupies. */
+  layout?: GlobeChromeLayout;
 }) {
   const { registerDrawer, width, height } = useGlobeStable();
   const api = useGlobe();
-  // Small dashboard cards (Store map ~305x190 globe area) cannot
-  // carry the tall catalog panel: fewer rows, short title, so the
-  // panel never covers the toggle/zoom or the whole sphere.
-  const small = compact || height < 150 || (width > 0 && width < 420);
   const [panel, setPanel] = useState<{ title: string; rows: FacingEntry[] } | null>(null);
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(false);
   const openTouched = useRef(false);
-  // Roomy cards (default visual size and up) start with the panel
-  // open showing rows; only truly small cards start as a chip so
-  // the panel never covers the sphere. Starting as a bare chip at
-  // every size read as an empty FACING control with no data.
-  const roomy = width >= 380 && height >= 240;
+  // Size to content within the shared caps (geo.ts): the panel
+  // opens by default only on roomy cards; default visual size
+  // and other small cards start as the chip (top entry + value,
+  // never bare) so it cannot cover ~40% of the globe. The old
+  // fixed 224px width was 52% of a 430px card.
+  const contentWidth = panel
+    ? Math.max(...panel.rows.map((r) => (r.label.length + format(r.value).length) * 6.4 + 44), 148)
+    : undefined;
+  const baseLayout = layoutProp
+    ?? globeChromeLayout(width, height, { contentWidth, rowCount: panel?.rows.length });
+  const layout = {
+    ...baseLayout,
+    // Height also fits the actual rows and stays clear of zoom.
+    panelMaxHeight: Math.min(
+      baseLayout.panelMaxHeight,
+      panel ? 40 + panel.rows.length * 21 : baseLayout.panelMaxHeight,
+      height > 0 ? Math.max(72, height - 88) : baseLayout.panelMaxHeight,
+    ),
+  };
+  const mode = layout.mode;
   useEffect(() => {
-    if (!openTouched.current && height > 0) setOpen(roomy || !small);
-  }, [height, small, roomy]);
+    if (!openTouched.current && height > 0) setOpen(mode === "panel");
+  }, [height, mode]);
+  const small = compact || height < 150 || (width > 0 && width < 420);
   entries = entries.filter((e) => validCoordinates(e.coordinates));
   const last = useRef({ key: "", at: 0 });
   useEffect(() => registerDrawer(({ centre, clipAngle }) => {
@@ -1781,35 +1800,12 @@ function GlobeFacingPanel({ entries, format, compact }: {
     if (now - last.current.at < 160) return;
     last.current.at = now;
     // One panel title on every surface (king plan): FACING VIEWER,
-    // plain names, no destination/nearest variants.
+    // plain names, no destination/nearest variants. Facing is the
+    // whole visible hemisphere (facingEntries in geo.ts): the old
+    // cos(distance) > 0.3 cut at 72.5deg dropped Australia/Canada
+    // while they were plainly on screen near the limb.
     const title = "Facing viewer";
-    let rows: FacingEntry[];
-    if (clipAngle === null) {
-      rows = [...entries].sort((a, b) => Math.abs(b.value) - Math.abs(a.value));
-    } else {
-      const rad = Math.PI / 180;
-      const zOf = (e: FacingEntry) => {
-        const dLat = (e.coordinates[1] - centre[1]) * rad;
-        const dLon = (e.coordinates[0] - centre[0]) * rad;
-        const a = Math.sin(dLat / 2) ** 2
-          + Math.cos(centre[1] * rad) * Math.cos(e.coordinates[1] * rad)
-          * Math.sin(dLon / 2) ** 2;
-        return Math.cos(2 * Math.asin(Math.min(1, Math.sqrt(a))));
-      };
-      const scored = entries.map((e) => ({ e, z: zOf(e) })).sort((a, b) => b.z - a.z);
-      // Every facing entry stays in the panel (Salt Lake City was
-      // the 4th West city and the old 3-row cap dropped it); the
-      // panel scrolls instead of truncating the list.
-      const facing = scored.filter((x) => x.z > 0.3);
-      // Largest first (audit: Kuwait led the catalog panel while
-      // Iraq 836.9B sat below; viewer Salt Lake City hid under
-      // Boise). Highlight = largest facing entry.
-      const byValue = (a: FacingEntry, b: FacingEntry) =>
-        Math.abs(b.value) - Math.abs(a.value);
-      rows = facing.length
-        ? facing.map((x) => x.e).sort(byValue)
-        : scored.slice(0, 3).map((x) => x.e).sort(byValue);
-    }
+    const rows = facingEntries(entries, centre, clipAngle);
     const key = `${title}|${rows.map((r) => r.key).join(",")}`;
     if (key === last.current.key) return;
     last.current.key = key;
@@ -1828,23 +1824,22 @@ function GlobeFacingPanel({ entries, format, compact }: {
           padding: compact ? "2px 7px" : "4px 10px", cursor: "pointer",
           fontSize: compact ? 9 : 10, fontWeight: 700, letterSpacing: ".04em",
           textTransform: "uppercase", color: "var(--chart-label)",
-          maxWidth: "calc(100% - 16px)", whiteSpace: "nowrap",
+          boxSizing: "border-box", maxWidth: "calc(100% - 16px)",
+          whiteSpace: "nowrap", overflow: "hidden",
         }}
       >Facing viewer{panel.rows[0]
-        ? ` · ${trunc(panel.rows[0].label, 18)} ${format(panel.rows[0].value)}` : ""}</button>
+        ? ` · ${trunc(panel.rows[0].label, width > 0 ? Math.max(14, Math.floor((width - 175) / 6.2)) : 18)} ${format(panel.rows[0].value)}` : ""}</button>
     );
   }
   return (
     <div style={{
       position: "absolute", right: compact ? 4 : 8, bottom: compact ? 4 : 8, zIndex: 6,
-      // Wide enough for the title + "Salt Lake City: $26.5K" whole
-      // (150px/52% truncated both), height capped so the expanded
-      // panel never covers the top-right zoom controls.
-      width: small ? 196 : 224, maxWidth: "min(calc(100% - 16px), 240px)",
-      // Px cap from the measured globe height: the % cap resolved
-      // against an indefinite containing block in the viewer card
-      // and rows spilled below the card behind the legend strip.
-      maxHeight: height > 0 ? Math.max(72, height - 96) : "calc(100% - 96px)",
+      // Content-sized within the layout caps, height capped so the
+      // expanded panel never covers the top-right zoom controls
+      // and the list scrolls instead of truncating entries.
+      width: layout.panelWidth, maxWidth: "calc(100% - 16px)",
+      boxSizing: "border-box",
+      maxHeight: layout.panelMaxHeight,
       overflowY: "auto", overflowX: "hidden",
       overscrollBehavior: "contain",
       background: "color-mix(in oklch, var(--background) 94%, transparent)",
@@ -1859,7 +1854,7 @@ function GlobeFacingPanel({ entries, format, compact }: {
         marginBottom: 2, position: "sticky", top: 0,
         background: "inherit",
       }}>
-        <span style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>{panel.title}</span>
+        <span style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>{panel.title} · {panel.rows.length}</span>
         <button type="button" aria-label="Hide facing viewer panel"
           title="Hide panel" onClick={() => { openTouched.current = true; setOpen(false); }}
           style={{
@@ -1878,7 +1873,7 @@ function GlobeFacingPanel({ entries, format, compact }: {
           style={{
             display: "flex", alignItems: "baseline", gap: 6, width: "100%",
             textAlign: "left", padding: small ? "2px 5px" : "3px 5px", border: 0, borderRadius: 6,
-            cursor: "pointer", color: "inherit",
+            cursor: "pointer", color: "inherit", boxSizing: "border-box",
             background: i === 0 ? "rgba(17,141,255,.14)" : "transparent",
             fontWeight: i === 0 ? 700 : 600, fontSize: small ? 10.5 : 11, lineHeight: 1.35,
           }}
@@ -1899,16 +1894,22 @@ function GlobeFacingPanel({ entries, format, compact }: {
  * knows geocoded places and the world country count, so non-geo and
  * hatch-majority diagnostics originate here; AnimatedVisual reports
  * the SVG/empty/truncated states it owns. */
-function useFallbackReport(d: Data, chart: string, fallbacks: VisualFallback[]) {
+function useFallbackReport(d: Data, chart: string, fallbacks: VisualFallback[], pending = false) {
   const key = `island:${chart}:${d.__uid ?? 0}`;
   const report = d.realData ? visualFallbackProblems(fallbacks) : [];
   const signature = report.map((p) => `${p.rule}|${p.message}`).join("\n");
+  // Report only settled states: while the world/places data is still
+  // loading (`pending`), keep the last report instead of clearing it
+  // and re-adding it when the data lands — Problems entries appeared
+  // and disappeared on every load with no document change. Clearing
+  // is unmount/key-change only, not every signature change (the old
+  // cleanup cleared then re-reported on each update).
   useEffect(() => {
-    if (!d.realData) return;
+    if (!d.realData || pending) return;
     reportVisualProblems(key, report);
-    return () => clearVisualProblems(key);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, signature, d.realData]);
+  }, [key, signature, d.realData, pending]);
+  useEffect(() => () => clearVisualProblems(key), [key]);
 }
 
 /* --------------------------------------------------------------- choropleth */
@@ -1961,12 +1962,14 @@ function ChoroplethReal({ d, design }: { d: Data; design: string }) {
     () => (geo ? topMarkers(geo, d, vals, 3) : []), [geo, d, vals]);
   const reportRows = d.rows?.length ?? 0;
   const reportMatched = matched
-    ? [...matched.agg.values()].reduce((n, a) => n + a.indices.length, 0) : 0;
-  useFallbackReport(d, "choropleth", !geo || !matched ? [] : !geoCoverage(reportRows, reportMatched)
+    ? [...matched.agg.values()].reduce((n, a) => n + a.indices.length, 0)
+      + placeRows.reduce((n, r) => n + (r.count ?? 1), 0) : 0;
+  const reportPending = !geo || !matched || (matched.unmatched.length > 0 && places === null);
+  useFallbackReport(d, "choropleth", reportPending ? [] : !geoCoverage(reportRows, reportMatched)
     ? [{ kind: "non-geo", visual: "Choropleth Chart", chart: "choropleth", total: reportRows, matched: reportMatched }]
     : [{ kind: "no-data-majority", visual: "Choropleth Chart", chart: "choropleth",
-        matched: matched.agg.size, worldTotal: geo.features?.length ?? 0,
-        noData: (geo.features?.length ?? 0) - matched.agg.size }]);
+        matched: agg.size, worldTotal: geo?.features?.length ?? 0,
+        noData: (geo?.features?.length ?? 0) - agg.size }], reportPending);
   if (error) return <NonGeoList d={d} design={design} note={`Map data failed to load (${error}).`} />;
   if (!geo || !matched) return <MapSkeleton />;
   const verdict = detectGeo(
@@ -2236,7 +2239,7 @@ function GlobeReal({ d, design, variant = "bklit" }: {
           total: reportTotal, matched: reportCountry + reportPlaces }]
       : powerba ? [] : [{ kind: "no-data-majority", visual: globeName, chart: "globebklit",
           matched: Object.keys(vals).length, worldTotal: geo.features?.length ?? 0,
-          noData: (geo.features?.length ?? 0) - Object.keys(vals).length }]);
+          noData: (geo.features?.length ?? 0) - Object.keys(vals).length }], !reportReady);
   if (error) return <NonGeoList d={d} design={design} note={`Map data failed to load (${error}).`} />;
   if (!geo || !matched) return <MapSkeleton />;
   // Non-geo guard: pins, the facing panel and the quantile legend
@@ -2303,6 +2306,32 @@ function GlobeReal({ d, design, variant = "bklit" }: {
       value: m.value, coordinates: m.coordinates as [number, number],
     })),
   ];
+  const facingPanelEntries: FacingEntry[] = placeRows.length
+    ? placeRows.map((r) => ({
+        key: `place-${r.index}`, label: r.label,
+        coordinates: r.place.coordinates, value: r.value,
+      }))
+    : markers.map((m) => ({
+        key: m.code,
+        label: matched.agg.get(m.code)?.name ?? m.label,
+        coordinates: m.coordinates, value: m.value,
+      }));
+  // Chrome layout + sphere fit from the measured card (geo.ts):
+  // panel collapses to its chip at default visual size, sizes to
+  // content on roomy cards, and the disc is placed in the box
+  // left of the panel zone so it never overflows the card or
+  // runs under the panel/legend. Globe area = card minus the
+  // counting header and, on small cards, the legend strip below.
+  const globeH = Math.max(80, (h || 320) - (small ? 22 : 38) - (small ? 42 : 0));
+  const chrome = globeChromeLayout(w || 430, globeH, {
+    contentWidth: Math.max(...facingPanelEntries.map(
+      (e) => (e.label.length + fmtShort(d, 0, e.value).length) * 6.4 + 44), 148),
+    rowCount: facingPanelEntries.length,
+  });
+  const fit = globeFit(w || 430, globeH, {
+    reserveRight: chrome.reserveRight,
+    reserveBottom: small ? 0 : 48,
+  });
   return (
     <div ref={ref} style={{ ...fillBox, display: "flex", flexDirection: "column" }}>
       <CountHeader d={d} value={headValue} label={headLabel} compact={small} />
@@ -2319,8 +2348,8 @@ function GlobeReal({ d, design, variant = "bklit" }: {
           morph="unroll"
           rotate={rotate}
           autoRotate={glow ? 4 : 3}
-          globeSize={small ? 0.92 : 0.88}
-          globeOffset={[-0.15, -0.02]}
+          globeSize={fit.size}
+          globeOffset={fit.offset}
           clickToZoom
           zoomEnabled
           focusMaxZoom={6}
@@ -2415,16 +2444,8 @@ function GlobeReal({ d, design, variant = "bklit" }: {
             className={small ? "top-1 right-1 origin-top-right scale-[.78]" : undefined} />
           <GlobeFacingPanel
             compact={small}
-            entries={placeRows.length
-              ? placeRows.map((r) => ({
-                  key: `place-${r.index}`, label: r.label,
-                  coordinates: r.place.coordinates, value: r.value,
-                }))
-              : markers.map((m) => ({
-                  key: m.code,
-                  label: matched.agg.get(m.code)?.name ?? m.label,
-                  coordinates: m.coordinates, value: m.value,
-                }))}
+            layout={chrome}
+            entries={facingPanelEntries}
             format={(v: number) => fmtShort(d, 0, v)}
           />
         </GlobeChart>
@@ -2436,7 +2457,7 @@ function GlobeReal({ d, design, variant = "bklit" }: {
           // trigger a marker tooltip underneath it.
           <div style={{
             position: "absolute", left: 10, bottom: 8, zIndex: 6,
-            maxWidth: "min(340px, 54%)", maxHeight: "44%", overflowY: "auto", overflowX: "hidden",
+            maxWidth: "min(340px, calc(100% - 20px))", maxHeight: "44%", overflowY: "auto", overflowX: "hidden", boxSizing: "border-box",
             overscrollBehavior: "contain",
             fontSize: 10, fontWeight: 600, color: "var(--chart-label)",
             background: "color-mix(in oklch, var(--background) 82%, transparent)",
@@ -2457,7 +2478,7 @@ function GlobeReal({ d, design, variant = "bklit" }: {
         ) : powerba && small ? null : powerba ? (
           <div style={{
             position: "absolute", left: 10, bottom: 8, zIndex: 6, pointerEvents: "none",
-            display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, maxWidth: "52%", minWidth: 0, overflowWrap: "anywhere",
+            display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, maxWidth: "calc(100% - 20px)", minWidth: 0, overflowWrap: "anywhere", boxSizing: "border-box",
             fontSize: 10, fontWeight: 600, color: "var(--chart-label)",
             background: "color-mix(in oklch, var(--background) 82%, transparent)",
             borderRadius: 8, padding: "6px 8px", lineHeight: 1.35,
@@ -2522,6 +2543,7 @@ function GlobeView({ d, design, variant = "bklit" }: {
 }) {
   const powerba = variant === "powerba" && design !== "Mono" && design !== "Glow";
   const { geo, error } = useWorld();
+  const { ref, w, h } = useBox<HTMLDivElement>();
   const vals = useMemo(() => destValues(d), [d]);
   const ramp = design === "Mono" ? RAMPS.mono : design === "Glow" ? RAMPS.glow : RAMPS.blue;
   const glow = design === "Glow";
@@ -2535,8 +2557,23 @@ function GlobeView({ d, design, variant = "bklit" }: {
   }, [markers]);
   if (error) return <div style={centerNote}>Map data failed to load ({error})</div>;
   if (!geo) return <MapSkeleton />;
+  // Same chrome layout + sphere fit as the real globe: catalog
+  // cards had neither, so the fixed offset clipped the disc on
+  // tall tiles and the 224px panel covered ~40% of the globe.
+  const small = h > 0 && (h < 560 || w < 760);
+  const globeH = Math.max(80, (h || 320) - (small ? 30 : 0));
+  const chrome = globeChromeLayout(w || 430, globeH, {
+    contentWidth: Math.max(...markers.map(
+      (m) => (m.label.length + compact(m.value).length) * 6.4 + 44), 148),
+    rowCount: markers.length,
+  });
+  const fit = globeFit(w || 430, globeH, {
+    reserveRight: chrome.reserveRight,
+    reserveBottom: small ? 0 : 48,
+  });
   return (
-    <div style={{ ...fillBox, ...(glow ? { filter: "drop-shadow(0 0 10px rgba(56,189,248,0.35))" } : {}) }}>
+    <div ref={ref} style={{ ...fillBox, display: "flex", flexDirection: "column", ...(glow ? { filter: "drop-shadow(0 0 10px rgba(56,189,248,0.35))" } : {}) }}>
+      <div style={{ flex: 1, minHeight: 0, position: "relative" }}>
       <GlobeChart
         data={geo}
         aspectRatio=""
@@ -2546,8 +2583,8 @@ function GlobeView({ d, design, variant = "bklit" }: {
         morph="unroll"
         rotate={rotate}
         autoRotate={glow ? 4 : 3}
-        globeSize={0.86}
-        globeOffset={[-0.14, 0]}
+        globeSize={fit.size}
+        globeOffset={fit.offset}
         clickToZoom
         zoomEnabled
         focusMaxZoom={6}
@@ -2605,9 +2642,13 @@ function GlobeView({ d, design, variant = "bklit" }: {
           getFeatureName={(f: any) => featureName(d, f)}
           getFeatureValue={(f: any) => vals[featureCode(f)]}
         />
-        <GlobeViewToggle position="top-left" />
-        <GlobeZoomControls position="top-right" />
+        <GlobeViewToggle position="top-left"
+          className={small ? "top-1 left-1 origin-top-left scale-[.78]" : undefined} />
+        <GlobeZoomControls position="top-right"
+          className={small ? "top-1 right-1 origin-top-right scale-[.78]" : undefined} />
         <GlobeFacingPanel
+          compact={small}
+          layout={chrome}
           entries={markers.map((m) => ({
             key: m.code, label: m.label,
             coordinates: m.coordinates, value: m.value,
@@ -2615,10 +2656,10 @@ function GlobeView({ d, design, variant = "bklit" }: {
           format={compact}
         />
       </GlobeChart>
-      {powerba ? (
+      {!small && (powerba ? (
         <div style={{
           position: "absolute", left: 10, bottom: 8, zIndex: 6, pointerEvents: "none",
-          display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, maxWidth: "52%", minWidth: 0, overflowWrap: "anywhere",
+          display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, maxWidth: "calc(100% - 20px)", minWidth: 0, overflowWrap: "anywhere", boxSizing: "border-box",
           fontSize: 10, fontWeight: 600, color: "var(--chart-label)",
           background: "color-mix(in oklch, var(--background) 82%, transparent)",
           borderRadius: 8, padding: "6px 8px", lineHeight: 1.35,
@@ -2632,7 +2673,24 @@ function GlobeView({ d, design, variant = "bklit" }: {
         </div>
       ) : (
         <QuantileLegend buckets={buckets} />
-      )}
+      ))}
+      </div>
+      {small && (powerba ? (
+        <div style={{
+          flex: "none", display: "flex", flexWrap: "wrap", alignItems: "center", gap: "2px 6px",
+          padding: "3px 8px 4px", fontSize: 9.5, fontWeight: 600, boxSizing: "border-box",
+          color: "var(--chart-label)", lineHeight: 1.35, maxWidth: "100%",
+        }}>
+          <span>0</span>
+          <span style={{
+            width: 44, minWidth: 24, height: 7, borderRadius: 2, flex: "0 1 44px",
+            background: "linear-gradient(90deg,rgba(17,141,255,.25),rgba(17,141,255,1))",
+          }} />
+          <span>{compact(Math.max(...Object.values(vals).map(Math.abs), 0))} revenue · darker = more</span>
+        </div>
+      ) : (
+        <QuantileLegend buckets={buckets} inline />
+      ))}
     </div>
   );
 }
