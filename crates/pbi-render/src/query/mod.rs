@@ -200,7 +200,7 @@ pub use filter::{
 pub use interaction::{
     FOCUS_MARGIN, FOCUS_TOP_MARGIN, FilterLevel, FilterOverrides, FocusState, InteractionState,
     PointField, PointSelection, SlicerSelection, is_slicer_type, persisted_selection,
-     slicer_fields, sync_group, synced_slicers,
+    slicer_fields, sync_group, synced_slicers,
 };
 pub use persist::{filter_definition, filter_with, slicer_objects};
 pub use reduction::QueryReduction;
