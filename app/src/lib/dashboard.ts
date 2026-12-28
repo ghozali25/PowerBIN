@@ -1,6 +1,7 @@
 // Pure helpers of the published viewer (DashboardView) and the reading-view
 // page tabs. No backend calls, so they are unit-tested with `node --test`.
 import { compactValue } from './displayValue.ts'
+import { canonicalDateLabel } from './slicerRange.ts'
 
 /** Visual types the SVG renderer draws with a full legend / target marks.
  * Pie/donut/funnel are NOT here: their bklit island takes the full real
@@ -97,6 +98,97 @@ export function mergeSlicerValues(
     else delete next[name]
   }
   return next
+}
+
+/** One slicer's selection as the viewer must draw it. `inverted` is the
+ * Power BI "Select all" shape: `values` are the EXCLUDED values, so
+ * every other option is checked. Drawing `values` as checked (the old
+ * hydrate, which had no inverted flag to read) flipped every checkbox
+ * of an inverted slicer. */
+export interface SlicerSelectionState {
+  values: string[]
+  inverted: boolean
+}
+
+/** Hydrated slicer states from a rendered page's selections. An
+ * inverted selection with nothing excluded (everything checked) is a
+ * real state and must survive, not collapse to "no selection". */
+export function slicerStatesFromSelections(
+  selections: Array<{ kind: string; visual: string; values?: string[]; inverted?: boolean }>,
+): Record<string, SlicerSelectionState> {
+  const out: Record<string, SlicerSelectionState> = {}
+  for (const sel of selections) {
+    if (sel.kind !== 'slicer') continue
+    if (sel.values?.length || sel.inverted) {
+      out[sel.visual] = { values: [...(sel.values ?? [])], inverted: !!sel.inverted }
+    }
+  }
+  return out
+}
+
+/** Whether `option` is checked under `state` (inverted: checked unless excluded). */
+export function slicerOptionChecked(state: SlicerSelectionState | undefined, option: string): boolean {
+  if (!state) return false
+  return state.inverted ? !state.values.includes(option) : state.values.includes(option)
+}
+
+/** The checked values among `options`, in option order. Toggling an
+ * inverted slicer converts through this list, so the explicit
+ * selection sent to the engine is exactly what was checked. */
+export function slicerCheckedValues(
+  options: readonly string[],
+  state: SlicerSelectionState | undefined,
+): string[] {
+  return options.filter((opt) => slicerOptionChecked(state, opt))
+}
+
+/** Checked count for the slicer title; inverted counts the options not excluded. */
+export function slicerSelectedCount(
+  options: readonly string[],
+  state: SlicerSelectionState | undefined,
+): number {
+  if (!state) return 0
+  return state.inverted ? slicerCheckedValues(options, state).length : state.values.length
+}
+
+const sameSlicerState = (
+  a: SlicerSelectionState | undefined,
+  b: SlicerSelectionState | undefined,
+): boolean => {
+  const norm = (s: SlicerSelectionState | undefined) =>
+    !s || (!s.inverted && s.values.length === 0)
+      ? null
+      : `${s.inverted ? 'not:' : ''}${[...s.values].sort().join('\0')}`
+  return norm(a) === norm(b)
+}
+
+/**
+ * Merge hydrated slicer states without clobbering slicers changed
+ * locally and not yet confirmed by a hydrate. A hydrate that started
+ * after the local change but read the pre-apply (pending/old) applied
+ * selection used to overwrite a multi-select with the old single
+ * value; protection now lasts until a hydrate actually confirms the
+ * local state, and those names come back in `confirmed` so the caller
+ * can stop protecting them (later syncs/resets then flow through).
+ */
+export function mergeSlicerStates(
+  local: Record<string, SlicerSelectionState>,
+  hydrated: Record<string, SlicerSelectionState>,
+  changed: ReadonlySet<string>,
+): { state: Record<string, SlicerSelectionState>; confirmed: string[] } {
+  const state: Record<string, SlicerSelectionState> = {}
+  for (const [name, s] of Object.entries(hydrated)) state[name] = { values: [...s.values], inverted: s.inverted }
+  const confirmed: string[] = []
+  for (const name of changed) {
+    if (sameSlicerState(local[name], hydrated[name])) {
+      confirmed.push(name)
+      continue
+    }
+    if (local[name] && (local[name].values.length || local[name].inverted)) {
+      state[name] = { values: [...local[name].values], inverted: local[name].inverted }
+    } else delete state[name]
+  }
+  return { state, confirmed }
 }
 
 /**
@@ -272,4 +364,142 @@ export function slicerFitScale(
   // No floor: a 0.45 floor still sized controls taller than a very
   // short card, and the card's overflow hidden clipped the pill row.
   return Math.min(base, cardHeightPx / neededPx)
+}
+
+/** A list slicer saved with Style = Dropdown renders as a real
+ * dropdown (shadcn trigger + popover), not as filter pills. */
+export function isDropdownSlicer(mode: string | null | undefined): boolean {
+  return (mode ?? '').trim().toLowerCase() === 'dropdown'
+}
+
+/** Dropdown trigger text: All, the single checked value, or a count. */
+export function slicerDropdownSummary(
+  options: readonly string[],
+  state: SlicerSelectionState | undefined,
+): string {
+  const checked = slicerCheckedValues(options, state)
+  if (!state || (!state.inverted && state.values.length === 0)) return 'All'
+  if (checked.length === 1) return checked[0]
+  if (checked.length > 1) return `${checked.length} selected`
+  // Explicit selection whose values are not in the option list yet.
+  return state.values.length === 1 ? state.values[0] : `${state.values.length} selected`
+}
+
+/**
+ * Identity of the viewer's slicer state. Report/page object ids are
+ * small integers reused by every document, and slicer state is keyed
+ * by visual name alone: keying the reset on `report.id|page.id` meant
+ * opening a second document with the same ids kept the first one's
+ * options, drafts and selections (Sales/Date labels in a document
+ * that has neither). The document id is part of the key.
+ */
+export function slicerStateKey(
+  docId: string | null | undefined,
+  reportId: number,
+  pageId: number,
+): string {
+  return `${docId ?? ''}|${reportId}|${pageId}`
+}
+
+/**
+ * The values of a filter card's `IN {…}` / `NOT IN {…}` summary, as
+ * editable text (quotes stripped, `dt"…"` dates as `YYYY-MM-DD`), or
+ * `null` when the summary is not a value list (a range/advanced
+ * condition, or "(All)"). The Filters pane edits these values and
+ * sends them back through `report.filter.set`.
+ */
+export function filterCardValues(summary: string): { values: string[]; inverted: boolean } | null {
+  const m = /^.+?\s(NOT IN|IN)\s\{(.*)\}$/s.exec(summary.trim())
+  if (!m) return null
+  const values = m[2]
+    .split(/,\s*(?=(?:[^"]*"[^"]*")*[^"]*$)/)
+    .map((v) => v.trim().replace(/^"(.*)"$/, '$1').replace(/""/g, '"'))
+    .filter((v) => v !== '' && !v.startsWith('…'))
+    .map((v) => canonicalDateLabel(v))
+  return { values, inverted: m[1] === 'NOT IN' }
+}
+
+/** A filter card's condition as one friendly line, dates canonical. */
+export function friendlyFilterSummary(summary: string, filterType: string): string {
+  const parsed = filterCardValues(summary)
+  if (!parsed) return summary || `${filterType} filter`
+  const { values, inverted } = parsed
+  if (values.length === 0) return 'is (All)'
+  const list =
+    values.length > 3
+      ? `${values.slice(0, 3).join(', ')} and ${values.length - 3} more`
+      : values.join(values.length === 2 ? ' or ' : ', ')
+  return `${inverted ? 'is not' : 'is'} ${list}`
+}
+
+/** Values typed into a filter card editor: comma or newline separated. */
+export function parseFilterCardInput(text: string): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const part of text.split(/[,\n]/)) {
+    const value = canonicalDateLabel(part.trim().replace(/^"(.*)"$/, '$1'))
+    if (value && !seen.has(value)) {
+      seen.add(value)
+      out.push(value)
+    }
+  }
+  return out
+}
+
+/** Date tokens inside a selection summary (`is 3/1/2025 or 01-Mar-2025`)
+ * as ISO, so the card matches every other date in the UI. */
+export function canonicalSummaryDates(summary: string): string {
+  return summary
+    .replace(/dt"(\d{4}-\d{2}-\d{2})[^"]*"/g, '$1')
+    .replace(/\b(\d{1,2})\/(\d{1,2})\/(\d{4})\b/g, (m) => canonicalDateLabel(m))
+    .replace(/\b(\d{1,2})-([A-Za-z]{3})-(\d{4})\b/g, (m) => canonicalDateLabel(m))
+}
+
+/** A slicer saved as Dropdown style: the viewer must draw a real
+ * dropdown (button + chevron + popover), not the pill list. */
+export function isDropdownMode(mode: string | null | undefined): boolean {
+  return (mode ?? '').trim().toLowerCase() === 'dropdown'
+}
+
+/** The closed dropdown button's label: All, the value(s), or a count. */
+export function dropdownSummary(values: readonly string[]): string {
+  if (values.length === 0) return 'All'
+  if (values.length <= 2) return values.join(', ')
+  return `${values.length} selected`
+}
+
+/**
+ * Board scale for the published viewer. Fit modes measure the real
+ * chrome around the board (surface padding 18/22/28, the header's
+ * measured height, its 14px margin) instead of a fixed 118px allowance:
+ * a wrapped header (long title + page name + Clear cross-filter) is
+ * taller than that allowance, so fit-to-page still pushed the board's
+ * bottom row — the matrix card — below the fold, clipped. Actual/custom
+ * zoom keep their percent; the surface scrolls to the board's right and
+ * bottom edges (the board is centred only while it fits).
+ */
+export function dashboardBoardScale(opts: {
+  mode: 'fitPage' | 'fitWidth' | 'actual' | 'custom'
+  percent: number
+  surfaceW: number
+  surfaceH: number
+  headerH: number
+  pageW: number
+  pageH: number
+  stacked?: boolean
+}): number {
+  const { mode, percent, surfaceW, surfaceH, headerH, pageW, pageH, stacked } = opts
+  if (stacked || surfaceW <= 0 || pageW <= 0 || pageH <= 0) return 1
+  const availW = Math.max(200, surfaceW - 44)
+  const availH = Math.max(80, surfaceH - 18 - Math.max(0, headerH) - 14 - 28)
+  switch (mode) {
+    case 'fitPage':
+      return Math.min(1, availW / pageW, availH / pageH)
+    case 'fitWidth':
+      return Math.min(1, availW / pageW)
+    case 'actual':
+      return 1
+    case 'custom':
+      return Math.max(0.1, percent / 100)
+  }
 }

@@ -7,7 +7,7 @@
 import { axisCompactFormatter, compactValue } from './displayValue.ts'
 import { countryName, detectGeo, geoFallbackRows, isCountryLabel, quantileBuckets, wrapGeoNote } from './geo.ts'
 import { barEnd, barPath } from './barGeometry.ts'
-import { axisAssignment, axisLabelIndices, clampLabelCentre, columnWidths, declutterLabels, horizontalBarRows, textWidth, treemapTiles, uniformLabelOrientation, usesSecondaryAxis } from './chartLayout.ts'
+import { axisAssignment, axisLabelIndices, clampLabelCentre, columnWidths, declutterLabels, horizontalBarRows, tableRows, textWidth, treemapTiles, uniformLabelOrientation, usesSecondaryAxis } from './chartLayout.ts'
 
 export { isCountryLabel }
 
@@ -358,10 +358,34 @@ export function migrateStyleScope(from: string, to: string): void {
     let parts: unknown = null
     try { parts = JSON.parse(key) } catch { /* legacy key */ }
     if (!Array.isArray(parts) || parts[0] !== from) continue
-    map[JSON.stringify([to, parts[1], parts[2], parts[3]])] = { ...map[key] }
+    const dest = JSON.stringify([to, parts[1], parts[2], parts[3]])
+    // A pick already made under the destination scope is newer than
+    // the source copy: overwriting it reverted the design (globe
+    // back to fidelity) on the next materialisation/reload.
+    if (map[dest]) continue
+    map[dest] = { ...map[key] }
     copied = true
   }
   if (copied) persistStyles(map)
+}
+
+/**
+ * The same document moved (draft materialisation, Save as): its
+ * styles follow it to the new scope, then the scope switches.
+ * Order matters — switching first made the caller's
+ * `scope !== getStyleScope()` migration check dead code, so every
+ * pick stayed under the old path and a reload at the draft path
+ * reverted the canvas to fidelity/default globe. Returns the
+ * previous scope (for sibling migrations, e.g. Power Query steps),
+ * or `null` when the scope did not change.
+ */
+export function adoptStyleScope(next: string | null): string | null {
+  const scope = next ?? ''
+  if (scope === styleScope) return null
+  const previous = styleScope
+  if (previous && scope) migrateStyleScope(previous, scope)
+  setStyleScope(scope)
+  return previous
 }
 
 function persistStyles(map: StyleMap): void {
@@ -833,19 +857,33 @@ export interface VisualFieldLike {
  * value role (Y/Y2/Values/…) stays drawn.
  */
 export function splitTooltipSeries(data: ChartData, fields: VisualFieldLike[]): ChartData {
-  const norm = (s: string | null | undefined) => (s ?? '').trim().toLowerCase()
-  const tooltipNames = new Set<string>()
+  // The summarized CSV header is the projection label: an implicit
+  // aggregation reads `Average of Margin` / `Sum of Amount` there,
+  // while the field DTO names it `Margin` / `Amount`. Exact matching
+  // missed those, so the tooltip field drew as a bar series and
+  // squeezed the value axis. Canonicalise the aggregation prefix
+  // away on both sides; a field also bound to a value role still
+  // wins and stays drawn.
+  const norm = (s: string | null | undefined) =>
+    (s ?? '').trim().toLowerCase()
+      .replace(/^(?:sum|average|avg|count|distinct count|min|minimum|max|maximum|first|last|median|standard deviation|variance) of /, '')
+  const tooltipNames = new Map<string, string>()
   const valueNames = new Set<string>()
   for (const f of fields) {
     const names = [norm(f.displayName), norm(f.field)].filter(Boolean)
-    if (/^tooltips?$/i.test(f.role ?? '')) names.forEach((n) => tooltipNames.add(n))
+    if (/^tooltips?$/i.test(f.role ?? ''))
+      names.forEach((n) => tooltipNames.set(n, f.displayName ?? f.field ?? n))
     else if (f.role) names.forEach((n) => valueNames.add(n))
   }
   if (!tooltipNames.size) return data
   const drawn: ChartData['series'] = []
   const tooltip: NonNullable<ChartData['tooltipSeries']> = [...(data.tooltipSeries ?? [])]
   for (const sr of data.series) {
-    if (tooltipNames.has(norm(sr.name)) && !valueNames.has(norm(sr.name))) tooltip.push(sr)
+    const key = norm(sr.name)
+    if (tooltipNames.has(key) && !valueNames.has(key))
+      // Hover row under the field's own name, so its format string
+      // (keyed by display name) applies: Margin reads +12.3%.
+      tooltip.push({ name: tooltipNames.get(key)!, values: sr.values })
     else drawn.push(sr)
   }
   if (drawn.length === data.series.length) return data
@@ -853,25 +891,20 @@ export function splitTooltipSeries(data: ChartData, fields: VisualFieldLike[]): 
 }
 
 /** True when the payload can be drawn without inventing values: a
- * magnitude chart with a bound measure/aggregation must carry a real
- * series. Labels-only is only ready for text/table/card/slicer visuals
- * or visuals with no measure bound. */
+ * magnitude chart must carry a real series. Labels-only is only
+ * ready for text/table/card/slicer visuals. */
 export function visualDataReady(chart: string, fields: VisualFieldLike[], data: ChartData): boolean {
   if (data.series.length && data.series[0].values.length) return true
-  if (['card', 'kpi', 'table', 'matrix', 'multirow', 'slicerpanel', 'datepicker', 'textbox'].includes(chart)) return true
-  // A magnitude chart is labels-only-ready only when every bound
-  // field is category-like (the implicit Count of a category-only
-  // visual). The old allowlist of value roles missed roles it did
-  // not name (Analyze, Target, bounds, forecast…) and unknown-kind
-  // measures, so their transient labels-only payload drew the
-  // fabricated Count=1 chart until the real values landed seconds
-  // later. No fields at all is unknown binding, not category-only.
-  const categoryLike = ['Category', 'Legend', 'Series', 'Details', 'Rows', 'Columns',
-    'Tooltips', 'Play', 'SmallMultiples', 'ExplainBy', 'Field', 'Group']
-  const expects = fields.length === 0 || fields.some((f) =>
-    f.kind === 'measure' || f.kind === 'aggregation' || !!f.aggregation
-    || !categoryLike.includes(f.role ?? ''))
-  return !expects
+  if (['card', 'kpi', 'table', 'matrix', 'multirow', 'slicerpanel', 'datepicker', 'textbox', 'wordcloud', 'pictogram'].includes(chart)) return true
+  // A magnitude chart without a drawn series has nothing true to
+  // draw: the summarized rows are distinct categories, so the old
+  // implicit Count=1 per label fabricated both the axis (0..1) and
+  // the tooltip value, category-only visuals included. The caller
+  // holds the skeleton / fidelity visual instead. (`fields` stays
+  // in the signature: callers pass the binding, and a future real
+  // count series would arrive as data, not invention.)
+  void fields
+  return false
 }
 
 /**
@@ -1535,6 +1568,9 @@ export function renderAnimated(
       srcIndex: order,
       labels: order.map((i) => data.labels[i]),
       series: data.series.map((sr) => ({ ...sr, values: order.map((i) => sr.values[i] ?? 0) })),
+      // Tooltip-well values reorder with their category: leaving them
+      // in export order put February's Margin on January's bar.
+      tooltipSeries: data.tooltipSeries?.map((sr) => ({ ...sr, values: order.map((i) => sr.values[i] ?? 0) })),
       rows: data.rows?.length === data.labels.length ? order.map((i) => data.rows![i]) : data.rows,
     }
   }
@@ -1965,8 +2001,9 @@ function calendarLayout(labels: string[], w: number, h: number, top: number) {
 function renderBody(id: string, d: ChartData, w: number, h: number, top: number, variant: string | null, expectSeries = false, preserveOrder = false): string {
   const labels = d.labels
   // Text-only visuals (slicer values, narrative, text table): render the
-  // real labels/rows. Magnitude charts count one per label; card/table
-  // show the text itself. Only a truly empty visual says "No data".
+  // real labels/rows; card/table show the text itself. A magnitude
+  // chart with no series says so — never a fabricated Count=1 axis.
+  // Only a truly empty visual says "No data".
   if (!d.series.length || !d.series[0].values.length) {
     if (!labels.length && !(d.rows?.length))
       return `<text x="${w / 2}" y="${h / 2}" text-anchor="middle" class="l">No data</text>`
@@ -1975,13 +2012,17 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       const bigFs = Math.max(16, Math.min(30, h * 0.28))
       return `<text x="24" y="${top + 16}" class="l">${esc(fitText(d.headers?.[0] ?? 'Value', w - 48, 10))}</text><text x="24" y="${top + 52}" class="big" font-size="${bigFs}">${esc(fitText(String(cells[0] ?? ''), w - 48, bigFs))}</text>${cells.length > 1 ? `<text x="24" y="${top + 76}" class="l">${esc(cells.slice(1, 4).join(' · ').slice(0, 48))}</text>` : ''}`
     }
-    if (id !== 'table' && id !== 'matrix' && id !== 'multirow') {
-      // A measure is bound but its values have not landed: never invent
-      // Count=1 per label (the transient wrong chart). Skeleton upstream
-      // holds until real values arrive; this is the last line of defence.
-      if (expectSeries)
-        return `<text x="${w / 2}" y="${h / 2}" text-anchor="middle" class="l">Loading…</text>`
-      return renderBody(id, { ...d, series: [{ name: 'Count', values: labels.map(() => 1) }] }, w, h, top, variant, expectSeries, preserveOrder)
+    if (!['table', 'matrix', 'multirow', 'slicerpanel', 'datepicker', 'wordcloud', 'pictogram'].includes(id)) {
+      // Values have not landed (or none are bound): never invent
+      // Count=1 per label (the transient wrong chart, axis 0..1 and
+      // a Count tooltip). Skeleton upstream holds until real values
+      // arrive; this is the last line of defence.
+      return `<text x="${w / 2}" y="${h / 2}" text-anchor="middle" class="l">${expectSeries ? 'Loading…' : 'No values'}</text>`
+    }
+    if ((id === 'wordcloud' || id === 'pictogram') && !d.series.length) {
+      // Words/cells lay out at equal weight from the labels alone;
+      // the hover row names the label, never a fabricated Count.
+      d = { ...d, series: [{ name: d.headers?.[0] ?? 'Category', values: labels.map(() => 1) }] }
     }
   }
   const vals = d.series[0]?.values ?? []
@@ -2351,7 +2392,12 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       }
       if (sideLegend) {
         const lx = cx + R + 14
-        const shown = Math.min(labels.length, Math.max(1, Math.floor((h - top - 8) / 16)))
+        // Legend rows compress toward 12px before dropping entries;
+        // the fixed 16px row also put the "+N more" line itself past
+        // the card bottom on short cards.
+        const legendFit = tableRows(labels.length, h - top - 8, 14)
+        const shown = legendFit.shown
+        const legendRh = Math.min(16, legendFit.rowHeight)
         const sideTexts = labels.slice(0, shown).map((lab, i) => {
           const pct = magTotal > 0 ? ` · ${((Math.abs(vals[i]) / magTotal) * 100).toFixed(1)}%` : ''
           return `${String(lab)} ${fmtSeries(d.series[0]?.name, vals[i])}${pct}`
@@ -2359,7 +2405,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         const sideAvail = Math.max(10, w - lx - 20)
         const sideFs = Math.max(8, Math.min(10, sideAvail / Math.max(1, Math.max(...sideTexts.map((t) => t.length), 1) * 0.58)))
         s += labels.slice(0, shown).map((lab, i) => {
-          const y = top + 12 + i * 16
+          const y = top + 12 + i * legendRh
           const text = sideTexts[i]
           // Category whole beats value/share: when even 8px cannot fit
           // the full entry, drop the suffix (still in the <title>)
@@ -2367,7 +2413,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
           const shownText = text.length * sideFs * 0.58 <= sideAvail ? text
             : String(lab).length * sideFs * 0.58 <= sideAvail ? String(lab) : text
           return `<g data-legend-index="${src(i)}" data-legend-label="${esc(String(lab))}" style="cursor:pointer"><rect x="${lx - 2}" y="${y - 10}" width="${Math.max(10, w - lx - 8)}" height="15" fill="transparent"/><rect x="${lx}" y="${y - 8}" width="9" height="9" rx="2" fill="${colorFor(i)}"/><text x="${lx + 13}" y="${y}" class="l" style="font-size:${sideFs.toFixed(1)}px"><title>${esc(text)}</title>${esc(fitText(shownText, sideAvail, sideFs))}</text></g>`
-        }).join('') + (labels.length > shown ? `<text x="${lx}" y="${top + 12 + shown * 16}" class="l">+${labels.length - shown} more</text>` : '')
+        }).join('') + (labels.length > shown ? `<text x="${lx}" y="${Math.min(h - 4, top + 12 + shown * legendRh)}" class="l">+${labels.length - shown} more</text>` : '')
       } else {
         s += legend(labels, vals, w, h, d.series[0]?.name, true, undefined, { indices: labels.map((_, i) => src(i)) })
       }
@@ -3026,9 +3072,12 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
           return `<rect class="fade datum" data-index="${i}" data-pos="${i}" data-src-index="${i}" data-value="${raw ?? 0}" style="animation-delay:${i * 40}ms" x="${x + 3}" y="${top + 4}" width="${Math.max(10, cw - 6)}" height="${ch}" rx="7" fill="${PAL[i % 10]}" opacity=".10"><title>${esc(String(lab))}: ${esc(String(val))}</title></rect><text x="${x + 12}" y="${top + 22}" class="l"><title>${esc(String(lab))}</title>${esc(fitText(String(lab).toUpperCase(), cw - 20, 10))}</text><text x="${x + 12}" y="${top + 22 + valueFs + 8}" class="${raw !== null ? 'bar-label' : 'v'}" font-size="${valueFs}" font-weight="800"${raw !== null ? ` data-index="${i}" data-value="${raw}" data-format="${esc(fmtStringFor(srName, raw))}"` : ''}>${esc(fitText(String(val), cw - 20, valueFs))}</text>`
         }).join('')
       }
-      const shown = Math.min(cells.length, fitRows(18))
-      const footerH = cells.length > shown ? 16 : 0
-      const rh = (h - top - 12 - footerH) / Math.max(shown, 1)
+      // Rows compress toward 12px before any measure drops behind
+      // "+N more" (the 18px cap clipped the last KPI row of a card
+      // whose rows fit whole at ~14px).
+      const fit = tableRows(cells.length, h - top - 20)
+      const shown = fit.shown
+      const rh = fit.rowHeight
       return cells.slice(0, shown).map(([lab, val, raw, srName], i) => `<rect class="fade datum" data-index="${i}" data-pos="${i}" data-src-index="${i}" data-value="${raw ?? 0}" style="animation-delay:${i * 40}ms" x="10" y="${top + 8 + i * rh}" width="${Math.max(10, w - 20)}" height="${Math.max(2, rh - 2)}" rx="5" fill="${PAL[i % 10]}" opacity=".08"><title>${esc(String(lab))}: ${esc(String(val))}</title></rect><text x="18" y="${top + 8 + i * rh + rh / 2}" class="l"><title>${esc(String(lab))}</title>${esc(fitText(String(lab), w * 0.58, 10))}</text><text x="${w - 18}" y="${top + 8 + i * rh + rh / 2}" text-anchor="end" class="${raw !== null ? 'bar-label' : 'v'}"${raw !== null ? ` data-index="${i}" data-value="${raw}" data-format="${esc(fmtStringFor(srName, raw))}"` : ''}>${esc(fitText(String(val), w * 0.34, 12))}</text><line x1="14" y1="${top + 8 + (i + 1) * rh}" x2="${w - 14}" y2="${top + 8 + (i + 1) * rh}" stroke="rgba(100,116,139,.2)"/>`).join('')
         + (cells.length > shown ? `<rect x="0" y="${h - 18}" width="${w}" height="18" fill="${BG}"/><text x="${w - 12}" y="${h - 6}" text-anchor="end" class="l">+${cells.length - shown} more</text>` : '')
     }
@@ -3069,13 +3118,14 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
       const shortCard = h - top < 90
       const headerH = shortCard ? 14 : 20
       const rowStart = top + (shortCard ? 20 : 26)
-      const shown = Math.min(rows.length, Math.max(1, Math.floor((h - top - 50) / 16)))
-      // Reserve a footer band for "+N more rows" so it never overlaps the
-      // last row; rows stretch to fill the rest of the card.
-      const footerH = rows.length > shown ? 16 : 0
-      const rh = shortCard
-        ? Math.max(8, (h - rowStart - 6) / Math.max(shown, 1))
-        : Math.max(14, (h - top - 34 - footerH) / Math.max(shown, 1))
+      // Every row fits by compressing toward 12px before any drop
+      // behind the footer (tableRows): the old 16px cap dropped the
+      // matrix's last category row while drawn rows stretched past
+      // 17px, and its "+N more rows, scroll for all" footer promised
+      // a scroll this SVG does not have.
+      const fit = tableRows(rows.length, h - rowStart - 8)
+      const shown = fit.shown
+      const rh = fit.rowHeight
       const colMax = headers.map((_, c) => Math.max(...rows.map((r) => Math.abs(num(r[c] ?? '')) || 0), 1e-9))
       const cellX = (c: number) => (numericCol[c] ? colX[c] + colW[c] - 8 : colX[c] + 2)
       const anchor = (c: number) => (numericCol[c] ? ' text-anchor="end"' : '')
@@ -3120,7 +3170,7 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
           return `${heat}<text x="${cellX(c)}" y="${y}"${anchor(c)} class="${counts ? 'bar-label' : 'l'}"${counts ? ` data-index="${i}" data-pos="${i}" data-src-index="${rowSrc[i] ?? i}" data-value="${num(cell)}" data-format="${esc(fmtStringFor(headers[c], num(cell)))}"` : ''}${cellStyle.replace('style="', `style="font-size:${cellFs.toFixed(1)}px;`)}><title>${esc(String(shownCell))}</title>${esc(fitText(String(shownCell), colW[c] - 10, cellFs))}</text>`
         }).join('')
       }).join('')
-      return s + (rows.length > shown ? `<rect x="0" y="${h - 18}" width="${w}" height="18" fill="${BG}"/><rect x="${w - 7}" y="${rowStart}" width="4" height="${Math.max(12, (h - rowStart - 22) * shown / rows.length)}" rx="2" fill="${PAL[0]}" opacity=".45"/><text x="${w - 16}" y="${h - 6}" text-anchor="end" class="l">+${rows.length - shown} more rows, scroll for all</text>` : '')
+      return s + (rows.length > shown ? `<rect x="0" y="${h - 18}" width="${w}" height="18" fill="${BG}"/><rect x="${w - 7}" y="${rowStart}" width="4" height="${Math.max(12, (h - rowStart - 22) * shown / rows.length)}" rx="2" fill="${PAL[0]}" opacity=".45"/><text x="${w - 16}" y="${h - 6}" text-anchor="end" class="l">+${rows.length - shown} more rows</text>` : '')
     }
     case 'treemap': {
       // Squarified tiles (largest first): the old two-row strips
@@ -3936,6 +3986,20 @@ export function bklitFits(chart: string, data: ChartData): boolean {
   return true
 }
 
+/** Island row positions of the selected source rows. Identity is
+ * the source index, never the label: `labels.indexOf(label)` sent
+ * a selection on the second "Jan" (or any duplicate/truncated
+ * label on a small visual) to the first row, so the highlight sat
+ * stale on the wrong datum while the cross-filter was right. */
+export function islandSelectedPositions(
+  sourceIndices: readonly (number | null | undefined)[],
+  selected: ReadonlySet<number>,
+): number[] {
+  return sourceIndices
+    .map((src, i) => (src != null && selected.has(src) ? i : -1))
+    .filter((i) => i >= 0)
+}
+
 /** Full real data for a bklit catalog island: one row per category with
  * every series value, in drawn order. Sent as `rows` + `realData: true`
  * alongside the legacy months/cats shape the other catalog charts read,
@@ -4064,9 +4128,10 @@ export function hoverPoints(
   if ((chart === 'kpi' || chart === 'card' || chart === 'multirow') && data.series.length > 1 && data.labels.length <= 2) {
     if (chart === 'multirow') {
       const wide = data.series.length > 1 && data.series.length <= 6 && width > height * 2.2
-      const shown = wide ? data.series.length : Math.min(data.series.length, fitRows(18))
-      const footerH = data.series.length > shown ? 16 : 0
-      const rh = (height - top - 12 - footerH) / Math.max(shown, 1)
+      // Same row fit as the drawn multi-row card (tableRows).
+      const fit = tableRows(data.series.length, height - top - 20)
+      const shown = wide ? data.series.length : fit.shown
+      const rh = fit.rowHeight
       const cw = (width - 20) / Math.max(shown, 1)
       return data.series.slice(0, shown).map((sr, i) => ({
         ...make(sr.name, [{
@@ -4130,13 +4195,13 @@ export function hoverPoints(
         (yearCol >= 0 ? (num(data.rows![a][yearCol]) || 0) - (num(data.rows![b][yearCol]) || 0) : 0) ||
         monthIndex(data.rows![a][monthCol] ?? '') - monthIndex(data.rows![b][monthCol] ?? ''))
     }
-    const shown = Math.min(order.length, Math.max(1, Math.floor((height - top - 50) / 16)))
-    const footerH = order.length > shown ? 16 : 0
     const compact = height - top < 90
     const rowStart = top + (compact ? 20 : 26)
-    const rh = compact
-      ? Math.max(8, (height - rowStart - 6) / Math.max(shown, 1))
-      : Math.max(14, (height - top - 34 - footerH) / Math.max(shown, 1))
+    // Same row fit as the drawn table/matrix (tableRows): hover points
+    // exist for exactly the drawn rows, last row included.
+    const fit = tableRows(order.length, height - rowStart - 8)
+    const shown = fit.shown
+    const rh = fit.rowHeight
     return order.slice(0, shown).map((ri, pos) => {
       const row = data.rows![ri]
       const rows = headers.slice(1).map((hd, c) => {
@@ -4347,13 +4412,15 @@ export function hoverPoints(
   }
   // Word cloud: placed words only, centre of each word.
   if (chart === 'wordcloud' && data.labels.length) {
-    const wd = data.series.length ? data : { ...data, series: [{ name: 'Count', values: data.labels.map(() => 1) }] }
+    const wd = data.series.length ? data : { ...data, series: [{ name: data.headers?.[0] ?? 'Category', values: data.labels.map(() => 1) }] }
     return wordcloudLayout(wd, width, height, top).map((it, pos) => ({
       ...make(labelOf(it.i), [{
-        name: wd.series[0].name, value: fmtHover(wd.series[0].name, it.v, formats, opts.title), color: pal[it.i % pal.length],
+        name: wd.series[0].name,
+        value: data.series.length ? fmtHover(wd.series[0].name, it.v, formats, opts.title) : labelOf(it.i),
+        color: pal[it.i % pal.length],
       }], it.i, null, pos),
       at: { x: (it.x + it.ww / 2) / width, y: (it.y + it.fs / 2) / height },
-      detail: `${wd.series[0].name}: ${fmtHover(wd.series[0].name, it.v, formats, opts.title)}`,
+      detail: data.series.length ? `${wd.series[0].name}: ${fmtHover(wd.series[0].name, it.v, formats, opts.title)}` : labelOf(it.i),
       share: null,
     }))
   }
@@ -4376,7 +4443,7 @@ export function hoverPoints(
   }
   // Pictogram: exact waffle-cell ownership in drawn (share) order.
   if (chart === 'pictogram' && data.labels.length) {
-    const pd = data.series.length ? data : { ...data, series: [{ name: 'Count', values: data.labels.map(() => 1) }] }
+    const pd = data.series.length ? data : { ...data, series: [{ name: data.headers?.[0] ?? 'Category', values: data.labels.map(() => 1) }] }
     const mag = pd.series[0].values.map(Math.abs)
     const magTotal = mag.reduce((a, b) => a + b, 0)
     const keys0 = data.labels.map((l) => timeKey(String(l)))
@@ -4395,7 +4462,7 @@ export function hoverPoints(
       const col = pos < pal.length ? pal[pos] : `hsl(${Math.round((pos * 137.508) % 360)} 65% 48%)`
       return {
         ...make(labelOf(i), [
-          { name: pd.series[0].name, value: fmtHover(pd.series[0].name, pd.series[0].values[i] ?? 0, formats, opts.title), color: col },
+          { name: pd.series[0].name, value: data.series.length ? fmtHover(pd.series[0].name, pd.series[0].values[i] ?? 0, formats, opts.title) : labelOf(i), color: col },
           ...(share !== null ? [{ name: 'Share', value: `${(share * 100).toFixed(1)}%`, color: col }] : []),
         ], i, share, pos),
         cells: owner.map((o, cell) => (o === pos ? cell : -1)).filter((cell) => cell >= 0),
@@ -4457,7 +4524,7 @@ export function hoverPoints(
   // Only the marks actually drawn get hover points.
   const caps: Record<string, number> = {
     funnel: fitRows(18), gantt: fitRows(16), bullet: fitRows(16), lollipop: fitRows(16),
-    multirow: fitRows(18), chord: 10, network: 10, decomposition: 10,
+    multirow: tableRows(data.labels.length, height - top - 20).shown, chord: 10, network: 10, decomposition: 10,
     // No globe cap: the island and the SVG fallback draw every
     // category, so every datum keeps its data-point button. The old
     // cap of 12 dropped Seattle (13th alphabetical, largest store)
@@ -4478,12 +4545,22 @@ export function hoverPoints(
     const share = SHARE_CHARTS.includes(chart) || chart === 'rose' || chart === 'pictogram' ? shareOf(i) : null
     let rows: HoverRow[]
     if (!data.series.length) {
-      const headers = data.headers ?? []
-      const row = data.rows?.[i] ?? [data.labels[i]]
-      rows = row.slice(1).map((cell, c) => ({
-        name: headers[c + 1] ?? `Field ${c + 2}`, value: String(cell), color: pal[c % pal.length],
-      })).filter((r) => r.value !== '')
-      if (!rows.length) rows = [{ name: headers[0] ?? 'Value', value: labelOf(i), color: pal[pos % pal.length] }]
+      // Tooltip-well fields are the only values here: format them
+      // like drawn series (Margin +12.3%), never the raw CSV cell
+      // (0.12) the old row dump showed, and never a Count=1 row.
+      rows = (data.tooltipSeries ?? []).map((sr) => ({
+        name: sr.name,
+        value: fmtHover(sr.name, sr.values[i] ?? 0, formats, opts.title),
+        color: '#8a94a6',
+      }))
+      if (!rows.length) {
+        const headers = data.headers ?? []
+        const row = data.rows?.[i] ?? [data.labels[i]]
+        rows = row.slice(1).map((cell, c) => ({
+          name: headers[c + 1] ?? `Field ${c + 2}`, value: String(cell), color: pal[c % pal.length],
+        })).filter((r) => r.value !== '')
+      }
+      if (!rows.length) rows = [{ name: data.headers?.[0] ?? 'Value', value: labelOf(i), color: pal[pos % pal.length] }]
     } else {
       rows = data.series.map((sr, si) => ({
         name: sr.name,

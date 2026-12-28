@@ -19,19 +19,54 @@ export function isoToOaDate(iso: string): number {
 
 const pad = (n: number) => String(n).padStart(2, '0')
 
-/** A typed date as `YYYY-MM-DD`: ISO (`2025-03-01`) or month/day/year (`3/1/2025`); `null` if invalid. */
+const MONTHS: Record<string, number> = {
+  jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6,
+  jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12,
+}
+
+/**
+ * A typed or engine-formatted date as `YYYY-MM-DD`: ISO (`2025-03-01`,
+ * also with a time part or `dt"…" ` wrapper), month/day/year
+ * (`3/1/2025`), `2025/03/01`, and month-name forms (`01-Mar-2025`,
+ * `Mar 1, 2025`) that column format strings produce; `null` if invalid.
+ * One parser for every surface, so a date never shows as ISO in one
+ * control, `m/d/yyyy` in the next and a serial in a third.
+ */
 export function parseDate(text: string): string | null {
-  const t = text.trim()
-  let m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(t)
+  let t = text.trim()
+  const dt = /^dt"(.*)"$/.exec(t)
+  if (dt) t = dt[1].trim()
+  let m = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/.exec(t)
   let [y, mo, d] = m ? [+m[1], +m[2], +m[3]] : [0, 0, 0]
   if (!m) {
     m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(t)
-    if (!m) return null
-    ;[y, mo, d] = [+m[3], +m[1], +m[2]]
+    if (m) [y, mo, d] = [+m[3], +m[1], +m[2]]
+  }
+  if (!m) {
+    const named = /^(\d{1,2})[- ]([A-Za-z]{3,9})[- ](\d{4})$/.exec(t)
+    const month = named ? MONTHS[named[2].slice(0, 3).toLowerCase()] : undefined
+    if (named && month) [y, mo, d] = [+named[3], month, +named[1]]
+    else {
+      const named2 = /^([A-Za-z]{3,9}) (\d{1,2}),? (\d{4})$/.exec(t)
+      const month2 = named2 ? MONTHS[named2[1].slice(0, 3).toLowerCase()] : undefined
+      if (!named2 || !month2) return null
+      ;[y, mo, d] = [+named2[3], month2, +named2[2]]
+    }
   }
   const date = new Date(Date.UTC(y, mo - 1, d))
   if (date.getUTCFullYear() !== y || date.getUTCMonth() !== mo - 1 || date.getUTCDate() !== d) return null
   return `${y}-${pad(mo)}-${pad(d)}`
+}
+
+/**
+ * The one date label of the filter/slicer UI: `YYYY-MM-DD`. Engine text
+ * in any other shape (`dt"2025-03-01T00:00:00"`, `3/1/2025`,
+ * `01-Mar-2025`) becomes ISO; non-date text is returned unchanged, and
+ * a bare number is never guessed into a serial date here (a year or an
+ * amount must stay itself).
+ */
+export function canonicalDateLabel(text: string): string {
+  return parseDate(text) ?? text
 }
 
 /** The `canvas.setRange` bound typed into a range slicer's box; `null` if it is not a value. */
@@ -318,6 +353,44 @@ export function shouldAdoptHydratedDraft(
 ): boolean {
   if (!dirty) return true
   return !!draft && draft.low === hydrated.low && draft.high === hydrated.high
+}
+
+/** The count a relative slicer shows before anything is set. One
+ * default everywhere: the viewer draft said 3, the hydrate said 1 and
+ * the editor box was blank for the same unset slicer. */
+export const DEFAULT_RELATIVE_DURATION = 1
+
+export interface RelativeDraftLike {
+  anchor: string
+  duration: number
+  period: string
+  includeToday: boolean
+  time: boolean
+}
+
+/**
+ * Whether a hydrate response may overwrite the local relative draft.
+ * The relative controls set the same dirty flag as the range boxes but
+ * nothing ever cleared it, so after the first edit the hydrate could
+ * never adopt again: Clear left the old anchor/count/period on screen
+ * (the filter looked stuck) and a saved setting never showed. Adopt
+ * when clean, or when the engine confirms the draft exactly (the
+ * caller then clears the dirty flag, like the range path).
+ */
+export function shouldAdoptRelativeDraft(
+  dirty: boolean,
+  draft: RelativeDraftLike | undefined,
+  hydrated: RelativeDraftLike,
+): boolean {
+  if (!dirty) return true
+  return (
+    !!draft &&
+    draft.anchor === hydrated.anchor &&
+    draft.duration === hydrated.duration &&
+    draft.period === hydrated.period &&
+    draft.includeToday === hydrated.includeToday &&
+    draft.time === hydrated.time
+  )
 }
 
 /** Slicer Style choices of the Format pane, as Power BI lists them (values are `data.mode`). */

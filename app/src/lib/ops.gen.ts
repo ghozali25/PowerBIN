@@ -3937,6 +3937,22 @@ export interface FilterRuleParam {
   values?: RuleValue[]
 }
 
+export interface FilterSetParams {
+  docId: string
+  report?: string | null
+  page?: string | null
+  /** The visual holding the card (`scope: "visual"`). */
+  visual?: string | null
+  /** `report`, `page` or `visual`. */
+  scope: string
+  /** Internal filter name (as `report.filters` returns it). */
+  filter: string
+  /** The values to keep (empty clears the card to (All)). */
+  values?: string[]
+  /** Keep everything except `values` (`NOT IN`). */
+  inverted?: boolean
+}
+
 /** A filter specification: column filters (AND) plus what was not applied. */
 export interface FilterSpecOut {
   filters: ColumnFilterOut[]
@@ -6967,6 +6983,12 @@ export interface SelectionOut {
    * instead of claiming "All" over a saved selection).
    */
   values: string[]
+  /**
+   * The selection is inverted ("Select all" minus `values`): `values`
+   * are excluded, every other option is checked. Without this flag
+   * the viewer drew the excluded values as the checked ones.
+   */
+  inverted: boolean
 }
 
 export interface SetMeasureExpressionParams {
@@ -8734,6 +8756,8 @@ export interface OpsCommands {
   'report.filter.clear': { params: FilterClearParams; output: FilterClearOut }
   /** Adds an (All) filter card for a field at report, page or visual scope, as one undoable edit. */
   'report.filter.add': { params: FilterAddParams; output: FilterClearOut }
+  /** Sets one report, page or visual filter card to the given values (IN, or NOT IN when inverted; empty clears to (All)) as one undoable edit. */
+  'report.filter.set': { params: FilterSetParams; output: FilterClearOut }
   /** Adds a bookmark capturing the current page and its slicer selections, as one undoable edit. */
   'report.bookmark.add': { params: BookmarkAddParams; output: BookmarkAddOut }
   /** Sets a page's size, background color and wallpaper color as one undoable edit. */
@@ -9029,6 +9053,7 @@ export const OPS_META = {
   'report.visual.setSyncGroup': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'report.filter.clear': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'report.filter.add': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.filter.set': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'report.bookmark.add': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'report.page.update': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'report.state.persist': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
@@ -9362,6 +9387,8 @@ export function makeOps<O = undefined>(run: OpsRunner<O>) {
     reportFilterClear: (params: FilterClearParams, options?: O) => run('report.filter.clear', params, options),
     /** Adds an (All) filter card for a field at report, page or visual scope, as one undoable edit. */
     reportFilterAdd: (params: FilterAddParams, options?: O) => run('report.filter.add', params, options),
+    /** Sets one report, page or visual filter card to the given values (IN, or NOT IN when inverted; empty clears to (All)) as one undoable edit. */
+    reportFilterSet: (params: FilterSetParams, options?: O) => run('report.filter.set', params, options),
     /** Adds a bookmark capturing the current page and its slicer selections, as one undoable edit. */
     reportBookmarkAdd: (params: BookmarkAddParams, options?: O) => run('report.bookmark.add', params, options),
     /** Sets a page's size, background color and wallpaper color as one undoable edit. */
