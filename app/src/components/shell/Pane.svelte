@@ -1,6 +1,8 @@
 <script lang="ts">
   import type { Snippet } from 'svelte'
+  import { untrack } from 'svelte'
   import Icon, { type IconName } from '../Icon.svelte'
+  import { resetPaneScroll } from '../../lib/shell'
 
   // A Desktop right-side pane: title + collapse chevron (»), or collapsed to a narrow strip
   // with « and the vertical title. Panes that can be hidden (Selection) also get ✕.
@@ -11,6 +13,7 @@
     ontogglecollapse,
     onclose,
     width = 252,
+    resetKey = null,
     header,
     children,
   }: {
@@ -20,10 +23,23 @@
     ontogglecollapse: () => void
     onclose?: () => void
     width?: number
+    /** Document identity: when it changes, the pane scrolls back to
+     * the top instead of keeping the previous document's position. */
+    resetKey?: string | null
     /** Extra controls under the title (tabs, search). */
     header?: Snippet
     children: Snippet
   } = $props()
+
+  let contentEl = $state<HTMLDivElement | null>(null)
+  let lastResetKey: string | null | undefined = undefined
+  $effect(() => {
+    const key = resetKey
+    untrack(() => {
+      if (lastResetKey !== undefined && lastResetKey !== key) resetPaneScroll(contentEl)
+      lastResetKey = key
+    })
+  })
 </script>
 
 {#if collapsed}
@@ -50,7 +66,7 @@
       </span>
     </header>
     {#if header}<div class="sub">{@render header()}</div>{/if}
-    <div class="content">{@render children()}</div>
+    <div class="content" bind:this={contentEl}>{@render children()}</div>
   </section>
 
 <style>
