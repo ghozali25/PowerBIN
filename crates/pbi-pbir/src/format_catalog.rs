@@ -1428,7 +1428,7 @@ const GRIDS: [PropertyDescriptor; 17] = [
     ),
 ];
 
-const SLICERS: [PropertyDescriptor; 2] = [
+const SLICERS: [PropertyDescriptor; 4] = [
     d(
         "Slicer settings",
         "data",
@@ -1447,6 +1447,30 @@ const SLICERS: [PropertyDescriptor; 2] = [
         F::Slicer,
         K::Bool,
         B(false),
+        SLICER_TYPES,
+    ),
+    // Without these two toggles a dropdown slicer could never leave
+    // Ctrl multi-select from the Format pane: plain clicks replaced
+    // the selection (read as "dropdown became single-select") while
+    // the dashboard pills multi-selected the same slicer.
+    d(
+        "Slicer settings",
+        "selection",
+        "strictSingleSelect",
+        "Single select",
+        F::Slicer,
+        K::Bool,
+        B(false),
+        SLICER_TYPES,
+    ),
+    d(
+        "Slicer settings",
+        "selection",
+        "singleSelect",
+        "Multi-select with Ctrl",
+        F::Slicer,
+        K::Bool,
+        B(true),
         SLICER_TYPES,
     ),
 ];
