@@ -1271,12 +1271,16 @@ test('audit24 3: tiny non-zero bar marked minimum, island gated to SVG', () => {
   assert.equal(bklitFits('bar', d), false, 'island would hide the tiny bar')
   assert.equal(bklitFits('bar', chartData('Cat,Sales\nA,50000\nB,112100\n')), true)
   const svg = renderAnimated('bar', d, { width: 276, height: 148, title: 'Sales by category' })
-  const min = /<rect class="bar datum"[^>]*data-min="1"[^>]*height="([\d.]+)"/.exec(svg)
-  assert.ok(min && Number(min[1]) >= 3, `minimum visible height ${min?.[1]}`)
+  const min = /<path class="[^"]*datum"[^>]*data-min="1"[^>]* d="([^"]+)"/.exec(svg)
+  const minYs = min ? [...min[1].matchAll(/,([\d.]+)/g)].map((m) => Number(m[1])) : []
+  const minH = minYs.length ? Math.max(...minYs) - Math.min(...minYs) : 0
+  assert.ok(min && minH >= 3, `minimum visible height ${minH}`)
   assert.ok(svg.includes('minimum visible height, not to scale'), 'marker explained')
   assert.ok(svg.includes('106.2'), 'tiny value label shown')
   const horiz = renderAnimated('bar', d, { width: 420, height: 220, title: 'T', design: 'Horizontal' })
-  assert.ok(/data-min="1"[^>]*width="3"/.test(horiz), 'horizontal minimum width')
+  const hMin = /<path class="[^"]*datum"[^>]*data-min="1"[^>]* d="([^"]+)"/.exec(horiz)
+  const hXs = hMin ? [...hMin[1].matchAll(/[MLQ]([\d.]+),/g)].map((m) => Number(m[1])) : []
+  assert.ok(hMin && Math.max(...hXs) - Math.min(...hXs) >= 3, 'horizontal minimum width')
 })
 
 test('audit24 4: treemap fits card, labels wrap/shrink without ellipsis, ink contrasts', () => {
