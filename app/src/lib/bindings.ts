@@ -401,7 +401,7 @@ export type FilterAdvancedConditionDto = {
 	 *  `lt` or `lte`.
 	 */
 	operator: string,
-	/**  Display text of the compared value; `null` for blank. */
+	/**  Display value; `None` for the blank operators. */
 	value: string | null,
 };
 
