@@ -612,7 +612,7 @@
         Clear cross-filter ✕
       </button>
     {/if}
-    {#if boardLoading}<span class="page-name" role="status">Loading…</span>{/if}
+    <span class="page-name loading-slot" role="status" aria-hidden={!boardLoading}>{boardLoading ? 'Loading…' : ''}</span>
     {#if slicerError}<span class="slicer-error" role="alert">{slicerError}</span>{/if}
   </header>
   <div
@@ -878,6 +878,9 @@
   header { display: flex; align-items: baseline; gap: 14px; margin-bottom: 14px; flex-wrap: wrap; }
   h1 { margin: 0; font-size: 28px; color: #0f3556; letter-spacing: -0.02em; }
   .page-name { color: #5b7186; font-size: 13px; }
+  /* Reserved slot: Loading… appearing/vanishing shifted the header
+     (and the clear-cross button beside it) on every hydrate. */
+  .loading-slot { min-width: 64px; }
   .slicer-error { color: #b42318; font-size: 12px; font-weight: 600; }
   .clear-cross { border: 1px solid #f0b27a; background: #fff4e8; color: #9a4a00; border-radius: 999px; padding: 4px 12px; font-size: 12px; cursor: pointer; }
   .board { position: relative; margin: 0 auto; }

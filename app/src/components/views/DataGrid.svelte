@@ -88,7 +88,7 @@
   )
   const firstRow = $derived(Math.max(0, Math.min(total - 1, Math.floor(virtualTop / ROW_HEIGHT))))
   const lastRow = $derived(Math.min(total, firstRow + Math.ceil(bodyHeight / ROW_HEIGHT) + 2))
-  const windowTop = $derived(scrollTop - (virtualTop - firstRow * ROW_HEIGHT))
+  const windowTop = $derived(Math.max(0, scrollTop - (virtualTop - firstRow * ROW_HEIGHT)))
   const visibleRows = $derived(Array.from({ length: Math.max(0, lastRow - firstRow) }, (_, i) => firstRow + i))
   const rowNumberWidth = $derived(Math.max(44, String(total).length * 8 + 18))
   const totalWidth = $derived(rowNumberWidth + columns.reduce((sum, c) => sum + widthOf(c), 0))
@@ -280,7 +280,7 @@
     {/each}
   </div>
   {#if error}
-    <p class="grid-error" role="alert">{#if pages.size > 0}The filter was not applied; showing the previous rows. {/if}{error.replaceAll('?table?', `"${table}"`)}</p>
+    <p class="grid-error" role="alert">{#if pages.size > 0}The filter was not applied; showing the previous rows. {/if}{error.replaceAll('?table?', `"${table}"`)} <button class="grid-retry" onclick={() => { requested = new Set(); error = null; epoch += 1 }}>Retry</button></p>
   {/if}
   <div class="body" style:height={`${contentHeight}px`} style:width={`${totalWidth}px`}>
     <div class="window" style:transform={`translateY(${windowTop}px)`}>
@@ -313,6 +313,16 @@
 </div>
 
 <style>
+  .grid-retry {
+    margin-left: 8px;
+    padding: 2px 10px;
+    border: 1px solid var(--color-border-strong);
+    border-radius: 2px;
+    background: var(--color-pane);
+    cursor: pointer;
+    font: inherit;
+  }
+
   .grid-error {
     margin: 12px;
     padding: 10px 12px;

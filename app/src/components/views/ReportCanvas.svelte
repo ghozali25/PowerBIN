@@ -6,7 +6,7 @@
   import * as backend from '../../lib/backend'
   import type { CanvasAction, FilterSpec, PageDto, RenderedPage, ReportDto, TooltipLine, TooltipPage, VisualDto } from '../../lib/backend'
   import type { CanvasInteractionOut } from '../../lib/ops'
-  import { contains, dataPointHitAt, dropdownIntentAfterClick, dropdownsToReopen, parseHit, sanitizeSvg, scrollableAt, shouldReopenDropdown, wheelPixels, type Hit } from '../../lib/canvas'
+  import { contains, dataPointHitAt, dropdownIntentAfterClick, dropdownsToReopen, editorClickAction, parseHit, sanitizeSvg, scrollableAt, shouldReopenDropdown, wheelPixels, type Hit } from '../../lib/canvas'
   import { DRILL_COMMANDS, canDrill, drillMenu, drillthroughMenu } from '../../lib/drillthrough'
   import type { DrillActionParam } from '../../lib/ops'
   import type { IconName } from '../../lib/icons'
@@ -27,8 +27,10 @@
    *   ids prefixed) before insertion, then scaled to `zoom` by the page box (vector, so crisp).
    * - Hit-testing uses the SVG's `data-hit` groups: slicer items select (Ctrl+click toggles),
    *   slicer dropdown boxes open their popup (drawn in an overlay layer above the page, not
-   *   clipped to it), data points cross-filter the other visuals (click again or the empty
-   *   canvas to clear), action buttons report their action (`onaction`). Right-click on a data
+   *   clipped to it), data points cross-filter the other visuals, action buttons report
+   *   their action (`onaction`). In the editor the first click on a visual only selects it
+   *   (no cross-filter, no auto-save of one); a second click on the selected visual's data
+   *   cross-filters, and re-clicking the point, Esc or the Filters pane clears it. Right-click on a data
    *   point opens its "Drill through" menu (`canvas.drillthroughTargets`, `canvas.drillthrough`).
    * - A visual with drill levels (an axis or matrix rows with several fields) shows drill buttons
    *   in its header while hovered or selected and drill items in its right-click menu
@@ -569,6 +571,12 @@
    * sits under the animated layer, so its geometry never matched
    * e.g. a Rose petal or a sorted bar). */
   function animatedPointClick(visualName: string, index: number, mods: { ctrl: boolean; shift: boolean }, label?: string) {
+    // Editor gate, judged on the selection before this click: the
+    // first click on an unselected visual only selects it.
+    if (editorClickAction(canEdit, selectedName, { id: '', visual: visualName, kind: 'dataPoint' }) === 'select-only') {
+      selectVisual(visualName)
+      return Promise.resolve()
+    }
     return enqueueCanvas(async () => {
       if (!rendered || readOnly) return
       dropdownIntent = new Set()
@@ -615,6 +623,10 @@
   /** Legend-field value click: cross-filter that value alone via the
    * backend legend hit; re-click clears, Ctrl/Shift adds. */
   function animatedLegendClick(visualName: string, series: number, mods: { ctrl: boolean; shift: boolean }, label?: string) {
+    if (editorClickAction(canEdit, selectedName, { id: '', visual: visualName, kind: 'legend' }) === 'select-only') {
+      selectVisual(visualName)
+      return Promise.resolve()
+    }
     return enqueueCanvas(async () => {
       if (!rendered || readOnly) return
       selectVisual(visualName)
@@ -667,14 +679,31 @@
       void toggleRow(hit.id)
       return
     }
+    const action = editorClickAction(canEdit, selectedName, hit ?? (fallbackVisual ? { id: '', visual: fallbackVisual, kind: 'visual' as const } : null))
     selectVisual(hit?.visual ?? fallbackVisual)
     // Clicking a visual selects it; also give its keyboard target the focus
     // so the advertised Arrow-key move / Alt+arrow resize / Delete work
     // right after the click (before, focus stayed on <body> and the keys
     // did nothing until the user Tabbed to the visual).
-    const focusName = hit && (hit.kind === 'visual' || hit.kind === 'dataPoint') ? hit.visual : fallbackVisual
+    const focusName = hit && (hit.kind === 'visual' || hit.kind === 'dataPoint' || hit.kind === 'legend') ? hit.visual : fallbackVisual
     if (canEdit && focusName) {
       pageEl?.querySelector<HTMLElement>(`.focus-target[data-visual-name="${CSS.escape(focusName)}"]`)?.focus({ preventScroll: true })
+    }
+    if (action === 'select-only') {
+      // Select/deselect only: no backend click, so no cross-filter
+      // change and no auto-save. An open slicer dropdown still
+      // closes when the click lands outside that slicer.
+      const openDropdown = rendered.interactions.find((i) => i.dropdownOpen)?.visual
+      if ((dropdownIntent.size > 0 || openDropdown) && hit?.visual !== openDropdown) {
+        dropdownIntent = new Set()
+        reopenFailures.clear()
+        void closeDropdowns()
+      } else if (hit?.kind === 'visual' && dropdownIntent.has(hit.visual)) {
+        dropdownIntent = new Set()
+        reopenFailures.clear()
+        void closeDropdowns()
+      }
+      return
     }
     if (hit?.kind === 'dataPoint' && drillMode.includes(hit.visual) && visualInfo.get(hit.visual)?.drill?.canDrillDown) {
       dropdownIntent = new Set()
