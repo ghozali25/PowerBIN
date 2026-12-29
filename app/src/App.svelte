@@ -46,7 +46,7 @@
   import TmdlView from './components/views/TmdlView.svelte'
   import * as ai from './lib/ai'
   import * as backend from './lib/backend'
-  import { AutosaveGate, ReadingStateTracker, TrailingRunner, documentIdentity, documentTitle, newDraftSessionToken, saveStateLabel, draftSlotForDocument, parseDraftRegistry, readingStateSignature, restorePathForBoot, reusableDraftDir, selectionSignature, upsertDraftSlot, type DraftSlot } from './lib/autosave'
+  import { AutosaveGate, ReadingStateTracker, TrailingRunner, documentIdentity, documentTitle, lastIdentityForBoot, newDraftSessionToken, saveStateLabel, draftSlotForDocument, parseDraftRegistry, readingStateSignature, restorePathForBoot, reusableDraftDir, selectionSignature, slotForShow, upsertDraftSlot, type DraftSlot } from './lib/autosave'
   import { clearPqSteps, migratePqSteps } from './lib/powerQuery'
   import { dashboardSlug, isWeb, newDraftDir, publishDashboard, renameDashboard, setEditMode } from './lib/web'
   import { swalConfirm, swalInfo, swalPrompt, swalToast } from './lib/swal'
@@ -1149,25 +1149,24 @@
       styleHist = styleHistoryState()
       undoTimeline.clear()
       timelineVersion++
-      // A reload must reopen the document on screen, not the last
-      // auto-saved draft of a document opened before it. Each
-      // document owns a draft slot keyed by its identity: showing
-      // this one points the reload at its slot and leaves every
-      // other document's draft (an Excel import's folder, say)
-      // untouched for when it is reopened.
-      if (isWeb && !publishedSlug) {
-        try {
-          const identity = identityOf(summary)
-          const registry = readDraftRegistry()
-          const slot = draftSlotForDocument(registry, identity, summary.path)
-          const fileBacked = /[/\\]/.test(summary.path)
-          writeDraftSlot(identity, {
-            path: fileBacked ? summary.path : (slot?.path ?? null),
-            dir: slot?.dir ?? null,
-          })
-        } catch {
-          // Storage blocked: reload falls back to the welcome screen.
-        }
+    }
+    // A reload must reopen the document on screen, not the last
+    // auto-saved draft of a document opened before it. Each document
+    // owns a draft slot keyed by its identity: showing this one
+    // points the reload at its slot and leaves every other
+    // document's draft (an Excel import's folder, say) untouched for
+    // when it is reopened. Claimed on every show, not only a new
+    // document: re-showing the document already open (recovery, a
+    // reopen that landed on the same docId) must still point this
+    // tab's reload at it, or the pointer kept naming whatever
+    // document claimed it before and the reload lost this one.
+    if (isWeb && !publishedSlug) {
+      try {
+        const identity = identityOf(summary)
+        const slot = draftSlotForDocument(readDraftRegistry(), identity, summary.path)
+        writeDraftSlot(identity, slotForShow(summary.path, slot))
+      } catch {
+        // Storage blocked: reload falls back to the welcome screen.
       }
     }
     // The user already chose to save or discard the previous document's edits (`confirmDiscard`).
@@ -1293,16 +1292,30 @@
     }
   }
 
-  /** Home → Get data / Excel workbook: a blank document first when none is open. */
+  /** Home → Get data / Excel workbook: always ends with the dialog
+   * open (or a visible reason it cannot). Gating on `canEdit` alone
+   * made the enabled ribbon button a no-op whenever the open
+   * document had no local model or the shell was still in view
+   * mode: `canEdit` bundles both, while the button is enabled on
+   * backend alone. Leave view mode, and import into a blank
+   * document when there is nothing editable to import into
+   * (`newBlankDocument` still asks about unsaved edits first). */
   async function openGetData(initial: 'file' | 'url') {
+    if (!backend.hasBackend) {
+      fail('Get data needs the PowerBIN backend (desktop app or web server).')
+      return
+    }
     if (isSample) {
       fail('Sample is read-only: open your own file or create a new report to import data.')
       return
     }
-    if (!doc) await newBlankDocument()
+    // The backstage (z-index above the dialog) must not cover it.
+    backstage = null
+    if (viewMode) setViewMode(false)
+    if (!doc || !localModel) await newBlankDocument()
     if (!doc) return
     if (!canEdit) {
-      fail('This document cannot be edited: it has no local model.')
+      fail('Get data needs a document with a local model: keep the current document or discard it to import into a blank report.')
       return
     }
     activeView = 'report'
@@ -1321,6 +1334,14 @@
     // The toast announces the imported table: it fires only after the
     // reload has put that table on screen, not over the closing dialog.
     await afterEdit()
+    // Materialise the draft now, not after the auto-save debounce: an
+    // imported table is the document's whole content, and a reload
+    // inside the debounce (or during the converting save) reopened a
+    // blank report because the bare-name slot had no path yet.
+    if (isWeb && !viewMode && !isSample) {
+      clearAutosaveTimer()
+      void autosaveGate.track(requestAutosave())
+    }
     toast('info', `Imported '${result.name}' (${result.rows} rows). Add a Card or chart and bind its fields.`)
   }
 
@@ -1343,6 +1364,7 @@
       try {
         localStorage.removeItem(DRAFT_PATH_KEY)
         localStorage.removeItem(DRAFT_IDENTITY_KEY)
+        sessionStorage.removeItem(DRAFT_IDENTITY_KEY)
       } catch {
         // Storage blocked: nothing was remembered either.
       }
@@ -1697,11 +1719,19 @@
 
   /** Records `identity`'s draft slot and points the reload at it; the
    * legacy keys mirror the slot for older builds. Other documents'
-   * slots are never touched. */
+   * slots are never touched. The pointer is also kept per tab
+   * (sessionStorage survives this tab's reload): the localStorage
+   * pointer is shared by every tab, so a blank/other document shown
+   * elsewhere claimed it and reloading this tab lost its document. */
   function writeDraftSlot(identity: string, slot: DraftSlot) {
     const registry = upsertDraftSlot(readDraftRegistry(), identity, slot)
     localStorage.setItem(DRAFT_REGISTRY_KEY, JSON.stringify(registry))
     localStorage.setItem(DRAFT_IDENTITY_KEY, identity)
+    try {
+      sessionStorage.setItem(DRAFT_IDENTITY_KEY, identity)
+    } catch {
+      // Storage blocked: the browser-wide pointer still applies.
+    }
     if (slot.path) localStorage.setItem(DRAFT_PATH_KEY, slot.path)
     else localStorage.removeItem(DRAFT_PATH_KEY)
     if (slot.dir) {
@@ -4589,7 +4619,12 @@
           else if (isWeb && !publishedSlug && !disposed && openSeq === restoreSeq) {
             const draft = restorePathForBoot({
               registry: readDraftRegistry(),
-              lastIdentity: localStorage.getItem(DRAFT_IDENTITY_KEY),
+              // This tab's document first: the browser-wide pointer
+              // may name a blank/other document another tab showed.
+              lastIdentity: lastIdentityForBoot(
+                sessionStorage.getItem(DRAFT_IDENTITY_KEY),
+                localStorage.getItem(DRAFT_IDENTITY_KEY),
+              ),
               legacyPath: localStorage.getItem(DRAFT_PATH_KEY),
             })
             if (draft) {
@@ -5400,8 +5435,17 @@
     ontoggleDiagnostics={() => (diagnosticsOpen = !diagnosticsOpen)}
     problems={allProblems}
     onproblems={() => {
-      diagnosticsTab = 'problems'
-      diagnosticsOpen = true
+      // Second click on the open Problems tab closes the panel,
+      // like the diagnostics counts toggle next to it.
+      if (diagnosticsOpen && diagnosticsTab === 'problems') diagnosticsOpen = false
+      else {
+        diagnosticsTab = 'problems'
+        diagnosticsOpen = true
+        // Opening Problems is a request for current findings: lint
+        // now instead of showing a stale "checking" state when the
+        // on-open run failed or never landed.
+        if (allProblems === null) lintSoon.schedule()
+      }
     }}
   />
 </div>
@@ -5429,7 +5473,7 @@
     oncompare={doc ? (kind) => void (kind === 'disk' ? compareWithDisk() : compareWithPath(kind)) : null}
     onoptions={openAiOptions}
     onnew={() => void newBlankDocument()}
-    ongetdata={() => void pickAndOpen('file')}
+    ongetdata={() => void openGetData('file')}
     onimport={() => void swalInfo('Import', 'Import a Power BI file with Open / Get data. Importing themes and custom visuals (.pbiviz) is not available in PowerBIN.')}
     onpublish={() => void publishCurrent()}
     readOnlySample={isSample}
@@ -5568,8 +5612,14 @@
   .workspace {
     display: flex;
     flex: 1;
+    align-items: stretch;
     min-height: 0;
     overflow-x: auto;
+    /* Explicit: overflow-x:auto alone computes overflow-y to auto,
+       so the whole pane row could scroll vertically and a pane's
+       own scroll region never reached its last item. Panes scroll
+       independently (Pane.svelte .content). */
+    overflow-y: hidden;
   }
 
   .center {
