@@ -8,7 +8,8 @@
   import { cleanFileName, cleanPathForDisplay } from '../../lib/format'
   import { modal } from '../../lib/modal'
   import { NOT_AVAILABLE } from '../../lib/shell'
-  import { dashboardSlug, isWeb } from '../../lib/web'
+  import { publishFormProblem, slugifyTitle } from '../../lib/publish'
+  import { isWeb } from '../../lib/web'
 
   // File menu (backstage), as in Desktop: a left command column and a content page. Save writes
   // the edits into the opened PBIP project and Save as into a new one (`doc.save`, `doc.saveAs`);
@@ -41,6 +42,10 @@
     ongetdata,
     onimport,
     onpublish,
+    oncopypublishlink,
+    publishedSlug = null,
+    publishTitle = '',
+    publishing = false,
     readOnlySample = false,
   }: {
     section: BackstageSection
@@ -73,7 +78,17 @@
     onnew?: () => void
     ongetdata?: () => void
     onimport?: () => void
-    onpublish?: () => void
+    /** Publish form submitted with the chosen title and slug. */
+    onpublish?: (title: string, slug: string) => void
+    /** Copy the already-published link of the open document. */
+    oncopypublishlink?: () => void
+    /** Slug the open document is already published under (URL slug, or
+     * the slug this tab just published it under), else `null`. */
+    publishedSlug?: string | null
+    /** Title the publish form starts with (renamed title, else file name). */
+    publishTitle?: string
+    /** A publish request is in flight: the form stays, disabled. */
+    publishing?: boolean
     /** Bundled sample: New/Save/Publish are disabled, no auto-save claim. */
     readOnlySample?: boolean
   } = $props()
@@ -114,6 +129,33 @@
   function dirName(path: string): string {
     const i = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'))
     return i > 0 ? path.slice(0, i) : path
+  }
+
+  // Publish form (inline, not three sequential prompts): the slug
+  // follows the title until the user edits the slug itself. State lives
+  // here so switching sections and back keeps what was typed, and a
+  // refused slug (taken) keeps the form instead of starting over.
+  let formTitle = $state(publishTitle)
+  let formSlug = $state(slugifyTitle(publishTitle))
+  let slugEdited = $state(false)
+  const formProblem = $derived(publishFormProblem(formTitle, formSlug))
+  const origin = typeof location !== 'undefined' ? location.origin : ''
+  const previewSlug = $derived(formSlug.trim() || 'my-dashboard')
+
+  function titleInput(event: Event) {
+    formTitle = (event.currentTarget as HTMLInputElement).value
+    if (!slugEdited) formSlug = slugifyTitle(formTitle)
+  }
+
+  function slugInput(event: Event) {
+    slugEdited = true
+    formSlug = (event.currentTarget as HTMLInputElement).value
+  }
+
+  function submitPublish(event: SubmitEvent) {
+    event.preventDefault()
+    if (formProblem || publishing) return
+    onpublish?.(formTitle.trim(), formSlug.trim().toLowerCase())
   }
 </script>
 
@@ -240,21 +282,52 @@
         <p class="muted">Publish needs the PowerBIN web server: open this dashboard on your PowerBIN site, then File → Publish gives it a shareable URL. The desktop app has no server to publish to.</p>
       {:else if !hasDoc}
         <p class="muted">Open a document first, then publish it here.</p>
-      {:else if dashboardSlug()}
-        <p class="muted">This dashboard is already published at <code>/d/{dashboardSlug()}</code>. Anyone with that link can view it{readOnlySample ? '; this sample is read-only, so Edit mode cannot change or auto-save it' : '; edits you make in Edit mode auto-save to it'}.</p>
-        <div class="open-actions">
-          <button class="action" onclick={() => onpublish?.()}>
-            <Icon name="publish" size={24} />
-            <span><strong>Copy the published link</strong><span class="muted">/d/{dashboardSlug()}</span></span>
-          </button>
+      {:else if publishedSlug}
+        <div class="publish-grid">
+          <div class="publish-card">
+            <p class="publish-lead">This dashboard is published. Anyone with the link can view it{readOnlySample ? '; this sample is read-only, so Edit mode cannot change or auto-save it' : '; edits you make in Edit mode auto-save to it'}.</p>
+            <label class="field">
+              <span>Published link</span>
+              <input class="publish-input" type="text" readonly value={`${origin}/d/${publishedSlug}`} onclick={(e) => e.currentTarget.select()} />
+            </label>
+            <div class="publish-buttons">
+              <button class="publish-primary" onclick={() => oncopypublishlink?.()}>
+                <Icon name="publish" size={18} /> Copy link
+              </button>
+              <a class="publish-open" href={`/d/${publishedSlug}?edit=1`}>Open dashboard</a>
+            </div>
+          </div>
+          <aside class="publish-side">
+            <h2>Sharing</h2>
+            <p class="muted">The link opens the dashboard in view mode. There is no sign-in: anyone who has the link can view the dashboard and its data.</p>
+            <p class="muted">Renaming the dashboard keeps this URL. The slug does not change.</p>
+          </aside>
         </div>
       {:else}
-        <p class="muted">Publishing saves this document on this server and gives it its own shareable URL (<code>/d/&lt;slug&gt;</code>). <strong>Anyone with the link can view the dashboard and its data</strong> — there is no sign-in. You choose the title and slug next, and confirm before anything is published.</p>
-        <div class="open-actions">
-          <button class="action" onclick={() => onpublish?.()}>
-            <Icon name="publish" size={24} />
-            <span><strong>Publish this dashboard…</strong><span class="muted">Choose a title and URL slug, then confirm</span></span>
-          </button>
+        <div class="publish-grid">
+          <form class="publish-card" onsubmit={submitPublish}>
+            <p class="publish-lead">Publishing saves this document on this server and gives it its own shareable URL.</p>
+            <label class="field">
+              <span>Dashboard title</span>
+              <input class="publish-input" type="text" value={formTitle} oninput={titleInput} placeholder="My dashboard" autocomplete="off" disabled={publishing} />
+            </label>
+            <label class="field">
+              <span>URL slug</span>
+              <input class="publish-input" type="text" value={formSlug} oninput={slugInput} placeholder="my-dashboard" autocomplete="off" spellcheck="false" disabled={publishing} aria-invalid={formProblem !== null} />
+            </label>
+            <p class="publish-problem" role="alert">{formProblem ?? ''}</p>
+            <div class="publish-buttons">
+              <button class="publish-primary" type="submit" disabled={formProblem !== null || publishing}>
+                <Icon name="publish" size={18} /> {publishing ? 'Publishing…' : 'Publish dashboard'}
+              </button>
+            </div>
+          </form>
+          <aside class="publish-side">
+            <h2>Link preview</h2>
+            <p class="publish-preview">{origin}/d/{previewSlug}</p>
+            <p class="muted"><strong>Anyone with the link can view the dashboard and its data</strong> — there is no sign-in.</p>
+            <p class="muted">After publishing, edits in Edit mode auto-save to this dashboard. A slug that is already taken is refused; nothing is renamed for you.</p>
+          </aside>
         </div>
       {/if}
     {:else if section === 'options'}
@@ -567,5 +640,122 @@
 
   .small {
     font-size: 12px;
+  }
+  /* Publish: form + link preview side by side, so the page is not a
+     narrow column with the right half empty. Fixed rows: the
+     validation line is always rendered (empty when valid), so typing
+     an invalid slug never shifts the button or the preview. */
+  .publish-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 560px) minmax(260px, 1fr);
+    gap: 24px;
+    align-items: start;
+    max-width: 1080px;
+    margin-top: 16px;
+  }
+
+  .publish-card {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 20px;
+    border: 1px solid var(--color-border);
+    border-radius: 8px;
+    background: #fff;
+  }
+
+  .publish-lead {
+    margin: 0;
+    font-size: 14px;
+  }
+
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-weight: 600;
+  }
+
+  .publish-input {
+    width: 100%;
+    height: 38px;
+    padding: 0 12px;
+    border: 1px solid var(--color-border-accessible);
+    border-radius: 4px;
+    background: #fff;
+    font-weight: 400;
+  }
+
+  .publish-input[aria-invalid='true'] {
+    border-color: var(--color-danger);
+  }
+
+  .publish-problem {
+    min-height: 1.35em;
+    margin: -6px 0 0;
+    color: var(--color-danger);
+    font-size: 13px;
+  }
+
+  .publish-buttons {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .publish-primary {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    height: 38px;
+    padding: 0 18px;
+    border: none;
+    border-radius: 4px;
+    background: var(--color-accent);
+    color: #fff;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .publish-primary:hover:not(:disabled) {
+    background: var(--color-accent-dark);
+  }
+
+  .publish-primary:disabled {
+    background: var(--color-text-disabled);
+    cursor: default;
+  }
+
+  .publish-open {
+    color: var(--color-brand);
+    font-weight: 600;
+  }
+
+  .publish-side {
+    padding: 20px;
+    border: 1px solid var(--color-border);
+    border-radius: 8px;
+    background: var(--color-brand-soft);
+  }
+
+  .publish-side h2 {
+    margin-top: 0;
+  }
+
+  .publish-preview {
+    margin: 0 0 12px;
+    padding: 10px 12px;
+    border: 1px solid var(--color-border);
+    border-radius: 4px;
+    background: #fff;
+    font-family: var(--font-mono);
+    font-size: 13px;
+    overflow-wrap: anywhere;
+  }
+
+  @media (max-width: 900px) {
+    .publish-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
 </style>
