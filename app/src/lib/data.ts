@@ -1,9 +1,9 @@
 // UI helpers over the registry's data results (refresh status, grid columns, filters). No data
 // lives here.
 
-import type { ColumnFilter, GridColumn, RefreshReport, TableStatus } from './backend'
+import type { ColumnFilter, GridColumn, RefreshReport, TableStatus } from './backend.ts'
 import { daxColumnRef } from './model.ts'
-import type { DiagnosticOut } from './ops'
+import type { DiagnosticOut } from './ops.ts'
 
 export { openLoadAction, openLoadSource, type OpenLoadSummary } from './openLoad.ts'
 
