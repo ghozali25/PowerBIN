@@ -105,7 +105,7 @@ test('app: afterEdit schedules before reload; autosave reads dirty fresh', () =>
   assert.match(app, /reusableDraftDir\(\{/)
   assert.match(app, /restorePathForBoot\(\{/)
   assert.doesNotMatch(app, /draftRestoreForShow/)
-  const flush = app.slice(app.indexOf('const flushOnHide'), app.indexOf('window.addEventListener(\'pagehide\''))
+  const flush = app.slice(app.indexOf('const flushOnHide'), app.indexOf('// Page hide proper'))
   assert.doesNotMatch(flush, /history\?\.dirty/)
 })
 

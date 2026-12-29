@@ -17,8 +17,10 @@ test('dashboard list shows at most 5 per page', () => {
 })
 
 test('pager has prev/next and numbered page buttons', () => {
-  assert.match(main, /data-page="prev"[^>]*>‹ Prev<\/button>/)
-  assert.match(main, /data-page="next"[^>]*>Next ›<\/button>/)
+  // shadcn pagination: nav > list, ghost prev/next, chevron SVG.
+  assert.match(main, /<ul class="dash-pager-list">/)
+  assert.match(main, /data-page="prev"[^>]*>\$\{chevL\}<span>Previous<\/span>/)
+  assert.match(main, /data-page="next"[^>]*><span>Next<\/span>\$\{chevR\}/)
   assert.match(main, /data-page="\$\{n\}"/)
   assert.match(main, /aria-current="page"/)
   // Windowed numbers: first, last, current ±1, ellipses between.
@@ -34,7 +36,7 @@ test('search resets to the first page', () => {
 })
 
 test('active page and disabled prev/next are styled', () => {
-  assert.match(css, /\.dash-page-on\{/)
+  assert.match(css, /\.dash-outline\{/)
   assert.match(css, /\.dash-pager \.dash-act:disabled\{/)
 })
 
@@ -46,15 +48,19 @@ const appSvelte = src('../src/App.svelte')
 const reportView = src('../src/components/views/ReportView.svelte')
 
 test('visuals/designs default to the home theme', () => {
-  for (const page of [visuals, designs]) assert.match(page, /dataset\.theme=[^<]*\|\|"dark"/)
+  for (const page of [visuals, designs]) {
+    assert.match(page, /<html lang="en" data-theme="dark">/)
+    assert.ok(!page.includes('data-theme=light'), 'dark locked, no light block')
+    assert.ok(!page.includes('docsThemeBtn'), 'no theme toggle')
+  }
   // Home background + dot texture + grain + container card.
-  assert.match(pba, /html\[data-theme=dark\] body\{background:#07080b!important;background-image:radial-gradient\(rgb\(255 255 255\/\.10\) 1px,transparent 1px\)!important;background-size:28px 28px!important/)
+  assert.match(pba, /html\[data-theme=dark\] body\{background:#060a14!important;background-image:radial-gradient\(rgb\(255 255 255\/\.10\) 1px,transparent 1px\)!important;background-size:28px 28px!important/)
   assert.match(pba, /body::before\{[^}]*feTurbulence/)
-  assert.match(pba, /\.card[^{]*\{[^}]*#12151c!important;[^}]*border-radius:20px!important/)
+  assert.match(pba, /\.card[^{]*\{[^}]*#101828!important;[^}]*border-radius:20px!important/)
 })
 
 test('editor/view surround uses the home background and texture', () => {
-  assert.match(appCss, /--home-bg: #07080b;/)
+  assert.match(appCss, /--home-bg: #060a14;/)
   assert.match(appCss, /--color-canvas: var\(--home-bg\);/)
   assert.match(appSvelte, /\.center \{[^}]*background-image: var\(--home-texture\);/)
   assert.match(reportView, /\.surround \{[^}]*background-image: var\(--home-texture\);/)

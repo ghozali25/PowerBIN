@@ -65,16 +65,16 @@ test('geo list: "+N more" footer sits below the last row, not on it', () => {
   assert.ok(lastBottom <= 260 - 14, `last row bottom ${lastBottom} clears the footer band`)
 })
 
-test('globe SVG: facing panel rows never stack, overflow is counted', () => {
+test('globe SVG: facing panel shows top four rows, never stacked', () => {
   const svg = renderAnimated('globebklit', countries, { width: 360, height: 260 })
   const panel = svg.slice(svg.indexOf('data-facing-panel'))
-  const baselines = [...panel.matchAll(/<text x="[\d.]+" y="([\d.]+)" class="l" style="font-size:[\d.]+px;(?:font-weight:700)?"><title>/g)]
+  const baselines = [...panel.matchAll(/<text x="[\d.]+" y="([\d.]+)" class="l" fill="#173f5f" opacity="[\d.]+" style="font-size:11px;font-weight:(?:700|600)"><title>/g)]
     .map((m) => Number(m[1]))
-  assert.ok(baselines.length > 3, 'panel rows drawn')
+  assert.equal(baselines.length, 4, 'PowerBA contract: four rows')
   for (let i = 1; i < baselines.length; i++)
     assert.ok(baselines[i] - baselines[i - 1] >= 13,
       `row spacing ${baselines[i] - baselines[i - 1]} >= 13`)
-  assert.ok(panel.includes(`+${20 - baselines.length} more`), 'overflow counted, not stacked')
+  assert.ok(!panel.includes('more</text>'), 'no overflow note in the passive panel')
 })
 
 test('globe SVG: bucket legend labels never overlap the next swatch', () => {

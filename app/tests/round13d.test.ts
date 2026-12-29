@@ -29,31 +29,31 @@ test('facing entries: whole visible hemisphere, limb countries included', () => 
   assert.ok(keys.includes('CAN'), `Canada facing, got ${keys}`)
   assert.ok(keys.includes('USA'), `USA facing at 85deg, got ${keys}`)
   assert.ok(!keys.includes('BRA'), 'back hemisphere excluded')
-  assert.deepEqual(keys, [...keys].sort(
-    (a, b) => COUNTRIES.find((c) => c.key === b)!.value
-      - COUNTRIES.find((c) => c.key === a)!.value), 'largest first')
+  assert.ok(rows.length <= 4, 'PowerBA contract: at most four rows')
+  assert.equal(keys[0], 'CHN', 'closest to the view centre first')
   // Americas centre: Canada/USA/Brazil face, Australia/China do not.
   const americas = facingEntries(COUNTRIES, [-60, 20], 90).map((r) => r.key)
   assert.deepEqual(new Set(americas), new Set(['CAN', 'USA', 'BRA']))
-  // Flat view lists everything, largest first, no cap.
-  assert.equal(facingEntries(COUNTRIES, [0, 0], null).length, COUNTRIES.length)
-  // Nothing facing: nearest three still list (panel never empty).
+  // Flat view lists the four largest, largest first.
+  assert.deepEqual(facingEntries(COUNTRIES, [0, 0], null).map((r) => r.key),
+    ['USA', 'CHN', 'CAN', 'AUS'])
+  // Nothing facing: nearest still list (panel never empty).
   const behind = facingEntries(
     COUNTRIES.filter((c) => c.key === 'AUS' || c.key === 'CHN'), [-60, -20], 90)
   assert.equal(behind.length, 2)
 })
 
-test('chrome layout: chip at default size, content-sized capped panel when roomy', () => {
+test('chrome layout: passive panel always open, content-sized and capped', () => {
   // Default visual 360x240 card -> ~360x186 globe area.
   const def = globeChromeLayout(360, 186, { contentWidth: 210, rowCount: 12 })
-  assert.equal(def.mode, 'chip', 'panel collapses on the default-size card')
-  assert.equal(def.reserveRight, 0)
+  assert.equal(def.mode, 'panel', 'panel stays open on the default-size card')
+  assert.equal(def.reserveRight, def.panelWidth + 16)
   assert.ok(def.legendMaxWidth <= 360 - 20, 'legend inside the card edge')
   // Catalog / enlarged card: panel opens, sized to content, and
   // can never again take 52% of the width or ~40% of the area.
   const roomy = globeChromeLayout(640, 374, { contentWidth: 196, rowCount: 16 })
   assert.equal(roomy.mode, 'panel')
-  assert.ok(roomy.panelWidth <= 640 * 0.36, `panel ${roomy.panelWidth}px of 640`)
+  assert.equal(roomy.panelWidth, 172, 'PowerBA panel width')
   assert.ok(roomy.panelWidth * roomy.panelMaxHeight <= 640 * 374 * 0.25,
     'panel area under a quarter of the card')
   assert.ok(roomy.panelMaxHeight <= 374 - 88, 'clear of the zoom controls')
@@ -61,11 +61,11 @@ test('chrome layout: chip at default size, content-sized capped panel when roomy
     'legend clear of the panel and inside the edge')
   // Short rows -> narrower panel (size to content, not fixed 224).
   const short = globeChromeLayout(800, 500, { contentWidth: 150, rowCount: 3 })
-  assert.equal(short.panelWidth, 150)
+  assert.equal(short.panelWidth, 172, 'PowerBA panel width')
   assert.ok(short.panelMaxHeight <= 40 + 3 * 21 + 10, 'height fits 3 rows')
-  // Just under the roomy threshold still collapses.
-  assert.equal(globeChromeLayout(559, 500).mode, 'chip')
-  assert.equal(globeChromeLayout(800, 339).mode, 'chip')
+  // No chip at any size: the panel is passive and always open.
+  assert.equal(globeChromeLayout(559, 500).mode, 'panel')
+  assert.equal(globeChromeLayout(800, 339).mode, 'panel')
 })
 
 test('globe fit: disc inside the card at every aspect, clear of the panel', () => {
@@ -95,10 +95,10 @@ test('SVG fallback: facing panel capped at 40% of the default-size card', () => 
   const svg = renderAnimated('globebklit',
     chartData('Country,Sales\nAustralia,300\nCanada,500\nChina,800\nBrazil,200\n'),
     { width: 360, height: 240, title: 'Sales' })
-  const panel = svg.match(/data-facing-panel="1"><rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)"/)
+  const panel = svg.match(/data-facing-panel="1" pointer-events="none"><rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)"/)
   assert.ok(panel, 'facing panel drawn')
   const [, x, , pw] = panel.map(Number)
-  assert.ok(pw <= 360 * 0.4 + 0.001, `panel ${pw}px of 360`)
+  assert.equal(pw, 172, 'panel 172px of 360')
   assert.ok(x + pw <= 360 - 8 + 0.001, 'panel inside the card edge')
   assert.ok(svg.includes('Australia') && svg.includes('Canada'),
     'plain country names in the panel')

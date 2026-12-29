@@ -80,8 +80,8 @@ test('renamed title survives to the title bar and Publish', () => {
   assert.equal(documentTitle({ publishedTitle: null, pendingTitle: null, fileName: null }), null)
   const app = readFileSync(new URL('../src/App.svelte', import.meta.url), 'utf8')
   assert.ok(app.includes('pendingTitle = title'), 'rename stores the title')
-  assert.ok(app.includes('const base = pendingTitle ?? displayDocName'),
-    'Publish offers the renamed title, not the file name again')
+  assert.ok(app.includes('publishTitle={pendingTitle ?? (doc ? displayDocName'),
+    'Publish form offers the renamed title, not the file name again')
   assert.ok(!app.includes('will be used when you publish'),
     'the old promise-without-storage guidance is gone')
   assert.ok(app.includes("publishedSlug ? 'Rename dashboard' : 'Rename document'"),

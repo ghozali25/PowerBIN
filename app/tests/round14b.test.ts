@@ -59,7 +59,7 @@ test('globe fit: disc fills its box, still inside the card', () => {
 test('chrome layout: opened panel on a short card is not clipped to 1.5 rows', () => {
   // Default visual globe area ~360x167, five facing rows.
   const def = globeChromeLayout(360, 167, { contentWidth: 210, rowCount: 5 })
-  assert.equal(def.mode, 'chip')
+  assert.equal(def.mode, 'panel')
   assert.ok(def.panelMaxHeight >= 110,
     `panel height ${def.panelMaxHeight} shows title + 3 rows`)
   assert.ok(def.panelMaxHeight <= 167 - 52, 'still clear of zoom controls')
@@ -100,7 +100,7 @@ test('SVG globe: bigger disc, panel inside the card', () => {
   assert.ok(Number(disc[3]) >= 78,
     `disc radius ${disc[3]} (was ~60 with the multi-row legend reserve)`)
   const panel = svg.match(
-    /data-facing-panel="1"><rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)"/)
+    /data-facing-panel="1" pointer-events="none"><rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)"/)
   assert.ok(panel, 'facing panel drawn')
   const [, px, py, pw, ph] = panel.map(Number)
   assert.ok(px + pw <= 360 - 8 + 0.001, 'panel inside right edge')
@@ -121,10 +121,8 @@ test('wiring: fly-to always flies, toggle chrome ungated, panel focus/zoom', () 
   assert.ok(chart.includes('{overlay}'), 'overlay rendered')
   const groupC = readFileSync(
     new URL('../src/bklit/bklit-group-c.tsx', import.meta.url), 'utf8')
-  assert.ok(groupC.includes('api.focusedKey === r.key'),
-    'panel highlights the flown-to row')
-  assert.ok(groupC.includes('r.key.startsWith("place-") ? 4 : 2.2'),
-    'country fly-to frames the country, city keeps marker zoom')
+  assert.ok(!groupC.includes('Fly to ${r.label}'),
+    'panel rows are passive, no fly-to')
   assert.ok(groupC.includes('globeBox.h'), 'sphere fit uses measured globe area')
-  assert.ok(groupC.includes('width * 0.62'), 'facing chip capped at 62% of card')
+  assert.ok(groupC.includes('pointerEvents: "none"'), 'panel is passive')
 })
