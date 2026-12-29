@@ -1794,7 +1794,7 @@ function GlobeFacingPanel({ entries, format, compact, layout: layoutProp }: {
     ? Math.max(...panel.rows.map((r) => (r.label.length + format(r.value).length) * 6.4 + 44), 148)
     : undefined;
   const layout = layoutProp
-    ?? globeChromeLayout(width, height, { contentWidth, rowCount: panel?.rows.length });
+    ?? globeChromeLayout(width, height, { contentWidth, rowCount: panel?.rows.length }); void layout;
   const small = compact || height < 150 || (width > 0 && width < 420);
   entries = entries.filter((e) => validCoordinates(e.coordinates));
   const last = useRef({ key: "", at: 0 });
@@ -1813,7 +1813,7 @@ function GlobeFacingPanel({ entries, format, compact, layout: layoutProp }: {
   return (
     <div aria-live="polite" style={{
       position: "absolute", right: 8, bottom: 8, zIndex: 6,
-      width: layout.panelWidth, maxHeight: layout.panelMaxHeight, maxWidth: "56%",
+      width: 172, maxWidth: "56%",
       boxSizing: "border-box", pointerEvents: "none",
       background: "rgba(255,255,255,.94)",
       border: "1px solid #d7e1ea", borderRadius: 10,
