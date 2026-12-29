@@ -10,7 +10,7 @@
   import { NOT_AVAILABLE } from '../../lib/shell'
   import { GALLERY, galleryEntry, visualKind } from '../../lib/visuals'
   import { chartIconSvg } from '../../lib/chartIcons'
-  import { ANIMATED_CHARTS, ANIMATED_EFFECTS, ANIMATED_THEMES, ANIMATED_UTILITIES, FIDELITY, GAUGE_VARIANTS, animatedFor, cleanUtilities, designsFor, getStyle, onStyleChange, resetStyleChart, setStyle, styleChangeAffects, styleForChartChange } from '../../lib/animated'
+  import { ANIMATED_CHARTS, ANIMATED_EFFECTS, ANIMATED_THEMES, ANIMATED_UTILITIES, FIDELITY, GAUGE_VARIANTS, animatedFor, cleanUtilities, defaultDesignFor, designsFor, getStyle, onStyleChange, resetStyleChart, setStyle, styleChangeAffects, styleForChartChange } from '../../lib/animated'
 
   const wellCache = new Map<string, VisualWellOut[]>()
 
@@ -170,7 +170,7 @@
     if (!changed) return
     insertMode = false
     tab = 'build'
-    requestAnimationFrame(() => wellsEl?.scrollIntoView({ block: 'start', behavior: 'smooth' }))
+    if (visual && visual.fields.length === 0) requestAnimationFrame(() => wellsEl?.scrollIntoView({ block: 'start', behavior: 'smooth' }))
   })
 
   $effect(() => {
@@ -416,7 +416,7 @@
           </span>
         {/if}
       {/each}
-      <span class="tile" aria-hidden={canEdit && page ? true : undefined} role={canEdit && page ? undefined : 'listitem'} title="Get more visuals" aria-label="Get more visuals"><Icon name="more" size={20} /></span>
+      <span class="tile" aria-hidden={canEdit && page ? true : undefined} role={canEdit && page ? undefined : 'listitem'} data-tip="Get more visuals" aria-label="Get more visuals"><Icon name="more" size={20} /></span>
     </div>
     {#if visual && !entry && kind}
       <p class="other"><Icon name={kind.icon} size={16} /> <span>{kind.label}{kind.label !== visual.visualType ? ` (${visual.visualType})` : ' (custom or element)'}</span></p>
@@ -549,7 +549,7 @@
             Design
             <select
               disabled={!canEdit || !visual || !page || !reportName}
-              value={visualStyle?.design ?? designsFor(currentChart)[0]}
+              value={visualStyle?.design ?? (visual ? defaultDesignFor(currentChart, visual.visualType) : null) ?? designsFor(currentChart)[0]}
               onchange={(e) => applyAnimated({ design: (e.currentTarget as HTMLSelectElement).value })}
             >
               {#each designsFor(currentChart) as v (v)}<option value={v}>{v}</option>{/each}
@@ -652,7 +652,7 @@
                 data-tip={u.label} aria-label={u.label}
                 onclick={() => toggleUtility(u.id)}
               >
-                {u.label}{#if 'isNew' in u && u.isNew}<span class="utility-new">New</span>{/if}
+                {u.label}
               </button>
             {/each}
           </div>
@@ -1292,18 +1292,6 @@
   .utility-chip[aria-disabled='true'] {
     opacity: 0.45;
     cursor: default;
-  }
-  .utility-new {
-    padding: 0 5px;
-    border-radius: 4px;
-    background: #dbeafe;
-    color: #1d4ed8;
-    font-size: 10px;
-    font-weight: 700;
-  }
-  .utility-chip.on .utility-new {
-    background: #fff;
-    color: #c2410c;
   }
 
   .card {

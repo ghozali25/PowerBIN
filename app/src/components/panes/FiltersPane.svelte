@@ -13,12 +13,14 @@
     draftError,
     draftFromEditor,
     draftIsCurrent,
+    draftIsUnchanged,
     draftPayload,
     filterDraftKey,
     filterModes,
     isDateType,
     isNumericType,
     parseColumnRef,
+    relativePeriodLabel,
     toggleValue,
     type FilterDraft,
     type FilterMode,
@@ -204,6 +206,7 @@
         {@const expanded = open[key] ?? false}
         {@const draft = draftOf(s.id, f)}
         {@const error = draftError(draft, f.editor)}
+        {@const unchanged = draftIsUnchanged(draft, f.editor)}
         <div class="card" class:selected={selected === f.id} class:hidden-card={f.hidden}>
           <div class="card-head">
             <button class="card-title" onclick={() => onselect(f.id)} title={`${f.field ?? f.name}\n${f.summary}`}>
@@ -306,7 +309,7 @@
                             {#if listed.length > 200}<span class="dropdown-empty">Showing 200 of {listed.length}; search to narrow.</span>{/if}
                           </div>
                           <div class="dropdown-footer">
-                            <button type="button" class="dropdown-link" onclick={() => patchDraft(s.id, f, { values: [...options] })}>Select all</button>
+                            <button type="button" class="dropdown-link" onclick={() => patchDraft(s.id, f, { values: [...new Set([...draft.values, ...listed])] })}>Select all</button>
                             <button type="button" class="dropdown-link" disabled={draft.values.length === 0} onclick={() => patchDraft(s.id, f, { values: [] })}>Clear</button>
                             <span>{draft.values.length} selected</span>
                           </div>
@@ -413,6 +416,7 @@
                         inputmode={inputMode(f)}
                         class="text-input"
                         value={draft.lower}
+                        placeholder="From"
                         aria-label={`Lower bound for ${title(f)}`}
                         oninput={(e) => patchDraft(s.id, f, { lower: (e.target as HTMLInputElement).value })}
                       />
@@ -424,6 +428,7 @@
                         inputmode={inputMode(f)}
                         class="text-input"
                         value={draft.upper}
+                        placeholder="To"
                         aria-label={`Upper bound for ${title(f)}`}
                         oninput={(e) => patchDraft(s.id, f, { upper: (e.target as HTMLInputElement).value })}
                       />
@@ -431,7 +436,7 @@
                   </div>
                   <p class="editor-note">Both bounds are included.</p>
                 {:else if draft.mode === 'relative'}
-                  <div class="relative-row">
+                  <div class="relative-row" class:this-anchor={draft.anchor === 'this'}>
                     <select
                       class="select"
                       aria-label={`Relative anchor for ${title(f)}`}
@@ -446,10 +451,11 @@
                       <input
                         type="number"
                         min="1"
+                        step="1"
                         class="text-input duration"
-                        value={draft.duration}
+                        value={Number.isNaN(draft.duration) ? '' : draft.duration}
                         aria-label={`Relative duration for ${title(f)}`}
-                        oninput={(e) => patchDraft(s.id, f, { duration: Number((e.target as HTMLInputElement).value) })}
+                        oninput={(e) => { const raw = (e.target as HTMLInputElement).value; patchDraft(s.id, f, { duration: raw === '' ? Number.NaN : Number(raw) }) }}
                       />
                     {/if}
                     <select
@@ -459,7 +465,7 @@
                       onchange={(e) => patchDraft(s.id, f, { period: (e.target as HTMLSelectElement).value })}
                     >
                       {#each RELATIVE_PERIODS as period (period.value)}
-                        <option value={period.value}>{period.label}</option>
+                        <option value={period.value}>{relativePeriodLabel(period.value, draft.duration, draft.anchor)}</option>
                       {/each}
                     </select>
                   </div>
@@ -477,10 +483,11 @@
 
                 {#if error}<p class="editor-error" role="alert">{error}</p>{/if}
                 <div class="editor-actions">
-                  <button type="button" disabled={error != null} onclick={() => apply(s.id, f)}>Apply filter</button>
+                  <button type="button" disabled={error != null || unchanged} title={unchanged ? 'No change to apply' : undefined} onclick={() => apply(s.id, f)}>Apply filter</button>
                   <button
                     type="button"
                     class="ghost"
+                    disabled={unchanged && draft.mode === 'categorical' && draft.values.length === 0 && !draft.inverted}
                     onclick={() => {
                       openDropdown = null
                       onsetfilter?.(s.id, f, { mode: 'categorical', values: [], inverted: false })
@@ -729,9 +736,15 @@
   }
   .select:focus-visible, .text-input:focus-visible { outline: 2px solid var(--color-brand); outline-offset: 1px; }
   .check { display: flex; align-items: center; gap: 6px; color: var(--color-text); cursor: pointer; }
-  .condition-row, .between-row, .relative-row { display: flex; gap: 6px; align-items: end; }
-  .condition-row > *, .between-row > *, .relative-row > * { flex: 1 1 0; min-width: 0; }
-  .relative-row .duration { flex: 0 0 56px; }
+  /* Stacked rows: side-by-side halves clipped the operator label
+     ("is less than or equal to"), the date inputs and the period
+     ("Months (Calendar)") at pane width. */
+  .condition-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .between-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; align-items: end; }
+  .relative-row { display: grid; grid-template-columns: minmax(0, 1fr) 56px; gap: 6px; }
+  .relative-row .select:last-child { grid-column: 1 / -1; }
+  .relative-row.this-anchor .select:first-child { grid-column: 1 / -1; }
+  .editor input[type='date'] { padding: 0 4px; font-size: 11.5px; }
   .logic-row { display: flex; align-items: center; gap: 12px; }
   .add-condition { align-self: flex-start; }
   .editor-note { margin: 0; color: var(--color-text-muted); }
@@ -774,6 +787,8 @@
        edge, hiding its lower rows and footer. In flow the card
        grows and the pane scrolls to the whole list. */
     margin-top: 4px;
+    margin-inline: 1px;
+    margin-bottom: 2px;
     padding: 4px; border: 1px solid var(--color-border); border-radius: 8px;
     background: #fff; color: var(--color-text);
     box-shadow: 0 10px 15px -3px rgba(0,0,0,.12), 0 4px 6px -4px rgba(0,0,0,.12);
