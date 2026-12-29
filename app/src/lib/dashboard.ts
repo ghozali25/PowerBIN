@@ -503,3 +503,17 @@ export function dashboardBoardScale(opts: {
       return Math.max(0.1, percent / 100)
   }
 }
+
+/**
+ * "Page 2 of 5" for the status bar, counted over the same list the page
+ * tabs show, in tab order, 1-based. The status bar used to count every
+ * page including hidden ones while the reading-view tabs list only the
+ * visible pages, so the second tab could read "Page 3 of 5". A page
+ * that is not in the tab list (a hidden drillthrough target opened in
+ * the reading view) has no position: `null`, and the caller names the
+ * page instead of inventing a number.
+ */
+export function pagePositionLabel<T extends { id: number }>(pages: T[], activeId: number | null): string | null {
+  const index = pages.findIndex((p) => p.id === activeId)
+  return index < 0 ? null : `Page ${index + 1} of ${pages.length}`
+}

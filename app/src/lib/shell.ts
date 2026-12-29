@@ -26,6 +26,41 @@ export interface ZoomChoice {
  *  click away (View → Page view, the status bar fit button). */
 export const DEFAULT_ZOOM_CHOICE: ZoomChoice = { mode: 'actual', percent: 100 }
 
+/**
+ * Effective report-canvas scale for a Page view mode. `actual` is
+ * always 1 (100%): a 1280x720 page in a smaller canvas overflows and
+ * the surround scrolls to every edge — it is never shrunk to fit and
+ * never clipped unreachable. Only the explicit fit modes scale the
+ * page into the viewport (the saved `displayOption`, usually
+ * FitToPage, is a Power BI page-view preference, not a zoom the
+ * document may impose over the user's 100% default).
+ */
+export function reportZoomScale(opts: {
+  mode: ZoomMode
+  percent: number
+  viewportWidth: number
+  viewportHeight: number
+  pageWidth: number
+  pageHeight: number
+  mobile?: boolean
+}): number {
+  const { mode, percent, viewportWidth, viewportHeight, pageWidth, pageHeight, mobile } = opts
+  if (pageWidth <= 0 || pageHeight <= 0) return 1
+  const pad = 24
+  const w = Math.max(50, (mobile ? Math.min(viewportWidth, 420 + 2 * pad) : viewportWidth) - 2 * pad)
+  const h = Math.max(50, viewportHeight - 2 * pad)
+  switch (mode) {
+    case 'fitPage':
+      return Math.max(0.1, Math.min(w / pageWidth, h / pageHeight))
+    case 'fitWidth':
+      return Math.max(0.1, (w - 12) / pageWidth)
+    case 'actual':
+      return 1
+    case 'custom':
+      return Math.max(0.1, percent / 100)
+  }
+}
+
 const ZOOM_MODES: ZoomMode[] = ['fitPage', 'fitWidth', 'actual', 'custom']
 
 /** The saved zoom choice for a document, or `null` when none was saved

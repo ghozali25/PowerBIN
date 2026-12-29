@@ -222,12 +222,52 @@ export function tableRows(
   count: number,
   availHeight: number,
   footerHeight = 16,
+  minRowHeight = 12,
 ): { shown: number; rowHeight: number } {
   if (count <= 0) return { shown: 0, rowHeight: 0 }
-  const avail = Math.max(12, availHeight)
-  if (count * 12 <= avail) return { shown: count, rowHeight: avail / count }
-  const shown = Math.max(1, Math.min(count, Math.floor((avail - footerHeight) / 12)))
-  return { shown, rowHeight: Math.max(8, (avail - footerHeight) / shown) }
+  const avail = Math.max(minRowHeight, availHeight)
+  if (count * minRowHeight <= avail) return { shown: count, rowHeight: avail / count }
+  const shown = Math.max(1, Math.min(count, Math.floor((avail - footerHeight) / minRowHeight)))
+  return { shown, rowHeight: Math.max(Math.min(8, minRowHeight), (avail - footerHeight) / shown) }
+}
+
+/**
+ * Table/matrix vertical geometry shared by the drawn SVG and its hover
+ * points, so both agree on which rows exist. Rows and the header band compress
+ * through tiers (10.5px rows under a 26px header down to 7px rows
+ * under a 13px header at fit-to-page) before any row drops
+ * behind the "+N more rows" footer: at the old 12px floor a 180px
+ * visual with a title dropped its last two category rows although
+ * every row fit at ~11.5px, and the dropped rows were unreachable
+ * (an SVG has no scroll). The roomy header stays when every row
+ * already fits under it.
+ */
+export function tableGeometry(
+  count: number,
+  height: number,
+  top: number,
+): { headerHeight: number; rowStart: number; shown: number; rowHeight: number } {
+  // Tiers roomy -> compact -> dense -> micro. The dashboard card
+  // body is the visual rectangle minus fixed chrome, so at 100% a
+  // 180px matrix has a ~132px body and at fit-to-page ~87px: the
+  // editor scales the whole visual uniformly and keeps every row,
+  // so the view must compress to the same effective row height
+  // (~7px at fit) instead of dropping rows behind the footer.
+  const tiers = [
+    { headerHeight: 20, rowStart: top + 26, bottom: 8, minRow: 10.5 },
+    { headerHeight: 14, rowStart: top + 20, bottom: 5, minRow: 10.5 },
+    { headerHeight: 12, rowStart: top + 16, bottom: 3, minRow: 8.5 },
+    { headerHeight: 10, rowStart: top + 13, bottom: 2, minRow: 7 },
+    { headerHeight: 8, rowStart: top + 10, bottom: 1, minRow: 6 },
+  ]
+  let best: { headerHeight: number; rowStart: number; shown: number; rowHeight: number } | null = null
+  for (const tier of tiers) {
+    const fit = tableRows(count, height - tier.rowStart - tier.bottom, 16, tier.minRow)
+    const geo = { headerHeight: tier.headerHeight, rowStart: tier.rowStart, ...fit }
+    if (fit.shown >= count) return geo
+    if (!best || fit.shown > best.shown) best = geo
+  }
+  return best!
 }
 
 /**
@@ -270,4 +310,37 @@ export function uniformLabelOrientation(fitsHorizontal: readonly boolean[]): 'ho
   if (!fitsHorizontal.length) return 'horizontal'
   const fits = fitsHorizontal.filter(Boolean).length
   return fits * 2 >= fitsHorizontal.length ? 'horizontal' : 'vertical'
+}
+
+/**
+ * Bklit square-chart + side-legend sizing. The legend takes the width
+ * the square does not use (up to 260px) instead of a fixed 124-156px
+ * column: on a wide short card the old cap left dead space beside a
+ * height-bound donut while compact legend rows squeezed the category
+ * label to a few characters against its value/share. The square
+ * keeps at least 136px of width reserved for the legend on narrow
+ * cards, so the two never overlap.
+ */
+export function squareLegendLayout(
+  width: number,
+  height: number,
+  hasLegend: boolean,
+): { size: number; legendWidth: number } {
+  if (!hasLegend) return { size: Math.max(80, Math.min(width, height)), legendWidth: 0 }
+  const size = Math.max(80, Math.min(height, width - 136))
+  const legendWidth = Math.min(260, Math.max(124, width - size - 6))
+  return { size, legendWidth }
+}
+
+/**
+ * Side-legend row density for `count` entries in `height` px, from
+ * the rows' real heights: two-line rows are ~38px (label + value,
+ * padding, gap), compact one-line rows ~22px, dense rows ~16px.
+ * The old threshold guessed 36px for two-line rows, so a legend that
+ * "fit" still scrolled its last row half-cut under the card edge.
+ */
+export function legendRowLayout(count: number, height: number): 'side' | 'compact' | 'dense' {
+  if (count * 38 <= height) return 'side'
+  if (count * 22 <= height) return 'compact'
+  return 'dense'
 }

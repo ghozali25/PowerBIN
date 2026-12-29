@@ -747,6 +747,19 @@ export function shouldClearCanvasState(previous: string | null, next: string | n
   return previous !== next
 }
 
+/** Identity of the page-filters read: document plus report/page ids.
+ * Object ids repeat across documents (every blank report has report
+ * and page ids in the same small range), so an effect keyed only on
+ * them did not re-run when the document changed under identical ids
+ * and names — the previous document's filters stayed on screen. */
+export function filterStateKey(
+  docId: string | null | undefined,
+  reportId: number | null | undefined,
+  pageId: number | null | undefined,
+): string {
+  return `${docId ?? ''}\0${reportId ?? ''}\0${pageId ?? ''}`
+}
+
 /** Id of the item named `name` (ids change across edits; names do not). */
 export function idByName(items: Array<{ id: number; name: string }>, name: string | null): number | null {
   return name ? (items.find((i) => i.name === name)?.id ?? null) : null
@@ -767,6 +780,27 @@ export interface ViewRestore {
   report: string
   page: string
   visual: string | null
+}
+
+/**
+ * Storage key of a document's view-restore entry. Published and
+ * file-backed documents keep the legacy slug/path key, so a reload
+ * lands on the page it was left on. A bare-name document (`Untitled`)
+ * is keyed by its session identity instead: the bare name is shared
+ * by every blank report, so one blank's page/visual restore leaked
+ * into the next, and docIds alone repeat after a server restart.
+ */
+export function viewRestoreStorageKey(input: {
+  publishedSlug: string | null
+  path: string
+  docId: string | number
+  sessionToken?: string | null
+}): string {
+  if (input.publishedSlug) return `powerbin.view.${input.publishedSlug}`
+  if (/[/\\]/.test(input.path)) return `powerbin.view.${input.path}`
+  return input.sessionToken
+    ? `powerbin.view.session:${input.sessionToken}:${input.docId}`
+    : `powerbin.view.session:${input.docId}`
 }
 
 export function parseViewRestore(json: string | null): ViewRestore | null {
