@@ -428,19 +428,66 @@ export function reusableDraftDir(input: {
 
 /**
  * What a reload reopens: the last shown document's own slot. When a
- * last identity is recorded but its slot has no path (a blank
- * document never auto-saved, a closed document), nothing reopens —
- * falling back to the legacy pointer would resurrect whichever
- * document wrote that shared slot before it. The legacy path is only
- * for browsers that predate the registry.
+ * last identity is recorded but its slot has no path and no folder
+ * (a blank document never auto-saved, a closed document), nothing
+ * reopens — falling back to the legacy pointer would resurrect
+ * whichever document wrote that shared slot before it. The legacy
+ * path is only for browsers that predate the registry.
+ *
+ * A slot with a folder but no path is a bare-name document (an Excel
+ * import into a blank report) whose converting auto-save allocated
+ * its draft folder but had not finished — or whose response was lost
+ * to the reload itself — when the page went away: the path is only
+ * written after `saveAs` answers, so keying the restore on it alone
+ * reopened a blank/welcome screen over a draft that was already on
+ * disk. The folder is that document's own (never another's: slots
+ * are per identity), and the backend opens a PBIP project folder, so
+ * the restore falls back to it. An explicit blank has neither path
+ * nor folder and still reopens nothing.
  */
 export function restorePathForBoot(input: {
   registry: DraftRegistry
   lastIdentity: string | null
   legacyPath: string | null
 }): string | null {
-  if (input.lastIdentity) return input.registry[input.lastIdentity]?.path ?? null
+  if (input.lastIdentity) {
+    const slot = input.registry[input.lastIdentity]
+    return slot?.path ?? slot?.dir ?? null
+  }
   return input.legacyPath
+}
+
+/**
+ * Which document a reload reopens: this tab's own last-shown identity
+ * (sessionStorage, which survives a reload of the same tab) wins over
+ * the browser-wide pointer (localStorage). The registry and the
+ * browser-wide pointer are shared by every tab, so a blank report or
+ * another document shown in a second tab/load claimed the pointer
+ * and reloading the Excel/PBIX tab reopened that blank/other
+ * document instead of its own. A fresh tab has no tab identity yet
+ * and falls back to the browser-wide pointer, as before.
+ */
+export function lastIdentityForBoot(
+  tabIdentity: string | null,
+  storedIdentity: string | null,
+): string | null {
+  return tabIdentity ?? storedIdentity
+}
+
+/**
+ * The slot a document claims when it is shown: a file-backed document
+ * (an opened PBIX, a materialised draft) restores from its own path;
+ * a bare-name document (blank, Excel import before its first
+ * auto-save) keeps whatever its slot already materialised, so
+ * re-showing it never erases its draft path/folder, and a fresh blank
+ * claims an empty slot that reopens nothing.
+ */
+export function slotForShow(path: string, slot: DraftSlot | null): DraftSlot {
+  const fileBacked = /[/\\]/.test(path)
+  return {
+    path: fileBacked ? path : (slot?.path ?? null),
+    dir: slot?.dir ?? null,
+  }
 }
 
 /**

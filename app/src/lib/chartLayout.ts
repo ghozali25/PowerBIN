@@ -261,11 +261,19 @@ export function tableGeometry(
     { headerHeight: 8, rowStart: top + 10, bottom: 1, minRow: 6 },
   ]
   let best: { headerHeight: number; rowStart: number; shown: number; rowHeight: number } | null = null
+  let bestOverflow = Infinity
   for (const tier of tiers) {
     const fit = tableRows(count, height - tier.rowStart - tier.bottom, 16, tier.minRow)
     const geo = { headerHeight: tier.headerHeight, rowStart: tier.rowStart, ...fit }
     if (fit.shown >= count) return geo
-    if (!best || fit.shown > best.shown) best = geo
+    // Equal shown: prefer the tier whose rows + footer actually fit
+    // the card. Keeping the roomiest tier put the first row's
+    // baseline below a 60px card (header + row past the bottom).
+    const overflow = Math.max(0, geo.rowStart + geo.shown * geo.rowHeight + 16 - height)
+    if (!best || fit.shown > best.shown || (fit.shown === best.shown && overflow < bestOverflow)) {
+      best = geo
+      bestOverflow = overflow
+    }
   }
   return best!
 }
@@ -326,11 +334,79 @@ export function squareLegendLayout(
   height: number,
   hasLegend: boolean,
 ): { size: number; legendWidth: number } {
-  if (!hasLegend) return { size: Math.max(80, Math.min(width, height)), legendWidth: 0 }
-  const size = Math.max(80, Math.min(height, width - 136))
-  const legendWidth = Math.min(260, Math.max(124, width - size - 6))
+  // No 80px floor: on a fit-shrunken card (height 60, or width under
+  // the legend reserve) the floored square overflowed its container
+  // and the donut cropped top/bottom. The square and the legend
+  // column together never exceed the card.
+  if (!hasLegend) return { size: Math.max(40, Math.min(width, height)), legendWidth: 0 }
+  const size = Math.max(40, Math.min(height, width - 136))
+  const legendWidth = Math.min(260, Math.max(Math.min(124, Math.max(72, width - size - 6)), width - size - 6))
   return { size, legendWidth }
 }
+
+/**
+ * Bklit bar plot margins for a measured container height. The bottom
+ * margin reserves the rotated category labels' drop (58-140px) and
+ * the top margin the value labels, but both were fixed: at
+ * fit-to-page height (~110-140px) they ate the whole card and the
+ * plot collapsed to a strip (negative with long labels). Margins
+ * compress so the plot keeps at least ~42% of the height (56px
+ * floor); roomy cards keep the full label drop. Height 0 (not yet
+ * measured) keeps the roomy margins.
+ */
+export function barPlotMargins(
+  height: number,
+  longestLabel: number,
+): { top: number; bottom: number; plotHeight: number } {
+  const desiredBottom = Math.round(Math.min(140, Math.max(58, 20 + longestLabel * 6.4 * 0.53)))
+  if (height <= 0) return { top: 30, bottom: desiredBottom, plotHeight: 0 }
+  const top = height < 160 ? 14 : 30
+  const bottomCap = Math.max(28, height - top - Math.max(56, height * 0.42))
+  const bottom = Math.min(desiredBottom, bottomCap)
+  return { top, bottom, plotHeight: height - top - bottom }
+}
+
+/**
+ * SVG category-axis band (rotated labels) for a card height: the
+ * band compresses on short fit-to-page cards instead of its 46px
+ * floor leaving a ~28px plot strip under the title.
+ */
+export function axisBandHeight(desired: number, height: number, top: number): number {
+  const avail = height - (top + 6)
+  if (avail <= 0) return Math.min(desired, 22)
+  return Math.min(desired, Math.max(22, avail - Math.max(48, avail * 0.55)))
+}
+
+/**
+ * SVG pie/ring geometry shared by the drawn chart and its hover
+ * model. Bottom legend: the reserved band must clear the opaque
+ * legend rect (its top sits 11px above the first legend row's
+ * baseline block), or the band paints over the donut's bottom tip;
+ * the radius also leaves room for the 8px hover pop on every side
+ * (side legend: top pop used to cross into the title).
+ */
+export function donutGeometry(
+  width: number,
+  height: number,
+  top: number,
+  legendRows: number,
+): { sideLegend: boolean; R: number; cx: number; cy: number; legendH: number } {
+  const sideLegend = (height < 170 && width >= 160) || (height < 210 && width >= 320)
+  const legendH = sideLegend ? 0 : legendRows * 15 + 12
+  const R = sideLegend
+    ? Math.max(12, Math.min((height - top) / 2 - 10, width * 0.27))
+    : Math.max(12, Math.min(width, height - top - legendH) / 2 - 8)
+  const cx = sideLegend ? R + 14 : width / 2
+  const cy = top + (height - top - legendH) / 2
+  return { sideLegend, R, cx, cy, legendH }
+}
+
+/** Centred text baseline inside a table header/row band. The old
+ * fixed `bandBottom - 4` baseline put compressed header glyphs
+ * 4-6px above their band (into the title) and first-row glyphs
+ * above the row, overlapping the header. */
+export const tableTextBaseline = (bandTop: number, bandHeight: number, fontSize: number): number =>
+  bandTop + bandHeight / 2 + fontSize * 0.36
 
 /**
  * Side-legend row density for `count` entries in `height` px, from

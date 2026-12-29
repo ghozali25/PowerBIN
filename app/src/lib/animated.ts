@@ -7,7 +7,7 @@
 import { axisCompactFormatter, compactValue } from './displayValue.ts'
 import { countryName, detectGeo, geoFallbackRows, isCountryLabel, quantileBuckets, wrapGeoNote } from './geo.ts'
 import { barEnd, barPath } from './barGeometry.ts'
-import { axisAssignment, axisLabelIndices, clampLabelCentre, columnWidths, declutterLabels, horizontalBarRows, squareLegendLayout, tableGeometry, tableRows, textWidth, treemapTiles, uniformLabelOrientation, usesSecondaryAxis } from './chartLayout.ts'
+import { axisAssignment, axisBandHeight, axisLabelIndices, clampLabelCentre, columnWidths, declutterLabels, donutGeometry, horizontalBarRows, squareLegendLayout, tableGeometry, tableRows, tableTextBaseline, textWidth, treemapTiles, uniformLabelOrientation, usesSecondaryAxis } from './chartLayout.ts'
 
 export { isCountryLabel }
 
@@ -1669,8 +1669,10 @@ function axes(w: number, h: number, top: number, max: number, labels: string[], 
   // hold them: the band grows with the longest name (capped by card
   // height) instead of a fixed 20-char cut.
   const maxBand = Math.min(124, Math.max(46, h * 0.42))
+  // Fit-to-page height: the 46px band floor left a plot strip, so
+  // the band compresses with the card (axisBandHeight).
   const B = rotate
-    ? Math.round(Math.min(maxBand, Math.max(46, 20 + longest * 5.8 * 0.47)))
+    ? Math.round(axisBandHeight(Math.min(maxBand, Math.max(46, 20 + longest * 5.8 * 0.47)), h, top))
     : 24
   const shownChars = Math.max(8, Math.floor((B - 14) / (5.8 * 0.47)))
   const ph = Math.max(6, h - T - B)
@@ -2360,14 +2362,11 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       // Side legend whenever the card is short and wide enough for a
       // legend column: the bottom band capped at 6 entries hid the
       // rest behind "+N more" and shrank the donut to reserve it.
-      const sideLegend = (h < 170 && w >= 160) || (h < 210 && w >= 320)
       const legendRows = legendLayout(labels, w, h, labels.length).rows
-      const legendH = sideLegend ? 0 : legendRows * 15 + 4
-      const R = sideLegend
-        ? Math.max(12, Math.min((h - top) / 2 - 6, w * 0.27))
-        : Math.max(12, Math.min(w, h - top - legendH) / 2 - 4)
-      const cx = sideLegend ? R + 14 : w / 2
-      const cy = top + (h - top - legendH) / 2
+      // Shared with hoverIndexAt: legend band clears the donut (the
+      // old reserve let the opaque legend rect crop its bottom tip)
+      // and the radius leaves room for the hover pop.
+      const { sideLegend, R, cx, cy } = donutGeometry(w, h, top, legendRows)
       const inner = DESIGN === 'Pie' ? 0 : DESIGN === 'Donut' ? R * 0.64
         : id === 'pie' ? 0 : R * (DESIGN === 'Thin' ? 0.8 : DESIGN === 'Thick' ? 0.44 : 0.64)
       const weights = magTotal > 0 ? mag : vals.map(() => 1)
@@ -3154,12 +3153,16 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
       const anchor = (c: number) => (numericCol[c] ? ' text-anchor="end"' : '')
       let s = `<rect x="8" y="${top + 2}" width="${w - 16}" height="${headerH}" rx="5" fill="${PAL[0]}" opacity=".16"/>`
         + headers.map((hd, c) => {
-          // Shrink the header font before truncating the name.
-          const fs = Math.max(6.5, Math.min(12, headerH - 2, (colW[c] - 10) / Math.max(1, hd.length * 0.58)))
-          return `<text x="${cellX(c)}" y="${top + headerH - 4}"${anchor(c)} class="v" style="font-size:${fs.toFixed(1)}px"><title>${esc(hd)}</title>${esc(fitText(hd, colW[c] - 10, fs))}</text>`
+          // Shrink the header font before truncating the name; the
+          // font never exceeds the (compressed) header band and the
+          // baseline centres in it — the old floor + fixed baseline
+          // pushed glyphs above the band into the title.
+          const fs = Math.max(5, Math.min(12, headerH - 2, (colW[c] - 10) / Math.max(1, hd.length * 0.58)))
+          return `<text x="${cellX(c)}" y="${tableTextBaseline(top + 2, headerH, fs).toFixed(1)}"${anchor(c)} class="v" style="font-size:${fs.toFixed(1)}px"><title>${esc(hd)}</title>${esc(fitText(hd, colW[c] - 10, fs))}</text>`
         }).join('')
       s += rows.slice(0, shown).map((row, i) => {
-        const y = rowStart + (i + 1) * rh - 4
+        const rowTop = rowStart + i * rh
+        const y = rowTop + rh - 4
         // First measure column (never a Year/Id dimension): its value
         // drives the row data-bar and the hover count-up. Counting a
         // year up rewrote the cell as "20242024".
@@ -3189,8 +3192,11 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
               ? ` style="fill:${heatInk(0)};font-weight:600"`
               : ` style="fill:${heatInk(0)};opacity:.82"`
           const counts = c === firstNum
-          const cellFs = Math.max(5.5, Math.min(10, rh - 1.5, (colW[c] - 10) / Math.max(1, String(shownCell).length * 0.58)))
-          return `${heat}<text x="${cellX(c)}" y="${y}"${anchor(c)} class="${counts ? 'bar-label' : 'l'}"${counts ? ` data-index="${i}" data-pos="${i}" data-src-index="${rowSrc[i] ?? i}" data-value="${num(cell)}" data-format="${esc(fmtStringFor(headers[c], num(cell)))}"` : ''}${cellStyle.replace('style="', `style="font-size:${cellFs.toFixed(1)}px;`)}><title>${esc(String(shownCell))}</title>${esc(fitText(String(shownCell), colW[c] - 10, cellFs))}</text>`
+          // Font fits the compressed row; baseline centres in it
+          // (the fixed rowBottom-4 baseline put first-row glyphs
+          // above the row, overlapping the header band).
+          const cellFs = Math.max(5, Math.min(10, rh - 1, (colW[c] - 10) / Math.max(1, String(shownCell).length * 0.58)))
+          return `${heat}<text x="${cellX(c)}" y="${tableTextBaseline(rowTop, rh, cellFs).toFixed(1)}"${anchor(c)} class="${counts ? 'bar-label' : 'l'}"${counts ? ` data-index="${i}" data-pos="${i}" data-src-index="${rowSrc[i] ?? i}" data-value="${num(cell)}" data-format="${esc(fmtStringFor(headers[c], num(cell)))}"` : ''}${cellStyle.replace('style="', `style="font-size:${cellFs.toFixed(1)}px;`)}><title>${esc(String(shownCell))}</title>${esc(fitText(String(shownCell), colW[c] - 10, cellFs))}</text>`
         }).join('')
       }).join('')
       return s + (rows.length > shown ? `<rect x="0" y="${h - 18}" width="${w}" height="18" fill="${BG}"/><rect x="${w - 7}" y="${rowStart}" width="4" height="${Math.max(12, (h - rowStart - 22) * shown / rows.length)}" rx="2" fill="${PAL[0]}" opacity=".45"/><text x="${w - 16}" y="${h - 6}" text-anchor="end" class="l">+${rows.length - shown} more rows</text>` : '')
@@ -3955,6 +3961,31 @@ export function bklitHasTooltip(chart: string): boolean {
   // tooltip names the datum. Map islands draw their own country tooltip.
   return ['area', 'bar', 'line', 'composed', 'candlestick', 'profitloss', 'live', 'particle',
     'waterfall', 'boxplot', 'heatmap', 'gantt', 'scatter', 'choropleth', 'globe', 'globebklit'].includes(chart)
+}
+
+/** Remove native SVG <title> tooltips from generated chart markup.
+ * renderAnimated puts a <title> on every datum/label (the only
+ * tooltip on surfaces with no hover model, e.g. /designs), but
+ * AnimatedVisual already shows the spring point-tip (or the island
+ * tooltip) on hover — the browser then added its own native tooltip
+ * on top after its hover delay: two tooltips at once in view mode.
+ * Strip them wherever the custom tooltip owns hover. */
+export function stripNativeTooltips(svg: string): string {
+  return svg.replace(/<title>[\s\S]*?<\/title>/g, '')
+}
+
+/** Visual types AnimatedVisual never covers (slicers, text, shapes…):
+ * they keep fidelity rendering and the canvas tooltip. Exact types
+ * only: a substring test for "shape" also matched shapeMap. */
+export function keepsFidelityVisual(visualType: string): boolean {
+  return ['slicer', 'advancedSlicerVisual', 'listSlicer', 'textSlicer', 'textbox', 'shape', 'basicShape', 'image', 'actionButton', 'pageNavigator', 'bookmarkNavigator', 'group'].includes(visualType) || /slicer$/i.test(visualType)
+}
+
+/** True when the animated layer draws this visual and owns its hover
+ * tooltip, so the editor canvas must not add the backend data-point
+ * tooltip on top (the editor half of the double-tooltip bug). */
+export function animatedOwnsTooltip(visualType: string, fieldCount: number, mode: 'fidelity' | 'animated'): boolean {
+  return mode === 'animated' && fieldCount > 0 && !keepsFidelityVisual(visualType)
 }
 
 /* Country detection lives in geo.ts (detectGeo / resolveCountry):
@@ -4916,7 +4947,7 @@ export function hoverIndexAt(
       const sideLegend = chart === 'pie' && width >= 240
       if (chart === 'pie' && !sideLegend) {
         const legendH = Math.min(Math.round(bodyH * 0.42), 132, Math.ceil(n / 2) * 21 + 10)
-        const size = Math.max(80, Math.min(width, bodyH - legendH))
+        const size = Math.max(40, Math.min(width, bodyH - legendH - 6))
         cx = width / 2
         cy = titleH + (bodyH - (size + 6 + legendH)) / 2 + size / 2
         R = size / 2 - 9
@@ -4933,9 +4964,7 @@ export function hoverIndexAt(
       // with a side legend; hover must use that same centre/radius or
       // slice hover (pop + centre counter) lands on empty card.
       const top = opts.title ? 30 : 10
-      R = Math.max(12, Math.min((height - top) / 2 - 6, width * 0.27))
-      cx = R + 14
-      cy = top + (height - top) / 2
+      ;({ R, cx, cy } = donutGeometry(width, height, top, 0))
       inner = chart === 'ring' ? R * (opts.design === 'Thin' ? 0.8 : opts.design === 'Thick' ? 0.44 : 0.64)
         : opts.design === 'Pie' ? 0 : R * 0.64
     } else if (['pie', 'ring', 'sunburst', 'rose'].includes(chart)) {
@@ -4944,9 +4973,14 @@ export function hoverIndexAt(
         ? points.filter((pt) => pt.level === 1).map((pt) => pt.label)
         : points.map((pt) => pt.label)
       const legendRows = legendLayout(legendLabels, width, height, chart === 'pie' || chart === 'ring' ? legendLabels.length : 6).rows
-      const legendH = legendRows * 15 + (chart === 'rose' || chart === 'sunburst' ? 10 : 4)
-      R = Math.max(12, Math.min(width, height - top - legendH) / 2 - (chart === 'rose' || chart === 'sunburst' ? 10 : 4))
-      cy = top + (height - top - legendH) / 2
+      if (chart === 'pie' || chart === 'ring') {
+        // Same geometry the drawn donut uses (donutGeometry).
+        ;({ R, cx, cy } = donutGeometry(width, height, top, legendRows))
+      } else {
+        const legendH = legendRows * 15 + 10
+        R = Math.max(12, Math.min(width, height - top - legendH) / 2 - 10)
+        cy = top + (height - top - legendH) / 2
+      }
       inner = chart === 'ring' ? R * (opts.design === 'Thin' ? 0.8 : opts.design === 'Thick' ? 0.44 : 0.64)
         : chart === 'pie' ? (opts.design === 'Pie' ? 0 : opts.design === 'Donut' ? R * 0.64 : 0)
         : chart === 'sunburst' ? R * 0.3 : chart === 'rose' ? Math.max(16, R * 0.42) : 0
