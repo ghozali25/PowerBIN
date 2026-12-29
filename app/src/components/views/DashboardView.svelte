@@ -8,6 +8,7 @@
   import * as backend from '../../lib/backend'
   import type { PageDto, ReportDto, VisualDto } from '../../lib/bindings'
   import type { ZoomMode } from '../../lib/shell'
+  import type { RenderedPage } from '../../lib/backend'
 
   // PowerBA-style dashboard surface for published view mode: rounded cards
   // laid out from the page's visual rectangles, bklit Animated charts inside
@@ -24,6 +25,7 @@
     title,
     generation,
     oninteract,
+    onselections,
     zoomMode = 'actual',
     zoomPercent = 100,
     onzoom,
@@ -37,6 +39,8 @@
     title: string
     generation: number
     oninteract?: () => void
+    /** Rendered slicer/selection state, for the Filters pane cards. */
+    onselections?: (selections: RenderedPage['selections']) => void
     zoomMode?: ZoomMode
     zoomPercent?: number
     onzoom?: (percent: number) => void
@@ -254,6 +258,7 @@
       if (mine !== hydrateSeq) return
       hydrating = false
       if (!r.ok) { slicerError = r.error; return }
+      onselections?.(r.value.selections)
       // Inverted selections hydrate as excluded values + flag, never as
       // checked values. Locally changed slicers keep their state until
       // a hydrate confirms it: a hydrate reading the pre-apply applied
