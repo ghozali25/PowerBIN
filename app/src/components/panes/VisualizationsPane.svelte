@@ -354,9 +354,9 @@
             class="tile"
             class:current={!insertMode && entry === g}
             disabled={busy}
-            aria-label={`${visual && !insertMode && !visual.isGroup ? 'Switch to' : 'Add'} ${g.label}`}
+            aria-label={g.label}
             aria-pressed={!insertMode && entry === g}
-            title={visual && !insertMode && !visual.isGroup ? (entry === g ? `${g.label} (selected visual)` : `Switch visual to ${g.label}`) : `Add ${g.label}`}
+            title={g.label}
             onfocus={() => (galleryFocus = i)}
             onkeydown={(e) => galleryKey(e, i)}
             onclick={() => clickGalleryType(g.types[0], g.label)}
@@ -364,12 +364,12 @@
             <Icon name={g.icon} size={20} />
           </button>
         {:else}
-          <span role="listitem" class="tile" class:current={entry === g} title={entry === g ? `${g.label} (selected visual)` : `${g.label} — editing requires a local PBIP model`}>
+          <span role="listitem" class="tile" class:current={entry === g} title={g.label} aria-label={g.label}>
             <Icon name={g.icon} size={20} />
           </span>
         {/if}
       {/each}
-      <span class="tile" aria-hidden={canEdit && page ? true : undefined} role={canEdit && page ? undefined : 'listitem'} title={`Get more visuals — ${NOT_AVAILABLE}`}><Icon name="more" size={20} /></span>
+      <span class="tile" aria-hidden={canEdit && page ? true : undefined} role={canEdit && page ? undefined : 'listitem'} title="Get more visuals" aria-label="Get more visuals"><Icon name="more" size={20} /></span>
     </div>
     {#if visual && !entry && kind}
       <p class="other"><Icon name={kind.icon} size={16} /> <span>{kind.label}{kind.label !== visual.visualType ? ` (${visual.visualType})` : ' (custom or element)'}</span></p>
@@ -469,14 +469,14 @@
             class:geo-tile={['globe', 'globebklit', 'choropleth'].includes(c.id)}
             class:current={visualStyle?.mode === 'animated' && (visualStyle?.chart ?? (visual ? animatedFor(visual.visualType) : null)) === c.id}
             disabled={!canEdit || !visual || !page || !reportName}
-            title={`${c.label}${c.isNew ? ' (new in PowerBIN)' : ''}${c.note ? ` — ${c.note}` : ''}`}
+            title={c.label}
             onclick={() => applyAnimated({ chart: c.id })}
             aria-label={c.label}
           >
             {@html chartIconSvg(c.id)}
-            {#if ['globe', 'globebklit', 'choropleth'].includes(c.id)}
-              <span class="geo-tile-label">{c.label}</span>
-            {/if}
+            {#if c.id === 'globe'}<span class="geo-tile-label">PowerBA</span>
+            {:else if c.id === 'globebklit'}<span class="geo-tile-label">Bklit</span>
+            {:else if c.id === 'choropleth'}<span class="geo-tile-label">Choropleth</span>{/if}
           </button>
         {/each}
       </div>
@@ -487,7 +487,7 @@
             class="animated-tile"
             class:current={visualStyle?.mode === 'animated' && visualStyle?.effect === e.id}
             disabled={!canEdit || !visual || !page || !reportName}
-            title={`${e.label} effect on the selected visual`}
+            title={e.label}
             onclick={() => applyAnimated({ effect: visualStyle?.effect === e.id ? null : e.id })}
             aria-label={e.label}
           >
@@ -578,7 +578,7 @@
                 class:on={visualStyle?.mode === 'animated' && visualStyle?.effect === e.id}
                 aria-pressed={visualStyle?.mode === 'animated' && visualStyle?.effect === e.id}
                 disabled={!canEdit || !page || !reportName}
-                title={`${e.fig} ${e.label} — ${e.note}`}
+                title={e.label} aria-label={e.label}
                 onclick={() => applyAnimated({ effect: visualStyle?.effect === e.id ? null : e.id })}
               >
                 {e.label}
@@ -602,7 +602,7 @@
                 class:on={activeUtilities.includes(u.id)}
                 aria-pressed={activeUtilities.includes(u.id)}
                 disabled={!canEdit || !page || !reportName}
-                title={`${u.label} — ${u.note}`}
+                title={u.label} aria-label={u.label}
                 onclick={() => toggleUtility(u.id)}
               >
                 {u.label}{#if 'isNew' in u && u.isNew}<span class="utility-new">New</span>{/if}
@@ -731,7 +731,8 @@
 
   .gallery {
     display: grid;
-    grid-template-columns: repeat(6, 1fr);
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-auto-rows: 32px;
     gap: 2px;
     padding: 8px 10px;
     border-bottom: 1px solid var(--color-border);
@@ -745,36 +746,47 @@
     margin: 6px 0 4px;
     font-size: 12px;
   }
+  /* One uniform grid for every chart/effect tile: same columns as
+     the gallery above, fixed row height, tiles stretch to their
+     cell. The old flex-wrap flow let the wide geo tiles (88x54)
+     push every following tile out of line. */
   .animated-grid {
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-auto-rows: 44px;
     gap: 4px;
   }
   .animated-tile {
-    display: inline-flex;
+    display: flex;
+    flex-direction: column;
     align-items: center;
     justify-content: center;
-    width: 34px;
-    height: 34px;
-    padding: 0;
+    gap: 1px;
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    padding: 2px 1px;
+    overflow: hidden;
     border: 1px solid var(--color-border);
     border-radius: 6px;
     background: transparent;
     cursor: pointer;
   }
-  /* Geo tiles carry a visible text label: three globe icons alone
-     did not tell PowerBA / Bklit / Choropleth apart. */
-  .animated-tile.geo-tile {
-    flex-direction: column;
-    gap: 2px;
-    width: 88px;
-    height: 54px;
-    padding: 4px 2px;
-  }
+  /* Geo tiles carry a short visible caption (PowerBA / Bklit /
+     Choropleth) inside the same uniform tile: the caption is
+     contained and ellipsised, so it can never widen the tile or
+     shift its neighbours. Full name stays in title/aria-label. */
   .geo-tile-label {
-    font-size: 10px;
-    line-height: 1.15;
+    max-width: 100%;
+    overflow: hidden;
+    font-size: 9px;
+    line-height: 1.1;
     text-align: center;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .animated-tile svg {
+    flex: none;
   }
   .animated-tile:hover:not(:disabled) {
     border-color: #f97316;
@@ -862,7 +874,10 @@
   .tile {
     display: grid;
     place-items: center;
-    height: 30px;
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    padding: 0;
     border: none;
     border-radius: 3px;
     background: transparent;
