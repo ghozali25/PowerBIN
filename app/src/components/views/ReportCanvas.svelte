@@ -12,6 +12,7 @@
   import type { IconName } from '../../lib/icons'
   import type { MenuItem } from '../../lib/shell'
   import { visualKind } from '../../lib/visuals'
+  import { animatedOwnsTooltip, getStyle } from '../../lib/animated'
   import { acceptRender, applyMoveDelta, applyResizeDelta, CanvasLoadGate, canvasLayers, chromeScale, chromeVisible, firstPaintPlaceholders, headerShown, keyboardEdit, nextPointSelection, pageStamp, nudgeDeltaForKey, shownRender, snapRect, SNAP_STEP, syncPointSelection, type CanvasLoadKey, type ResizeHandle, type VisualRect } from '../../lib/canvasEdit'
   import { DEFAULT_RELATIVE_DURATION, effectiveIsDate, handleX, normalizeRangeText, parseRangeInput, periodFor, rangeBound, rangeText, relativePeriods, snap, step, valueAt } from '../../lib/slicerRange'
   import type { RangeBound, RangeOut, RelativeAnchorArg, RelativeOut, RelativePeriodArg } from '../../lib/ops'
@@ -1022,6 +1023,11 @@
       return
     }
     if (hit.kind !== 'dataPoint' || !rendered) return
+    // Animated layer owns hover on this visual (its spring/island
+    // tooltip is already showing): the backend data-point tooltip
+    // on top was the editor half of the double-tooltip bug.
+    const dto = byName.get(hit.visual)
+    if (dto && animatedOwnsTooltip(dto.visualType, dto.fields.length, getStyle(report.name, page.name, hit.visual, defaultFidelity).mode)) return
     const { generation } = rendered
     const { id: reportId } = report
     const { id: pageId } = page
