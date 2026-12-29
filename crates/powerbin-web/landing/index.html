@@ -135,7 +135,13 @@
       </div>
       <div class="dash-table-wrap">
         <table class="dash-table">
-          <thead><tr><th>Name</th><th>Source file</th><th>URL</th><th>Updated</th><th>Actions</th></tr></thead>
+          <thead><tr>
+              <th aria-sort="none"><button type="button" class="dash-sort" data-sort="title">Name</button></th>
+              <th aria-sort="none"><button type="button" class="dash-sort" data-sort="source">Source file</button></th>
+              <th>URL</th>
+              <th aria-sort="none"><button type="button" class="dash-sort" data-sort="updated">Updated</button></th>
+              <th>Actions</th>
+            </tr></thead>
           <tbody id="dashRows"><tr><td colspan="5">Loading dashboards…</td></tr></tbody>
         </table>
       </div>
