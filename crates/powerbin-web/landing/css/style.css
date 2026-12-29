@@ -584,32 +584,39 @@ section{position:relative}
 /* Dashboard management table */
 .dash-manage{border:1px solid var(--line);border-radius:var(--r-lg);background:var(--bg-2);padding:18px}
 .dash-toolbar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
-.dash-toolbar input[type=search]{flex:1;min-width:200px;padding:10px 14px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:inherit}
+.dash-toolbar input[type=search]{flex:1;min-width:200px;height:36px;padding:4px 12px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:inherit;font-size:14px;box-shadow:0 1px 2px rgb(0 0 0/.25)}
+.dash-toolbar input[type=search]:focus-visible{outline:none;box-shadow:0 0 0 3px rgb(249 115 22/.35)}
 .dash-count{color:var(--fg-50);font-size:14px;margin-left:auto}
-.dash-table-wrap{overflow-x:auto;overflow-y:visible}
+.dash-table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:8px}
 .dash-table{width:100%;border-collapse:collapse;font-size:14px}
-.dash-table th{text-align:left;color:var(--fg-50);font-weight:550;padding:10px 12px;border-bottom:1px solid var(--line)}
-.dash-table td{padding:12px;border-bottom:1px solid var(--line);vertical-align:middle}
+.dash-table th{text-align:left;color:var(--fg-50);font-weight:500;height:48px;padding:0 16px;border-bottom:1px solid var(--line);vertical-align:middle;white-space:nowrap}
+.dash-table td{padding:16px;border-bottom:1px solid var(--line);vertical-align:middle}
+.dash-table tbody tr:hover{background:rgb(255 255 255/.04)}
+.dash-table tbody tr:last-child td{border-bottom:0}
 .dash-table a{color:inherit}
 .dash-url{font-family:var(--mono);font-size:12px;color:var(--accent-2);word-break:break-all}
 .dash-actions{white-space:nowrap}
-.dash-act{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:36px;height:36px;padding:0 12px;margin-right:4px;border-radius:8px;border:1px solid transparent;background:transparent;color:inherit;cursor:pointer;text-decoration:none;font-size:14px;font-weight:500;white-space:nowrap}
+.dash-act{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;padding:0 12px;margin-right:4px;border-radius:6px;border:1px solid transparent;background:transparent;color:inherit;cursor:pointer;text-decoration:none;font-size:14px;font-weight:500;white-space:nowrap;transition:background .15s,color .15s,box-shadow .15s}
+.dash-act:focus-visible{outline:none;box-shadow:0 0 0 3px rgb(249 115 22/.35)}
+.dash-icon{width:32px;min-width:32px;padding:0}
 .dash-ghost:hover{background:rgb(255 255 255/.07)}
-.dash-outline{border-color:var(--line-2);background:rgb(255 255 255/.04)}
+.dash-outline{border-color:var(--line-2);background:rgb(255 255 255/.04);box-shadow:0 1px 2px rgb(0 0 0/.25)}
 .dash-outline:hover{background:rgb(255 255 255/.09)}
 .dash-menu-wrap{position:relative;display:inline-flex}
-.dash-menu{position:fixed;z-index:20;min-width:160px;padding:6px;border:1px solid var(--line-2);border-radius:10px;background:var(--bg-3);box-shadow:0 16px 40px rgb(0 0 0/.45);display:grid}
+.dash-menu{position:fixed;z-index:20;min-width:160px;padding:4px;border:1px solid var(--line-2);border-radius:6px;background:var(--bg-3);box-shadow:0 16px 40px rgb(0 0 0/.45);display:grid}
 .dash-menu[hidden]{display:none}
-.dash-menu button,.dash-menu a{display:flex;align-items:center;height:34px;padding:0 10px;border-radius:6px;font-size:14px;color:var(--fg);text-align:left;text-decoration:none;cursor:pointer}
+.dash-menu button,.dash-menu a{display:flex;align-items:center;padding:6px 8px;border-radius:4px;font-size:14px;color:var(--fg);text-align:left;text-decoration:none;cursor:pointer;background:none;border:0;font:inherit}
 .dash-menu button:hover,.dash-menu a:hover{background:rgb(255 255 255/.08)}
 .code-head{font-size:18px;font-weight:550;letter-spacing:-.02em;margin:32px 0 14px}
 .dash-del{color:#f87171}
-.dash-pager{display:flex;justify-content:flex-end;margin-top:12px;color:var(--fg-50)}
+.dash-pager{display:flex;justify-content:center;width:100%;margin-top:16px;color:var(--fg-50)}
 .dash-pager-list{display:flex;gap:4px;align-items:center;flex-wrap:wrap;list-style:none}
-.dash-pager .dash-act{margin-right:0}
-.dash-pager .dash-act:disabled{opacity:.4;cursor:default}
+.dash-pager .dash-act{height:36px;margin-right:0}
+.dash-pager-num{width:36px;padding:0}
+.dash-pager-step{padding:0 16px;gap:4px}
+.dash-pager .dash-act:disabled{opacity:.5;pointer-events:none}
 .dash-pager .dash-act:disabled:hover{background:transparent}
-.dash-pager-gap{padding:0 2px}
+.dash-pager-gap{display:flex;width:36px;height:36px;align-items:center;justify-content:center}
 
 /* Publish form and dashboard table fixes */
 .pub-form small{color:var(--fg-60);font-size:13px}
@@ -620,9 +627,9 @@ section{position:relative}
 .drop-zone span{color:var(--fg-80)}
 a.dash-url{text-decoration:underline;text-underline-offset:3px}
 .copy-status{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-.dash-url-cell{display:flex;align-items:center;gap:8px;min-width:220px}
-.dash-url-cell .dash-url{flex:1;min-width:0;overflow-wrap:anywhere}
-.dash-url-cell .dash-act{flex:none;margin-right:0}
+.dash-url-cell{min-width:220px}
+.dash-url-cell .dash-url{overflow-wrap:anywhere;margin-right:8px}
+.dash-url-cell .dash-act{margin-right:0;vertical-align:middle}
 .pub-form button[type=submit]{justify-self:start;min-width:min(320px,100%)}
 
 /* Hero right column: the WebGL scene owns it when it runs. Until then
