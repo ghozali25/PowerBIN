@@ -165,6 +165,7 @@
 
   header {
     display: flex;
+    flex: none;
     align-items: center;
     padding: 0 6px 0 8px;
     border-bottom: 1px solid var(--color-border);
@@ -174,7 +175,14 @@
   .tabs {
     display: flex;
     flex: 1;
+    min-width: 0;
     gap: 2px;
+    overflow-x: auto;
+  }
+
+  .tabs button {
+    flex: none;
+    white-space: nowrap;
   }
 
   .tabs button {
@@ -205,14 +213,25 @@
   .body {
     flex: 1;
     min-height: 0;
-    overflow: auto;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
   }
 
   table {
     width: 100%;
+    /* Fixed layout: the nowrap Origin column used to force the
+       table wider than the panel, clipping the Message column
+       behind a horizontal scroll. */
+    table-layout: fixed;
     border-collapse: collapse;
     font-size: 12px;
   }
+
+  th:nth-child(1) { width: 110px; }
+  th:nth-child(2) { width: 150px; }
+  th:nth-child(4) { width: 26%; }
 
   th,
   td {
@@ -220,6 +239,7 @@
     border-bottom: 1px solid var(--color-border);
     text-align: left;
     vertical-align: top;
+    overflow-wrap: anywhere;
   }
 
   th {

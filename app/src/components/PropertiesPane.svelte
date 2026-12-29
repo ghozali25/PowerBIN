@@ -438,8 +438,9 @@
 
 <style>
   .properties {
-    height: 100%;
-    overflow: auto;
+    /* No height:100%/own scrollport: nested inside the Pane's
+       scroll container it made a second scroll region whose last
+       rows sat below the pane fold. The pane scrolls it whole. */
     padding-bottom: 16px;
   }
 
