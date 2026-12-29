@@ -40,7 +40,7 @@
         <td class="dash-actions">
           <a class="dash-act dash-ghost" href="/d/${esc(d.slug)}">Open</a>
           ${sample ? '' : `<span class="dash-menu-wrap">
-            <button type="button" class="dash-act dash-ghost" data-menu aria-haspopup="menu" aria-expanded="false" aria-label="More actions for ${esc(d.title)}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="5" cy="12" r="1" fill="currentColor"/><circle cx="12" cy="12" r="1" fill="currentColor"/><circle cx="19" cy="12" r="1" fill="currentColor"/></svg></button>
+            <button type="button" class="dash-act dash-ghost dash-icon" data-menu aria-haspopup="menu" aria-expanded="false" aria-label="More actions for ${esc(d.title)}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="5" cy="12" r="1" fill="currentColor"/><circle cx="12" cy="12" r="1" fill="currentColor"/><circle cx="19" cy="12" r="1" fill="currentColor"/></svg></button>
             <span class="dash-menu" role="menu" hidden>
               <button type="button" role="menuitem" data-rename="${esc(d.slug)}" data-title="${esc(d.title)}">Rename</button>
               <a role="menuitem" href="/d/${esc(d.slug)}?edit=1">Edit</a>
@@ -54,16 +54,17 @@
     const pageNums = [];
     for (let n = 1; n <= pages; n++) {
       if (n === 1 || n === pages || Math.abs(n - dashPage) <= 1) pageNums.push(n);
-      else if (pageNums[pageNums.length - 1] !== '…') pageNums.push('…');
+      else if (pageNums[pageNums.length - 1] !== null) pageNums.push(null);
     }
     const chevL = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>', chevR = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>';
+    const ellipsis = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="5" cy="12" r="1" fill="currentColor"/><circle cx="12" cy="12" r="1" fill="currentColor"/><circle cx="19" cy="12" r="1" fill="currentColor"/></svg>';
     pagerEl.innerHTML = pages > 1
       ? '<ul class="dash-pager-list">'
-        + `<li><button type="button" class="dash-act dash-ghost" data-page="prev" aria-label="Previous page" ${dashPage === 1 ? 'disabled' : ''}>${chevL}<span>Previous</span></button></li>`
-        + pageNums.map((n) => n === '…'
-          ? '<li><span class="dash-pager-gap" aria-hidden="true">…</span></li>'
-          : `<li><button type="button" class="dash-act ${n === dashPage ? 'dash-outline' : 'dash-ghost'}" data-page="${n}" aria-label="Page ${n}"${n === dashPage ? ' aria-current="page"' : ''}>${n}</button></li>`).join('')
-        + `<li><button type="button" class="dash-act dash-ghost" data-page="next" aria-label="Next page" ${dashPage === pages ? 'disabled' : ''}><span>Next</span>${chevR}</button></li>`
+        + `<li><button type="button" class="dash-act dash-ghost dash-pager-step" data-page="prev" aria-label="Previous page" ${dashPage === 1 ? 'disabled' : ''}>${chevL}<span>Previous</span></button></li>`
+        + pageNums.map((n) => n === null
+          ? `<li><span class="dash-pager-gap" aria-hidden="true">${ellipsis}</span></li>`
+          : `<li><button type="button" class="dash-act dash-pager-num ${n === dashPage ? 'dash-outline' : 'dash-ghost'}" data-page="${n}" aria-label="Page ${n}"${n === dashPage ? ' aria-current="page"' : ''}>${n}</button></li>`).join('')
+        + `<li><button type="button" class="dash-act dash-ghost dash-pager-step" data-page="next" aria-label="Next page" ${dashPage === pages ? 'disabled' : ''}><span>Next</span>${chevR}</button></li>`
         + '</ul>'
       : '';
     pagerEl.querySelectorAll('[data-page]').forEach((b) => b.addEventListener('click', () => {
@@ -194,7 +195,7 @@
         status.textContent = `Slug "${data.get('slug')}" is taken, trying a new one…`;
       }
       if (body && body.status === 'ok' && body.data && body.data.slug) {
-        status.innerHTML = `Published: <a href="/d/${esc(body.data.slug)}">/d/${esc(body.data.slug)}</a>. It is in the list above.`;
+        status.innerHTML = `Published: <a href="/d/${esc(body.data.slug)}">/d/${esc(body.data.slug)}</a> · <a href="/d/${esc(body.data.slug)}?edit=1">Edit</a>. It is in the list above.`;
         form.reset();
         slugEl.placeholder = 'auto: sales-overview';
         showFile();

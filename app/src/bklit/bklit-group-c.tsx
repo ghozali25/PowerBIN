@@ -1701,11 +1701,11 @@ function UnmatchedNote({ d, unmatched }: {
  * real category via data-legend-index. */
 function NonGeoList({ d, note, design }: { d: Data; note: string; design?: string }) {
   const hatch = design === "Hatch";
+  const total = grandTotal(d);
   const rows = geoFallbackRows((d.rows ?? []).map((r, i) => ({
     label: r.label, value: r.values[0] ?? 0, sourceIndex: i,
-  })));
+  })), total);
   const sel = selSet(d);
-  const total = grandTotal(d);
   return (
     <div data-geo-fallback="list" data-hatch={hatch ? "1" : undefined} style={{ ...fillBox, display: "flex", flexDirection: "column", padding: "10px 12px", boxSizing: "border-box" }}>
       <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
@@ -1794,7 +1794,8 @@ function GlobeFacingPanel({ entries, format, compact, layout: layoutProp }: {
     ? Math.max(...panel.rows.map((r) => (r.label.length + format(r.value).length) * 6.4 + 44), 148)
     : undefined;
   const layout = layoutProp
-    ?? globeChromeLayout(width, height, { contentWidth, rowCount: panel?.rows.length }); void layout;
+    ?? globeChromeLayout(width, height, { contentWidth, rowCount: panel?.rows.length });
+  void layout;
   const small = compact || height < 150 || (width > 0 && width < 420);
   entries = entries.filter((e) => validCoordinates(e.coordinates));
   const last = useRef({ key: "", at: 0 });

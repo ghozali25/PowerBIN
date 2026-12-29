@@ -7,6 +7,54 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 
 ## 2026-12-29
 
+### Round 21 area A: matrix diagonal, Nov invoice map, pie/donut labels
+- **What**: `matrixPivot` axes keep engine order (chronological for
+  time-like labels) instead of crossTab's total-descending sort;
+  `alignTotals` canonicalises aggregation prefixes when aligning
+  engine grand totals to series names and `geoFallbackRows` shares
+  divide by the grand total; the bklit Pie island only opens a
+  centre hole for the Donut design (pie stays solid) and
+  `SquareLegend` takes the bottom legend under 380px, with island
+  hover geometry mirrored.
+- **Numbers**: new `round21a.test.ts` (5 tests); local island +
+  SVG harness screenshots before/after (pie solid vs donut hole,
+  whole legend labels at 338px, map share 411/640 = 64.2%).
+### Round-twenty-one B: Sankey/map convert, Visuals map aspect (r21-b)
+- **What**: `splitTooltipSeries` promotes the first Tooltips-well
+  measure to the drawn series for geo/sankey auto-convert and for
+  any explicit catalog pick (`AnimatedVisual` passes
+  `style.chart !== null`); auto-converted tooltip-only bars stay
+  labels-only (round 15a). `animatedFor` maps custom
+  sankey/choropleth types to their own chart. Catalog canvas maps
+  (`bklit-catalog.js` choropleth + both globe Map views) use a
+  uniform fitted scale and full-card centre, and the land clip
+  releases at flat ≥ .98 with the morph snapping to its target, so
+  pins no longer float over a disc-clipped map.
+- **Numbers**: reproduced in a local harness (filled map →
+  Sankey blank before, cross-tab flow after) and headless
+  screenshots of /visuals Map views + choropleth; new
+  `round21b.test.ts` (4 tests), app suite 667/667.
+  svelte-check still reports the pre-existing unused `layout`
+  error in `bklit-group-c.tsx` (untouched here).
+### Round 21c: shadcn table/pager, publish edit URL, Filters in view
+- **What**: landing dashboard table/pagination on exact shadcn
+  metrics (Table h-12/p-4/row-hover, Pagination h-9 centred,
+  icon ellipsis, sm/icon row actions, Input search, focus rings;
+  URL cell no longer flex so row borders align). `editModeUrl`
+  keeps `?edit=1` in sync on Edit/Back-to-view; Backstage Open =
+  view URL plus separate Edit dashboard link; landing publish
+  result links view + Edit. Reading-view Filters pane receives
+  DashboardView selections (slicer/selection cards + clear),
+  visual scope, and `canFilterEdit` includes the sample (server
+  view-safe filter set/clear; save/auto-save still refused).
+- **Numbers**: app tests 670/670 (7 new round21c); svelte-check
+  1 pre-existing error in untouched `bklit-group-c.tsx`
+  (`layout` unused at dc227e6) + 21 warnings. Local screenshots:
+  landing table 12 dashboards 5/page centred pager, sample view
+  Filters pane showing Slicer: Year + Status cards.
+  `powerbin-r21-c-shots/`.
+- **Open**: live retest after merge+deploy (king). No push.
+
 ### Facing viewer panel 1:1 PowerBA
 - **What**: `GlobeFacingPanel` (React island) and the SVG fallback
   panel are always open at 172px (max 56% of the card) with at

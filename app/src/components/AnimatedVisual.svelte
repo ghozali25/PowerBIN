@@ -3,6 +3,7 @@
   import * as backend from '../lib/backend'
   import {
     ANIMATED_THEMES,
+    alignTotals,
     animatedFor,
     animatedRenderKey,
     baseDatumFilter,
@@ -798,6 +799,11 @@
     loadError = null
     const mine = ++seq
     const chart = chartId
+    // A catalog pick (style.chart) is an explicit conversion: it may
+    // draw the visual's only magnitude even when that measure sits
+    // in the Tooltips well (filled map -> Sankey). Auto-convert
+    // keeps the tooltip-only labels-only rule.
+    const explicitPick = style.chart !== null
     if (lastRenderedChart && lastRenderedChart !== chart) {
       // A different chart type: keep the previous chart on screen until
       // the new one is ready, then swap atomically (drawSvg / island
@@ -840,7 +846,7 @@
       // Labels without the bound measure are not ready: hold the skeleton
       // (or the previous true chart) and refetch, never draw Count=1.
       if (r.ok && r.value.csv.trim()) {
-        const probe = splitTooltipSeries(chartData(r.value.csv), fields, chart)
+        const probe = splitTooltipSeries(chartData(r.value.csv), fields, chart, explicitPick)
         if ((probe.labels.length || probe.series.length) && !visualDataReady(chart, fields, probe)) {
           const retryIn = visualDataRetryDelay(attempt)
           if (retryIn !== null) { timer = setTimeout(() => { if (mine === seq) start(attempt + 1) }, retryIn); return }
@@ -883,7 +889,7 @@
       }
       // Tooltips-well fields ride along for hover rows only; they
       // must never draw as a series (Margin bars beside Revenue).
-      const data: ChartData | null = r.value.csv.trim() ? splitTooltipSeries(chartData(r.value.csv), fields, chart) : null
+      const data: ChartData | null = r.value.csv.trim() ? splitTooltipSeries(chartData(r.value.csv), fields, chart, explicitPick) : null
       if (!data || (!data.labels.length && !data.series.length)) {
         // No summarized data (textbox/image/button, or query failed):
         // in the editor leave the fidelity visual visible instead of
@@ -1084,8 +1090,7 @@
               legendSeries,
               // Grand totals aligned with `series`: the geo header
               // counts the KPI reading, not the grouped-row sum.
-              totals: seriesNames.map((name) =>
-                r.value.totals.find((t) => t.name === name)?.value ?? null),
+              totals: alignTotals(seriesNames, r.value.totals),
               realData: true,
               selectedIndices: islandSel ?? islandSelected(order),
             }

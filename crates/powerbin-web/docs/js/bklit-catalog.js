@@ -1285,14 +1285,17 @@ function choropleth(el,d){
  const hatchPat=ctx.createPattern(hatchCv,'repeat');
  const draw=p=>{const[w,h]=size();ctx.clearRect(0,0,w,h);
   /* Crop polar latitudes: full -90..90 left the map a small band in a
-     tall card with no scale legend at all. */
-  const mw=w,mh=h-52,ox=0,oy=2;
-  const proj=([lon,lat])=>[ox+(lon+180)/360*mw,oy+(84-Math.max(-58,Math.min(84,lat)))/142*mh];
+     tall card with no scale legend at all. Equal px per degree on
+     both axes, fitted and centred: stretching lon to the card width
+     and lat to the card height squished every continent. */
+  const mh=h-52,scale=Math.min(w/360,mh/142),mw=360*scale,mh2=142*scale;
+  const ox=(w-mw)/2,oy=2+(mh-mh2)/2;
+  const proj=([lon,lat])=>[ox+(lon+180)*scale,oy+(84-Math.max(-58,Math.min(84,lat)))*scale];
   /* First frame before geometry arrives: graticule + legend below,
      never a blank card. */
   ctx.strokeStyle=gridC();ctx.lineWidth=1;
   for(let lon=-150;lon<180;lon+=30){const[x]=proj([lon,0]);
-   ctx.beginPath();ctx.moveTo(x,oy);ctx.lineTo(x,oy+mh);ctx.stroke()}
+   ctx.beginPath();ctx.moveTo(x,oy);ctx.lineTo(x,oy+mh2);ctx.stroke()}
   for(let lat=-30;lat<=60;lat+=30){const[,y]=proj([0,lat]);
    ctx.beginPath();ctx.moveTo(ox,y);ctx.lineTo(ox+mw,y);ctx.stroke()}
   feats.forEach(f=>{const v=vals[f.code];
@@ -1327,8 +1330,9 @@ function choropleth(el,d){
  draw(1);
  world().then(f=>{feats=f;animate(el,draw)});
  cv.onmousemove=e=>{const r=cv.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;
-  const mh=r.height-52;
-  const lon=x/r.width*360-180,lat=84-(y-2)/mh*142;
+  const mh=r.height-52,scale=Math.min(r.width/360,mh/142);
+  const ox=(r.width-360*scale)/2,oy=2+(mh-142*scale)/2;
+  const lon=(x-ox)/scale-180,lat=84-(y-oy)/scale;
   const hit=feats.filter(f=>vals[f.code])
    .sort((a,b)=>Math.hypot(a.c[0]-lon,a.c[1]-lat)-Math.hypot(b.c[0]-lon,b.c[1]-lat))[0];
   if(hit&&Math.hypot(hit.c[0]-lon,hit.c[1]-lat)<22)
@@ -1541,10 +1545,15 @@ function globe(el,d){
   '<span style="min-width:0;line-height:1.35">'+compact(max)+' revenue \u00b7 darker = more</span>';
  el.appendChild(legend);
  function project(lon,lat,w,h){
-  const{R,cx,cy,avail}=globeFrame(w,h);
+  const{R,cx,cy}=globeFrame(w,h);
   const[vx,vy,cosc]=tb.view(lon,lat);
   const gx=cx+R*vx,gy=cy-R*vy;
-  const fx=(lon+180)/360*avail,fy=(90-lat)/180*h;
+  /* Flat map: full card width (panel/legend overlay it), equal px
+     per degree, polar latitudes cropped. Squeezing lon into the
+     panel-reserved width while lat spanned the full height
+     squished the world into a tall strip on the left. */
+  const scale=Math.min(w/360,h/142);
+  const fx=w/2+lon*scale,fy=h/2-(lat-13)*scale;
   return[fx*flat+gx*(1-flat),fy*flat+gy*(1-flat),cosc];
  }
  function draw(){
@@ -1565,7 +1574,7 @@ function globe(el,d){
     for(let lon=-180;lon<=180;lon+=4){const[x,y,z]=project(lon,lat,w,h);
      if(z>0&&flat<.5){started?ctx.lineTo(x,y):ctx.moveTo(x,y);started=true}else started=false}
     ctx.stroke()}}
-  if(flat<1){ctx.save();ctx.beginPath();ctx.arc(cx,cy,R,0,7);ctx.clip()}
+  if(flat<.98){ctx.save();ctx.beginPath();ctx.arc(cx,cy,R,0,7);ctx.clip()}
   feats.forEach(f=>{const v=vals[f.code];
    ctx.fillStyle=v?`rgba(17,141,255,${0.12+0.88*Math.pow(v/max,.35)})`
     :(dark()?'rgba(63,63,70,.85)':'rgba(226,232,240,.95)');
@@ -1576,7 +1585,7 @@ function globe(el,d){
      ctx.beginPath();
      path.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));
      ctx.closePath();ctx.globalAlpha=prog;ctx.fill();ctx.stroke();ctx.globalAlpha=1})}))});
-  if(flat<1)ctx.restore();
+  if(flat<.98)ctx.restore();
   /* PowerBA pin: small anchor dot on the country centroid, stem
      outward, bullet head at the outer stem end (reference
      IMG_5708). The anchor keeps the place readable; the bullet
@@ -1606,6 +1615,7 @@ function globe(el,d){
  const loop=t=>{const dt=Math.min(50,t-last);last=t;
   prog=Math.min(1,prog+dt/800);
   flat+=(flatTarget-flat)*Math.min(1,dt/260);
+  if(Math.abs(flatTarget-flat)<.002)flat=flatTarget;
   tb.tick(t);
   /* Auto-spin pauses only for drag, fly-to, Map view, or reduced
      motion. Hovering the canvas itself must not stop it: the Designs
@@ -1747,7 +1757,9 @@ function globeBklit(el,d){
    y=phi*(1.007226+0.015085*p2-0.044475*p2*p2+0.028874*Math.pow(phi,6)-0.005916*Math.pow(phi,8));
    sx=w/5.6;sy=h/2.95}
   const s=Math.min(sx,sy)*zoom;
-  return[globeFrame(w,h).avail/2+x*s,h/2-y*s];
+  /* Centre on the full card: sx already sizes to w, so centring on
+     the panel-reserved avail cropped the Americas off the left. */
+  return[w/2+x*s,h/2-y*s];
  }
  function project(lon,lat,w,h){
   const{R,cx,cy}=globeFrame(w,h,zoom);
@@ -1787,7 +1799,7 @@ function globeBklit(el,d){
     for(let lon=-180;lon<=180;lon+=4){const[x,y,z]=project(lon,lat,w,h);
      if(z>0&&flat<.5){started?ctx.lineTo(x,y):ctx.moveTo(x,y);started=true}else started=false}
     ctx.stroke()}}
-  if(flat<1){ctx.save();ctx.beginPath();ctx.arc(cx,cy,R,0,7);ctx.clip()}
+  if(flat<.98){ctx.save();ctx.beginPath();ctx.arc(cx,cy,R,0,7);ctx.clip()}
   feats.forEach(f=>{const v=vals[f.code],path=featurePath(f,w,h);
    if(!path)return;
    ctx.globalAlpha=prog;
@@ -1797,7 +1809,7 @@ function globeBklit(el,d){
    if(v===undefined){ctx.fillStyle=hatch;ctx.fill(path)}
    ctx.strokeStyle=dark()?'rgba(16,16,20,.65)':'rgba(255,255,255,.9)';
    ctx.lineWidth=.5;ctx.stroke(path);ctx.globalAlpha=1});
-  if(flat<1)ctx.restore();
+  if(flat<.98)ctx.restore();
   /* destination markers with ripple pulse */
   const marks=[];
   feats.filter(f=>vals[f.code]!==undefined).forEach((f,i)=>{

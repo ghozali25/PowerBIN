@@ -20,7 +20,10 @@ test('matrix pivots Category x Year, years whole and chronological', () => {
   const pivot = matrixPivot(chartData(FMCG_MATRIX))
   assert.ok(pivot, 'year dimension pivots')
   assert.deepEqual(pivot.cols, ['2019', '2020', '2021', '2022'])
-  assert.deepEqual(pivot.rows, ['Category7', 'Category4', 'Category8'])
+  // Engine row order, not total-descending (round 21: the sorted
+  // axes stacked the darkest heat cells along the diagonal and
+  // disagreed with the editor fidelity matrix).
+  assert.deepEqual(pivot.rows, ['Category4', 'Category7', 'Category8'])
   const svg = renderAnimated('matrix', chartData(FMCG_MATRIX),
     { width: 338, height: 170, title: 'Matrix' })
   for (const year of ['2019', '2020', '2021', '2022'])
@@ -74,5 +77,6 @@ test('geo header counts the engine grand total, not the grouped sum', () => {
     'visualData carries engine totals')
   const visual = src('../src/components/AnimatedVisual.svelte')
   assert.ok(visual.includes('backend.visualData('), 'editor/view fetch totals')
-  assert.ok(visual.includes('totals: seriesNames.map'), 'payload totals aligned')
+  assert.ok(visual.includes('totals: alignTotals(seriesNames, r.value.totals)'),
+    'payload totals aligned (canonical names, round 21)')
 })
