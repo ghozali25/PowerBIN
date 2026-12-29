@@ -294,7 +294,8 @@
               <button class="publish-primary" onclick={() => oncopypublishlink?.()}>
                 <Icon name="publish" size={18} /> Copy link
               </button>
-              <a class="publish-open" href={`/d/${publishedSlug}?edit=1`}>Open dashboard</a>
+              <a class="publish-open" href={`/d/${publishedSlug}`}>Open dashboard</a>
+              {#if !readOnlySample}<a class="publish-open" href={`/d/${publishedSlug}?edit=1`}>Edit dashboard</a>{/if}
             </div>
           </div>
           <aside class="publish-side">
