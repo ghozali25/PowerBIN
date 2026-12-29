@@ -106,7 +106,7 @@
   // only the pre-measure guess. Treemap/scatter/multi-measure line-area
   // stay SVG (see svgOnlyForVisual).
   const svgOnlyFor = (v: VisualDto) => svgOnlyForVisual(v.visualType, v.fields.length)
-  const textFont = $derived(stacked ? 13 : Math.max(10, Math.min(14, 13 * scale)))
+  const textFont = $derived(stacked ? 13 : Math.max(8, Math.min(14, 13 * scale)))
   // Slicer controls scale with the board like the charts do (fixed-px
   // chips overflowed a fit-shrunken card and stayed tiny at 200%).
   const slicerScale = $derived(slicerControlScale(scale, stacked))
@@ -613,7 +613,7 @@
   <div
     class="board"
     class:stacked
-    style={stacked ? `--slicer-scale:${slicerScale}` : `width:${page.width * scale}px;height:${page.height * scale}px;--slicer-scale:${slicerScale}`}
+    style={stacked ? `--slicer-scale:${slicerScale};--board-scale:1` : `width:${page.width * scale}px;height:${page.height * scale}px;--slicer-scale:${slicerScale};--board-scale:${scale}`}
   >
     {#each displayVisuals as v, i (v.id)}
       <section
@@ -810,6 +810,13 @@
           {:else if isText(v)}
             <p class="text-visual" style="font-size:{isHeaderText(v) ? Math.max(13, textFont + 3) : textFont}px">{v.title ?? ''}</p>
           {:else}
+            <!-- View mode has no fidelity SVG underlayer (the editor
+                 canvas does), so every chart auto-converts to its
+                 bklit Animated counterpart here — including PBIX
+                 visuals whose editor default is Fidelity and pages
+                 with no stored style pick (FMCG Test2). Tying this
+                 to !defaultFidelity left those cards blank. Stored
+                 chart/design/theme picks still apply. -->
             <AnimatedVisual
               reportId={report.id}
               pageId={page.id}
@@ -819,10 +826,10 @@
               visualType={v.visualType}
               title={isCardLike(v) ? v.title : null}
               width={stacked ? Math.max(280, Math.min(536, surfaceW - 68)) : Math.max(v.position.width * scale - 24, 80)}
-              height={stacked ? stackedHeight(v) : Math.max(v.position.height * scale - (isCardLike(v) ? 20 : 48), 60)}
+              height={stacked ? stackedHeight(v) : Math.max(v.position.height * scale - (isCardLike(v) ? 20 : 48) * Math.min(1, Math.max(scale, 0.5)), 40)}
               {generation}
               fields={v.fields.map((f) => (f.formatString?.includes('%') || /%|percent/i.test(f.displayName ?? '') ? { ...f, formatString: f.formatString?.includes('%') ? f.formatString : '0.0%' } : f))}
-              forceAnimated={!defaultFidelity}
+              forceAnimated
               {defaultFidelity}
               svgOnly={svgOnlyFor(v)}
               onpointclick={clickable(v) ? (index, mods, label) => void pointClick(v, index, mods, label) : undefined}
@@ -857,7 +864,12 @@
     --border: #e4e4e7; --input: #e4e4e7; --ring: #a1a1aa;
     --primary: #18181b; --primary-foreground: #fafafa;
     --accent: #f4f4f5; --accent-foreground: #18181b;
-    padding: 18px 22px 28px; background: linear-gradient(180deg, #eef3f9, #f7fafc); height: 100%; min-height: 0; overflow-y: auto; overflow-x: auto; scrollbar-gutter: stable; box-sizing: border-box; }
+    padding: 18px 22px 28px; background: linear-gradient(180deg, #eef3f9, #f7fafc); height: 100%; min-height: 0; overflow-y: auto; overflow-x: auto; scrollbar-gutter: stable; scrollbar-color: #8fa9c2 #eef3f9; box-sizing: border-box; }
+  /* Visible thumb at 100%: the board overflows a typical surface and
+     must read as scrollable, not clipped. */
+  .dashboard::-webkit-scrollbar { width: 10px; height: 10px; }
+  .dashboard::-webkit-scrollbar-track { background: #eef3f9; }
+  .dashboard::-webkit-scrollbar-thumb { background: #8fa9c2; border-radius: 5px; }
   header { display: flex; align-items: baseline; gap: 14px; margin-bottom: 14px; flex-wrap: wrap; }
   h1 { margin: 0; font-size: 28px; color: #0f3556; letter-spacing: -0.02em; }
   .page-name { color: #5b7186; font-size: 13px; }
@@ -867,7 +879,12 @@
   .board.stacked { display: flex; flex-direction: column; gap: 14px; width: 100%; max-width: 560px; }
   @keyframes card-in { from { opacity: 0; transform: translateY(14px) scale(.985); } to { opacity: 1; transform: none; } }
   .card {
-    position: absolute; box-sizing: border-box; padding: 10px 12px;
+    position: absolute; box-sizing: border-box;
+    /* Chrome scales with the board: fixed padding/title ate 48px of
+       a fit-shrunken card body, so matrix rows and donut legend
+       entries dropped behind footers the editor (uniform scale)
+       never needed. */
+    padding: calc(10px * var(--board-scale, 1)) calc(12px * var(--board-scale, 1));
     background: var(--background); color: var(--foreground); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 1px 2px rgba(0,0,0,.05);
     overflow: hidden; display: flex; flex-direction: column;
     animation: card-in .65s cubic-bezier(.22,1,.36,1) both;
@@ -893,7 +910,7 @@
   .card.stacked-card .card-body { flex: none; }
   .card.stacked-card .slicer-options { max-height: 180px; flex: none; }
   @media (prefers-reduced-motion: reduce) { .card { animation: none; } }
-  .card h2 { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: #173a5e; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .card h2 { margin: 0 0 calc(6px * var(--board-scale, 1)); font-size: 13px; font-weight: 600; color: #173a5e; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .card-body { position: relative; flex: 1; min-height: 0; }
   .slicer { display: flex; flex-direction: column; gap: calc(2px * var(--slicer-scale, 1)); flex: 1; min-height: 0; min-width: 0; font-size: calc(11px * var(--slicer-scale, 1)); font-weight: 600; letter-spacing: .02em; color: var(--muted-foreground); }
   /* Chips wrap fully inside the (grown) card; only a genuinely long

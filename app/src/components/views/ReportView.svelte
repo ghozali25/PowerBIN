@@ -4,7 +4,7 @@
   import ReportCanvas from './ReportCanvas.svelte'
   import type { CanvasAction, FilterDto, FilterSpec, MeasureValue, PageDto, RenderedPage, ReportDto } from '../../lib/backend'
   import { fieldTooltip } from '../../lib/model'
-  import type { ZoomMode } from '../../lib/shell'
+  import { reportZoomScale, type ZoomMode } from '../../lib/shell'
   import { visualKind } from '../../lib/visuals'
 
   // Report view centre: the gray canvas surround with the page (ReportCanvas: the rendered,
@@ -86,24 +86,34 @@
     defaultFidelity?: boolean
   } = $props()
 
-  const PAD = 24
   let viewportWidth = $state(0)
   let viewportHeight = $state(0)
   let surround = $state<HTMLDivElement | null>(null)
 
-  const zoom = $derived.by(() => {
-    if (!page || page.width <= 0 || page.height <= 0) return 1
-    const w = Math.max(50, (mobile ? Math.min(viewportWidth, 420 + 2 * PAD) : viewportWidth) - 2 * PAD)
-    const h = Math.max(50, viewportHeight - 2 * PAD)
-    switch (zoomMode) {
-      case 'fitPage':
-        return Math.max(0.1, Math.min(w / page.width, h / page.height))
-      case 'fitWidth':
-        return Math.max(0.1, (w - 12) / page.width)
-      case 'actual':
-        return 1
-      case 'custom':
-        return Math.max(0.1, zoomPercent / 100)
+  // Actual size stays 100% however small the canvas: the surround
+  // scrolls to the page's right/bottom edges (reportZoomScale).
+  const zoom = $derived(
+    page
+      ? reportZoomScale({
+          mode: zoomMode, percent: zoomPercent,
+          viewportWidth, viewportHeight,
+          pageWidth: page.width, pageHeight: page.height, mobile,
+        })
+      : 1,
+  )
+
+  // Switching page starts at the top-left: the previous page's scroll
+  // offset must not carry over, or the new page opens apparently
+  // clipped at its top/left with no sign it can scroll back.
+  let shownPageId = $state<number | null>(null)
+  $effect(() => {
+    const id = page?.id ?? null
+    if (id !== shownPageId) {
+      shownPageId = id
+      if (surround) {
+        surround.scrollTop = 0
+        surround.scrollLeft = 0
+      }
     }
   })
 
@@ -231,7 +241,21 @@
        page's right edge (KPI/donut/matrix) at 100% with the Filters
        pane open, reading as a clipped report. */
     scrollbar-gutter: stable;
+    /* Visible thumb: at 100% the page overflows a typical canvas, and
+       a near-invisible scrollbar read as a permanently clipped page
+       instead of a scrollable one. */
+    scrollbar-color: #8fa9c2 transparent;
     background: var(--color-canvas);
+  }
+
+  .surround::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  .surround::-webkit-scrollbar-thumb {
+    background: #8fa9c2;
+    border-radius: 5px;
   }
 
   /* Fit-to-page normally fits exactly, but the 10% zoom floor (or a
