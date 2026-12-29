@@ -94,9 +94,12 @@
       <span><Icon name="info" size={13} /> {diag.infos}</span>
     </button>
   {/if}
-  {#if problems && onproblems}
-    <button class="cell problems" onclick={onproblems} title={`Problems: ${problemsSummary(problems)} — click to show`}>
-      <span class:err={problemErrors > 0}><Icon name={problemErrors > 0 ? 'error' : problems.length > 0 ? 'warning' : 'check'} size={13} /> {problemsLabel(problems)}</span>
+  {#if summary && onproblems}
+    <!-- Always offered with a document open: gating on a landed lint
+         run hid Problems entirely on a fresh open (or after a failed
+         lint), so there was no way to open the panel at all. -->
+    <button class="cell problems" class:active={diagnosticsOpen} onclick={onproblems} title={problems ? `Problems: ${problemsSummary(problems)} — click to show` : 'Problems: click to run the linter and show its findings'}>
+      <span class:err={problemErrors > 0}><Icon name={problemErrors > 0 ? 'error' : problems && problems.length > 0 ? 'warning' : problems ? 'check' : 'info'} size={13} /> {problemsLabel(problems ?? [])}</span>
     </button>
   {/if}
   {#if !hasBackend}
@@ -212,6 +215,15 @@
     display: inline-flex;
     align-items: center;
     gap: 3px;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .problems {
+    flex: 0 1 auto;
+    min-width: 0;
   }
 
   .err {

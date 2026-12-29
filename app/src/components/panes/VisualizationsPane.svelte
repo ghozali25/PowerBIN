@@ -74,6 +74,47 @@
   let lastVisualId: number | null = null
   let galleryFocus = $state(0)
 
+  // Chart-tile tooltip: chart name only, shown instantly on hover or
+  // keyboard focus. Native title= was unreliable here: animated /
+  // effect / utility tiles are inert until a visual is selected, and
+  // a disabled button swallows hover, so its title never appeared
+  // exactly when the user hovers to learn the chart names. Tiles now
+  // carry data-tip={label} (name only) + aria-disabled instead of
+  // disabled (clicks stay guarded in applyAnimated/clickGalleryType),
+  // and this fixed tooltip is portalled to <body> like the chart
+  // point-tip, so pane overflow cannot clip it. No title= on tiles:
+  // native + custom would be two tooltips again.
+  let tileTip = $state<{ text: string; x: number; y: number; below: boolean } | null>(null)
+  function showTileTip(el: HTMLElement) {
+    const text = el.dataset.tip
+    if (!text) return
+    const r = el.getBoundingClientRect()
+    const below = r.bottom + 44 < window.innerHeight
+    tileTip = {
+      text,
+      x: Math.min(Math.max(r.left + r.width / 2, 72), window.innerWidth - 72),
+      y: below ? r.bottom + 6 : r.top - 6,
+      below,
+    }
+  }
+  function tileTipOver(e: PointerEvent | FocusEvent) {
+    const el = (e.target as Element | null)?.closest?.('[data-tip]') as HTMLElement | null
+    if (el) showTileTip(el)
+  }
+  function tileTipOut(e: PointerEvent | FocusEvent) {
+    const el = (e.target as Element | null)?.closest?.('[data-tip]') as HTMLElement | null
+    if (el && !(e.relatedTarget instanceof Node && el.contains(e.relatedTarget))) tileTip = null
+  }
+  function portal(node: HTMLElement) {
+    document.body.appendChild(node)
+    return { destroy: () => node.remove() }
+  }
+  $effect(() => {
+    const hide = () => (tileTip = null)
+    window.addEventListener('scroll', hide, { capture: true, passive: true })
+    return () => window.removeEventListener('scroll', hide, { capture: true })
+  })
+
   let styleVersion = $state(0)
   $effect(() => onStyleChange((key) => { if (!visual || !page || !reportName || styleChangeAffects(key, reportName, page.name, visual.name)) styleVersion++ }))
   const visualStyle = $derived.by(() => {
@@ -198,7 +239,7 @@
   }
 
   function clickGalleryType(visualType: string, label: string) {
-    if (!canEdit || !docId || !page) return
+    if (!canEdit || !docId || !page || busy) return
     pendingType = visualType
     const done = () => { if (pendingType === visualType) pendingType = null }
     if (visual && !insertMode && !visual.isGroup) {
@@ -307,7 +348,8 @@
   )
 </script>
 
-<div class="viz">
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -- delegation only shows/hides the tile tooltip -->
+<div class="viz" onpointerover={tileTipOver} onpointerout={tileTipOut} onfocusin={tileTipOver} onfocusout={tileTipOut} onclick={() => (tileTip = null)}>
   <div class="tabs" role="tablist" aria-label="Visualizations">
     <span class="tabs-label">{tab === 'build' ? 'Build visual' : 'Format visual'}</span>
     <span class="icons">
@@ -353,10 +395,10 @@
             tabindex={i === galleryFocus ? 0 : -1}
             class="tile"
             class:current={!insertMode && entry === g}
-            disabled={busy}
+            aria-disabled={busy}
             aria-label={g.label}
             aria-pressed={!insertMode && entry === g}
-            title={g.label}
+            data-tip={g.label}
             onfocus={() => (galleryFocus = i)}
             onkeydown={(e) => galleryKey(e, i)}
             onclick={() => clickGalleryType(g.types[0], g.label)}
@@ -364,7 +406,7 @@
             <Icon name={g.icon} size={20} />
           </button>
         {:else}
-          <span role="listitem" class="tile" class:current={entry === g} title={g.label} aria-label={g.label}>
+          <span role="listitem" class="tile" class:current={entry === g} data-tip={g.label} aria-label={g.label}>
             <Icon name={g.icon} size={20} />
           </span>
         {/if}
@@ -468,8 +510,8 @@
             class="animated-tile"
             class:geo-tile={['globe', 'globebklit', 'choropleth'].includes(c.id)}
             class:current={visualStyle?.mode === 'animated' && (visualStyle?.chart ?? (visual ? animatedFor(visual.visualType) : null)) === c.id}
-            disabled={!canEdit || !visual || !page || !reportName}
-            title={c.label}
+            aria-disabled={!canEdit || !visual || !page || !reportName}
+            data-tip={c.label}
             onclick={() => applyAnimated({ chart: c.id })}
             aria-label={c.label}
           >
@@ -486,8 +528,8 @@
           <button
             class="animated-tile"
             class:current={visualStyle?.mode === 'animated' && visualStyle?.effect === e.id}
-            disabled={!canEdit || !visual || !page || !reportName}
-            title={e.label}
+            aria-disabled={!canEdit || !visual || !page || !reportName}
+            data-tip={e.label}
             onclick={() => applyAnimated({ effect: visualStyle?.effect === e.id ? null : e.id })}
             aria-label={e.label}
           >
@@ -577,8 +619,8 @@
                 class="utility-chip"
                 class:on={visualStyle?.mode === 'animated' && visualStyle?.effect === e.id}
                 aria-pressed={visualStyle?.mode === 'animated' && visualStyle?.effect === e.id}
-                disabled={!canEdit || !page || !reportName}
-                title={e.label} aria-label={e.label}
+                aria-disabled={!canEdit || !page || !reportName}
+                data-tip={e.label} aria-label={e.label}
                 onclick={() => applyAnimated({ effect: visualStyle?.effect === e.id ? null : e.id })}
               >
                 {e.label}
@@ -601,8 +643,8 @@
                 class="utility-chip"
                 class:on={activeUtilities.includes(u.id)}
                 aria-pressed={activeUtilities.includes(u.id)}
-                disabled={!canEdit || !page || !reportName}
-                title={u.label} aria-label={u.label}
+                aria-disabled={!canEdit || !page || !reportName}
+                data-tip={u.label} aria-label={u.label}
                 onclick={() => toggleUtility(u.id)}
               >
                 {u.label}{#if 'isNew' in u && u.isNew}<span class="utility-new">New</span>{/if}
@@ -667,6 +709,9 @@
         {/if}
       {/if}
     </div>
+  {/if}
+  {#if tileTip}
+    <div class="tile-tip" aria-hidden="true" use:portal style:left={`${tileTip.x}px`} style:top={`${tileTip.y}px`} style:transform={tileTip.below ? 'translate(-50%, 0)' : 'translate(-50%, -100%)'}>{tileTip.text}</div>
   {/if}
 </div>
 
@@ -788,7 +833,7 @@
   .animated-tile svg {
     flex: none;
   }
-  .animated-tile:hover:not(:disabled) {
+  .animated-tile:hover:not(:disabled):not([aria-disabled='true']) {
     border-color: #f97316;
     color: #f97316;
   }
@@ -812,9 +857,29 @@
     font-weight: 600;
     color: var(--color-text);
   }
-  .animated-tile:disabled {
+  .animated-tile:disabled,
+  .animated-tile[aria-disabled='true'] {
     opacity: 0.45;
     cursor: default;
+  }
+  .tile[aria-disabled='true'] {
+    opacity: 0.45;
+    cursor: default;
+  }
+  /* Chart name only; portalled to <body>, fixed to the viewport. */
+  .tile-tip {
+    position: fixed;
+    z-index: 120;
+    max-width: 240px;
+    padding: 4px 8px;
+    border-radius: 6px;
+    background: rgb(15 23 42 / 0.94);
+    color: #f8fafc;
+    font-size: 12px;
+    line-height: 1.35;
+    text-align: center;
+    pointer-events: none;
+    box-shadow: 0 8px 24px rgb(15 23 42 / 0.3);
   }
   .gauge-variant {
     display: flex;
@@ -1207,7 +1272,7 @@
     font-size: 12px;
     cursor: pointer;
   }
-  .utility-chip:hover:not(:disabled) {
+  .utility-chip:hover:not(:disabled):not([aria-disabled='true']) {
     border-color: #f97316;
   }
   .utility-chip.on {
@@ -1216,7 +1281,7 @@
     color: #fff;
     font-weight: 700;
   }
-  .utility-chip:disabled {
+  .utility-chip[aria-disabled='true'] {
     opacity: 0.45;
     cursor: default;
   }

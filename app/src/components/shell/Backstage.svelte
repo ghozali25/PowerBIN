@@ -87,7 +87,7 @@
     { id: 'save', label: 'Save', icon: 'save', enabled: !!onsave && !readOnlySample, onclick: () => onsave?.(), title: readOnlySample ? 'Sample is read-only: Save is disabled' : 'Save the edits into the project (Ctrl+S)' },
     { id: 'saveas', label: 'Save as', icon: 'save', enabled: !!onsaveas && !readOnlySample, onclick: () => onsaveas?.(), title: readOnlySample ? 'Sample is read-only: Save as is disabled' : 'Save as a new Power BI project (PBIP) folder (Ctrl+Shift+S)' },
     null,
-    { id: 'getdata', label: 'Get data', icon: 'getData', enabled: hasBackend, onclick: () => ongetdata?.(), title: 'Open a data file (PBIX, PBIT, PBIP…)' },
+    { id: 'getdata', label: 'Get data', icon: 'getData', enabled: hasBackend, onclick: () => ongetdata?.(), title: 'Import an Excel workbook, CSV, or Google Sheets / Excel online link as a new table' },
     { id: 'import', label: 'Import', icon: 'importTheme', enabled: true, onclick: () => onimport?.(), title: 'About importing' },
     { id: 'export', label: 'Export', icon: 'export', section: 'export', enabled: true },
     { id: 'compare', label: 'Compare', icon: 'arrowBoth', section: 'compare', enabled: true },

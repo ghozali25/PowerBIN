@@ -124,7 +124,7 @@ function Measure({ children }: { children: (w: number, h: number) => React.React
   }, []);
   return (
     <div ref={ref} style={{ width: "100%", height: "100%", minWidth: 0, minHeight: 0, overflow: "hidden" }}>
-      {box[0] > 40 && box[1] > 40 ? children(box[0], box[1]) : null}
+      {box[0] > 24 && box[1] > 24 ? children(box[0], box[1]) : null}
     </div>
   );
 }
@@ -145,7 +145,9 @@ function SquareLegend({ legend, legendCount, onMouseLeave, children }: {
       {(w, h) => {
         if (legend && w < 240) {
           const legendH = Math.min(Math.round(h * 0.42), 132, Math.ceil((legendCount ?? 6) / 2) * 21 + 10);
-          const size = Math.max(80, Math.min(w, h - legendH));
+          // No 80px floor: square + gap + legend must fit the card
+          // height, or justify-center crops the donut top/bottom.
+          const size = Math.max(40, Math.min(w, h - legendH - 6));
           return (
             <div onMouseLeave={onMouseLeave} style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 6, width: "100%", height: "100%" }}>
               <div style={{ width: size, height: size, flexShrink: 0 }}>{children(size)}</div>
@@ -730,7 +732,7 @@ function GaugeRealView({ d, design }: { d: Data; design: string }) {
   };
   const selected = (d.selectedIndices?.length ?? 0) > 0;
   const infoRow = g.info ? (
-    <div title={g.info} style={{
+    <div style={{
       flex: "none", height: 20, display: "flex", alignItems: "center", justifyContent: "center",
       fontSize: 11.5, color: "var(--chart-label,#64748b)", whiteSpace: "nowrap", overflow: "hidden",
       textOverflow: "ellipsis", padding: "0 10px", fontWeight: hover || selected ? 600 : 400,
@@ -747,7 +749,6 @@ function GaugeRealView({ d, design }: { d: Data; design: string }) {
           <div
             onPointerEnter={() => setHover(true)}
             onPointerLeave={() => setHover(false)}
-            title={`${g.label}: ${fmtReal(d, g.valueSi, g.value)}${g.info ? ` · ${g.info}` : ""}`}
             style={{
               display: "flex", flexDirection: "column", width: "100%", height: "100%",
               ...(selected ? { filter: "drop-shadow(0 0 10px color-mix(in oklch, var(--chart-1) 65%, transparent))" } : {}),

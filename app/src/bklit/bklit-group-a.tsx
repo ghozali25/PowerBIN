@@ -5,7 +5,7 @@
 import React from "react";
 import { compactValue } from "../lib/displayValue";
 import { barEnd, barPath } from "../lib/barGeometry";
-import { axisAssignment, clampLabelCentre, declutterLabels, textWidth, uniformLabelOrientation, usesSecondaryAxis, type LabelBox } from "../lib/chartLayout";
+import { axisAssignment, barPlotMargins, clampLabelCentre, declutterLabels, textWidth, uniformLabelOrientation, usesSecondaryAxis, type LabelBox } from "../lib/chartLayout";
 import { curveLinear, curveMonotoneX, curveNatural, curveStep } from "d3-shape";
 import { AreaChart } from "./bklit-src/charts/area-chart";
 import { Area } from "./bklit-src/charts/area";
@@ -523,6 +523,18 @@ function renderArea(d: Data, design: string): React.ReactNode {
  * the other categories (bklit bar hover). */
 function BarReal({ d, design }: { d: Data; design: string }) {
   const [legendHover, setLegendHover] = React.useState<number | null>(null);
+  // Measured card height: the plot margins compress at fit-to-page
+  // height instead of the fixed label band eating the whole card.
+  const hostRef = React.useRef<HTMLDivElement>(null);
+  const [hostH, setHostH] = React.useState(0);
+  React.useEffect(() => {
+    const el = hostRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setHostH(el.clientHeight));
+    ro.observe(el);
+    setHostH(el.clientHeight);
+    return () => ro.disconnect();
+  }, []);
   const has = matcher(design);
   const horizontal = has("horizontal");
   const percent = has("100%");
@@ -572,8 +584,11 @@ function BarReal({ d, design }: { d: Data; design: string }) {
   // measure (a raw 480000 read as "480000%" and ate the plot width).
   const longestValue = Math.max(...rows.flatMap((row) => keys.map((k, j) => fmt(j, Number(row[k]) || 0).length)), 4);
   // Rotated category labels drop ~length*sin(32deg) below the plot:
-  // reserve that band instead of clipping them at the card edge.
-  const bottomMargin = Math.round(Math.min(140, Math.max(58, 20 + longestLabel * 6.4 * 0.53)));
+  // reserve that band instead of clipping them at the card edge —
+  // compressed by the measured height (barPlotMargins), so a
+  // fit-to-page card keeps a real plot instead of a strip.
+  const legendH = seriesCount > 1 ? 24 : 0;
+  const plotMargins = barPlotMargins(Math.max(0, hostH - legendH), longestLabel);
   const patternId = `bar-pattern-${d.__uid ?? 0}`;
   const pattern = has("pattern", "stripe", "hatch", "dots") && seriesCount === 1;
   const glow = has("glow", "neon", "gradient");
@@ -581,7 +596,7 @@ function BarReal({ d, design }: { d: Data; design: string }) {
   // square, the default column is a column (small top radius).
   const lineCap = has("sharp", "square", "flat") ? 0 : has("rounded") ? 8 : 4;
   return (
-    <div style={{ ...FILL, display: "flex", flexDirection: "column", position: "relative", ["--popover" as any]: "var(--chart-tooltip-background,#111827)", ["--popover-foreground" as any]: "var(--chart-tooltip-foreground,#f9fafb)" }}>
+    <div ref={hostRef} style={{ ...FILL, display: "flex", flexDirection: "column", position: "relative", ["--popover" as any]: "var(--chart-tooltip-background,#111827)", ["--popover-foreground" as any]: "var(--chart-tooltip-foreground,#f9fafb)" }}>
       {fillStyleTag}
       {seriesCount > 1 ? (
         <div style={{ flex: "none", display: "flex", flexWrap: "wrap", gap: "2px 14px", justifyContent: "center", padding: "2px 8px 4px", maxHeight: 46, overflowY: "auto", fontSize: 11, color: "var(--chart-label,#52616d)" }}>
@@ -609,7 +624,7 @@ function BarReal({ d, design }: { d: Data; design: string }) {
             barGap={rows.length > 24 ? 0.12 : 0.2}
             margin={horizontal
               ? { top: secondary ? 34 : 10, right: Math.min(120, Math.max(52, longestValue * 6.4 + 14)), bottom: 28, left: Math.min(200, Math.max(64, longestLabel * 6.2 + 12)) }
-              : { top: 30, right: secondary ? 56 : 20, bottom: bottomMargin, left: secondary ? 58 : 20 }}
+              : { top: plotMargins.top, right: secondary ? 56 : 20, bottom: plotMargins.bottom, left: secondary ? 58 : 20 }}
           >
             {pattern && <PatternPreset id={patternId} preset="diagonal-up" color={C[3]} opacity={0.85} />}
             <Grid horizontal={!horizontal} vertical={horizontal} fadeHorizontal={!horizontal} fadeVertical={horizontal} />
@@ -1119,10 +1134,10 @@ function ScatterReal({ d, design }: { d: Data; design: string }) {
             </linearGradient>
           </defs>
           <text x={L} y={12} fontSize={10} fontWeight={600} fill="var(--chart-label,#52616d)">
-            <title>{yName}</title>{yName.length > 28 ? yName.slice(0, 27) + "…" : yName}
+            {yName.length > 28 ? yName.slice(0, 27) + "…" : yName}
           </text>
           <text x={width - R} y={12} textAnchor="end" fontSize={10} fontWeight={600} fill="var(--chart-label,#52616d)">
-            <title>{xName}</title>{xName.length > 28 ? xName.slice(0, 27) + "…" : xName}
+            {xName.length > 28 ? xName.slice(0, 27) + "…" : xName}
           </text>
           {Array.from({ length: 5 }, (_, k) => {
             const xv = xlo + ((xhi - xlo) * k) / 4;
@@ -1149,7 +1164,7 @@ function ScatterReal({ d, design }: { d: Data; design: string }) {
                   transition: "opacity .15s", transformBox: "fill-box", transformOrigin: "center",
                   animation: `bklit-scatter-in .45s ease ${Math.min(pt.i * 35, 700)}ms both`,
                 }}>
-                <title>{`${rowsIn[pt.i].label} · ${xName}: ${fmt(0, xs[pt.i])} · ${yName}: ${fmt(nSeries > 1 ? 1 : 0, ys[pt.i])}`}</title>
+
                 {ring ? (
                   <>
                     <circle cx={pt.x} cy={pt.y} r={pt.r + 2.5} fill="none"
@@ -1173,7 +1188,7 @@ function ScatterReal({ d, design }: { d: Data; design: string }) {
           {pointLabels.map(({ pt, text, lx, ly }) => (
             <text key={pt.i} x={lx} y={ly} fontSize={9} fill="var(--chart-label,#52616d)"
               opacity={hover !== null && hover.i !== pt.i ? 0.25 : 1} pointerEvents="none">
-              <title>{rowsIn[pt.i].label}</title>{text}
+              {text}
             </text>
           ))}
         </svg>

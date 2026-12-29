@@ -8,6 +8,8 @@
     baseDatumFilter,
     bklitFits,
     bklitHasTooltip,
+    keepsFidelityVisual,
+    stripNativeTooltips,
     catalogRows,
     crossTab,
     chartData,
@@ -772,7 +774,7 @@
     // Exact types only: a substring test for "shape" also matched
     // shapeMap, leaving every filled map a blank card (Revenue
     // Opportunities / Regional Sales). Maps animate as choropleth/globe.
-    const keepFidelity = ['slicer', 'advancedSlicerVisual', 'listSlicer', 'textSlicer', 'textbox', 'shape', 'basicShape', 'image', 'actionButton', 'pageNavigator', 'bookmarkNavigator', 'group'].includes(visualType) || /slicer$/i.test(visualType)
+    const keepFidelity = keepsFidelityVisual(visualType)
     if (keepFidelity || (!forceAnimated && fields.length === 0) || (!forceAnimated && style.mode !== 'animated')) {
       svg = null
       islandPending = false
@@ -1189,7 +1191,7 @@
     {#if svg}
       {#key svgSeq}
         <!-- eslint-disable-next-line svelte/no-at-html-tags -- own generated SVG, text escaped in renderAnimated -->
-        {@html svg}
+        {@html points.length ? stripNativeTooltips(svg) : svg}
       {/key}
     {/if}
     <canvas class="fx-layer" bind:this={fxCanvas}></canvas>
@@ -1197,12 +1199,12 @@
     {#if reactMode && utilities.length && lastData}
       <!-- Bklit Utility layers over the island (SVG mode embeds them). -->
       <div class="utility-layer" aria-hidden="true">
-        {@html utilityOverlaySvg(chartId, lastData, {
+        {@html stripNativeTooltips(utilityOverlaySvg(chartId, lastData, {
           width: renderW, height: renderH, title, utilities,
           palette: themeDef.pal, ink: themeDef.bg === '#09090b' ? '#e4e4e7' : '#173f5f',
           dark: themeDef.bg === '#09090b', brushRange,
           geoChromeBottom: chartId === 'choropleth' ? 44 : 72, legendSeries,
-        })}
+        }))}
       </div>
     {/if}
 

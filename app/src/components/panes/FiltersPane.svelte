@@ -204,7 +204,7 @@
         {@const expanded = open[key] ?? false}
         {@const draft = draftOf(s.id, f)}
         {@const error = draftError(draft, f.editor)}
-        <div class="card" class:selected={selected === f.id} class:hidden-card={f.hidden} class:dropdown-open={openDropdown === key}>
+        <div class="card" class:selected={selected === f.id} class:hidden-card={f.hidden}>
           <div class="card-head">
             <button class="card-title" onclick={() => onselect(f.id)} title={`${f.field ?? f.name}\n${f.summary}`}>
               <span class="name">{title(f)}</span>
@@ -529,6 +529,7 @@
 
 <style>
   .filters-pane {
+    min-width: 0;
     padding: 0 12px 16px;
   }
 
@@ -568,6 +569,7 @@
   /* shadcn Card pattern (local, no dependency): border, rounded-lg,
      subtle shadow; selected gets the ring. */
   .card {
+    min-width: 0;
     margin-bottom: 8px;
     border: 1px solid var(--color-border);
     border-radius: 8px;
@@ -706,6 +708,7 @@
   .editor {
     display: flex;
     flex-direction: column;
+    min-width: 0;
     gap: 8px;
     padding: 8px 10px 10px;
     border-top: 1px solid var(--color-border);
@@ -750,8 +753,7 @@
 
   /* Basic filtering dropdown (shadcn pattern, same as the slicer
      dropdown): trigger + chevron, popover, search, checkbox rows. */
-  .card.dropdown-open { overflow: visible; position: relative; z-index: 30; }
-  .filter-dropdown { position: relative; }
+  .filter-dropdown { position: relative; min-width: 0; }
   .dropdown-trigger {
     box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; gap: 8px;
     width: 100%; height: 32px; padding: 0 10px;
@@ -767,7 +769,11 @@
   .dropdown-chevron { flex: none; opacity: .55; transition: transform .15s; }
   .dropdown-chevron.open { transform: rotate(180deg); }
   .dropdown-popover {
-    position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 40;
+    /* In flow, not absolute: an absolute popover inside the pane's
+       scroll container is clipped at the scrollport's bottom/right
+       edge, hiding its lower rows and footer. In flow the card
+       grows and the pane scrolls to the whole list. */
+    margin-top: 4px;
     padding: 4px; border: 1px solid var(--color-border); border-radius: 8px;
     background: #fff; color: var(--color-text);
     box-shadow: 0 10px 15px -3px rgba(0,0,0,.12), 0 4px 6px -4px rgba(0,0,0,.12);
@@ -777,7 +783,7 @@
     padding: 0 8px; border-bottom: 1px solid var(--color-border); color: var(--color-text-muted);
   }
   .dropdown-search input { flex: 1; min-width: 0; border: none; outline: none; background: transparent; font-size: 12.5px; }
-  .dropdown-list { max-height: 220px; overflow-y: auto; }
+  .dropdown-list { max-height: 220px; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
   .dropdown-item {
     position: relative; display: flex; align-items: center; gap: 8px;
     padding: 6px 8px; border-radius: 6px; font-size: 12.5px; font-weight: 500; cursor: pointer;

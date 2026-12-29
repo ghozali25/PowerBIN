@@ -96,12 +96,18 @@
     flex-direction: column;
     min-width: 120px;
     min-height: 0;
+    /* The pane box is the workspace height, never its content's:
+       without a cap a tall pane stretched the row and its scroll
+       region ended below the status bar, last items unreachable. */
+    max-height: 100%;
+    overflow: hidden;
     border-left: 1px solid var(--color-border);
     background: var(--color-pane);
   }
 
   header {
     display: flex;
+    flex: none;
     align-items: center;
     justify-content: space-between;
     padding: 8px 6px 4px 12px;
@@ -139,13 +145,23 @@
   }
 
   .sub {
+    flex: none;
     padding: 0 12px 6px;
   }
 
   .content {
     flex: 1;
     min-height: 0;
-    overflow: auto;
+    min-width: 0;
+    /* Vertical only: a wide row (long field name, editor control)
+       used to widen the scroll area, clipping the pane's right
+       edge until a horizontal scroll; rows ellipsise instead.
+       Contained overscroll keeps the wheel in this pane. */
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+    scroll-padding-bottom: 16px;
   }
 
   .strip {
