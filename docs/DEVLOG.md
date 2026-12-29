@@ -4919,3 +4919,6 @@ warnings). Harness: powerbin-fix-shots/round11/harness-c.png.
 
 ### Round eleven merge (A+B+C)
 Merged r11-a/r11-b/r11-c into chart-bklit; geo.ts union (one country table + per-frame globe labels), island imports union minus static globeLabelIndices, package.json test list union (round11a/b/c). resetPaneScroll moved to leaf lib/paneScroll.ts (re-exported from shell.ts) so node tsc stays clean; TrailingRunner test callbacks braced. Combined: app tests 452/452, svelte-check 0 errors, tsc node clean, build ok. Live PC retest still owed after merge to main + web update.
+
+### Round seventeen merge (A+B+C+D)
+Live 5a8ad7b retest bugs, four parallel worktrees merged into chart-bklit: A animated Fit strip/donut crop/matrix header (chartLayout geometry helpers), B Excel/PBIX reload restore (autosave slot fallback + per-tab pointer), C single tooltip in view/editor + Visualizations name-only tile tooltip, D Get data no-op, filter dropdown clip, Problems always reachable, pane scroll. Combined: app tests 632/632 (round17a-d registered), svelte-check 0 errors (19 pre-existing warnings), vite build ok, local editor+view screenshots powerbin-fix-shots/round17 (Acme sample; viz tooltip shows the chart name only, donut un-cropped in view, Problems button present, Get data menu opens). No Rust changes. Live PC retest still owed after merge to main + web update.
