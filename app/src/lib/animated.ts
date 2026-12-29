@@ -1796,6 +1796,73 @@ export function crossTab(d: ChartData): CrossTab | null {
   }
 }
 
+/** Matrix pivot (Rows x Columns x Value) from summarized long rows.
+ * crossTab only sees two TEXT dimensions, so a Year column dimension
+ * (numeric) fell through to the flat table: Category/Year/QTY rows
+ * repeated down the card and the year cells truncated. A dimension
+ * here is text, a year/month/quarter header, or all-4-digit values;
+ * columns sort chronologically when they are time-like. Null when
+ * the shape is not a two-dimension pivot. */
+export function matrixPivot(d: ChartData): CrossTab | null {
+  const ct = crossTab(d)
+  if (ct) return ct
+  const headers = d.headers ?? []
+  const body = d.rows ?? []
+  if (headers.length !== 3 || body.length < 2) return null
+  const isDim = (c: number) => {
+    const hd = headers[c].trim()
+    if (/^(year|month|quarter|date|day|week)$/i.test(hd)) return true
+    const vals = body.map((r) => String(r[c] ?? '').trim()).filter(Boolean)
+    if (!vals.length) return false
+    if (vals.every((v) => /^\d{4}$/.test(v))) return true
+    return vals.some((v) => Number.isNaN(num(v)))
+  }
+  if (!isDim(0) || !isDim(1)) return null
+  if (body.some((r) => String(r[2] ?? '').trim() !== '' && Number.isNaN(num(r[2] ?? ''))))
+    return null
+  const cells = new Map<string, number>()
+  const cellRows = new Map<string, { first: number; count: number }>()
+  const rowTotals = new Map<string, number>()
+  const colTotals = new Map<string, number>()
+  let total = 0
+  body.forEach((r, i) => {
+    const row = String(r[0] ?? '').trim() || '(Blank)'
+    const col = String(r[1] ?? '').trim() || '(Blank)'
+    const v = num(r[2] ?? '')
+    const value = Number.isNaN(v) ? 0 : v
+    const k = cellKey(row, col)
+    cells.set(k, (cells.get(k) ?? 0) + value)
+    const seen = cellRows.get(k)
+    if (seen) seen.count++
+    else cellRows.set(k, { first: i, count: 1 })
+    rowTotals.set(row, (rowTotals.get(row) ?? 0) + value)
+    colTotals.set(col, (colTotals.get(col) ?? 0) + value)
+    total += value
+  })
+  if (rowTotals.size < 1 || colTotals.size < 2 || colTotals.size > 16) return null
+  if (rowTotals.size >= body.length && colTotals.size >= body.length) return null
+  const timeKeyOf = (s: string) => {
+    if (/^\d{4}$/.test(s)) return Number(s) * 12
+    const m = monthIndex(s)
+    const y = /(\d{4})/.exec(s)
+    return m >= 0 ? (y ? Number(y[1]) : 0) * 12 + m : null
+  }
+  const cols = [...colTotals.keys()]
+  const chronological = cols.every((c) => timeKeyOf(c) !== null)
+  cols.sort((a, b) => chronological
+    ? (timeKeyOf(a) ?? 0) - (timeKeyOf(b) ?? 0)
+    : Math.abs(colTotals.get(b) ?? 0) - Math.abs(colTotals.get(a) ?? 0) || a.localeCompare(b))
+  const rows = [...rowTotals.keys()].sort((a, b) => {
+    const ta = timeKeyOf(a), tb = timeKeyOf(b)
+    if (ta !== null && tb !== null) return ta - tb
+    return Math.abs(rowTotals.get(b) ?? 0) - Math.abs(rowTotals.get(a) ?? 0) || a.localeCompare(b)
+  })
+  return {
+    rowName: headers[0], colName: headers[1], valueName: headers[2],
+    rows, cols, cells, cellRows, rowTotals, colTotals, total,
+  }
+}
+
 /** Scatter geometry shared by render + hover: pure x/y from the first two
  * measures (third measure = bubble size), domains from the data with
  * padding, never forced through zero and never a time/index axis when
@@ -2894,28 +2961,19 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         return `<circle class="fade" cx="${x}" cy="${y}" r="${bubbleBase + (bubbleSpan * Math.abs(v)) / max}" fill="${bucket(v)}" opacity=".85">${title}</circle>` +
           `<circle class="pop datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" style="animation-delay:${i * 70}ms" cx="${x}" cy="${y}" r="3.6" fill="#173f5f" stroke="#fff" stroke-width="1.6">${title}</circle>`
       }).join('')
-      // One geo chrome everywhere (plan): FACING VIEWER panel
-      // (label: value, plain names, top row highlighted) with
-      // every entry — row height shrinks instead of a "+N more"
-      // cap dropping Salt Lake City — + gradient/bucket legend.
-      // SVG cannot scroll: only an extreme label count on a tiny
-      // card caps (labelled); normal cards list every entry.
-      // 13px floor: rows squeezed to 10px stacked 9.5px labels on
-      // each other; overflow goes to the "+N more" note instead.
-      // Panel box must end above the legend line (h-24) and
-      // start below the title band: rowH up to 16 with fitRows
-      // counted at 13px overflowed both ends on short cards
-      // (panel clipped at the card edge).
+      // PowerBA facing contract, same as the island and catalog:
+      // passive panel, at most four rows, top row highlighted.
+      // This static fallback has no view centre, so rows are the
+      // four largest by value. Panel box ends above the legend
+      // line (h-24) and starts below the title band.
       const panelAvailH = Math.max(31, h - 24 - (top + 2))
-      const fitRows = Math.max(1, Math.floor((panelAvailH - 18) / 13))
+      const fitRows = Math.max(1, Math.min(4, Math.floor((panelAvailH - 18) / 13)))
       const topRows = lay.order.slice(0, fitRows)
-      const rowH = Math.max(13, Math.min(16,
-        (panelAvailH - 18) / Math.max(topRows.length, 1)))
-      const panelH = Math.min(panelAvailH, 18 + topRows.length * rowH)
+      const rowH = 21
+      const panelH = 30 + topRows.length * rowH
       const px = Math.max(8, w - pw2 - 8), py = h - 24 - panelH
-      const panel = `<g data-facing-panel="1"><rect x="${px}" y="${py}" width="${pw2}" height="${panelH}" rx="10" fill="${BG}" opacity=".94" stroke="#d7e1ea"/>`
-        + `<text x="${px + 8}" y="${py + 13}" class="l" style="font-size:9px;font-weight:700;letter-spacing:.04em">FACING VIEWER</text>`
-        + (labels.length > topRows.length ? `<text x="${px + pw2 - 8}" y="${py + 13}" text-anchor="end" class="l" style="font-size:8.5px">+${labels.length - topRows.length} more</text>` : '')
+      const panel = `<g data-facing-panel="1" pointer-events="none"><rect x="${px}" y="${py}" width="${pw2}" height="${panelH}" rx="10" fill="${BG}" opacity=".94" stroke="#d7e1ea"/>`
+        + `<text x="${px + 8}" y="${py + 13}" class="l" fill="#64748b" style="font-size:10px;font-weight:700;letter-spacing:.04em">FACING VIEWER</text>`
         + topRows.map((i, r) => {
           const valueText = fmtSeries(d.series[0]?.name, vals[i] ?? 0)
           // Label room is what the value actually leaves, font
@@ -2923,17 +2981,17 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
           // that fit and let wide values run over short ones.
           const labAvail = Math.max(24, pw2 - 24 - textW(valueText, 10))
           const plain = countryName(String(labels[i])) ?? String(labels[i])
-          const labFs = shrinkFs(`${plain}:`, labAvail, 9.5)
+          const labFs = 11
           return (r === 0
-            ? `<rect x="${px + 4}" y="${py + 16}" width="${pw2 - 8}" height="${rowH}" rx="5" fill="rgba(17,141,255,.14)"/>` : '')
-            + `<text x="${px + 8}" y="${py + 16 + r * rowH + rowH - 3}" class="l" style="font-size:${labFs}px;${r === 0 ? 'font-weight:700' : ''}"><title>${esc(plain)}</title>${esc(fitText(`${plain}:`, labAvail, labFs))}</text>`
-            + `<text x="${px + pw2 - 8}" y="${py + 16 + r * rowH + rowH - 3}" text-anchor="end" class="l" style="font-size:10px;font-weight:700">${esc(valueText)}</text>`
+            ? `<rect x="${px + 4}" y="${py + 16}" width="${pw2 - 8}" height="${rowH}" rx="5" fill="rgba(17,141,255,.12)"/>` : '')
+            + `<text x="${px + 8}" y="${py + 16 + r * rowH + rowH - 3}" class="l" fill="#173f5f" opacity="${r === 0 ? 1 : ".85"}" style="font-size:11px;font-weight:${r === 0 ? 700 : 600}"><title>${esc(plain)}</title>${esc(fitText(`${plain} :`, labAvail, labFs))}</text>`
+            + `<text x="${px + pw2 - 8}" y="${py + 16 + r * rowH + rowH - 3}" text-anchor="end" class="l" fill="#173f5f" opacity="${r === 0 ? 1 : ".85"}" style="font-size:11px;font-weight:700">${esc(valueText)}</text>`
         }).join('') + `</g>`
       const legendSvg = powerba
         ? `<defs><linearGradient id="${GRAD}globe-grad" x1="0" x2="1"><stop offset="0" stop-color="rgba(17,141,255,.25)"/><stop offset="1" stop-color="rgba(17,141,255,1)"/></linearGradient></defs>`
           + `<text x="10" y="${h - 10}" class="l" style="font-size:9.5px">0</text>`
           + `<rect x="24" y="${h - 17}" width="44" height="7" rx="2" fill="url(#${GRAD}globe-grad)"/>`
-          + (avail >= 190 ? `<text x="74" y="${h - 10}" class="l" style="font-size:9.5px">${esc(fitText(`${fmtSeries(d.series[0]?.name, max)} ${d.series[0]?.name ?? ''} · darker = more`, w - 86, 9.5))}</text>` : '')
+          + (avail >= 120 ? `<text x="74" y="${h - 10}" class="l" style="font-size:9.5px">${esc(fitText(`${fmtSeries(d.series[0]?.name, max)} ${d.series[0]?.name ?? ''} · darker = more`, w - 86, 9.5))}</text>` : '')
         : (() => {
           // Fixed 52px slots overlapped as soon as a threshold
           // formatted wide (currency): measure, then shrink.
@@ -3106,14 +3164,29 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
         + (cells.length > shown ? `<rect x="0" y="${h - 18}" width="${w}" height="18" fill="${BG}"/><text x="${w - 12}" y="${h - 6}" text-anchor="end" class="l">+${cells.length - shown} more</text>` : '')
     }
     case 'table': case 'matrix': {
+      // Matrix = Rows x Columns pivot: summarized long rows
+      // (Category, Year, QTY) become one row per category with a
+      // column per year, like the fidelity pivotTable. The flat
+      // long table repeated the category per year and truncated
+      // the year/value cells.
+      const pivot = id === 'matrix' ? matrixPivot(d) : null
       // Drop a numeric column identical to an earlier one (a sparkline
       // value exported as its scalar total duplicates the measure).
-      const rawHeaders = d.headers?.length ? d.headers : ['Category', ...d.series.map((sr) => sr.name)]
-      const rawRows = d.rows?.length ? d.rows : labels.map((l, i) => [l, ...d.series.map((sr) => formatWithString(sr.values[i] ?? 0, null, true))])
+      const rawHeaders = pivot
+        ? [pivot.rowName, ...pivot.cols]
+        : d.headers?.length ? d.headers : ['Category', ...d.series.map((sr) => sr.name)]
+      const rawRows = pivot
+        ? pivot.rows.map((r) => [r, ...pivot.cols.map((c) => {
+            const v = pivot.cells.get(cellKey(r, c))
+            return v === undefined ? '' : String(v)
+          })])
+        : d.rows?.length ? d.rows : labels.map((l, i) => [l, ...d.series.map((sr) => formatWithString(sr.values[i] ?? 0, null, true))])
       const keep = rawHeaders.map((_, c) => c === 0 || !(rawHeaders.some((_, p) => p < c && rawRows.length > 0 && rawRows.every((r) => r[p] === r[c])) || (c > 0 && rawHeaders[c].trim().toLowerCase() === rawHeaders[c-1].trim().toLowerCase())))
       const headers = rawHeaders.filter((_, c) => keep[c])
       let rows = rawRows.map((r) => r.filter((_, c) => keep[c]))
-      let rowSrc = rows.map((_, i) => src(i))
+      let rowSrc = pivot
+        ? pivot.rows.map((r) => pivot.cellRows.get(cellKey(r, pivot.cols[0]))?.first ?? -1)
+        : rows.map((_, i) => src(i))
       // Chronological months: summarized rows arrive alphabetically
       // (Apr, Aug, Dec, Feb…); sort by year then month when present.
       const monthCol = headers.findIndex((hd, c) => /month/i.test(hd) || (rows.length > 0 && rows.filter((r) => monthIndex(r[c] ?? '') >= 0).length * 2 >= rows.length))
@@ -3135,7 +3208,11 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
       // a fixed minimum pushed the last columns off the card.
       const needs = headers.map((hd, c) => Math.max(
         textWidth(hd, 12) + 18,
-        ...rows.slice(0, 40).map((r) => textWidth(String(r[c] ?? ''), 10) + 18),
+        // Numeric cells cap their ask: a 7-digit QTY under a year
+        // column starved every other column, then truncated anyway;
+        // the compact fallback (1.75M) is the readable form there.
+        ...rows.slice(0, 40).map((r) => Math.min(
+          textWidth(String(r[c] ?? ''), 10) + 18, numericCol[c] ? 76 : 220)),
         numericCol[c] ? 64 : 88))
       const colW = columnWidths(needs, Math.max(40, w - 28))
       const colX = colW.map((_, c) => 14 + colW.slice(0, c).reduce((a, b) => a + b, 0))
@@ -3196,7 +3273,15 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
           // (the fixed rowBottom-4 baseline put first-row glyphs
           // above the row, overlapping the header band).
           const cellFs = Math.max(5, Math.min(10, rh - 1, (colW[c] - 10) / Math.max(1, String(shownCell).length * 0.58)))
-          return `${heat}<text x="${cellX(c)}" y="${tableTextBaseline(rowTop, rh, cellFs).toFixed(1)}"${anchor(c)} class="${counts ? 'bar-label' : 'l'}"${counts ? ` data-index="${i}" data-pos="${i}" data-src-index="${rowSrc[i] ?? i}" data-value="${num(cell)}" data-format="${esc(fmtStringFor(headers[c], num(cell)))}"` : ''}${cellStyle.replace('style="', `style="font-size:${cellFs.toFixed(1)}px;`)}><title>${esc(String(shownCell))}</title>${esc(fitText(String(shownCell), colW[c] - 10, cellFs))}</text>`
+          // A numeric cell that would ellipsise reads compact
+          // (1,754,423 -> 1.75M, full value in <title>), never
+          // "1,754,4…"; year cells stay whole at the shrunk font.
+          const fitted = fitText(String(shownCell), colW[c] - 10, cellFs)
+          const displayCell = (fitted.includes('…') || (cellFs < 8 && Math.abs(num(cell)) >= 1000))
+            && numericCol[c] && !yearLike && !Number.isNaN(num(cell))
+            ? `${String(shownCell).match(/^[^\d\-.,\s]+/)?.[0] ?? ''}${compact(num(cell))}`
+            : fitted
+          return `${heat}<text x="${cellX(c)}" y="${tableTextBaseline(rowTop, rh, cellFs).toFixed(1)}"${anchor(c)} class="${counts ? 'bar-label' : 'l'}"${counts ? ` data-index="${i}" data-pos="${i}" data-src-index="${rowSrc[i] ?? i}" data-value="${num(cell)}" data-format="${esc(fmtStringFor(headers[c], num(cell)))}"` : ''}${cellStyle.replace('style="', `style="font-size:${cellFs.toFixed(1)}px;`)}><title>${esc(String(shownCell))}</title>${esc(displayCell)}</text>`
         }).join('')
       }).join('')
       return s + (rows.length > shown ? `<rect x="0" y="${h - 18}" width="${w}" height="18" fill="${BG}"/><rect x="${w - 7}" y="${rowStart}" width="4" height="${Math.max(12, (h - rowStart - 22) * shown / rows.length)}" rx="2" fill="${PAL[0]}" opacity=".45"/><text x="${w - 16}" y="${h - 6}" text-anchor="end" class="l">+${rows.length - shown} more rows</text>` : '')
@@ -3615,7 +3700,7 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
  * legendH (up to 70px) shrank the disc to ~120px in the 360x240
  * default visual. Panel capped at 40% of the card. */
 function globeSvgLayout(w: number, h: number, top: number) {
-  const pw = Math.min(180, Math.max(64, w * 0.4), Math.max(64, w - 16))
+  const pw = Math.min(172, Math.max(64, w * 0.56), Math.max(64, w - 16))
   const avail = Math.max(40, w - pw - 16)
   const R = Math.max(12, Math.min(avail, h - top - 24) / 2 - 4)
   return { pw, avail, gcx: avail / 2 + 4, R, cy: top + (h - top - 24) / 2 }
@@ -4270,6 +4355,24 @@ export function hoverPoints(
   // Table/matrix: the drawn rows, in drawn order (Top-N / chronological
   // sort replicated from renderBody so the tooltip names the row under
   // the cursor, never its neighbour).
+  if (chart === 'matrix' && data.rows?.length && data.headers?.length) {
+    // Pivoted matrix: one hover point per drawn row, naming every
+    // column (year) value of that row.
+    const pivot = matrixPivot(data)
+    if (pivot) {
+      const geo = tableGeometry(pivot.rows.length, height, top)
+      return pivot.rows.slice(0, geo.shown).map((row, pos) => ({
+        ...make(row, pivot.cols.map((c, ci) => ({
+          name: c,
+          value: pivot.cells.has(cellKey(row, c))
+            ? fmtHover(pivot.valueName, pivot.cells.get(cellKey(row, c)) ?? 0, formats, opts.title)
+            : '—',
+          color: pal[ci % pal.length],
+        })), pivot.cellRows.get(cellKey(row, pivot.cols[0]))?.first ?? null, null, pos),
+        at: { x: 0.5, y: (geo.rowStart - 4 + pos * geo.rowHeight + (geo.rowHeight - 3) / 2 + 5) / height },
+      }))
+    }
+  }
   if ((chart === 'table' || chart === 'matrix') && data.rows?.length && data.headers?.length) {
     const headers = data.headers
     let order = data.rows.map((_, i) => i)

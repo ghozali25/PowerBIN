@@ -171,7 +171,6 @@
   let retrySeq = $state(0)
   let viewportSeq = $state(0)
   let hoverPoint = $state<number | null>(null)
-  let facingOpen = $state(true)
   /** Cursor in viewport (client) coords: the tooltip is portalled to
    * <body> and fixed-positioned, so no card/editor-canvas overflow or
    * zoom transform can clip it; placement flips/clamps to viewport. */
@@ -283,10 +282,15 @@
   const svgForced = $derived(
     svgOnly ||
       ['kpi', 'card', 'multirow', 'table', 'matrix', 'treemap', 'slicerpanel', 'datepicker'].includes(chartId) ||
-      // Share islands enforce a 160px minimum donut + legend below:
-      // in a short editor visual (60% zoom) they overflow and clip.
-      // The SVG pie/ring fits the real box and still animates.
-      (['pie', 'ring', 'funnel', 'radar', 'radial'].includes(chartId) && renderH < 170) ||
+      // Share islands used to enforce a 160px minimum donut + legend
+      // below, overflowing short visuals; the SVG pie/ring fit the
+      // real box. The island now fits short cards itself (micro
+      // legend rows, centre-hole floor, square sized to the card), so
+      // pie/ring stay islands down to 110px — forcing SVG below 170px
+      // lost the counting centre in view mode. Funnel/radar/radial
+      // keep the old floor.
+      (['pie', 'ring'].includes(chartId) && renderH < 110) ||
+      (['funnel', 'radar', 'radial'].includes(chartId) && renderH < 170) ||
       (fields.length >= 3 && ['line', 'area', 'composed'].includes(chartId)),
   )
 
@@ -831,12 +835,12 @@
     lastReplayToken = replayToken
     let timer: ReturnType<typeof setTimeout> | null = null
     let geoWatch: ReturnType<typeof setTimeout>[] = []
-    const start = (attempt = 0) => { void backend.visualDataCsv(reportId, pageId, visualName, generation, `${fieldsKey}|${sortChanged ? 'sorted' : ''}`).then((r) => {
+    const start = (attempt = 0) => { void backend.visualData(reportId, pageId, visualName, generation, `${fieldsKey}|${sortChanged ? 'sorted' : ''}`).then((r) => {
       if (mine !== seq) return
       // Labels without the bound measure are not ready: hold the skeleton
       // (or the previous true chart) and refetch, never draw Count=1.
-      if (r.ok && r.value.trim()) {
-        const probe = splitTooltipSeries(chartData(r.value), fields, chart)
+      if (r.ok && r.value.csv.trim()) {
+        const probe = splitTooltipSeries(chartData(r.value.csv), fields, chart)
         if ((probe.labels.length || probe.series.length) && !visualDataReady(chart, fields, probe)) {
           const retryIn = visualDataRetryDelay(attempt)
           if (retryIn !== null) { timer = setTimeout(() => { if (mine === seq) start(attempt + 1) }, retryIn); return }
@@ -879,7 +883,7 @@
       }
       // Tooltips-well fields ride along for hover rows only; they
       // must never draw as a series (Margin bars beside Revenue).
-      const data: ChartData | null = r.value.trim() ? splitTooltipSeries(chartData(r.value), fields, chart) : null
+      const data: ChartData | null = r.value.csv.trim() ? splitTooltipSeries(chartData(r.value.csv), fields, chart) : null
       if (!data || (!data.labels.length && !data.series.length)) {
         // No summarized data (textbox/image/button, or query failed):
         // in the editor leave the fidelity visual visible instead of
@@ -1078,6 +1082,10 @@
                 return formatSeriesValue(name, v, fmtMap[name], title)
               },
               legendSeries,
+              // Grand totals aligned with `series`: the geo header
+              // counts the KPI reading, not the grouped-row sum.
+              totals: seriesNames.map((name) =>
+                r.value.totals.find((t) => t.name === name)?.value ?? null),
               realData: true,
               selectedIndices: islandSel ?? islandSelected(order),
             }
@@ -1138,7 +1146,6 @@
   <div
     class="animated-visual"
     class:hovering={hoverPoint !== null}
-    class:facing-closed={!facingOpen}
     class:interactive={!!onpointclick}
     class:refreshing={(loading || islandPending) && (!!svg || reactMode)}
     bind:this={host}
@@ -1298,10 +1305,6 @@
       </div>
     {/if}
 
-    {#if svg && svg.includes('data-facing-panel')}
-      <button type="button" class="facing-toggle" aria-label={facingOpen ? 'Hide facing viewer panel' : 'Show facing viewer panel'}
-        onclick={(e) => { e.stopPropagation(); facingOpen = !facingOpen }}>{facingOpen ? '×' : 'Facing viewer'}</button>
-    {/if}
     {#if loadError && !loading && !svg && !reactMode}
       <div class="load-error" role="alert">
         <strong>{title ?? 'No data'}</strong>
@@ -1358,13 +1361,6 @@
     touch-action: pan-y;
   }
   .animated-visual.interactive { cursor: pointer; }
-  .animated-visual.facing-closed :global([data-facing-panel]) { display: none; }
-  .facing-toggle {
-    position: absolute; right: 8px; bottom: 52px; z-index: 7;
-    border: 1px solid #d7e1ea; border-radius: 999px; background: #fff;
-    color: #173f5f; cursor: pointer; font-size: 10px; font-weight: 700;
-    min-width: 20px; height: 20px; padding: 0 7px;
-  }
   .animated-visual.morphing :global(svg .bar),
   .animated-visual.morphing :global(svg .fade),
   .animated-visual.morphing :global(svg .pop),

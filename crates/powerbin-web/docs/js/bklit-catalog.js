@@ -1424,76 +1424,43 @@ function globeResetBtn(el,onReset){
  el.appendChild(b);return b;
 }
 /* Facing-data table: rows swap as the globe rotates, the destination
-   closest to the viewer center sits on top and is highlighted. */
-function globeFacingPanel(el,d,vals,onPick,onHover){
+   closest to the viewer center sits on top and is highlighted.
+   1:1 PowerBA panel: always open, max 4 rows, no chip/close/scroll;
+   plain place names instead of codes. */
+function globeFacingPanel(el,d,vals){
  const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
- const panel=document.createElement('div');panel.className='pba-facing';
- panel.style.cssText='position:absolute;right:8px;bottom:8px;z-index:6;width:224px;max-width:min(62%,240px);max-height:calc(100% - 16px);overflow-y:auto;scrollbar-width:thin;overflow-x:hidden;overscroll-behavior:contain;display:none;'+
-  'background:'+(dark()?'rgba(24,24,27,.94)':'rgba(255,255,255,.95)')+
+ const panel=document.createElement('div');
+ panel.setAttribute('aria-live','polite');
+ panel.style.cssText='position:absolute;right:8px;bottom:8px;z-index:6;width:172px;max-width:56%;'+
+  'background:'+(dark()?'rgba(24,24,27,.92)':'rgba(255,255,255,.94)')+
   ';border:1px solid '+(dark()?'#3f3f46':'#d7e1ea')+';border-radius:10px;padding:7px 8px;'+
-  'box-shadow:0 8px 22px rgba(16,24,40,.16);font-family:"Segoe UI",system-ui';
- panel.innerHTML='<div style="display:flex;align-items:center;gap:6px;margin-bottom:4px">'+
-  '<span class="gf-title" style="flex:1;min-width:0;overflow-wrap:anywhere;font:700 10px \'Segoe UI\';letter-spacing:.04em;text-transform:uppercase;color:'+
-  (dark()?'#a1a1aa':'#64748b')+'">Facing viewer</span>'+
-  '<button type="button" class="gf-close" aria-label="Hide facing viewer panel" title="Hide panel" '+
-  'style="border:1px solid '+(dark()?'#3f3f46':'#d7e1ea')+';border-radius:999px;background:transparent;cursor:pointer;color:inherit;font-size:14px;line-height:1;width:20px;height:20px;flex:none">\u00d7</button></div>'+
-  '<div class="gf-rows"></div>';
- const chip=document.createElement('button');chip.type='button';chip.textContent='Facing viewer';
- chip.style.cssText='position:absolute;right:8px;bottom:8px;z-index:6;display:none;'+
-  'background:'+(dark()?'rgba(24,24,27,.94)':'rgba(255,255,255,.95)')+
-  ';border:1px solid '+(dark()?'#3f3f46':'#d7e1ea')+';border-radius:999px;padding:4px 10px;cursor:pointer;'+
-  'font:700 10px \'Segoe UI\';letter-spacing:.04em;text-transform:uppercase;color:'+(dark()?'#a1a1aa':'#64748b');
- el.appendChild(chip);
- let panelOpen=true;
- panel.querySelector('.gf-close').onclick=()=>{panelOpen=false;panel.style.display='none';chip.style.display=''};
- chip.onclick=()=>{panelOpen=true;chip.style.display='none';panel.style.display=''};
+  'box-shadow:0 8px 22px rgba(16,24,40,.16);font-family:"Segoe UI",system-ui;pointer-events:none';
+ panel.innerHTML='<div style="font:700 10px \'Segoe UI\';letter-spacing:.04em;text-transform:uppercase;color:'+
+  (dark()?'#a1a1aa':'#64748b')+';margin-bottom:4px">Facing viewer</div><div class="gf-rows"></div>';
  el.appendChild(panel);
- if(onHover){panel.addEventListener('pointerenter',()=>onHover(true));
-  panel.addEventListener('pointerleave',()=>onHover(false))}
- const rowsEl=panel.querySelector('.gf-rows'),titleEl=panel.querySelector('.gf-title');
+ const rowsEl=panel.querySelector('.gf-rows');
  let lastKey='',lastAt=0,topCode=null;
  return {
   update(feats,tb,flat,now){
-   if(now-lastAt<160)return topCode;
+   if(now-lastAt<140)return topCode;
    lastAt=now;
-   const all=feats.filter(f=>vals[f.code]!==undefined)
-    .map(f=>({f,z:tb.view(f.c[0],f.c[1])[2]}));
-   let facing,nearest=false;
-   /* Every facing entry, panel scrolls: no row cap dropping data. */
-   /* Largest first on every surface: z-order led with Kuwait
-      while Iraq 836.9B sat below (live audit a5d470f). */
-   const byVal=(a,b)=>Math.abs(vals[b.f.code])-Math.abs(vals[a.f.code]);
-   if(flat>.5){facing=all.sort(byVal)}
-   else{
-    facing=all.filter(x=>x.z>0.30).sort(byVal);
-    if(!facing.length){nearest=true;
-     facing=all.sort((a,b)=>b.z-a.z).slice(0,3).sort(byVal)}
-   }
-   panel.style.display=panelOpen&&facing.length?'':'none';
-   chip.style.display=!panelOpen&&facing.length?'':'none';
-   topCode=!nearest&&facing.length?facing[0].f.code:null;
-   const title='Facing viewer';
-   const key=title+'|'+facing.map(x=>x.f.code).join(',');
+   const facing=feats.filter(f=>vals[f.code]!==undefined)
+    .map(f=>({f,z:tb.view(f.c[0],f.c[1])[2]}))
+    .filter(x=>flat>.5||x.z>0.02)
+    .sort((a,b)=>flat>.5?vals[b.f.code]-vals[a.f.code]:b.z-a.z)
+    .slice(0,4);
+   topCode=facing.length?facing[0].f.code:null;
+   const key=facing.map(x=>x.f.code).join(',');
    if(key===lastKey)return topCode;
-   lastKey=key;titleEl.textContent=title;
-   rowsEl.innerHTML='';
-   facing.forEach((x,i)=>{
+   lastKey=key;
+   rowsEl.innerHTML=facing.map((x,i)=>{
     const v=vals[x.f.code],name=plainName(d,x.f.code,x.f.label);
-    const b=document.createElement('button');b.type='button';
-    b.className='pba-facing-row';b.dataset.code=x.f.code;
-    b.dataset.lon=x.f.c[0];b.dataset.lat=x.f.c[1];
-    b.title='Fly to '+name;
-    b.style.cssText='display:flex;align-items:baseline;gap:6px;width:100%;text-align:left;'+
-     'padding:'+(facing.length>6?'2px 5px':'3px 5px')+';border:0;border-radius:6px;cursor:pointer;background:'+
-     (!nearest&&!i?(dark()?'rgba(17,141,255,.22)':'rgba(17,141,255,.12)'):'transparent')+
-     ';opacity:'+(nearest?.75:1);
-    b.innerHTML='<span style="font:'+(!nearest&&!i?'700':'600')+' 11px \'Segoe UI\';color:'+
-     (dark()?'#fafafa':'#173f5f')+';flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+
-     esc(name)+':</span>'+
-     '<span style="margin-left:auto;flex:none;font:700 11px \'Segoe UI\';color:'+
-     (dark()?'#fafafa':'#173f5f')+'">'+compact(v)+'</span>';
-    b.onclick=()=>{if(onPick)onPick(x.f)};
-    rowsEl.appendChild(b)});
+    return '<div title="'+esc(name)+'" style="display:flex;align-items:baseline;gap:6px;padding:3px 5px;border-radius:6px;'+
+     'transition:background .3s,opacity .3s;opacity:'+(i?0.85:1)+';'+
+     (i?'':'background:'+(dark()?'rgba(17,141,255,.22)':'rgba(17,141,255,.12)')+';')+'">'+
+     '<span style="font:'+(i?'600':'700')+' 11px \'Segoe UI\';color:'+(dark()?'#fafafa':'#173f5f')+
+     ';flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+esc(name)+' :</span>'+
+     '<span style="margin-left:auto;flex:none;font:700 11px \'Segoe UI\';color:'+(dark()?'#fafafa':'#173f5f')+'">'+compact(v)+'</span></div>'}).join('');
    return topCode;
   }
  };
@@ -1538,7 +1505,7 @@ function globeLabels(ctx,marks,w,h){
 function globe(el,d){
  const {ctx,size,cv,showTip,hideTip}=setup(el),vals=destMap(d);
  const max=Math.max(...Object.values(vals),1);
- let feats=[],flat=0,flatTarget=0,drag=null,panelHover=false,prog=0,spinReady=performance.now()+1800;
+ let feats=[],flat=0,flatTarget=0,drag=null,prog=0,spinReady=performance.now()+1800;
  const tb=globeTrackball();
  /* segmented Globe | Map toggle, like bklit GlobeViewToggle */
  const bar=document.createElement('div');bar.className='pba-globe-bar';
@@ -1562,8 +1529,7 @@ function globe(el,d){
   segBtns.Map.setAttribute('aria-pressed',f?'true':'false')}
  el.appendChild(bar);setView(0);
  globeResetBtn(el,()=>{tb.reset();setView(0);prog=0;hideTip()});
- const facing=d.showData===false?null:globeFacingPanel(el,d,vals,
-  f=>{setView(0);tb.flyTo(f.c[0],f.c[1])},h2=>{panelHover=h2});
+ const facing=d.showData===false?null:globeFacingPanel(el,d,vals);
  let faceCode=null;
  const legend=document.createElement('div');legend.className='pba-globe-legend';
  legend.style.cssText='position:absolute;left:10px;bottom:8px;z-index:6;display:flex;flex-wrap:wrap;align-items:center;gap:6px;max-width:calc(54% - 18px);'+
@@ -1641,12 +1607,11 @@ function globe(el,d){
   prog=Math.min(1,prog+dt/800);
   flat+=(flatTarget-flat)*Math.min(1,dt/260);
   tb.tick(t);
-  /* Auto-spin pauses only for drag, fly-to, Map view, reduced
-     motion, or hovering the facing panel (rows must hold still to
-     tap). Hovering the canvas itself must not stop it: the Designs
+  /* Auto-spin pauses only for drag, fly-to, Map view, or reduced
+     motion. Hovering the canvas itself must not stop it: the Designs
      globe read as static whenever the pointer rested on it. */
-  if(drag||panelHover||tb.animating())spinReady=t+1200;
-  if(!drag&&!panelHover&&!tb.animating()&&flat<.1&&!reduced()&&t>=spinReady)tb.spin(dt*0.003);
+  if(drag||tb.animating())spinReady=t+1200;
+  if(!drag&&!tb.animating()&&flat<.1&&!reduced()&&t>=spinReady)tb.spin(dt*0.003);
   if(nearViewport(el)){faceCode=facing?facing.update(feats,tb,flat,t):null;draw()}
   track(el,requestAnimationFrame(loop))};
  /* First frame now (sphere + graticule + legend); countries fade
@@ -1697,7 +1662,7 @@ function globeBklit(el,d){
  const thresholds=[q(.2),q(.4),q(.6),q(.8)];
  const BUCKETS=d.design==='Mono'?['#a1a1aa','#71717a','#52525b','#3f3f46','#09090b']:d.design==='Glow'?['#7dd3fc','#38bdf8','#0ea5e9','#2563eb','#7c3aed']:['#93c5fd','#60a5fa','#3b82f6','#1d4ed8','#172554'];
  const bucketOf=v=>{let i=0;while(i<4&&v>thresholds[i])i++;return i};
- let feats=[],flat=0,flatTarget=0,drag=null,panelHover=false,prog=0,spinReady=performance.now()+1800;
+ let feats=[],flat=0,flatTarget=0,drag=null,prog=0,spinReady=performance.now()+1800;
  let zoom=1,zoomTarget=1,projMode='natural',downAt=null;
  const tb=globeTrackball();
  /* segmented Globe | Map toggle, like bklit GlobeViewToggle */
@@ -1759,8 +1724,7 @@ function globeBklit(el,d){
   `<i style="width:12px;height:9px;border-radius:2px;display:inline-block;border:1px solid ${dark()?'#71717a':'#64748b'};`+
   `background:repeating-linear-gradient(45deg,${dark()?'#d4d4d8':'#475569'} 0 1.5px,${dark()?'#27272a':'#f1f5f9'} 1.5px 5px)"></i>No data (hatched)</span>`;
  el.appendChild(legend);
- const facing=d.showData===false?null:globeFacingPanel(el,d,vals,
-  f=>{setView(0);tb.flyTo(f.c[0],f.c[1]);zoomTarget=2.1},h2=>{panelHover=h2});
+ const facing=d.showData===false?null:globeFacingPanel(el,d,vals);
  let faceCode=null;
  /* hatch pattern for countries without data */
  const hatchCv=document.createElement('canvas');hatchCv.width=hatchCv.height=7;
@@ -1858,12 +1822,11 @@ function globeBklit(el,d){
   if(Math.abs(flatTarget-flat)<.002)flat=flatTarget;
   zoom+=(zoomTarget-zoom)*Math.min(1,dt/220);
   tb.tick(t);
-  /* Auto-spin pauses only for drag, fly-to, Map view, reduced
-     motion, or hovering the facing panel (rows must hold still to
-     tap). Hovering the canvas itself must not stop it: the Designs
+  /* Auto-spin pauses only for drag, fly-to, Map view, or reduced
+     motion. Hovering the canvas itself must not stop it: the Designs
      globe read as static whenever the pointer rested on it. */
-  if(drag||panelHover||tb.animating())spinReady=t+1200;
-  if(!drag&&!panelHover&&!tb.animating()&&flat<.1&&!reduced()&&t>=spinReady)tb.spin(dt*0.003);
+  if(drag||tb.animating())spinReady=t+1200;
+  if(!drag&&!tb.animating()&&flat<.1&&!reduced()&&t>=spinReady)tb.spin(dt*0.003);
   if(nearViewport(el)){faceCode=facing?facing.update(feats,tb,flat,t):null;draw(t)}
   track(el,requestAnimationFrame(loop))};
  /* First frame now (sphere + graticule + legend); countries fade
@@ -2370,10 +2333,10 @@ const RENDER={
    and maths as app/src/lib/animated.ts ANIMATED_UTILITIES. */
 const UTILITIES=[
  ['legend','Legend'],['grid','Grid'],['background','Background'],['patterns','Patterns'],
- ['dither','Dither'],['shader-reveal','Shader Reveal','New'],['reference-area','Reference Area'],
+ ['dither','Dither'],['shader-reveal','Shader Reveal'],['reference-area','Reference Area'],
  ['projection-line','Projection Line'],['band','Band'],['weekends','Weekends'],
  ['deadline','Deadline'],['trend-line','Trend Line'],['markers','Markers'],
- ['callout','Callout','New'],['tooltip','Tooltip'],['brush','Brush'],
+ ['callout','Callout'],['tooltip','Tooltip'],['brush','Brush'],
  ['x-axis','X Axis'],['y-axis','Y Axis']];
 let globalUtilities=[];
 const cleanUtils=list=>UTILITIES.map(u=>u[0]).filter(id=>(list||[]).includes(id));

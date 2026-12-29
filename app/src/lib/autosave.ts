@@ -491,6 +491,36 @@ export function slotForShow(path: string, slot: DraftSlot | null): DraftSlot {
 }
 
 /**
+ * The single registry request that writes the document on page hide.
+ * The normal auto-save is a chain (dirty check → persist slicer state
+ * → save/saveAs); started from `pagehide`, the browser kills the page
+ * before the later requests are even sent, so an Excel import/chart
+ * edited inside the debounce was gone after reload although a flush
+ * "ran". One `sendBeacon` request survives unload: the document edits
+ * are already in the backend session, so `doc.save` (file-backed
+ * PBIP/PBIX) or `doc.saveAs` into the document's own draft folder
+ * writes them whole. Slicer-state persist is the only step skipped.
+ * `null` when there is nowhere to write yet (a bare-name document
+ * whose draft folder was never allocated).
+ */
+export function flushSaveRequest(input: {
+  docId: string
+  format: string
+  path: string
+  draftDir: string | null
+}): { id: string; params: Record<string, unknown> } | null {
+  const fileBacked = /[/\\]/.test(input.path)
+  if (fileBacked && (input.format === 'pbip' || input.format === 'pbix'))
+    return { id: 'doc.save', params: { docId: input.docId, overwrite: true } }
+  if (input.draftDir)
+    return {
+      id: 'doc.saveAs',
+      params: { docId: input.docId, outDir: input.draftDir, overwrite: true },
+    }
+  return null
+}
+
+/**
  * The title-bar save state. It used to read only `saving` /
  * `saveError` / `savedAt`, so an edit sitting in the auto-save
  * debounce (or made after the last write) still showed

@@ -3683,6 +3683,8 @@ export interface ExportVisualDataOut {
   columns: string[]
   /** Data rows (without the header). */
   rows: number
+  /** Grand totals of the value fields (summarized mode). */
+  totals: VisualTotalOut[]
   /** The rows were cut at the row limit (30 000). */
   truncated: boolean
   /** Filters not applied, columns left out. */
@@ -8384,6 +8386,18 @@ export interface VisualStatusOut {
   truncated: boolean
   queryMicros: number
   renderMicros: number
+}
+
+/**
+ * Grand total of one value field, same filter context as the rows
+ * but without the grouping fields (distinct counts and averages do
+ * not total by summing grouped rows).
+ */
+export interface VisualTotalOut {
+  /** Column header (display name). */
+  name: string
+  /** The total; null when BLANK in context. */
+  value: number | null
 }
 
 /** Capability metadata for one data role on a visual type. */

@@ -41,7 +41,7 @@ test('chart tile tooltips and aria-labels are the chart name only', () => {
 test('animated chart picker is a uniform grid, geo caption contained', () => {
   const grid = /\.animated-grid \{([^}]*)\}/.exec(pane)?.[1] ?? ''
   assert.match(grid, /display: grid/)
-  assert.match(grid, /grid-template-columns: repeat\(6, minmax\(0, 1fr\)\)/, 'responsive equal columns')
+  assert.match(grid, /grid-template-columns: repeat\(5, minmax\(0, 1fr\)\)/, 'five equal columns: geo captions fit whole')
   assert.match(grid, /grid-auto-rows: 44px/, 'fixed row height')
   assert.ok(!/flex-wrap/.test(grid), 'no flex-wrap flow')
   const tile = /\.animated-tile \{([^}]*)\}/.exec(pane)?.[1] ?? ''
@@ -55,6 +55,12 @@ test('animated chart picker is a uniform grid, geo caption contained', () => {
   assert.match(caption, /max-width: 100%/)
   assert.match(caption, /text-overflow: ellipsis/)
   assert.match(caption, /white-space: nowrap/)
+  assert.match(caption, /font-size: 6\.8px/, 'caption sized to the tile, not truncated')
+  // Tooltip beside the tile (left, pane is at the right edge), never
+  // centred below it over the next row.
+  assert.match(pane, /el\.closest\('\.viz'\)/, 'tooltip anchors outside the pane, off the grid')
+  assert.match(pane, /translate\(-100%, -50%\)/)
+  assert.ok(!pane.includes("translate(-50%, 0)"), 'no below-tile tooltip')
   for (const word of ['PowerBA', 'Bklit', 'Choropleth']) {
     assert.ok(pane.includes(`<span class="geo-tile-label">${word}</span>`), `${word} caption`)
   }

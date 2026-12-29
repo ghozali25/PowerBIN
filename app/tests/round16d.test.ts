@@ -138,8 +138,56 @@ test('bklit donut legend takes the spare width and densifies by real row height'
   assert.equal(legendRowLayout(5, 185), 'compact')
   assert.equal(legendRowLayout(8, 176), 'compact')
   assert.equal(legendRowLayout(8, 170), 'dense')
+  // 10 categories on a short editor card: dense rows (18px) need
+  // 180px and scrolled at ~5 visible; micro rows (12px) fit all 10.
+  assert.equal(legendRowLayout(10, 180), 'dense')
+  assert.equal(legendRowLayout(10, 140), 'micro')
+  assert.equal(legendRowLayout(10, 120), 'micro')
+  // Many categories reserve a wider legend column (names whole).
+  assert.equal(squareLegendLayout(300, 200, true, 172).legendWidth, 166)
+  assert.ok(squareLegendLayout(300, 200, true, 172).size < squareLegendLayout(300, 200, true).size)
   const group = src('../src/bklit/bklit-group-b.tsx')
-  assert.match(group, /squareLegendLayout\(w, h, Boolean\(legend\)\)/)
+  assert.match(group, /squareLegendLayout\(w, h, Boolean\(legend\), \(legendCount \?\? 0\) >= 6 \? 172 : 136\)/)
   assert.match(group, /legendRowLayout\(legendCount \?\? 0, h\)/)
   assert.match(group, /scrollbarGutter: "stable"/)
+})
+
+test('pie legend lists 10/10 and the centre total survives a short card', () => {
+  const group = src('../src/bklit/bklit-group-b.tsx')
+  // Micro density exists and bottom legend is a two-column grid, so
+  // the narrow-card band holds rows of two instead of 5 of 10.
+  assert.match(group, /layout === "micro"/)
+  assert.match(group, /!grid !grid-cols-2/)
+  assert.match(group, /Math\.ceil\(\(legendCount \?\? 6\) \/ 2\)/)
+  // Centre hole floor keeps the total readable when the legend
+  // shrinks the square.
+  assert.match(group, /Math\.max\(size \* hole, Math\.min\(38, size \* 0\.38\)\)/)
+  assert.match(group, /<PieCenter[^>]*valueClassName=/)
+})
+
+test('sankey labels and tooltip are chart-label sized, not oversized', () => {
+  const group = src('../src/bklit/bklit-group-b.tsx')
+  assert.equal((group.match(/labelFontSize=\{11\}/g) ?? []).length, 2, 'real + demo sankey labels at 11px')
+  assert.match(group, /function SankeyTip/)
+  assert.match(group, /panelStyle=\{sankeyPanelStyle\}/)
+  assert.match(group, /const sankeyPanelStyle = \{ minWidth: 0 \}/)
+  assert.ok(!group.includes('<TooltipContent'), 'no text-sm upstream tooltip body in sankey')
+  const node = src('../src/bklit/bklit-src/charts/sankey/sankey-node.tsx')
+  assert.match(node, /labelFontSize = 13/, 'upstream default unchanged')
+})
+
+test('SVG pie fallback legend lists 10/10 on a short editor card', () => {
+  const csv = 'Cat,Sales\n' + Array.from({ length: 10 }, (_, i) => `Category${i + 1},${100 - i * 7}`).join('\n')
+  for (const [w, h] of [[300, 180], [360, 220]] as const) {
+    const svg = renderAnimated('pie', chartData(csv), { width: w, height: h, title: 'Share', design: 'Donut' })
+    assert.equal((svg.match(/data-legend-index/g) ?? []).length, 10, `all legend entries at ${w}x${h}`)
+    assert.ok(!/\+\d+ more/.test(svg), `no hidden legend entries at ${w}x${h}`)
+    assert.match(svg, /class="pie-center"[^>]*>(<title>[^<]+<\/title>)?685</, `centre total at ${w}x${h}`)
+  }
+})
+
+test('pie/ring stay bklit islands on short view cards (centre kept)', () => {
+  const av = src('../src/components/AnimatedVisual.svelte')
+  assert.match(av, /\['pie', 'ring'\]\.includes\(chartId\) && renderH < 110/)
+  assert.match(av, /\['funnel', 'radar', 'radial'\]\.includes\(chartId\) && renderH < 170/)
 })

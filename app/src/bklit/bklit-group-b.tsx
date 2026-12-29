@@ -33,7 +33,6 @@ import { arcPath as sunArcPath, buildArcs, transitionGeometry } from "./bklit-sr
 import { useSunburstHover, useSunburstStable } from "./bklit-src/charts/sunburst-context";
 import { SankeyChart, SankeyLink, SankeyNode, SankeyTooltip } from "./bklit-src/charts/sankey";
 import { useSankeyLayout } from "./bklit-src/charts/sankey/sankey-context";
-import { TooltipContent } from "./bklit-src/charts/tooltip/tooltip-content";
 import { ChartStatFlow } from "./bklit-src/charts/chart-stat-flow";
 import { Legend } from "./bklit-src/charts/legend/legend";
 import { LegendItem } from "./bklit-src/charts/legend/legend-item";
@@ -133,8 +132,9 @@ function Measure({ children }: { children: (w: number, h: number) => React.React
  * BEFORE sizing the chart so rows are never clipped. Narrow card
  * (measured width < 480): legend moves below the chart and wraps, the
  * chart shrinks to the remaining height. */
+type LegendLayout = "side" | "bottom" | "compact" | "dense" | "micro";
 function SquareLegend({ legend, legendCount, onMouseLeave, children }: {
-  legend?: React.ReactNode | ((layout: "side" | "bottom" | "compact" | "dense") => React.ReactNode);
+  legend?: React.ReactNode | ((layout: LegendLayout) => React.ReactNode);
   legendCount?: number;
   /** Leaving chart + legend as one unit clears the shared hover. */
   onMouseLeave?: () => void;
@@ -144,7 +144,12 @@ function SquareLegend({ legend, legendCount, onMouseLeave, children }: {
     <Measure>
       {(w, h) => {
         if (legend && w < 240) {
-          const legendH = Math.min(Math.round(h * 0.42), 132, Math.ceil((legendCount ?? 6) / 2) * 21 + 10);
+          /* Bottom legend is a real two-column grid (SideLegend), so
+             its height is rows of two: dense 16px rows once there are
+             more than 6 entries. The old flex-wrap flow put one entry
+             per row and the capped band showed 5 of 10 categories. */
+          const rows = Math.ceil((legendCount ?? 6) / 2);
+          const legendH = Math.min(Math.round(h * 0.46), 132, rows * ((legendCount ?? 6) > 6 ? 16 : 24) + 4);
           // No 80px floor: square + gap + legend must fit the card
           // height, or justify-center crops the donut top/bottom.
           const size = Math.max(40, Math.min(w, h - legendH - 6));
@@ -160,7 +165,11 @@ function SquareLegend({ legend, legendCount, onMouseLeave, children }: {
         /* The legend takes the width the height-bound square does not
          * use (squareLegendLayout): a fixed narrow column squeezed
          * compact labels against their value/share on wide cards. */
-        const { size, legendWidth: legendW } = squareLegendLayout(w, h, Boolean(legend));
+        /* Many categories: reserve a wider legend column so compact rows
+         * keep the category name whole beside value + share instead of
+         * truncating it to two letters; the square shrinks, the centre
+         * hole floor keeps the total readable. */
+        const { size, legendWidth: legendW } = squareLegendLayout(w, h, Boolean(legend), (legendCount ?? 0) >= 6 ? 172 : 136);
         return (
           <div onMouseLeave={onMouseLeave} style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6, width: "100%", height: "100%" }}>
             <div style={{ width: size, height: size, flexShrink: 0 }}>{children(size)}</div>
@@ -188,21 +197,24 @@ function SideLegend({ items, progress, hoveredIndex, onHoverChange, format, layo
   hoveredIndex?: number | null;
   onHoverChange?: (index: number | null) => void;
   format?: (value: number) => string;
-  layout?: "side" | "bottom" | "compact" | "dense";
+  layout?: LegendLayout;
 }) {
   const bottom = layout === "bottom";
-  const dense = layout === "dense";
-  const compactRow = bottom || layout === "compact" || dense;
+  const micro = layout === "micro";
+  /* Bottom band with many entries densifies like the side column,
+     or its two-column rows overflow the reserved band. */
+  const dense = layout === "dense" || (bottom && items.length > 6);
+  const compactRow = bottom || layout === "compact" || dense || micro;
   return (
     <Legend items={items as any} hoveredIndex={hoveredIndex} onHoverChange={onHoverChange}
-      className={bottom ? "!flex-row !flex-wrap justify-center gap-x-3 gap-y-1" : "!gap-0.5"}>
-      <LegendItem className={dense ? "!px-1 !py-0" : "!px-1.5 !py-0.5"}>
+      className={bottom ? "!grid !grid-cols-2 gap-x-2 !gap-y-0" : micro ? "!gap-0" : "!gap-0.5"}>
+      <LegendItem className={`${micro || dense ? "!px-1 !py-0" : "!px-1.5 !py-0.5"}${bottom ? " min-w-0" : ""}`}>
         {/* One compact line per row: marker + label + value + share. */}
         {compactRow ? (
           <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
-            <LegendMarker className="h-2.5 w-2.5 shrink-0" />
-            <LegendLabel className={dense ? "min-w-0 flex-1 truncate text-[11px] font-medium leading-4" : "min-w-0 flex-1 truncate text-xs font-medium"} />
-            <LegendValue className={dense ? "shrink-0 text-[10px] tabular-nums leading-4" : "shrink-0 text-[11px] tabular-nums"} formatValue={format ?? compact} showPercentage
+            <LegendMarker className={micro ? "h-2 w-2 shrink-0" : "h-2.5 w-2.5 shrink-0"} />
+            <LegendLabel className={micro ? "min-w-0 flex-1 truncate text-[10px] font-medium leading-3" : dense ? "min-w-0 flex-1 truncate text-[11px] font-medium leading-4" : "min-w-0 flex-1 truncate text-xs font-medium"} />
+            <LegendValue className={micro ? "shrink-0 text-[9px] tabular-nums leading-3" : dense ? "shrink-0 text-[10px] tabular-nums leading-4" : "shrink-0 text-[11px] tabular-nums"} formatValue={format ?? compact} showPercentage
               formatPercentage={(pct: number) => `${pct.toFixed(1)}%`} />
           </div>
         ) : (
@@ -284,7 +296,7 @@ function Pie({ d, design }: { d: Data; design: string }) {
   };
   const showLegend = Boolean(realRows) || design === "Labels";
   const legend = showLegend
-    ? (layout: "side" | "bottom" | "compact" | "dense") => (
+    ? (layout: LegendLayout) => (
         <SideLegend layout={layout} items={data.map((x) => ({ ...x, maxValue: total }))}
           hoveredIndex={hover} onHoverChange={setHover} format={fmt} />
       )
@@ -300,7 +312,11 @@ function Pie({ d, design }: { d: Data; design: string }) {
           <PieChart
             data={data as any}
             size={size}
-            innerRadius={size * hole}
+            /* Centre hole floor: on a short card the legend shrinks the
+               square and a proportional hole left no room for the
+               centre total (it vanished). Keep >=38px radius when the
+               square can spare it. */
+            innerRadius={hole > 0 ? Math.max(size * hole, Math.min(38, size * 0.38)) : 0}
             /* Exploded: upstream has no static explode offset; a wide padAngle
                + corner radius separates every slice, hover translate pops it. */
             padAngle={design === "Exploded" ? 0.045 : 0.012}
@@ -324,7 +340,9 @@ function Pie({ d, design }: { d: Data; design: string }) {
               />
             ))}
             {hole > 0 ? (
-              <PieCenter defaultLabel={d.series?.[0] || "Total"} prefix="" formatOptions={{ notation: "compact", maximumFractionDigits: 1 } as any} />
+              <PieCenter defaultLabel={d.series?.[0] || "Total"} prefix="" formatOptions={{ notation: "compact", maximumFractionDigits: 1 } as any}
+                valueClassName="font-bold tabular-nums leading-none text-[clamp(0.7rem,20cqw,1.6rem)]"
+                labelClassName="max-w-full truncate leading-tight text-[clamp(0.55rem,8cqw,0.75rem)]" />
             ) : null}
             {selSlices.length ? <PieSelection selected={selSlices} /> : null}
           </PieChart>
@@ -844,7 +862,7 @@ function SunburstReal({ d, design }: { d: Data; design: string }) {
   const centre = centreDisplay(d, 0, centreValue);
   const share = hoverMeta ? (hoverMeta.weight / real.weightTotal) * 100 : null;
   const legendArcOfGroup = groups.map((_, gi) => meta.findIndex((m) => m.group === gi && m.depth === 1));
-  const legend = (layout: "side" | "bottom" | "compact" | "dense") => (
+  const legend = (layout: LegendLayout) => (
     <SideLegend layout={layout}
       items={groups.map((g, gi) => ({ label: g.name, value: g.value, maxValue: real.weightTotal, color: colCycle(gi) }))}
       hoveredIndex={hoverMeta ? hoverMeta.group : null}
@@ -912,6 +930,28 @@ function SunburstReal({ d, design }: { d: Data; design: string }) {
 }
 
 /* --------------------------------------------------------- Sankey (real) */
+/** Compact sankey tooltip body: the upstream TooltipContent (text-sm,
+ * 14px padding, 160px panel floor) covered most of a small editor
+ * card. Same information at chart-label size. */
+function SankeyTip({ title, rows }: { title: string; rows: { color: string; label: string; value: string }[] }) {
+  return (
+    <div style={{ padding: "7px 10px 8px", maxWidth: 220 }}>
+      <div style={{ fontSize: 12, fontWeight: 600, lineHeight: 1.3, overflowWrap: "anywhere" }}>{title}</div>
+      <div style={{ marginTop: 4, display: "grid", gap: 2 }}>
+        {rows.map((r) => (
+          <div key={r.label} style={{ display: "flex", alignItems: "center", gap: 12, fontSize: 11, lineHeight: 1.35 }}>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+              <span style={{ width: 7, height: 7, borderRadius: 999, background: r.color, flexShrink: 0 }} />
+              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", opacity: 0.75 }}>{r.label}</span>
+            </span>
+            <span style={{ marginLeft: "auto", fontWeight: 600, fontVariantNumeric: "tabular-nums" }}>{r.value}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+const sankeyPanelStyle = { minWidth: 0 } as const;
 /** Selected flow outline: the two long edges of the flow band itself. */
 function SankeySelection({ selected }: { selected: number[] }) {
   const { links } = useSankeyLayout();
@@ -991,8 +1031,8 @@ function SankeyReal({ d, design }: { d: Data; design: string }) {
   return (
     <Measure>
       {(w, h) => {
-        const side = Math.round(Math.max(48, Math.min(150, Math.max(64, w * 0.22), (w - 150) / 2)));
-        const chars = Math.max(6, Math.floor((side - 16) / 6.8));
+        const side = Math.round(Math.max(48, Math.min(124, Math.max(64, w * 0.2), (w - 140) / 2)));
+        const chars = Math.max(6, Math.floor((side - 16) / 5.9));
         /* Upstream keys nodes by name: zero-width suffixes keep truncated
          * duplicates distinct without changing the visible label. */
         const seenNames = new Map<string, number>();
@@ -1004,9 +1044,11 @@ function SankeyReal({ d, design }: { d: Data; design: string }) {
         });
         const innerH = Math.max(20, h - 20);
         const nodePadding = Math.round(Math.min(18, Math.max(2, (innerH * 0.25) / Math.max(1, maxSide - 1))));
-        /* Labels only when a node slot can hold a 13px line; denser data
-           names itself in the hover tooltip instead of overlapping. */
-        const showLabels = innerH / maxSide >= 13;
+        /* Labels only when a node slot can hold an 11px line; denser
+           data names itself in the hover tooltip instead of
+           overlapping. 11px matches the other chart labels; the
+           upstream 13px read oversized on editor cards. */
+        const showLabels = innerH / maxSide >= 12;
         return (
           <div style={{
             width: "100%", height: "100%",
@@ -1027,18 +1069,19 @@ function SankeyReal({ d, design }: { d: Data; design: string }) {
                 getNodeColor={nodeColor}
               />
               <SankeyNode lineCap={design === "Straight" ? 0 : 4} getNodeColor={nodeColor}
-                showLabels={showLabels} showValueLabels={false} fadedOpacity={0.35} />
+                showLabels={showLabels} showValueLabels={false} fadedOpacity={0.35} labelFontSize={11} />
               {selectedLinks.length ? <SankeySelection selected={selectedLinks} /> : null}
               <SankeyTooltip
+                panelStyle={sankeyPanelStyle}
                 formatValue={(v: number) => fmtShort(d, 0, v)}
                 nodeContent={({ node }: any) => (
-                  <TooltipContent title={node.full ?? node.name} rows={[
+                  <SankeyTip title={node.full ?? node.name} rows={[
                     { color: node.color ?? "var(--chart-1)", label: seriesName, value: fmtReal(d, 0, node.signedTotal ?? node.value ?? 0) },
                     { color: node.color ?? "var(--chart-1)", label: "Share", value: `${(((node.weight ?? 0) / real.weightTotal) * 100).toFixed(1)}%` },
                   ]} />
                 )}
                 linkContent={({ link }: any) => (
-                  <TooltipContent title={`${link.fromFull} → ${link.toFull}`} rows={[
+                  <SankeyTip title={`${link.fromFull} → ${link.toFull}`} rows={[
                     { color: "var(--chart-1)", label: seriesName, value: fmtReal(d, 0, link.signedValue ?? link.value) },
                     { color: "var(--chart-1)", label: "Share", value: `${((link.share ?? 0) * 100).toFixed(1)}%` },
                   ]} />
@@ -1240,10 +1283,10 @@ function Sankey({ d, design }: { d: Data; design: string }) {
     <Measure>
       {(w, h) => {
         /* Side margins sized to the card: fixed 150+150 squeezed the flow
-           into a narrow strip in the middle. Labels (13px) are truncated
+           into a narrow strip in the middle. Labels (11px) are truncated
            to the margin they actually get, the rest is flow width. */
-        const side = Math.round(Math.min(132, Math.max(84, w * 0.2)));
-        const chars = Math.max(8, Math.floor((side - 16) / 6.8));
+        const side = Math.round(Math.min(116, Math.max(76, w * 0.19)));
+        const chars = Math.max(8, Math.floor((side - 16) / 5.9));
         const nodes = [
           ...cats.map(([label]) => ({ name: trunc(label, chars), category: "source" as const })),
           ...dests.map(([code]) => ({ name: trunc(destLabel(d, code), chars), category: "outcome" as const })),
@@ -1269,8 +1312,15 @@ function Sankey({ d, design }: { d: Data; design: string }) {
               strokeOpacity={design === "Glow" ? 0.85 : design === "Mono" ? 0.4 : 0.6}
               getNodeColor={nodeColor}
             />
-            <SankeyNode lineCap={design === "Straight" ? 0 : 4} getNodeColor={nodeColor} showValueLabels={false} />
-            <SankeyTooltip formatValue={compact} />
+            <SankeyNode lineCap={design === "Straight" ? 0 : 4} getNodeColor={nodeColor} showValueLabels={false} labelFontSize={11} />
+            <SankeyTooltip panelStyle={sankeyPanelStyle} formatValue={compact}
+              nodeContent={({ node }: any) => (
+                <SankeyTip title={node.name} rows={[{ color: "var(--chart-1)", label: "Value", value: compact(node.value ?? 0) }]} />
+              )}
+              linkContent={({ link }: any) => (
+                <SankeyTip title={`${link.source?.name ?? ""} → ${link.target?.name ?? ""}`}
+                  rows={[{ color: "var(--chart-1)", label: "Flow", value: compact(link.value ?? 0) }]} />
+              )} />
           </SankeyChart>
         </div>
         );

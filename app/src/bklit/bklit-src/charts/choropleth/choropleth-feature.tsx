@@ -354,7 +354,9 @@ export const ChoroplethFeature = memo(function ChoroplethFeature({
   );
 
   const layerProps = {
-    baseOpacity: 0.85,
+    // Full opacity: 0.85 over the pale ocean washed every bucket
+    // toward the no-data land until data countries barely read.
+    baseOpacity: 1,
     onFeatureClick: handleFeatureClick,
     dimOpacity: fadedOpacity,
     hoveredIndex: hoveredFeatureIndex,

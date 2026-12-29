@@ -560,19 +560,14 @@ export function GlobeLabels({ entries }: { entries: GlobeLabelEntry[] }) {
       };
     });
     // Keep labels off the chrome: Globe/Map toggle top-left, zoom
-    // top-right, facing chip/panel bottom-right, and (on roomy
-    // tiles, where it overlays instead of sitting in a strip
-    // below) the legend bottom-left.
-    // Facing zone matches the chrome layout: the open panel on
-    // roomy cards (labels used to slide under it — only the chip
-    // strip was reserved), the chip on small cards.
+    // top-right, the passive facing panel bottom-right, and (on
+    // roomy tiles, where it overlays instead of sitting in a
+    // strip below) the legend bottom-left. The facing zone
+    // matches the chrome layout the panel itself uses.
     const chrome = globeChromeLayout(width, height);
-    const facingBox = chrome.mode === "panel"
-      ? { x: width - chrome.panelWidth - 8, y: height - chrome.panelMaxHeight - 8,
-          w: chrome.panelWidth + 8, h: chrome.panelMaxHeight + 8 }
-      // Chip caps at 62% of the width (bklit-group-c).
-      : { x: width - Math.min(196, width * 0.62 + 8), y: height - 38,
-          w: Math.min(196, width * 0.62 + 8), h: 38 };
+    const facingBox = { x: width - chrome.panelWidth - 8,
+      y: height - chrome.panelMaxHeight - 8,
+      w: chrome.panelWidth + 8, h: chrome.panelMaxHeight + 8 };
     const reserved = [
       { x: 0, y: 0, w: 122, h: 42 },
       { x: width - 98, y: 0, w: 98, h: 42 },

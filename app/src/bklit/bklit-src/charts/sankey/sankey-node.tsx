@@ -40,6 +40,8 @@ export interface SankeyNodeProps {
    * - "vertical": labels rotate 90° and read along the node edge.
    */
   labelOrientation?: SankeyLabelOrientation;
+  /** Node name label size in px. Default: 13 (upstream). */
+  labelFontSize?: number;
   /** Custom node color function */
   getNodeColor?: (
     node: SankeyNodeType<SankeyNodeDatum, SankeyLinkDatum>,
@@ -168,6 +170,7 @@ interface AnimatedNodeProps {
   showLabels: boolean;
   showValueLabels: boolean;
   labelOrientation: SankeyLabelOrientation;
+  labelFontSize: number;
 }
 
 function NodeLabel({
@@ -175,12 +178,14 @@ function NodeLabel({
   opacity,
   transition,
   className,
+  fontSize,
   children,
 }: {
   layout: NodeLabelLayout;
   opacity: number;
   transition: Transition;
   className: string;
+  fontSize?: number;
   children: ReactNode;
 }) {
   return (
@@ -202,6 +207,7 @@ function NodeLabel({
       <text
         className={className}
         dy={layout.dy}
+        style={fontSize ? { fontSize } : undefined}
         textAnchor={layout.textAnchor}
         x={layout.textLocalX}
       >
@@ -231,6 +237,7 @@ function AnimatedNode({
   showLabels,
   showValueLabels,
   labelOrientation,
+  labelFontSize,
 }: AnimatedNodeProps) {
   const { enterTransition, revealEpoch } = useSankeyLayout();
 
@@ -281,6 +288,7 @@ function AnimatedNode({
         <>
           <NodeLabel
             className="fill-foreground font-medium text-[13px]"
+            fontSize={labelFontSize}
             key={`name-${index}-${revealEpoch}`}
             layout={labelLayouts.name}
             opacity={nameOpacity}
@@ -312,6 +320,7 @@ export function SankeyNode({
   showLabels = true,
   showValueLabels = true,
   labelOrientation = "horizontal",
+  labelFontSize = 13,
   getNodeColor: getNodeColorProp,
 }: SankeyNodeProps) {
   const {
@@ -438,6 +447,7 @@ export function SankeyNode({
             isFaded={isFaded}
             isLeftSide={isLeftSide}
             key={`node-${node.name}`}
+            labelFontSize={labelFontSize}
             labelOrientation={labelOrientation}
             name={node.name}
             onMouseEnter={handleMouseEnter}

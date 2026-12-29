@@ -4,7 +4,12 @@
 //! Summarized ([`QueryEnv::summarized_data`]): the visual's fields (the
 //! shown drill levels, with its sort, filters, drill path and the page's
 //! slicers and cross-filter) queried as a table visual
-//! ([`data_table_visual`]); totals are not included.
+//! ([`data_table_visual`]). The CSV rows carry no total row; the grand
+//! total of each value field (same filter context, grouping dropped)
+//! rides along in [`VisualTable::totals`], because a non-additive
+//! measure (distinct count, average) cannot be totalled by summing
+//! its grouped rows — the map header summed per-country distinct
+//! invoices to 826 beside a KPI card reading the true 640.
 //!
 //! Underlying ([`QueryEnv::underlying_data`]): the rows of the visual's base
 //! table that are visible in its filter context. The base table is the
@@ -20,8 +25,9 @@
 //! treat it as its source visual ([`source_name`]).
 
 use pbi_dax::VirtualTable;
+use pbi_engine::Value;
 use pbi_model::{
-    FieldExpr, Model, Page, Projection, Report, Visual, dax_column_ref, dax_table_ref,
+    FieldExpr, Model, Page, Projection, Report, SummarizeBy, Visual, dax_column_ref, dax_table_ref,
 };
 use serde::Serialize;
 
@@ -74,6 +80,17 @@ pub fn data_table_visual(visual: &Visual) -> Visual {
     table
 }
 
+/// Grand total of one value field of a visual, evaluated in the
+/// visual's filter context without its grouping fields.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VisualTotal {
+    /// Column header (display name), matching a summarized header.
+    pub name: String,
+    /// The total; `None` when the measure is BLANK in context.
+    pub value: Option<f64>,
+}
+
 /// A visual's data as rows.
 #[derive(Debug, Clone, PartialEq, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -82,10 +99,30 @@ pub struct VisualTable {
     pub headers: Vec<String>,
     /// Rows, one cell per header.
     pub rows: Vec<Vec<CellValue>>,
+    /// Grand totals of the value fields (empty when the visual has
+    /// no grouping to drop, or the totals query failed).
+    pub totals: Vec<VisualTotal>,
     /// Rows were cut at the query limits.
     pub truncated: bool,
     /// Filters not applied, columns dropped.
     pub warnings: Vec<String>,
+}
+
+/// Roles whose plain column is a value, not a grouping dimension.
+fn value_role(role: &str) -> bool {
+    matches!(
+        role,
+        "Values"
+            | "Y"
+            | "Y2"
+            | "Value"
+            | "Size"
+            | "Indicator"
+            | "Goal"
+            | "Data"
+            | "Tooltips"
+            | "Tooltip"
+    )
 }
 
 impl QueryEnv {
@@ -104,7 +141,8 @@ impl QueryEnv {
         let drilled = drill::drilled_visual(visual, state);
         let (filter, _) = self.page_filter_context(report, page, &drilled, state);
         let expanded = super::field_param::expand(self, &drilled, &filter, limits);
-        let table = data_table_visual(expanded.as_ref().map_or(&*drilled, |(v, _)| v));
+        let source = expanded.as_ref().map_or(&*drilled, |(v, _)| v);
+        let table = data_table_visual(source);
         let dv = self.query_visual(report, page, &table, state, limits)?;
         let mut out = VisualTable {
             truncated: dv.truncated,
@@ -130,7 +168,70 @@ impl QueryEnv {
                 .collect();
             out.rows.clone_from(&data.rows);
         }
+        out.totals = self.visual_totals(report, page, source, state, limits);
         Ok(out)
+    }
+
+    /// Grand totals of `visual`'s value fields: the same visual with
+    /// every grouping projection dropped, queried in the same filter
+    /// context, so a distinct-count / average measure totals exactly
+    /// as a KPI card over the same fields reads. Empty when nothing
+    /// groups (a card already is its total) or on any query error —
+    /// totals decorate the summarized rows, never fail them.
+    fn visual_totals(
+        &self,
+        report: &Report,
+        page: &Page,
+        visual: &Visual,
+        state: &InteractionState,
+        limits: &QueryLimits,
+    ) -> Vec<VisualTotal> {
+        let is_value = |p: &Projection| match &p.field {
+            FieldExpr::Measure { .. } | FieldExpr::Aggregation { .. } => true,
+            FieldExpr::Column { entity, property } if value_role(&p.role) => self
+                .model
+                .table(entity)
+                .and_then(|t| t.column(property))
+                .is_some_and(|c| match &c.summarize_by {
+                    Some(SummarizeBy::None) => false,
+                    Some(SummarizeBy::Default) | None => c.data_type.is_numeric(),
+                    Some(_) => true,
+                }),
+            _ => false,
+        };
+        let mut totals_visual = visual.clone();
+        let before = totals_visual.projections.len();
+        totals_visual.projections.retain(is_value);
+        if totals_visual.projections.is_empty() || totals_visual.projections.len() == before {
+            return Vec::new();
+        }
+        // The sort may name a dropped grouping field.
+        totals_visual.sort.clear();
+        let table = data_table_visual(&totals_visual);
+        let Ok(dv) = self.query_visual(report, page, &table, state, limits) else {
+            return Vec::new();
+        };
+        let Some(data) = &dv.table else {
+            return Vec::new();
+        };
+        let Some(row) = data.rows.first() else {
+            return Vec::new();
+        };
+        data.columns
+            .iter()
+            .zip(row)
+            .filter_map(|(&mi, cell)| {
+                let name = dv.meta(mi)?.display_name.clone();
+                let value = match &cell.raw {
+                    Value::Integer(v) => Some(*v as f64),
+                    Value::Double(v) => Some(*v),
+                    Value::Decimal(v) => Some(*v as f64 / 10_000.0),
+                    Value::Blank => None,
+                    _ => return None,
+                };
+                Some(VisualTotal { name, value })
+            })
+            .collect()
     }
 
     /// The underlying rows of `visual` (see the module docs).

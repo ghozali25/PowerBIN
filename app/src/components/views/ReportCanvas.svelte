@@ -6,7 +6,7 @@
   import * as backend from '../../lib/backend'
   import type { CanvasAction, FilterSpec, PageDto, RenderedPage, ReportDto, TooltipLine, TooltipPage, VisualDto } from '../../lib/backend'
   import type { CanvasInteractionOut } from '../../lib/ops'
-  import { contains, dropdownIntentAfterClick, dropdownsToReopen, parseHit, sanitizeSvg, scrollableAt, shouldReopenDropdown, wheelPixels, type Hit } from '../../lib/canvas'
+  import { contains, dataPointHitAt, dropdownIntentAfterClick, dropdownsToReopen, parseHit, sanitizeSvg, scrollableAt, shouldReopenDropdown, wheelPixels, type Hit } from '../../lib/canvas'
   import { DRILL_COMMANDS, canDrill, drillMenu, drillthroughMenu } from '../../lib/drillthrough'
   import type { DrillActionParam } from '../../lib/ops'
   import type { IconName } from '../../lib/icons'
@@ -528,7 +528,19 @@
     const target = event.target as Element | null
     const el = target?.closest?.('[data-hit]')
     if (!el || !pageEl?.contains(el)) return null
-    return parseHit(el.getAttribute('data-hit') ?? '')
+    const hit = parseHit(el.getAttribute('data-hit') ?? '')
+    // A datum's data/axis label is painted in the visual's hit group,
+    // above the bar/slice: clicking the label resolved to `visual`
+    // and only selected the visual instead of cross-filtering. The
+    // datum box under the pointer is the hit the user meant.
+    if (hit?.kind === 'visual' && event instanceof MouseEvent && pageEl) {
+      const candidates = [...pageEl.querySelectorAll('[data-hit*="|dataPoint|"]')].map((n) => ({
+        id: n.getAttribute('data-hit') ?? '',
+        rect: n.getBoundingClientRect(),
+      }))
+      return dataPointHitAt(candidates, hit.visual, event.clientX, event.clientY) ?? hit
+    }
+    return hit
   }
 
   const inOverlay = (event: Event) => !!(event.target as Element | null)?.closest?.('.overlay-layer')
@@ -1430,6 +1442,17 @@
             style:width={px(info.rect.width)}
             style:height={px(info.rect.height)}
           >
+            <!-- Render at page units and scale by zoom, like the fidelity
+                 SVG: at Fit the layer box is zoom-shrunk, and an island
+                 measuring that box laid out with fixed-px title/axis
+                 margins in a 60%-height card — a wide-short chart (Total
+                 Revenue) crushed to a 30px plot with stacked axis labels. -->
+            <div
+              class="animated-scale"
+              style:width="{info.rect.width}px"
+              style:height="{info.rect.height}px"
+              style:transform="scale({zoom})"
+            >
             {#key replaySeq[info.name] ?? 0}
             <AnimatedVisual
               reportId={report.id}
@@ -1450,6 +1473,7 @@
               sortChanged={info.sortChanged ?? false}
             />
             {/key}
+            </div>
           </div>
         {/if}
       {/each}
@@ -1809,6 +1833,15 @@
   .animated-layer {
     position: absolute;
     pointer-events: none;
+  }
+
+  /* Page-unit box scaled by zoom (see the markup): the island measures
+     the unscaled visual, fonts and margins scale with the page. */
+  .animated-scale {
+    position: absolute;
+    left: 0;
+    top: 0;
+    transform-origin: 0 0;
   }
 
   /* Popups overflow the page; only the popup itself takes pointer events. */

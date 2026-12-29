@@ -84,17 +84,22 @@
   // and this fixed tooltip is portalled to <body> like the chart
   // point-tip, so pane overflow cannot clip it. No title= on tiles:
   // native + custom would be two tooltips again.
-  let tileTip = $state<{ text: string; x: number; y: number; below: boolean } | null>(null)
+  let tileTip = $state<{ text: string; x: number; y: number; side: 'left' | 'right' } | null>(null)
   function showTileTip(el: HTMLElement) {
     const text = el.dataset.tip
     if (!text) return
     const r = el.getBoundingClientRect()
-    const below = r.bottom + 44 < window.innerHeight
+    // Outside the pane, never over the grid: a tooltip under or
+    // beside the tile covered neighbouring tiles and their geo
+    // captions. Anchor at the pane edge (the pane sits at the right,
+    // so open to the left unless there is no room there).
+    const pane = el.closest('.viz')?.getBoundingClientRect()
+    const side = (pane?.left ?? r.left) > 190 ? 'left' : 'right'
     tileTip = {
       text,
-      x: Math.min(Math.max(r.left + r.width / 2, 72), window.innerWidth - 72),
-      y: below ? r.bottom + 6 : r.top - 6,
-      below,
+      x: side === 'left' ? (pane?.left ?? r.left) - 8 : (pane?.right ?? r.right) + 8,
+      y: Math.min(Math.max(r.top + r.height / 2, 18), window.innerHeight - 18),
+      side,
     }
   }
   function tileTipOver(e: PointerEvent | FocusEvent) {
@@ -711,7 +716,7 @@
     </div>
   {/if}
   {#if tileTip}
-    <div class="tile-tip" aria-hidden="true" use:portal style:left={`${tileTip.x}px`} style:top={`${tileTip.y}px`} style:transform={tileTip.below ? 'translate(-50%, 0)' : 'translate(-50%, -100%)'}>{tileTip.text}</div>
+    <div class="tile-tip" aria-hidden="true" use:portal style:left={`${tileTip.x}px`} style:top={`${tileTip.y}px`} style:transform={tileTip.side === 'left' ? 'translate(-100%, -50%)' : 'translate(0, -50%)'}>{tileTip.text}</div>
   {/if}
 </div>
 
@@ -791,13 +796,15 @@
     margin: 6px 0 4px;
     font-size: 12px;
   }
-  /* One uniform grid for every chart/effect tile: same columns as
-     the gallery above, fixed row height, tiles stretch to their
-     cell. The old flex-wrap flow let the wide geo tiles (88x54)
-     push every following tile out of line. */
+  /* One uniform grid for every chart/effect tile: fixed row height,
+     tiles stretch to their cell. Five columns (the gallery above
+     keeps six): at six, a tile is ~33px and the geo captions
+     truncated to "Chor..." / "Pow..."; at five a tile is ~42px and
+     "Choropleth" fits whole. The old flex-wrap flow let the wide
+     geo tiles (88x54) push every following tile out of line. */
   .animated-grid {
     display: grid;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     grid-auto-rows: 44px;
     gap: 4px;
   }
@@ -824,7 +831,8 @@
   .geo-tile-label {
     max-width: 100%;
     overflow: hidden;
-    font-size: 9px;
+    font-size: 6.8px;
+    letter-spacing: -0.01em;
     line-height: 1.1;
     text-align: center;
     text-overflow: ellipsis;
@@ -870,14 +878,14 @@
   .tile-tip {
     position: fixed;
     z-index: 120;
-    max-width: 240px;
-    padding: 4px 8px;
+    max-width: 200px;
+    padding: 3px 8px;
     border-radius: 6px;
     background: rgb(15 23 42 / 0.94);
     color: #f8fafc;
-    font-size: 12px;
+    font-size: 11.5px;
     line-height: 1.35;
-    text-align: center;
+    white-space: nowrap;
     pointer-events: none;
     box-shadow: 0 8px 24px rgb(15 23 42 / 0.3);
   }

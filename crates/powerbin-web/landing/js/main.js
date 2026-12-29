@@ -35,13 +35,18 @@
       return `<tr>
         <td><a href="/d/${esc(d.slug)}"><strong>${esc(d.title)}</strong></a></td>
         <td>${esc(d.source || '—')}</td>
-        <td class="dash-url-cell"><a class="dash-url" href="/d/${esc(d.slug)}">${esc(url)}</a> <button type="button" class="dash-act" data-copy="${esc(url)}" title="Copy URL" aria-label="Copy URL for ${esc(d.title)}">Copy</button> <span class="copy-status" role="status" aria-live="polite"></span></td>
+        <td class="dash-url-cell"><a class="dash-url" href="/d/${esc(d.slug)}">${esc(url)}</a> <button type="button" class="dash-act dash-ghost" data-copy="${esc(url)}" title="Copy URL" aria-label="Copy URL for ${esc(d.title)}">Copy</button> <span class="copy-status" role="status" aria-live="polite"></span></td>
         <td>${esc((d.updated || '').slice(0, 10) || '—')}</td>
         <td class="dash-actions">
-          <a class="dash-act" href="/d/${esc(d.slug)}" title="Open" aria-label="Open ${esc(d.title)}">↗</a>
-          ${sample ? '' : `<button type="button" class="dash-act" data-rename="${esc(d.slug)}" data-title="${esc(d.title)}" title="Rename" aria-label="Rename ${esc(d.title)}">T</button>
-          <a class="dash-act" href="/d/${esc(d.slug)}?edit=1" title="Edit" aria-label="Edit ${esc(d.title)}">✎</a>
-          <button type="button" class="dash-act dash-del" data-slug="${esc(d.slug)}" title="Delete" aria-label="Delete ${esc(d.title)}">🗑</button>`}
+          <a class="dash-act dash-ghost" href="/d/${esc(d.slug)}">Open</a>
+          ${sample ? '' : `<span class="dash-menu-wrap">
+            <button type="button" class="dash-act dash-ghost" data-menu aria-haspopup="menu" aria-expanded="false" aria-label="More actions for ${esc(d.title)}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="5" cy="12" r="1" fill="currentColor"/><circle cx="12" cy="12" r="1" fill="currentColor"/><circle cx="19" cy="12" r="1" fill="currentColor"/></svg></button>
+            <span class="dash-menu" role="menu" hidden>
+              <button type="button" role="menuitem" data-rename="${esc(d.slug)}" data-title="${esc(d.title)}">Rename</button>
+              <a role="menuitem" href="/d/${esc(d.slug)}?edit=1">Edit</a>
+              <button type="button" role="menuitem" class="dash-del" data-slug="${esc(d.slug)}">Delete</button>
+            </span>
+          </span>`}
         </td></tr>`;
     }).join('') : '<tr><td colspan="5">No dashboards match. Publish one below.</td></tr>';
     // Numbered pager: prev/next plus page numbers, windowed with
@@ -51,18 +56,33 @@
       if (n === 1 || n === pages || Math.abs(n - dashPage) <= 1) pageNums.push(n);
       else if (pageNums[pageNums.length - 1] !== '…') pageNums.push('…');
     }
+    const chevL = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>', chevR = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>';
     pagerEl.innerHTML = pages > 1
-      ? `<button type="button" class="dash-act" data-page="prev" aria-label="Previous page" ${dashPage === 1 ? 'disabled' : ''}>‹ Prev</button>`
+      ? '<ul class="dash-pager-list">'
+        + `<li><button type="button" class="dash-act dash-ghost" data-page="prev" aria-label="Previous page" ${dashPage === 1 ? 'disabled' : ''}>${chevL}<span>Previous</span></button></li>`
         + pageNums.map((n) => n === '…'
-          ? '<span class="dash-pager-gap" aria-hidden="true">…</span>'
-          : `<button type="button" class="dash-act${n === dashPage ? ' dash-page-on' : ''}" data-page="${n}" aria-label="Page ${n}"${n === dashPage ? ' aria-current="page"' : ''}>${n}</button>`).join('')
-        + `<button type="button" class="dash-act" data-page="next" aria-label="Next page" ${dashPage === pages ? 'disabled' : ''}>Next ›</button>`
+          ? '<li><span class="dash-pager-gap" aria-hidden="true">…</span></li>'
+          : `<li><button type="button" class="dash-act ${n === dashPage ? 'dash-outline' : 'dash-ghost'}" data-page="${n}" aria-label="Page ${n}"${n === dashPage ? ' aria-current="page"' : ''}>${n}</button></li>`).join('')
+        + `<li><button type="button" class="dash-act dash-ghost" data-page="next" aria-label="Next page" ${dashPage === pages ? 'disabled' : ''}><span>Next</span>${chevR}</button></li>`
+        + '</ul>'
       : '';
     pagerEl.querySelectorAll('[data-page]').forEach((b) => b.addEventListener('click', () => {
       dashPage = b.dataset.page === 'next' ? dashPage + 1
         : b.dataset.page === 'prev' ? dashPage - 1
         : Number(b.dataset.page);
       renderDashboards();
+    }));
+    rowsEl.querySelectorAll('[data-menu]').forEach((b) => b.addEventListener('click', () => {
+      const menu = b.nextElementSibling, open = menu.hidden;
+      rowsEl.querySelectorAll('.dash-menu').forEach((m) => { m.hidden = true; });
+      rowsEl.querySelectorAll('[data-menu]').forEach((x) => x.setAttribute('aria-expanded', 'false'));
+      menu.hidden = !open;
+      if (open) {
+        const r = b.getBoundingClientRect();
+        menu.style.top = `${r.bottom + 6}px`;
+        menu.style.left = `${Math.max(8, r.right - 160)}px`;
+      }
+      b.setAttribute('aria-expanded', String(open));
     }));
     rowsEl.querySelectorAll('[data-copy]').forEach((b) => b.addEventListener('click', async () => {
       try {
@@ -90,7 +110,7 @@
       else Swal.fire({ ...swalBase, icon: 'error', title: 'Rename failed', text: (body.error && body.error.message) || String(res.status) });
     }));
     rowsEl.querySelectorAll('.dash-del').forEach((btn) => btn.addEventListener('click', async () => {
-      const conf = await Swal.fire({ ...swalBase, title: 'Delete dashboard?', text: `/d/${btn.dataset.slug} — this cannot be undone.`, icon: 'warning', showCancelButton: true, confirmButtonText: 'Delete', confirmButtonColor: '#dc2626' });
+      const conf = await Swal.fire({ ...swalBase, title: 'Delete dashboard?', text: `/d/${btn.dataset.slug} will be deleted. This cannot be undone.`, icon: 'warning', showCancelButton: true, confirmButtonText: 'Delete', confirmButtonColor: '#dc2626' });
       if (!conf.isConfirmed) return;
       btn.disabled = true;
       try {
@@ -108,6 +128,15 @@
   searchEl.addEventListener('input', () => { dashPage = 1; renderDashboards(); });
   $('#dashRefresh').addEventListener('click', loadDashboards);
   loadDashboards();
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('.dash-menu-wrap')) {
+      rowsEl.querySelectorAll('.dash-menu').forEach((m) => { m.hidden = true; });
+      rowsEl.querySelectorAll('[data-menu]').forEach((x) => x.setAttribute('aria-expanded', 'false'));
+    }
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') rowsEl.querySelectorAll('.dash-menu').forEach((m) => { m.hidden = true; });
+  });
 
   /* ---------- Footer server status ---------- */
   fetch('/api/version')
@@ -165,7 +194,7 @@
         status.textContent = `Slug "${data.get('slug')}" is taken, trying a new one…`;
       }
       if (body && body.status === 'ok' && body.data && body.data.slug) {
-        status.innerHTML = `Published: <a href="/d/${esc(body.data.slug)}">/d/${esc(body.data.slug)}</a> — it is added to the list above, nothing was overwritten.`;
+        status.innerHTML = `Published: <a href="/d/${esc(body.data.slug)}">/d/${esc(body.data.slug)}</a>. It is in the list above.`;
         form.reset();
         slugEl.placeholder = 'auto: sales-overview';
         showFile();
@@ -247,12 +276,11 @@
   });
 
   /* ---------- Morph stages ---------- */
-  const stages = $$('.stage'), huds = $$('.hud .tag'), railNum = $('#railNum'), railBar = $('#railBar');
+  const stages = $$('.stage'), railBar = $('#railBar');
   let curStage = -1;
   const showStage = (i) => {
     if (i === curStage) return;
     const prev = curStage; curStage = i;
-    railNum.textContent = String(i + 1).padStart(2, '0');
     stages.forEach((s, k) => {
       if (k === i) {
         s.classList.add('on');
@@ -260,10 +288,6 @@
       } else if (k === prev && !reduce) {
         gsap.to(s.children, { y: -24, opacity: 0, filter: 'blur(6px)', duration: 0.35, ease: 'power2.in', stagger: 0.02, overwrite: true, onComplete: () => s.classList.remove('on') });
       } else s.classList.remove('on');
-    });
-    huds.forEach((h) => {
-      const on = +h.dataset.hud === i;
-      gsap.to(h, { opacity: on ? 1 : 0, y: on ? 0 : 10, scale: on ? 1 : 0.96, duration: on ? 0.7 : 0.3, delay: on ? 0.35 + Math.random() * 0.3 : 0, ease: 'power3.out', overwrite: true });
     });
   };
 
@@ -303,9 +327,8 @@
     window.LUMEN ? startIntro() : addEventListener('lumen:ready', startIntro, { once: true });
 
     gsap.to('.hero-copy', { yPercent: -18, opacity: 0.0, ease: 'none', scrollTrigger: { trigger: '.hero', start: 'top top', end: 'bottom 15%', scrub: true } });
-    gsap.to('.telemetry', { y: -40, opacity: 0, ease: 'none', scrollTrigger: { trigger: '.hero', start: '55% top', end: 'bottom top', scrub: true } });
 
-    ScrollTrigger.create({ trigger: '.hero', start: 'top top', endTrigger: '.statement', end: 'bottom 70%', scrub: true, onUpdate: (s) => setS('hero', s.progress) });
+    ScrollTrigger.create({ trigger: '.hero', start: 'top top', endTrigger: '.morph', end: 'bottom 70%', scrub: true, onUpdate: (s) => setS('hero', s.progress) });
     ScrollTrigger.create({ trigger: '.morph', start: 'top bottom', end: 'top top', onUpdate: (s) => setS('morphIn', s.progress) });
     ScrollTrigger.create({ trigger: '.cta', start: 'top bottom', end: 'top 15%', onUpdate: (s) => setS('cta', s.progress) });
 
@@ -327,13 +350,6 @@
     });
     showStage(0);
 
-    SplitText.create('.fill-text', {
-      type: 'lines', linesClass: 'line', autoSplit: true,
-      onSplit(self) {
-        return self.lines.map((l) => gsap.to(l, { backgroundPosition: '0% 0', ease: 'none',
-          scrollTrigger: { trigger: l, start: 'top 82%', end: 'bottom 42%', scrub: true } }));
-      },
-    });
 
     $$('[data-split]').forEach((el) => SplitText.create(el, {
       type: 'lines', mask: 'lines', autoSplit: true,
@@ -349,8 +365,6 @@
       gsap.fromTo(g.children, { y: 50, opacity: 0 }, { y: 0, opacity: 1, duration: 1, ease: 'power3.out', stagger: 0.08, paused: true })));
 
     gsap.fromTo('.cta h2', { scale: 0.92 }, { scale: 1, ease: 'none', scrollTrigger: { trigger: '.cta', start: 'top bottom', end: 'top 20%', scrub: true } });
-    replayOnEnter($('.footer'),
-      gsap.from('.wordmark', { yPercent: 40, opacity: 0, duration: 1, ease: 'power3.out', paused: true }));
 
     addEventListener('load', () => ScrollTrigger.refresh());
   };

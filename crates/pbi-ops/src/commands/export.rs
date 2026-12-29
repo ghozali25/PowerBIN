@@ -231,6 +231,18 @@ pub struct ExportVisualDataParams {
     pub overwrite: bool,
 }
 
+/// Grand total of one value field, same filter context as the rows
+/// but without the grouping fields (distinct counts and averages do
+/// not total by summing grouped rows).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct VisualTotalOut {
+    /// Column header (display name).
+    pub name: String,
+    /// The total; null when BLANK in context.
+    pub value: Option<f64>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportVisualDataOut {
@@ -239,6 +251,9 @@ pub struct ExportVisualDataOut {
     pub columns: Vec<String>,
     /// Data rows (without the header).
     pub rows: usize,
+    /// Grand totals of the value fields (summarized mode).
+    #[serde(default)]
+    pub totals: Vec<VisualTotalOut>,
     /// The rows were cut at the row limit (30 000).
     pub truncated: bool,
     /// Filters not applied, columns left out.
@@ -299,6 +314,14 @@ impl Command for ExportVisualData {
             mode: p.mode,
             columns: table.headers,
             rows: table.rows.len(),
+            totals: table
+                .totals
+                .iter()
+                .map(|t| VisualTotalOut {
+                    name: t.name.clone(),
+                    value: t.value,
+                })
+                .collect(),
             truncated: table.truncated,
             warnings: table.warnings,
             path: None,

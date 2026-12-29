@@ -42,6 +42,8 @@ export interface ChoroplethMarkerProps {
   glow?: number;
   /** Always show the label beside the marker. Default: false */
   showLabel?: boolean;
+  /** Vertical label offset in px, for decluttering clustered markers. */
+  labelDy?: number;
   className?: string;
 }
 
@@ -94,9 +96,10 @@ export const ChoroplethMarker = memo(function ChoroplethMarker({
   pulse = "hover",
   glow = 0,
   showLabel = false,
+  labelDy = 0,
   className,
 }: ChoroplethMarkerProps) {
-  const { projectPoint } = useChoroplethStable();
+  const { projectPoint, width } = useChoroplethStable();
   const { setMarkerTooltip, setHoveredFeatureIndex, setTooltipData } =
     useChoroplethInteraction();
   const { zoom } = useChoroplethZoom();
@@ -254,8 +257,11 @@ export const ChoroplethMarker = memo(function ChoroplethMarker({
             stroke="var(--background)"
             strokeLinejoin="round"
             strokeWidth={3}
-            x={r + 6}
-            y={headY}
+            // Near the right edge the label flips to the marker's
+            // left instead of running off the card (Australia).
+            textAnchor={point[0] > width * 0.7 ? "end" : "start"}
+            x={point[0] > width * 0.7 ? -(r + 6) : r + 6}
+            y={headY + labelDy}
           >
             {label}
           </text>
