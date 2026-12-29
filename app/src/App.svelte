@@ -48,7 +48,7 @@
   import * as backend from './lib/backend'
   import { AutosaveGate, ReadingStateTracker, TrailingRunner, documentIdentity, documentTitle, flushSaveRequest, lastIdentityForBoot, newDraftSessionToken, saveStateLabel, draftSlotForDocument, parseDraftRegistry, readingStateSignature, restorePathForBoot, reusableDraftDir, selectionSignature, slotForShow, upsertDraftSlot, type DraftSlot } from './lib/autosave'
   import { clearPqSteps, migratePqSteps } from './lib/powerQuery'
-  import { editModeUrl, publishedSlugFor, type PublishedLink } from './lib/publish'
+  import { editModeUrl, isEditModeSearch, publishedSlugFor, type PublishedLink } from './lib/publish'
   import { dashboardSlug, isWeb, newDraftDir, publishDashboard, renameDashboard, setEditMode } from './lib/web'
   import { swalInfo, swalPrompt, swalToast } from './lib/swal'
   import type {
@@ -183,7 +183,7 @@
   const currentPublishedSlug = $derived(
     publishedSlugFor(publishedLink, doc?.summary ?? null, publishedSlug),
   )
-  let viewMode = $state(publishedSlug !== null && !new URLSearchParams(location.search).has('edit'))
+  let viewMode = $state(publishedSlug !== null && !isEditModeSearch(location.search))
   // ?edit=1 lands straight in the editor: tell the server too, or every
   // mutating op is refused as "view mode" until Edit is clicked again.
   setEditMode(!viewMode && publishedSlug !== null)
@@ -1013,10 +1013,31 @@
 
   /** Share > Publish (web): already published copies the link, else the
    * File -> Publish form (title + slug + link preview in one place). */
-  function openPublish() {
+  /** The remembered slug may have been deleted from the dashboard
+   *  list since this tab published it: re-check the registry and
+   *  forget a stale link instead of copying a dead URL. The URL slug
+   *  of a /d/ page is the server's own and needs no check. */
+  async function verifyPublishedLink(): Promise<boolean> {
+    const slug = currentPublishedSlug
+    if (!slug || publishedSlug) return slug !== null
+    try {
+      const res = await fetch(`/api/dashboards/${slug}`)
+      if (res.ok) return true
+      if (res.status === 404) {
+        publishedLink = null
+        toast('warning', `The published dashboard /d/${slug} no longer exists. Publish again to recreate the link.`)
+        return false
+      }
+    } catch {
+      // Registry unreachable: keep the link rather than forgetting it.
+    }
+    return true
+  }
+
+  async function openPublish() {
     if (!doc) return
     if (isSample) { toast('warning', 'Sample is read-only: Publish is disabled. Open your own file to publish it.'); return }
-    if (currentPublishedSlug) {
+    if (currentPublishedSlug && (await verifyPublishedLink())) {
       void copyPublishedLink()
       return
     }
@@ -1776,12 +1797,40 @@
     if (autosaveTimer) { clearTimeout(autosaveTimer); autosaveTimer = null }
     autosavePending = false
   }
+  /** Allocate this document's draft folder before the debounce fires:
+   * the page-hide beacon can only saveAs into a folder that already
+   * exists in the slot, so a PBIT/blank/Excel document edited and
+   * reloaded inside its first debounce had nowhere to land (the
+   * spreadsheet import already allocated up front; a plain edit did
+   * not). File-backed PBIP/PBIX save in place and need no folder. */
+  let draftDirAllocating = ''
+  function ensureDraftDir() {
+    if (!isWeb || viewMode || isSample || !doc || publishedSlug) return
+    const summary = doc.summary
+    if ((editing.canSaveInPlace(summary.format) || summary.format === 'pbix') && /[/\\]/.test(summary.path)) return
+    const identity = identityOf(summary)
+    const slot = draftSlotForDocument(readDraftRegistry(), identity, summary.path)
+    if (slot?.dir || draftDirAllocating === identity) return
+    draftDirAllocating = identity
+    void newDraftDir()
+      .then((dir) => {
+        if (dir && doc && identityOf(doc.summary) === identity) {
+          const current = draftSlotForDocument(readDraftRegistry(), identity, doc.summary.path)
+          if (!current?.dir) writeDraftSlot(identity, { path: current?.path ?? null, dir })
+        }
+      })
+      .catch(() => null)
+      .finally(() => {
+        if (draftDirAllocating === identity) draftDirAllocating = ''
+      })
+  }
   function scheduleAutosave() {
     if (!isWeb || viewMode || isSample || !doc) return
     if (autosaveTimer) clearTimeout(autosaveTimer)
     const docId = doc.summary.docId
     const revision = history?.revision ?? 0
     if (autosaveGate.isSuppressed(docId, revision)) { autosavePending = false; return }
+    ensureDraftDir()
     autosavePending = true
     autosaveTimer = setTimeout(() => {
       autosaveTimer = null
@@ -4504,6 +4553,7 @@
   function openBackstage(section: BackstageSection = doc ? 'open' : 'home') {
     backstage = section
     void refreshRecent()
+    if (section === 'publish') void verifyPublishedLink()
   }
 
   /** Delete deletes the selected model object from the Model view and the Data pane, not from a text field or a dialog. */
@@ -4788,7 +4838,7 @@
     <div class="view-bar">
       <span class="view-note">View mode</span><nav class="view-nav"><a href="/">Dashboards</a><a href="/visuals">Visuals</a><a href="/designs">Designs</a><a href="/app">Open app</a></nav>
       {#if publishedSlug}{#if isSample}<button class="view-edit view-export" disabled aria-disabled="true" title={readOnlyReason}>Export</button>{:else}<a class="view-edit view-export" class:disabled={!doc} aria-disabled={!doc} href={doc ? `/api/dashboards/${publishedSlug}/export` : undefined} download title="Download the source file">Export</a>{/if}
-      <button class="view-edit view-export" disabled={!doc} onclick={() => { void navigator.clipboard?.writeText(location.href).then(() => toast('info', 'URL copied')).catch(() => toast('warning', location.href)) }}>Copy URL</button>{/if}
+      <button class="view-edit view-export" disabled={!doc} onclick={() => { void navigator.clipboard?.writeText(editModeUrl(location.href, false)).then(() => toast('info', 'URL copied')).catch(() => toast('warning', location.href)) }}>Copy URL</button>{/if}
       <button class="view-edit" disabled={!doc} onclick={() => setViewMode(false)}>Edit</button>
     </div>
   {:else}
@@ -5486,6 +5536,7 @@
     {diagnosticsOpen}
     ontoggleDiagnostics={() => (diagnosticsOpen = !diagnosticsOpen)}
     problems={allProblems}
+    {linting}
     onproblems={() => {
       // Second click on the open Problems tab closes the panel,
       // like the diagnostics counts toggle next to it.
@@ -5510,7 +5561,7 @@
     {version}
     hasDoc={doc !== null}
     hasBackend={backend.hasBackend}
-    onsection={(s) => (backstage = s)}
+    onsection={(s) => { backstage = s; if (s === 'publish') void verifyPublishedLink() }}
     onback={() => (backstage = null)}
     onopen={(kind) => void pickAndOpen(kind)}
     onopenpath={(path) => void openPath(path)}
