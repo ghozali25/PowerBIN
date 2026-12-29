@@ -679,6 +679,13 @@ impl fmt::Debug for CanvasStore {
 
 /// Interaction and view state of one page.
 struct PageEntry {
+    /// Internal name of the page this state belongs to. Entries are
+    /// keyed by (report, page) INDEX, so deleting or reordering pages
+    /// shifts another page into this slot: without the identity check
+    /// in `update`, that page inherited this page's slicer selections
+    /// and filter overrides (and `persist_plan` could save them into
+    /// it). A different name at the index starts from its saved state.
+    page_name: String,
     state: InteractionState,
     /// The report's saved state, for `canvas.reset`.
     initial: InteractionState,
@@ -750,6 +757,7 @@ impl PageEntry {
     fn new(page: &Page, model: &Arc<Model>) -> Self {
         let (state, problems) = InteractionState::from_page(page);
         Self {
+            page_name: page.name.clone(),
             initial: state.clone(),
             state,
             names: Arc::clone(model),
@@ -892,6 +900,9 @@ fn rename_state(state: &mut InteractionState, renames: &[Rename]) {
 /// A render prepared under the store lock.
 struct Job {
     key: PageKey,
+    /// Page the render belongs to (`finish` refuses it once the slot
+    /// holds another page).
+    page_name: String,
     generation: u32,
     state: InteractionState,
     is_default: bool,
@@ -920,6 +931,12 @@ impl CanvasStore {
         let entry = pages
             .entry(key)
             .or_insert_with(|| PageEntry::new(page, model));
+        if entry.page_name != page.name {
+            for running in entry.running.drain(..) {
+                running.cancel.cancel();
+            }
+            *entry = PageEntry::new(page, model);
+        }
         entry.follow_renames(model);
         entry.follow_page(page);
         f(entry)
@@ -976,6 +993,7 @@ impl CanvasStore {
                 .map(|l| Arc::clone(&l.data));
             Job {
                 key,
+                page_name: entry.page_name.clone(),
                 generation: entry.generation,
                 is_default: entry.state == entry.initial,
                 state: entry.state.clone(),
@@ -1009,6 +1027,9 @@ impl CanvasStore {
     fn finish(&self, job: &Job, last: LastRender) -> Result<(), OpError> {
         let mut pages = lock(&self.pages);
         let entry = pages.get_mut(&job.key).ok_or_else(superseded)?;
+        if entry.page_name != job.page_name {
+            return Err(superseded());
+        }
         entry.running.retain(|r| r.generation != job.generation);
         let older = entry
             .last
@@ -4502,6 +4523,45 @@ mod tests {
         assert!(is_newer(after.generation, fresh.generation));
         assert!(store.finish(&after, done(&after, &env)).is_ok());
         assert_eq!(shown(&store, key), Some(after.generation));
+    }
+
+    #[test]
+    fn a_page_shifted_into_an_index_does_not_inherit_the_previous_pages_state() {
+        // Entries are keyed by page index: deleting page A shifts page
+        // B into A's slot. B must start from its own saved state, not
+        // A's selections/filters, and a render of A finishing late
+        // must not land in B's entry.
+        let (store, env, key) = (CanvasStore::default(), env(), (0, 0));
+        let page_a = Page {
+            name: "pageA".into(),
+            ..Page::default()
+        };
+        let page_b = Page {
+            name: "pageB".into(),
+            ..Page::default()
+        };
+        store.update(key, &page_a, &env.model, |entry| {
+            let mut state = entry.state.clone();
+            state.selected_points = Some(PointSelection::default());
+            assert!(entry.set_state(state));
+        });
+        let stale = store.begin(key, &page_a, &env, None, 1);
+        let inherited = store.update(key, &page_b, &env.model, |entry| {
+            entry.state.selected_points.is_some()
+        });
+        assert!(!inherited, "page B inherited page A's selection");
+        assert!(stale.cancel.is_cancelled());
+        assert!(store.finish(&stale, done(&stale, &env)).is_err());
+        // The same page again keeps its state (no reset on every use).
+        store.update(key, &page_b, &env.model, |entry| {
+            let mut state = entry.state.clone();
+            state.selected_points = Some(PointSelection::default());
+            assert!(entry.set_state(state));
+        });
+        let kept = store.update(key, &page_b, &env.model, |entry| {
+            entry.state.selected_points.is_some()
+        });
+        assert!(kept);
     }
 
     #[test]
