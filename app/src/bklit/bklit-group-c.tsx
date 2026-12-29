@@ -62,7 +62,6 @@ import {
   GlobeZoomControls,
 } from "./bklit-src/charts/globe";
 import {
-  useGlobe,
   useGlobeInteraction,
   useGlobeStable,
 } from "./bklit-src/charts/globe/globe-context";
@@ -88,6 +87,9 @@ export interface Data {
   formatValue?: (series: number, value: number) => string;
   /** Real visual rows: every category, values aligned with `series`. */
   rows?: { label: string; values: number[]; sourceIndex?: number }[];
+  /** Grand total per series from the engine (same filter context,
+   * grouping dropped); null/absent = fall back to the row sum. */
+  totals?: (number | null)[];
   /** True when rows/series are the visual's real data (editor/view):
    * draw every category and series, never demo/truncate/fabricate. */
   realData?: true;
@@ -151,6 +153,16 @@ const isReal = (d: Data) => Boolean(d.realData && d.rows?.length);
 const seriesCount = (d: Data) =>
   Math.max(1, d.series?.length ?? 0, ...(d.rows ?? []).map((r) => r.values.length));
 const seriesName = (d: Data, j: number) => d.series?.[j] || `Series ${j + 1}`;
+/** Header total for series `j`: the engine grand total when present
+ * (distinct count / average measures do not total by summing grouped
+ * rows — the map read 826 beside a KPI card's true 640), else the
+ * grouped-row sum (catalog/demo payloads carry no totals). */
+const grandTotal = (d: Data, j = 0) => {
+  const t = d.totals?.[j];
+  return t !== null && t !== undefined && Number.isFinite(t)
+    ? t
+    : (d.rows ?? []).reduce((s, r) => s + (r.values[j] ?? 0), 0);
+};
 /** Exact model format for tooltips; short form (currency prefix + compact)
  * for axis / in-chart labels so they always fit. */
 const fmtFull = (d: Data, j: number, v: number) =>
@@ -796,7 +808,7 @@ function HeatmapReal({ d, design }: { d: Data; design: string }) {
   const radius = design === "Sharp" ? 0 : 4;
   const width = w || 430;
   const height = Math.max(60, (h || 250) - 38); // counting header
-  const total = rowsIn.reduce((s, r) => s + (r.values[0] ?? 0), 0);
+  const total = grandTotal(d);
   const sel = selSet(d);
   const headValue = hover ? (rowsIn[hover.i]?.values[hover.j] ?? 0)
     : sel.size ? (rowsIn[[...sel][0]]?.values[0] ?? 0) : total;
@@ -1433,6 +1445,16 @@ const RAMPS: Record<string, string[]> = {
   mono: ["#a1a1aa", "#71717a", "#52525b", "#3f3f46", "#09090b"],
   glow: ["#7dd3fc", "#38bdf8", "#0ea5e9", "#2563eb", "#7c3aed"],
 };
+/* Choropleth land: no-data countries are the majority of the map, so
+ * they recede (pale neutral, faint hatch) and the data ramp starts
+ * saturated — the globe's slate NO_DATA + pale first bucket made the
+ * few data countries read as no-data and the rest as the data. */
+const CHORO_NO_DATA = "#e3e8ef";
+const CHORO_RAMPS: Record<string, string[]> = {
+  blue: ["#6aa6f8", "#3b82f6", "#2563eb", "#1e40af", "#172554"],
+  teal: ["#2dd4bf", "#14b8a6", "#0f766e", "#115e59", "#042f2e"],
+  mono: ["#71717a", "#52525b", "#3f3f46", "#27272a", "#09090b"],
+};
 
 function destValues(d: Data) {
   const vals: Record<string, number> = {};
@@ -1511,9 +1533,11 @@ function topMarkers(geo: any, d: Data, vals: Record<string, number>, limit: numb
     });
 }
 
-function QuantileLegend({ buckets, hatch, inline, format = compact }: {
+function QuantileLegend({ buckets, hatch, inline, format = compact, noData = NO_DATA }: {
   buckets: QuantileBucket[]; hatch?: boolean; inline?: boolean;
   format?: (v: number) => string;
+  /** No-data swatch colour, matching the land it stands for. */
+  noData?: string;
 }) {
   return (
     <div style={inline ? {
@@ -1551,7 +1575,7 @@ function QuantileLegend({ buckets, hatch, inline, format = compact }: {
       <span style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0, maxWidth: "100%", overflowWrap: "anywhere" }}>
         <i style={{
           width: 12, height: 9, borderRadius: 2, display: "inline-block", flex: "none",
-          background: `repeating-linear-gradient(45deg, #8fa1b5 0 1px, ${NO_DATA} 1px 4px)`,
+          background: `repeating-linear-gradient(45deg, #8fa1b5 0 1px, ${noData} 1px 4px)`,
         }} />
         No data
       </span>
@@ -1681,7 +1705,7 @@ function NonGeoList({ d, note, design }: { d: Data; note: string; design?: strin
     label: r.label, value: r.values[0] ?? 0, sourceIndex: i,
   })));
   const sel = selSet(d);
-  const total = (d.rows ?? []).reduce((sum, r) => sum + (r.values[0] ?? 0), 0);
+  const total = grandTotal(d);
   return (
     <div data-geo-fallback="list" data-hatch={hatch ? "1" : undefined} style={{ ...fillBox, display: "flex", flexDirection: "column", padding: "10px 12px", boxSizing: "border-box" }}>
       <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
@@ -1751,11 +1775,13 @@ function GlobeHoverReporter({ geo, onHover }: {
 interface FacingEntry {
   key: string; label: string; coordinates: [number, number]; value: number;
 }
-/** Facing-viewer panel (PowerBA/catalog parity): destinations on the
- * visible hemisphere, nearest centre first; flat view lists the top
- * destinations by value. Rows fly to the destination. Updates are
- * throttled and only re-render when the facing set changes, so the
- * auto-spin does not churn React every frame. */
+/** Facing-viewer panel, PowerBA contract: always open, at most
+ * four rows, the destination closest to the view centre first
+ * and highlighted, and passive (no chip, close button, scroll
+ * or fly-to rows; pointer events pass through). Flat view lists
+ * the four largest by value. Updates are throttled and only
+ * re-render when the facing set changes, so the auto-spin does
+ * not churn React every frame. */
 function GlobeFacingPanel({ entries, format, compact, layout: layoutProp }: {
   entries: FacingEntry[]; format: (v: number) => string; compact?: boolean;
   /** Chrome layout from the parent's measured box, so the sphere
@@ -1763,35 +1789,12 @@ function GlobeFacingPanel({ entries, format, compact, layout: layoutProp }: {
   layout?: GlobeChromeLayout;
 }) {
   const { registerDrawer, width, height } = useGlobeStable();
-  const api = useGlobe();
   const [panel, setPanel] = useState<{ title: string; rows: FacingEntry[] } | null>(null);
-  const [open, setOpen] = useState(false);
-  const openTouched = useRef(false);
-  // Size to content within the shared caps (geo.ts): the panel
-  // opens by default only on roomy cards; default visual size
-  // and other small cards start as the chip (top entry + value,
-  // never bare) so it cannot cover ~40% of the globe. The old
-  // fixed 224px width was 52% of a 430px card.
   const contentWidth = panel
     ? Math.max(...panel.rows.map((r) => (r.label.length + format(r.value).length) * 6.4 + 44), 148)
     : undefined;
-  const baseLayout = layoutProp
+  const layout = layoutProp
     ?? globeChromeLayout(width, height, { contentWidth, rowCount: panel?.rows.length });
-  const layout = {
-    ...baseLayout,
-    // Height also fits the actual rows and stays clear of zoom.
-    panelMaxHeight: Math.min(
-      baseLayout.panelMaxHeight,
-      panel ? 40 + panel.rows.length * 21 : baseLayout.panelMaxHeight,
-      // Clear of the zoom controls only (~44px top): h-88 left
-      // a 79px panel on the default card (1.5 rows, clipped).
-      height > 0 ? Math.max(72, height - 52) : baseLayout.panelMaxHeight,
-    ),
-  };
-  const mode = layout.mode;
-  useEffect(() => {
-    if (!openTouched.current && height > 0) setOpen(mode === "panel");
-  }, [height, mode]);
   const small = compact || height < 150 || (width > 0 && width < 420);
   entries = entries.filter((e) => validCoordinates(e.coordinates));
   const last = useRef({ key: "", at: 0 });
@@ -1799,11 +1802,6 @@ function GlobeFacingPanel({ entries, format, compact, layout: layoutProp }: {
     const now = performance.now();
     if (now - last.current.at < 160) return;
     last.current.at = now;
-    // One panel title on every surface (king plan): FACING VIEWER,
-    // plain names, no destination/nearest variants. Facing is the
-    // whole visible hemisphere (facingEntries in geo.ts): the old
-    // cos(distance) > 0.3 cut at 72.5deg dropped Australia/Canada
-    // while they were plainly on screen near the limb.
     const title = "Facing viewer";
     const rows = facingEntries(entries, centre, clipAngle);
     const key = `${title}|${rows.map((r) => r.key).join(",")}`;
@@ -1812,106 +1810,35 @@ function GlobeFacingPanel({ entries, format, compact, layout: layoutProp }: {
     setPanel(rows.length ? { title, rows } : null);
   }), [registerDrawer, entries]);
   if (!panel) return null;
-  if (!open) {
-    return (
-      <button
-        type="button"
-        onClick={() => { openTouched.current = true; setOpen(true); }}
-        style={{
-          position: "absolute", right: compact ? 4 : 8, bottom: compact ? 4 : 8, zIndex: 6,
-          background: "color-mix(in oklch, var(--background) 94%, transparent)",
-          border: "1px solid var(--border, #d7e1ea)", borderRadius: 999,
-          padding: compact ? "2px 7px" : "4px 10px", cursor: "pointer",
-          fontSize: compact ? 9 : 10, fontWeight: 700, letterSpacing: ".04em",
-          textTransform: "uppercase", color: "var(--chart-label)",
-          boxSizing: "border-box",
-          // Chip stays a chip: the full "United States of
-          // America" made it 252px (70% of a 360px card),
-          // covering the globe and legend. Cap at ~62% and
-          // truncate the label to what that leaves.
-          maxWidth: width > 0 ? Math.min(width * 0.62, width - 16) : "calc(100% - 16px)",
-          whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
-        }}
-      >Facing viewer{panel.rows[0]
-        ? ` · ${trunc(panel.rows[0].label, width > 0 ? Math.max(6, Math.floor((width * 0.62 - 150) / 6.2)) : 18)} ${format(panel.rows[0].value)}` : ""}</button>
-    );
-  }
   return (
-    <div style={{
-      position: "absolute", right: compact ? 4 : 8, bottom: compact ? 4 : 8, zIndex: 6,
-      // Content-sized within the layout caps, height capped so the
-      // expanded panel never covers the top-right zoom controls
-      // and the list scrolls instead of truncating entries.
-      width: layout.panelWidth, maxWidth: "calc(100% - 16px)",
-      boxSizing: "border-box",
-      maxHeight: layout.panelMaxHeight,
-      overflowY: "auto", overflowX: "hidden",
-      overscrollBehavior: "contain",
-      background: "color-mix(in oklch, var(--background) 94%, transparent)",
-      border: "1px solid var(--border, #d7e1ea)", borderRadius: 10,
-      padding: small ? "5px 7px" : "7px 8px", boxShadow: "0 8px 22px rgba(16,24,40,.16)",
+    <div aria-live="polite" style={{
+      position: "absolute", right: 8, bottom: 8, zIndex: 6,
+      width: 172, maxWidth: "56%",
+      boxSizing: "border-box", pointerEvents: "none",
+      background: "rgba(255,255,255,.94)",
+      border: "1px solid #d7e1ea", borderRadius: 10,
+      padding: "7px 8px", boxShadow: "0 8px 22px rgba(16,24,40,.16)",
       fontSize: small ? 10 : 11, color: "var(--foreground, #173f5f)",
     }}>
       <div style={{
-        display: "flex", alignItems: "center", gap: 6,
-        fontSize: 10, fontWeight: 700, letterSpacing: ".04em",
-        textTransform: "uppercase", color: "var(--chart-label)",
-        marginBottom: 2, position: "sticky", top: 0,
-        background: "inherit",
-      }}>
-        <span style={{
-          flex: 1, minWidth: 0, whiteSpace: "nowrap",
-          overflow: "hidden", textOverflow: "ellipsis",
-        }}>{panel.title}{layout.panelWidth >= 170 ? ` · ${panel.rows.length}` : ""}</span>
-        <button type="button" aria-label="Hide facing viewer panel"
-          title="Hide panel" onClick={() => { openTouched.current = true; setOpen(false); }}
-          style={{
-            border: "1px solid var(--border, #d7e1ea)", borderRadius: 999,
-            background: "color-mix(in oklch, var(--background) 92%, transparent)",
-            cursor: "pointer", color: "inherit", fontSize: 13, lineHeight: 1,
-            width: 20, height: 20, flex: "none", display: "grid", placeItems: "center",
-          }}>×</button>
-      </div>
-      {panel.rows.map((r, i) => {
-        // Highlight the flown-to row, not always the largest:
-        // clicking Canada centred Canada while the panel kept
-        // highlighting United States, so the fly-to read as
-        // "not centred / did not run".
-        const active = api.focusedKey ? api.focusedKey === r.key : i === 0;
-        return (
-        <button
-          key={r.key}
-          type="button"
-          title={`Fly to ${r.label}`}
-          aria-current={api.focusedKey === r.key || undefined}
-          onClick={() => {
-            api.setView("globe");
-            // Country rows frame the country (zoom 2.2); the
-            // marker zoom 4 filled the card with Canada's
-            // interior and the pin alone at centre. City rows
-            // keep the close marker zoom.
-            api.focusPoint(r.coordinates, r.key,
-              r.key.startsWith("place-") ? 4 : 2.2);
-          }}
-          style={{
-            display: "flex", alignItems: "baseline", gap: 6, width: "100%",
-            textAlign: "left", padding: small ? "2px 5px" : "3px 5px", border: 0, borderRadius: 6,
-            cursor: "pointer", color: "inherit", boxSizing: "border-box",
-            background: active ? "rgba(17,141,255,.14)" : "transparent",
-            fontWeight: active ? 700 : 600, fontSize: small ? 10.5 : 11, lineHeight: 1.35,
-          }}
-        >
+        fontWeight: 700, fontSize: 10, letterSpacing: ".04em",
+        textTransform: "uppercase", color: "#64748b", marginBottom: 4,
+      }}>Facing viewer</div>
+      {panel.rows.map((r, i) => (
+        <div key={r.key} title={r.label} style={{
+          display: "flex", alignItems: "baseline", gap: 6,
+          padding: "3px 5px", border: 0, borderRadius: 6,
+          background: i === 0 ? "rgba(17,141,255,.12)" : "transparent",
+          opacity: i === 0 ? 1 : 0.85,
+          fontWeight: i === 0 ? 700 : 600, fontSize: 11, color: "#173f5f", lineHeight: 1.35,
+        }}>
           <span style={{
-            // One line per row: wrapping "United States of
-            // America:" doubled its row and clipped the rest
-            // of the list behind the panel scrollbar.
             whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
             lineHeight: 1.25, minWidth: 0, flex: 1,
-          }}>{r.label}:</span>
+          }}>{r.label} :</span>
           <span style={{ marginLeft: "auto", fontWeight: 700, flex: "none" }}>{format(r.value)}</span>
-        </button>
-        );
-      })}
+        </div>
+      ))}
     </div>
   );
 }
@@ -1948,7 +1875,7 @@ function ChoroplethReal({ d, design }: { d: Data; design: string }) {
   const { ref, w, h } = useBox<HTMLDivElement>();
   const [hoverCode, setHoverCode] = useState<string | null>(null);
   const onHover = React.useCallback((c: string | null) => setHoverCode(c), []);
-  const ramp = design === "Teal" ? RAMPS.teal : design === "Mono" ? RAMPS.mono : RAMPS.blue;
+  const ramp = design === "Teal" ? CHORO_RAMPS.teal : design === "Mono" ? CHORO_RAMPS.mono : CHORO_RAMPS.blue;
   const hatch = design === "Hatch";
   const matched = useMemo(() => (geo ? matchCountries(geo, d) : null), [geo, d]);
   // Cities count on the choropleth too (parent country coloured),
@@ -2019,7 +1946,7 @@ function ChoroplethReal({ d, design }: { d: Data; design: string }) {
       ? [{ code, coordinates, label: agg.get(code)?.name ?? code }]
       : [];
   });
-  const total = (d.rows ?? []).reduce((s, r) => s + (r.values[0] ?? 0), 0);
+  const total = grandTotal(d);
   const hoverAgg = hoverCode ? agg.get(hoverCode) : undefined;
   const selAgg = selCodes.size ? agg.get([...selCodes][0]) : undefined;
   const headValue = hoverAgg ? hoverAgg.values[0] : selAgg ? selAgg.values[0] : total;
@@ -2059,13 +1986,13 @@ function ChoroplethReal({ d, design }: { d: Data; design: string }) {
             fadedOpacity={0.35}
             getFeatureColor={(f: any) => {
               const v = vals[featureCode(f)];
-              return v === undefined ? NO_DATA : colorOf(v);
+              return v === undefined ? CHORO_NO_DATA : colorOf(v);
             }}
             patterns={<>
               <PatternPreset id={selPatternId} preset="diagonal-up"
                 color="var(--foreground,#09090b)" tileBackground="transparent" opacity={0.9} />
               <PatternPreset id={nodataPatternId} preset="diagonal-up"
-                color="#a1a1aa" tileBackground={NO_DATA} opacity={0.55} />
+                color="#b6c2d2" tileBackground={CHORO_NO_DATA} opacity={0.4} />
               {/* Pattern fill replaces the country fill, so each
                   bucket hatches over its own ramp colour. */}
               {buckets.map(({ color: c }, i) => (
@@ -2091,9 +2018,11 @@ function ChoroplethReal({ d, design }: { d: Data; design: string }) {
               label={`${agg.get(m.code)?.name ?? m.label} · ${fmtShort(d, 0, m.value)}`}
               shape={i === 0 ? "pin" : "circle"}
               size={i === 0 ? 11 : 7}
-              color={INK}
+              color="#f97316"
               stroke="var(--background)"
               pulse="hover"
+              showLabel
+              labelDy={[0, -13, 13][i] ?? 0}
             />
           ))}
           {selMarkers.filter((m) => !markers.some((t) => t.code === m.code)).map((m) => (
@@ -2103,16 +2032,17 @@ function ChoroplethReal({ d, design }: { d: Data; design: string }) {
               label={m.label}
               shape="pin"
               size={11}
-              color="var(--foreground,#09090b)"
+              color="#f97316"
               stroke="var(--background)"
               pulse="always"
+              showLabel
             />
           ))}
           <ChoroplethHoverReporter geo={geo} onHover={onHover} />
           <ChoroplethTooltip content={geoTipContent(d, agg)} />
         </ChoroplethChart>
       </div>
-      <QuantileLegend buckets={buckets} hatch={hatch} inline format={(v: number) => fmtShort(d, 0, v)} />
+      <QuantileLegend buckets={buckets} hatch={hatch} inline noData={CHORO_NO_DATA} format={(v: number) => fmtShort(d, 0, v)} />
       <UnmatchedNote d={d} unmatched={unmatched} />
     </div>
   );
@@ -2122,7 +2052,7 @@ function ChoroplethView({ d, design }: { d: Data; design: string }) {
   const { geo, error } = useWorld();
   const { ref, w, h } = useBox<HTMLDivElement>();
   const vals = useMemo(() => destValues(d), [d]);
-  const ramp = design === "Teal" ? RAMPS.teal : design === "Mono" ? RAMPS.mono : RAMPS.blue;
+  const ramp = design === "Teal" ? CHORO_RAMPS.teal : design === "Mono" ? CHORO_RAMPS.mono : CHORO_RAMPS.blue;
   const hatch = design === "Hatch";
   const { buckets, colorOf, bucketOf } = useMemo(() => quantileScale(vals, ramp), [vals, ramp]);
   const markers = useMemo(
@@ -2164,10 +2094,10 @@ function ChoroplethView({ d, design }: { d: Data; design: string }) {
           fadedOpacity={0.85}
           getFeatureColor={(f: any) => {
             const v = vals[featureCode(f)];
-            return v === undefined ? NO_DATA : colorOf(v);
+            return v === undefined ? CHORO_NO_DATA : colorOf(v);
           }}
           patterns={<>
-            <PatternPreset id="choropleth-nodata" preset="diagonal-up" color="#a1a1aa" tileBackground={NO_DATA} opacity={0.55} />
+            <PatternPreset id="choropleth-nodata" preset="diagonal-up" color="#b6c2d2" tileBackground={CHORO_NO_DATA} opacity={0.4} />
             {buckets.map(({ color: c }, i) => (
               <PatternPreset key={c} id={`choropleth-hatch-${i}`} preset="diagonal-up" color="#173f5f" tileBackground={c} opacity={0.55} />
             ))}
@@ -2181,9 +2111,11 @@ function ChoroplethView({ d, design }: { d: Data; design: string }) {
             label={m.label}
             shape={i === 0 ? "pin" : "circle"}
             size={i === 0 ? 11 : 7}
-            color={INK}
+            color="#f97316"
             stroke="var(--background)"
             pulse="hover"
+            showLabel
+            labelDy={[0, -13, 13][i] ?? 0}
           />
         ))}
         <ChoroplethTooltip
@@ -2194,7 +2126,7 @@ function ChoroplethView({ d, design }: { d: Data; design: string }) {
         />
       </ChoroplethChart>
       </div>
-      <QuantileLegend buckets={buckets} hatch={hatch} inline />
+      <QuantileLegend buckets={buckets} hatch={hatch} inline noData={CHORO_NO_DATA} />
     </div>
   );
 }
@@ -2299,7 +2231,7 @@ function GlobeReal({ d, design, variant = "bklit" }: {
       ? [{ code, coordinates, label: a.name, value: a.values[0] ?? 0 }]
       : [];
   });
-  const total = (d.rows ?? []).reduce((s, r) => s + (r.values[0] ?? 0), 0);
+  const total = grandTotal(d);
   const hoverAgg = hoverCode ? matched.agg.get(hoverCode) : undefined;
   const selAgg = selCodes.size ? matched.agg.get([...selCodes][0]) : undefined;
   const headValue = hoverAgg ? hoverAgg.values[0] : selAgg ? selAgg.values[0] : total;
