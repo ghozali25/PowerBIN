@@ -46,10 +46,11 @@
   import TmdlView from './components/views/TmdlView.svelte'
   import * as ai from './lib/ai'
   import * as backend from './lib/backend'
-  import { AutosaveGate, ReadingStateTracker, TrailingRunner, documentIdentity, documentTitle, lastIdentityForBoot, newDraftSessionToken, saveStateLabel, draftSlotForDocument, parseDraftRegistry, readingStateSignature, restorePathForBoot, reusableDraftDir, selectionSignature, slotForShow, upsertDraftSlot, type DraftSlot } from './lib/autosave'
+  import { AutosaveGate, ReadingStateTracker, TrailingRunner, documentIdentity, documentTitle, flushSaveRequest, lastIdentityForBoot, newDraftSessionToken, saveStateLabel, draftSlotForDocument, parseDraftRegistry, readingStateSignature, restorePathForBoot, reusableDraftDir, selectionSignature, slotForShow, upsertDraftSlot, type DraftSlot } from './lib/autosave'
   import { clearPqSteps, migratePqSteps } from './lib/powerQuery'
+  import { publishedSlugFor, type PublishedLink } from './lib/publish'
   import { dashboardSlug, isWeb, newDraftDir, publishDashboard, renameDashboard, setEditMode } from './lib/web'
-  import { swalConfirm, swalInfo, swalPrompt, swalToast } from './lib/swal'
+  import { swalInfo, swalPrompt, swalToast } from './lib/swal'
   import type {
     BlobMapDto,
     BookmarkOut,
@@ -172,6 +173,16 @@
   /** Title renamed before publishing: shown in the title bar and
    * offered as the Publish title (it used to be discarded). */
   let pendingTitle = $state<string | null>(null)
+  /** Dashboard this tab published the open document as, when the user
+   * stayed on this page instead of opening /d/<slug>: without it the
+   * new link was forgotten and Publish offered the form again (the
+   * same slug then failed as taken). Guarded per document by
+   * `publishedSlugFor`, so another document never inherits the link. */
+  let publishedLink = $state<PublishedLink | null>(null)
+  let publishing = $state(false)
+  const currentPublishedSlug = $derived(
+    publishedSlugFor(publishedLink, doc?.summary ?? null, publishedSlug),
+  )
   let viewMode = $state(publishedSlug !== null && !new URLSearchParams(location.search).has('edit'))
   // ?edit=1 lands straight in the editor: tell the server too, or every
   // mutating op is refused as "view mode" until Edit is clicked again.
@@ -755,7 +766,7 @@
           if (!canEdit) { status = { message: 'Read-only: style conversion is disabled', isError: true }; return }
           if (report && page) { convertPage(report.name, page.name, mode); status = { message: mode === 'fidelity' ? 'Fidelity style restored for the page' : 'Animated style applied to the page', isError: false } }
         },
-        publish: () => void publishCurrent(),
+        publish: () => openPublish(),
         getData: () => void openGetData('file'),
         getDataUrl: () => void openGetData('url'),
         openPowerBi: () => void pickAndOpen('file'),
@@ -988,71 +999,63 @@
     toast('error', clean)
   }
 
-  /** Share > Publish (web): this document gets its own shareable /d/<slug> URL. */
-  async function publishCurrent() {
+  /** Share > Publish (web): already published copies the link, else the
+   * File -> Publish form (title + slug + link preview in one place). */
+  function openPublish() {
     if (!doc) return
     if (isSample) { toast('warning', 'Sample is read-only: Publish is disabled. Open your own file to publish it.'); return }
-    const existing = dashboardSlug()
-    if (existing) {
-      const url = `${location.origin}/d/${existing}`
-      try {
-        await navigator.clipboard.writeText(url)
-        toast('info', `Already published: ${url} (copied)`)
-      } catch {
-        toast('info', `Already published: ${url}`)
-      }
+    if (currentPublishedSlug) {
+      void copyPublishedLink()
       return
     }
-    const base = pendingTitle ?? displayDocName(doc.summary.fileName)
-    const title = (await swalPrompt('Publish dashboard', base, 'Dashboard title'))?.trim()
-    if (!title) return
-    const slugify = (t: string) =>
-      t.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'dashboard'
-    // The user chooses the slug; a taken slug is refused, never renamed silently.
-    const slug = (await swalPrompt('Publish dashboard', slugify(title), 'URL slug (a-z, 0-9, -)', { placeholder: 'my-dashboard', validator: (v) => /^[a-z0-9][a-z0-9-]*[a-z0-9]$|^[a-z0-9]$/.test(v.trim().toLowerCase()) ? null : 'Use lowercase letters, digits and dashes; start and end with a letter or digit.' }))?.trim().toLowerCase()
+    backstage = 'publish'
+  }
+
+  async function copyPublishedLink() {
+    const slug = currentPublishedSlug
     if (!slug) return
-    if (!/^[a-z0-9][a-z0-9-]*[a-z0-9]$|^[a-z0-9]$/.test(slug)) {
-      fail(`Slug "${slug}" is not valid: use lowercase letters, digits and dashes.`)
-      return
+    const url = `${location.origin}/d/${slug}`
+    try {
+      await navigator.clipboard.writeText(url)
+      toast('info', `Published link copied: ${url}`)
+    } catch {
+      toast('info', `Published link: ${url}`)
     }
-    const confirmed = await swalConfirm(
-      'Publish dashboard?',
-      `"${title}" will be saved on this server at ${location.origin}/d/${slug}. Anyone with that link can view the dashboard and its data — there is no sign-in.`,
-      'Publish',
-      false,
-    )
-    if (!confirmed) return
+  }
+
+  /** Publish form submitted: this document gets its own /d/<slug> URL.
+   * Success stays on the Publish page, which now shows the link with
+   * Copy/Open; failure keeps the form and what was typed. */
+  async function submitPublish(title: string, slug: string) {
+    if (!doc || publishing) return
+    if (isSample) { toast('warning', 'Sample is read-only: Publish is disabled. Open your own file to publish it.'); return }
+    publishing = true
     try {
       // A new document may not exist on disk yet: save it as a draft first.
       if (!(await saveDocument())) return
+      if (!doc) return
+      const scope = getStyleScope()
       const published = await publishDashboard(slug, title, doc.summary.path)
       pendingTitle = title
-      migratePqSteps(getStyleScope(), slug)
-      migrateStyleScope(getStyleScope(), slug)
+      publishedLink = { slug: published.slug, docId: doc.summary.docId, path: doc.summary.path }
+      migratePqSteps(scope, published.slug)
+      migrateStyleScope(scope, published.slug)
       const url = `${location.origin}${published.url}`
-      let copied = false
       try {
         await navigator.clipboard.writeText(url)
-        copied = true
+        toast('info', `Published: ${url} (copied)`)
       } catch {
-        copied = false
+        toast('info', `Published: ${url}`)
       }
-      // A toast + instant redirect flashed past: the user never saw that
-      // the /d/<slug> link was copied (or what it was). Confirm first.
-      const openNow = await swalConfirm(
-        'Published',
-        copied ? `${url} — copied to the clipboard. Open it now?` : `${url} — copy this link to share it. Open it now?`,
-        'Open dashboard',
-        false,
-      )
-      if (openNow) location.href = `${published.url}?edit=1`
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e)
       fail(
         /already exists/i.test(message)
-          ? `Slug "${slug}" is already taken. Publish again and choose a different slug.`
+          ? `Slug "${slug}" is already taken. Choose a different slug.`
           : `Publish failed: ${message}`,
       )
+    } finally {
+      publishing = false
     }
   }
 
@@ -1338,7 +1341,16 @@
     // imported table is the document's whole content, and a reload
     // inside the debounce (or during the converting save) reopened a
     // blank report because the bare-name slot had no path yet.
-    if (isWeb && !viewMode && !isSample) {
+    if (isWeb && !viewMode && !isSample && doc && !publishedSlug) {
+      // Allocate this document's draft folder up front: the page-hide
+      // beacon write needs a folder to saveAs into, and a reload
+      // before the auto-save chain allocated one had nowhere to land.
+      const identity = identityOf(doc.summary)
+      const slot = draftSlotForDocument(readDraftRegistry(), identity, doc.summary.path)
+      if (!slot?.dir && !/[/\\]/.test(doc.summary.path)) {
+        const dir = await newDraftDir().catch(() => null)
+        if (dir) writeDraftSlot(identity, { path: slot?.path ?? null, dir })
+      }
       clearAutosaveTimer()
       void autosaveGate.track(requestAutosave())
     }
@@ -4555,7 +4567,32 @@
       // debounce — gating on it here lost that edit on reload.
       void autosaveGate.track(requestAutosave())
     }
-    window.addEventListener('pagehide', flushOnHide)
+    // Page hide proper (reload/close): the chained auto-save above
+    // never reaches its save request before unload. Send the one
+    // write that matters as a beacon instead — an Excel import or
+    // chart made inside the debounce survived only when the debounce
+    // happened to fire before the reload.
+    const flushBeacon = () => {
+      if (!isWeb || viewMode || isSample || !doc || publishedSlug) return
+      if (!autosavePending && !saving && !(history?.dirty ?? false) && !selectionDirty) return
+      clearAutosaveTimer()
+      const identity = identityOf(doc.summary)
+      const slot = draftSlotForDocument(readDraftRegistry(), identity, doc.summary.path)
+      const req = flushSaveRequest({
+        docId: doc.summary.docId,
+        format: doc.summary.format,
+        path: doc.summary.path,
+        draftDir: slot?.dir ?? null,
+      })
+      if (!req) return
+      const body = JSON.stringify({
+        requestId: `flush-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        id: req.id,
+        params: req.params,
+      })
+      navigator.sendBeacon?.('/api/ops', new Blob([body], { type: 'application/json' }))
+    }
+    window.addEventListener('pagehide', flushBeacon)
     // Tab hidden (switch, minimise, mobile background): flush now
     // while the write can still complete, not at pagehide.
     const flushOnHidden = () => { if (document.visibilityState === 'hidden') flushOnHide() }
@@ -4646,7 +4683,7 @@
     })()
 
     return () => {
-      window.removeEventListener('pagehide', flushOnHide)
+      window.removeEventListener('pagehide', flushBeacon)
       document.removeEventListener('visibilitychange', flushOnHidden)
       disposed = true
       unlisten?.()
@@ -4870,7 +4907,7 @@
         <div class="welcome">
           <div class="welcome-card">
             <h2>Open a Power BI file</h2>
-            <p class="muted">{isWeb ? 'PBIX, PBIT, PBIP, BIM and TMDL files — uploaded to this PowerBIN server and opened there.' : 'PBIX, PBIT, PBIP, BIM and TMDL files or a PBIP / TMDL folder — read offline, nothing leaves this computer.'}</p>
+            <p class="muted">{isWeb ? 'PBIX, PBIT, PBIP, BIM and TMDL files. Uploads open on this PowerBIN server.' : 'PBIX, PBIT, PBIP, BIM and TMDL files, or a PBIP / TMDL folder. Files are read offline.'}</p>
             <div class="welcome-actions">
               <button onclick={() => pickAndOpen('file')} disabled={!backend.hasBackend} title="Ctrl+O"><Icon name="open" size={28} /><span>Open file</span></button>
               {#if isWeb}<button onclick={() => void newBlankDocument()} disabled={!backend.hasBackend} title="Start a blank report"><Icon name="document" size={28} /><span>Blank report</span></button>{:else}<button onclick={() => pickAndOpen('folder')} disabled={!backend.hasBackend} title="Ctrl+Shift+O"><Icon name="folder" size={28} /><span>Open folder</span></button>{/if}
@@ -5475,7 +5512,11 @@
     onnew={() => void newBlankDocument()}
     ongetdata={() => void openGetData('file')}
     onimport={() => void swalInfo('Import', 'Import a Power BI file with Open / Get data. Importing themes and custom visuals (.pbiviz) is not available in PowerBIN.')}
-    onpublish={() => void publishCurrent()}
+    onpublish={(title, slug) => void submitPublish(title, slug)}
+    oncopypublishlink={() => void copyPublishedLink()}
+    publishedSlug={currentPublishedSlug}
+    publishTitle={pendingTitle ?? (doc ? displayDocName(doc.summary.fileName) : '')}
+    {publishing}
     readOnlySample={isSample}
     aiEnabled={aiStatus?.enabled ?? false}
   />
