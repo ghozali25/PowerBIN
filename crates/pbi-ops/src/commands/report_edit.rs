@@ -1456,6 +1456,49 @@ impl Command for ReportVisualSetSyncGroup {
     }
 }
 
+/// The one card named `name` in a container. PBIR names are unique
+/// within their container; a file that repeats a name is ambiguous, so
+/// editing must refuse rather than rewrite every same-named card (the
+/// old loop replaced all of them: a page card edit leaked into its
+/// same-named twin).
+fn unique_filter<'a>(
+    filters: &'a [Filter],
+    name: &str,
+    scope: &str,
+) -> Result<&'a Filter, OpError> {
+    let mut found = filters.iter().filter(|f| f.name == name);
+    let first = found
+        .next()
+        .ok_or_else(|| OpError::not_found(format!("no {scope} filter '{name}'")))?;
+    if found.next().is_some() {
+        return Err(OpError::invalid_params(format!(
+            "filter name '{name}' is repeated at {scope} scope; rename one card first"
+        )));
+    }
+    Ok(first)
+}
+
+/// `filters` with the (unique) card `name` replaced by `make(card)`.
+fn replace_filter(
+    filters: &[Filter],
+    name: &str,
+    scope: &str,
+    make: impl Fn(&Filter) -> Result<Filter, OpError>,
+) -> Result<Vec<Filter>, OpError> {
+    let card = unique_filter(filters, name, scope)?;
+    let replaced = make(card)?;
+    Ok(filters
+        .iter()
+        .map(|f| {
+            if f.name == name {
+                replaced.clone()
+            } else {
+                f.clone()
+            }
+        })
+        .collect())
+}
+
 /// Result of `report.filter.clear` / `report.bookmark.add`.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -1515,58 +1558,40 @@ impl Command for ReportFilterClear {
         let entry = doc(ws, &p.doc_id)?;
         let session = entry.session();
         let (rep, _, pg) = page_target(session, p.report.as_deref(), p.page.as_deref())?;
-        let cleared = |f: &pbi_model::Filter| {
+        let cleared = |f: &Filter| {
             pbi_render::query::persist::filter_with(f, None).map_err(|e| {
                 OpError::invalid_params(format!("filter '{}' cannot be cleared: {e}", f.name))
             })
         };
         let (items, label) = match p.scope.as_str() {
             "report" => {
-                let f = rep
-                    .filters
-                    .iter()
-                    .find(|f| f.name == p.filter)
-                    .ok_or_else(|| {
-                        OpError::not_found(format!("no report filter '{}'", p.filter))
-                    })?;
-                let mut filters = rep.filters.clone();
-                for x in &mut filters {
-                    if x.name == p.filter {
-                        *x = cleared(x)?;
-                    }
-                }
+                let f = unique_filter(&rep.filters, &p.filter, "report")?;
+                let label = format!(
+                    "Clear filter '{}'",
+                    f.display_name.as_deref().unwrap_or(&f.name)
+                );
+                let filters = replace_filter(&rep.filters, &p.filter, "report", cleared)?;
                 (
                     vec![Snapshot::ReportFilters {
                         report: rep.id,
                         filters,
                     }],
-                    format!(
-                        "Clear filter '{}'",
-                        f.display_name.as_deref().unwrap_or(&f.name)
-                    ),
+                    label,
                 )
             }
             "page" => {
-                let f = pg
-                    .filters
-                    .iter()
-                    .find(|f| f.name == p.filter)
-                    .ok_or_else(|| OpError::not_found(format!("no page filter '{}'", p.filter)))?;
-                let mut filters = pg.filters.clone();
-                for x in &mut filters {
-                    if x.name == p.filter {
-                        *x = cleared(x)?;
-                    }
-                }
+                let f = unique_filter(&pg.filters, &p.filter, "page")?;
+                let label = format!(
+                    "Clear filter '{}'",
+                    f.display_name.as_deref().unwrap_or(&f.name)
+                );
+                let filters = replace_filter(&pg.filters, &p.filter, "page", cleared)?;
                 (
                     vec![Snapshot::PageFilters {
                         page: pg.id,
                         filters,
                     }],
-                    format!(
-                        "Clear filter '{}'",
-                        f.display_name.as_deref().unwrap_or(&f.name)
-                    ),
+                    label,
                 )
             }
             "visual" => {
@@ -1577,22 +1602,12 @@ impl Command for ReportFilterClear {
                     .visual(visual_name)
                     .ok_or_else(|| OpError::not_found(format!("no visual '{visual_name}'")))?
                     .clone();
-                let f = v
-                    .filters
-                    .iter()
-                    .find(|f| f.name == p.filter)
-                    .ok_or_else(|| {
-                        OpError::not_found(format!("no visual filter '{}'", p.filter))
-                    })?;
+                let f = unique_filter(&v.filters, &p.filter, "visual")?;
                 let label = format!(
                     "Clear filter '{}'",
                     f.display_name.as_deref().unwrap_or(&f.name)
                 );
-                for x in &mut v.filters {
-                    if x.name == p.filter {
-                        *x = cleared(x)?;
-                    }
-                }
+                v.filters = replace_filter(&v.filters, &p.filter, "visual", cleared)?;
                 (vec![Snapshot::Visual(v)], label)
             }
             other => {
@@ -1752,10 +1767,31 @@ impl Command for ReportFilterAdd {
 }
 
 /// `report.filter.set` (Filters pane card editor): sets one filter
-/// card's values (`IN {…}`, or `NOT IN` with `inverted`); an empty
-/// list clears the condition, like `report.filter.clear`. Values are
-/// display text converted by the field's data type (dates accept
-/// `YYYY-MM-DD`, `m/d/yyyy` and `01-Mar-2025`, stored as ISO).
+/// card's condition in one of Power BI's card modes, as one undoable
+/// edit. `mode` picks the shape (default `categorical`, the old
+/// behaviour, so existing callers keep working):
+///
+/// - `categorical` (Basic filtering): `values` kept (`IN {…}`, or
+///   `NOT IN` with `inverted`); an empty list clears to (All).
+/// - `advanced`: `operator`/`value`, plus an optional second condition
+///   (`operator2`/`value2`) joined by `logic` (`and`/`or`). Operators:
+///   `is`, `isNot`, `contains`, `doesNotContain`, `startsWith`,
+///   `doesNotStartWith`, `isBlank`, `isNotBlank` (text), `gt`, `gte`,
+///   `lt`, `lte` (numbers and dates; `after`/`before` accepted).
+/// - `between`: `lower` and `upper`, both inclusive (numbers/dates).
+/// - `relative`: `anchor` (`last`/`next`/`this`), `duration`,
+///   `period` (`days`, `weeks`, `calendarWeeks`, `months`,
+///   `calendarMonths`, `years`, `calendarYears`, `minutes`, `hours`)
+///   and `includeToday`; date fields only. Written as the `Between`
+///   over `DateSpan`/`Now` bounds Desktop writes, so it stays relative
+///   when the file reopens.
+///
+/// Values are display text converted by the field's data type (dates
+/// accept `YYYY-MM-DD`, `m/d/yyyy` and `01-Mar-2025`, stored as ISO).
+/// The card's `type` follows the mode (`Categorical`, `Advanced`,
+/// `RelativeDate`/`RelativeTime`); Top N and include/exclude cards
+/// keep their own editor and are refused here instead of being
+/// silently converted.
 #[derive(Debug)]
 pub struct ReportFilterSet;
 
@@ -1774,12 +1810,48 @@ pub struct FilterSetParams {
     pub scope: String,
     /// Internal filter name (as `report.filters` returns it).
     pub filter: String,
-    /// The values to keep (empty clears the card to (All)).
+    /// `categorical` (default), `advanced`, `between` or `relative`.
+    #[serde(default)]
+    pub mode: Option<String>,
+    /// Categorical: the values to keep (empty clears the card to (All)).
     #[serde(default)]
     pub values: Vec<String>,
-    /// Keep everything except `values` (`NOT IN`).
+    /// Categorical: keep everything except `values` (`NOT IN`).
     #[serde(default)]
     pub inverted: bool,
+    /// Advanced: first operator (see the command summary).
+    #[serde(default)]
+    pub operator: Option<String>,
+    /// Advanced: first comparison value (not for blank operators).
+    #[serde(default)]
+    pub value: Option<String>,
+    /// Advanced: `and` (default) or `or` between the two conditions.
+    #[serde(default)]
+    pub logic: Option<String>,
+    /// Advanced: second operator; absent means one condition.
+    #[serde(default)]
+    pub operator2: Option<String>,
+    /// Advanced: second comparison value.
+    #[serde(default)]
+    pub value2: Option<String>,
+    /// Between: inclusive lower bound.
+    #[serde(default)]
+    pub lower: Option<String>,
+    /// Between: inclusive upper bound.
+    #[serde(default)]
+    pub upper: Option<String>,
+    /// Relative: `last`, `next` or `this`.
+    #[serde(default)]
+    pub anchor: Option<String>,
+    /// Relative: number of periods (ignored for `this`).
+    #[serde(default)]
+    pub duration: Option<u32>,
+    /// Relative: `days`, `calendarMonths`, … (see the summary).
+    #[serde(default)]
+    pub period: Option<String>,
+    /// Relative: count today as one of the days (default true).
+    #[serde(default)]
+    pub include_today: Option<bool>,
 }
 
 /// One typed literal for a filter value, by the field's data type.
@@ -1845,6 +1917,304 @@ fn parse_filter_date(t: &str) -> Option<String> {
     None
 }
 
+/// The field's data type for filter editing: a measure filters as a
+/// number (visual-level value filter), a column by its model type.
+fn filter_data_type(model: &pbi_model::Model, field: &FieldExpr) -> Option<pbi_model::DataType> {
+    match field {
+        FieldExpr::Column { entity, property } => {
+            model.column(entity, property).map(|c| c.data_type.clone())
+        }
+        FieldExpr::Measure { .. } | FieldExpr::Aggregation { .. } => {
+            Some(pbi_model::DataType::Double)
+        }
+        _ => None,
+    }
+}
+
+/// One advanced-filter condition (`operator` + display `value`) on
+/// `field`, validated against the field's type the way Desktop's
+/// operator list is: text gets contains/starts-with, numbers and
+/// dates get comparisons, everything gets is/is-not/blank.
+fn advanced_condition(
+    model: &pbi_model::Model,
+    field: &FieldExpr,
+    operator: &str,
+    value: Option<&str>,
+) -> Result<pbi_model::Condition, OpError> {
+    use pbi_model::{ComparisonKind as K, Condition, DataType, Literal};
+    let op = operator
+        .trim()
+        .to_ascii_lowercase()
+        .replace([' ', '_', '-'], "");
+    let data_type = filter_data_type(model, field);
+    let is_text = matches!(
+        data_type,
+        None | Some(DataType::String | DataType::Automatic | DataType::Variant)
+    );
+    let comparable = matches!(
+        data_type,
+        Some(DataType::Int64 | DataType::Double | DataType::Decimal | DataType::DateTime)
+    );
+    let lit = |value: Option<&str>| -> Result<FieldExpr, OpError> {
+        let value = value
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .ok_or_else(|| {
+                OpError::invalid_params(format!(
+                    "advanced filter operator '{operator}' needs a value"
+                ))
+            })?;
+        Ok(FieldExpr::Literal(filter_literal(model, field, value)?))
+    };
+    let cmp = |kind: K, value: Option<&str>| -> Result<Condition, OpError> {
+        Ok(Condition::Comparison {
+            kind,
+            left: field.clone(),
+            right: lit(value)?,
+        })
+    };
+    let not = |c: Condition| Condition::Not(Box::new(c));
+    let blank = Condition::Comparison {
+        kind: K::Equal,
+        left: field.clone(),
+        right: FieldExpr::Literal(Literal::null()),
+    };
+    Ok(match op.as_str() {
+        "is" | "eq" | "equals" => cmp(K::Equal, value)?,
+        "isnot" | "neq" | "notequals" => not(cmp(K::Equal, value)?),
+        "isblank" => blank,
+        "isnotblank" => not(blank),
+        "contains" if is_text => Condition::Contains {
+            left: field.clone(),
+            right: lit(value)?,
+        },
+        "doesnotcontain" if is_text => not(Condition::Contains {
+            left: field.clone(),
+            right: lit(value)?,
+        }),
+        "startswith" if is_text => Condition::StartsWith {
+            left: field.clone(),
+            right: lit(value)?,
+        },
+        "doesnotstartwith" if is_text => not(Condition::StartsWith {
+            left: field.clone(),
+            right: lit(value)?,
+        }),
+        "gt" | "greaterthan" | "after" if comparable => cmp(K::GreaterThan, value)?,
+        "gte" | "greaterthanorequal" | "onorafter" if comparable => {
+            cmp(K::GreaterThanOrEqual, value)?
+        }
+        "lt" | "lessthan" | "before" if comparable => cmp(K::LessThan, value)?,
+        "lte" | "lessthanorequal" | "onorbefore" if comparable => cmp(K::LessThanOrEqual, value)?,
+        _ => {
+            return Err(OpError::invalid_params(format!(
+                "operator '{operator}' is not available for this field's type"
+            )));
+        }
+    })
+}
+
+/// The condition and card type `report.filter.set` writes for `card`
+/// under `p`'s mode. `None` condition = (All).
+fn filter_set_condition(
+    model: &pbi_model::Model,
+    card: &Filter,
+    p: &FilterSetParams,
+) -> Result<(Option<pbi_model::Condition>, FilterKind), OpError> {
+    use pbi_model::{Condition, DataType};
+    if matches!(
+        card.kind,
+        FilterKind::TopN | FilterKind::Include | FilterKind::Exclude | FilterKind::Tuple
+    ) {
+        return Err(OpError::invalid_params(format!(
+            "filter '{}' is a {} card; edit it in its own editor or clear it first",
+            card.name,
+            card.kind.as_str()
+        )));
+    }
+    let field = card.field.clone().ok_or_else(|| {
+        OpError::invalid_params(format!(
+            "filter '{}' has no field to set values on",
+            card.name
+        ))
+    })?;
+    let mode = p
+        .mode
+        .as_deref()
+        .map(|m| m.trim().to_ascii_lowercase())
+        .filter(|m| !m.is_empty())
+        .unwrap_or_else(|| "categorical".to_owned());
+    Ok(match mode.as_str() {
+        "categorical" | "basic" => {
+            let values: Vec<String> = p
+                .values
+                .iter()
+                .map(|v| v.trim().to_owned())
+                .filter(|v| !v.is_empty())
+                .collect();
+            if values.is_empty() {
+                (None, FilterKind::Categorical)
+            } else {
+                let rows = values
+                    .iter()
+                    .map(|v| {
+                        // The editor's BLANK entry, as Desktop's
+                        // `(Blank)` checkbox writes it.
+                        if v == "(Blank)" {
+                            Ok(vec![pbi_model::Literal::null()])
+                        } else {
+                            filter_literal(model, &field, v).map(|l| vec![l])
+                        }
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                let inner = Condition::In {
+                    exprs: vec![field],
+                    values: rows,
+                };
+                (
+                    Some(if p.inverted {
+                        Condition::Not(Box::new(inner))
+                    } else {
+                        inner
+                    }),
+                    FilterKind::Categorical,
+                )
+            }
+        }
+        "advanced" => {
+            let operator = p
+                .operator
+                .as_deref()
+                .ok_or_else(|| OpError::invalid_params("advanced mode needs an operator"))?;
+            let first = advanced_condition(model, &field, operator, p.value.as_deref())?;
+            let condition = match p.operator2.as_deref().filter(|o| !o.trim().is_empty()) {
+                None => first,
+                Some(operator2) => {
+                    let second = advanced_condition(model, &field, operator2, p.value2.as_deref())?;
+                    match p
+                        .logic
+                        .as_deref()
+                        .map(|l| l.trim().to_ascii_lowercase())
+                        .as_deref()
+                    {
+                        None | Some("and") => Condition::And(Box::new(first), Box::new(second)),
+                        Some("or") => Condition::Or(Box::new(first), Box::new(second)),
+                        Some(other) => {
+                            return Err(OpError::invalid_params(format!(
+                                "logic must be and or or, not '{other}'"
+                            )));
+                        }
+                    }
+                }
+            };
+            (Some(condition), FilterKind::Advanced)
+        }
+        "between" => {
+            let data_type = filter_data_type(model, &field);
+            if !matches!(
+                data_type,
+                Some(DataType::Int64 | DataType::Double | DataType::Decimal | DataType::DateTime)
+            ) {
+                return Err(OpError::invalid_params(
+                    "between filtering needs a number or date field",
+                ));
+            }
+            let bound = |value: Option<&str>, which: &str| -> Result<FieldExpr, OpError> {
+                let value = value
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty())
+                    .ok_or_else(|| {
+                        OpError::invalid_params(format!("between mode needs a {which} bound"))
+                    })?;
+                Ok(FieldExpr::Literal(filter_literal(model, &field, value)?))
+            };
+            let lower = bound(p.lower.as_deref(), "lower")?;
+            let upper = bound(p.upper.as_deref(), "upper")?;
+            // Both bounds are typed literals of one type: refuse an
+            // empty range instead of writing a card that matches
+            // nothing and reads as a bug.
+            let key = |e: &FieldExpr| match e {
+                FieldExpr::Literal(l) => match l.value() {
+                    Ok(pbi_model::LiteralValue::Integer(n)) => Some(n as f64),
+                    Ok(
+                        pbi_model::LiteralValue::Double(n) | pbi_model::LiteralValue::Decimal(n),
+                    ) => Some(n),
+                    Ok(pbi_model::LiteralValue::DateTime(s)) => {
+                        chrono::NaiveDateTime::parse_from_str(&s, "%Y-%m-%dT%H:%M:%S")
+                            .ok()
+                            .map(|d| d.and_utc().timestamp() as f64)
+                    }
+                    _ => None,
+                },
+                _ => None,
+            };
+            if let (Some(lo), Some(hi)) = (key(&lower), key(&upper))
+                && lo > hi
+            {
+                return Err(OpError::invalid_params(
+                    "the lower bound is after the upper bound",
+                ));
+            }
+            (
+                Some(Condition::Between {
+                    expr: field,
+                    lower,
+                    upper,
+                }),
+                FilterKind::Advanced,
+            )
+        }
+        "relative" => {
+            if filter_data_type(model, &field) != Some(DataType::DateTime) {
+                return Err(OpError::invalid_params(
+                    "relative filtering needs a date field",
+                ));
+            }
+            use pbi_render::query::relative::{RelativeAnchor, RelativeDateSpec, RelativePeriod};
+            let anchor = p
+                .anchor
+                .as_deref()
+                .and_then(RelativeAnchor::parse)
+                .ok_or_else(|| {
+                    OpError::invalid_params("relative mode needs anchor last, next or this")
+                })?;
+            let period = p
+                .period
+                .as_deref()
+                .and_then(RelativePeriod::parse)
+                .ok_or_else(|| {
+                    OpError::invalid_params(
+                        "relative mode needs a period (days, weeks, calendarWeeks, months, calendarMonths, years, calendarYears, minutes or hours)",
+                    )
+                })?;
+            let duration = p.duration.unwrap_or(1);
+            if anchor != RelativeAnchor::This && duration == 0 {
+                return Err(OpError::invalid_params(
+                    "relative duration must be at least 1",
+                ));
+            }
+            let spec = RelativeDateSpec {
+                anchor,
+                duration,
+                period,
+                include_today: p.include_today.unwrap_or(true),
+            }
+            .normalized();
+            let kind = if spec.period.is_time() {
+                FilterKind::RelativeTime
+            } else {
+                FilterKind::RelativeDate
+            };
+            (Some(spec.condition(&field)), kind)
+        }
+        other => {
+            return Err(OpError::invalid_params(format!(
+                "mode must be categorical, advanced, between or relative, not '{other}'"
+            )));
+        }
+    })
+}
+
 impl Command for ReportFilterSet {
     type Params = FilterSetParams;
     type Output = FilterClearOut;
@@ -1852,14 +2222,24 @@ impl Command for ReportFilterSet {
     fn meta() -> CommandMeta {
         CommandMeta {
             id: "report.filter.set",
-            title: "Set a filter card's values",
-            summary: "Sets one report, page or visual filter card to the given values (IN, or NOT IN when inverted; empty clears to (All)) as one undoable edit.",
+            title: "Set a filter card's condition",
+            summary: "Sets one report, page or visual filter card in categorical (values IN/NOT IN; empty clears to (All)), advanced (operator conditions), between or relative-date mode as one undoable edit.",
             category: Category::Edit,
             mutates_document: true,
-            examples: &[(
-                "Keep only the West and East regions on the page",
-                r#"{"docId": "d1", "page": "1", "scope": "page", "filter": "Region", "values": ["West", "East"]}"#,
-            )],
+            examples: &[
+                (
+                    "Keep only the West and East regions on the page",
+                    r#"{"docId": "d1", "page": "1", "scope": "page", "filter": "Region", "values": ["West", "East"]}"#,
+                ),
+                (
+                    "Advanced: regions containing 'est'",
+                    r#"{"docId": "d1", "page": "1", "scope": "page", "filter": "Region", "mode": "advanced", "operator": "contains", "value": "est"}"#,
+                ),
+                (
+                    "Relative: last 3 calendar months",
+                    r#"{"docId": "d1", "page": "1", "scope": "page", "filter": "Date", "mode": "relative", "anchor": "last", "duration": 3, "period": "calendarMonths"}"#,
+                ),
+            ],
             since: SINCE_0_6_0,
             ..BASE
         }
@@ -1870,87 +2250,54 @@ impl Command for ReportFilterSet {
         let session = entry.session();
         let (rep, _, pg) = page_target(session, p.report.as_deref(), p.page.as_deref())?;
         let model = session.revision_snapshot().model;
-        let values: Vec<String> = p
-            .values
-            .iter()
-            .map(|v| v.trim().to_owned())
-            .filter(|v| !v.is_empty())
-            .collect();
         let set = |f: &Filter| -> Result<Filter, OpError> {
-            let field = f.field.clone().ok_or_else(|| {
-                OpError::invalid_params(format!(
-                    "filter '{}' has no field to set values on",
-                    f.name
-                ))
-            })?;
-            let condition = if values.is_empty() {
-                None
-            } else {
-                let rows = values
-                    .iter()
-                    .map(|v| filter_literal(&model, &field, v).map(|l| vec![l]))
-                    .collect::<Result<Vec<_>, _>>()?;
-                let inner = pbi_model::Condition::In {
-                    exprs: vec![field],
-                    values: rows,
-                };
-                Some(if p.inverted {
-                    pbi_model::Condition::Not(Box::new(inner))
-                } else {
-                    inner
-                })
-            };
-            pbi_render::query::persist::filter_with(f, condition.as_ref()).map_err(|e| {
-                OpError::invalid_params(format!("filter '{}' cannot be set: {e}", f.name))
-            })
+            let (condition, kind) = filter_set_condition(&model, f, &p)?;
+            let mut next =
+                pbi_render::query::persist::filter_with(f, condition.as_ref()).map_err(|e| {
+                    OpError::invalid_params(format!("filter '{}' cannot be set: {e}", f.name))
+                })?;
+            // The card type follows the mode: `filter_with` only
+            // rewrites the condition, so a categorical edit of an
+            // Advanced card used to keep type Advanced (and its raw
+            // JSON `type`) while holding an IN condition.
+            next.kind = kind.clone();
+            if let serde_json::Value::Object(raw) = &mut next.raw {
+                raw.insert(
+                    "type".to_owned(),
+                    serde_json::Value::String(kind.as_str().to_owned()),
+                );
+            }
+            Ok(next)
         };
         let (items, label) = match p.scope.as_str() {
             "report" => {
-                let f = rep
-                    .filters
-                    .iter()
-                    .find(|f| f.name == p.filter)
-                    .ok_or_else(|| {
-                        OpError::not_found(format!("no report filter '{}'", p.filter))
-                    })?;
-                let mut filters = rep.filters.clone();
-                for x in &mut filters {
-                    if x.name == p.filter {
-                        *x = set(x)?;
-                    }
-                }
+                let f = unique_filter(&rep.filters, &p.filter, "report")?;
+                let label = format!(
+                    "Set filter '{}'",
+                    f.display_name.as_deref().unwrap_or(&f.name)
+                );
+                let filters = replace_filter(&rep.filters, &p.filter, "report", set)?;
                 (
                     vec![Snapshot::ReportFilters {
                         report: rep.id,
                         filters,
                     }],
-                    format!(
-                        "Set filter '{}'",
-                        f.display_name.as_deref().unwrap_or(&f.name)
-                    ),
+                    label,
                 )
             }
             "page" => {
-                let f = pg
-                    .filters
-                    .iter()
-                    .find(|f| f.name == p.filter)
-                    .ok_or_else(|| OpError::not_found(format!("no page filter '{}'", p.filter)))?;
-                let mut filters = pg.filters.clone();
-                for x in &mut filters {
-                    if x.name == p.filter {
-                        *x = set(x)?;
-                    }
-                }
+                let f = unique_filter(&pg.filters, &p.filter, "page")?;
+                let label = format!(
+                    "Set filter '{}'",
+                    f.display_name.as_deref().unwrap_or(&f.name)
+                );
+                let filters = replace_filter(&pg.filters, &p.filter, "page", set)?;
                 (
                     vec![Snapshot::PageFilters {
                         page: pg.id,
                         filters,
                     }],
-                    format!(
-                        "Set filter '{}'",
-                        f.display_name.as_deref().unwrap_or(&f.name)
-                    ),
+                    label,
                 )
             }
             "visual" => {
@@ -1961,22 +2308,12 @@ impl Command for ReportFilterSet {
                     .visual(visual_name)
                     .ok_or_else(|| OpError::not_found(format!("no visual '{visual_name}'")))?
                     .clone();
-                let f = v
-                    .filters
-                    .iter()
-                    .find(|f| f.name == p.filter)
-                    .ok_or_else(|| {
-                        OpError::not_found(format!("no visual filter '{}'", p.filter))
-                    })?;
+                let f = unique_filter(&v.filters, &p.filter, "visual")?;
                 let label = format!(
                     "Set filter '{}'",
                     f.display_name.as_deref().unwrap_or(&f.name)
                 );
-                for x in &mut v.filters {
-                    if x.name == p.filter {
-                        *x = set(x)?;
-                    }
-                }
+                v.filters = replace_filter(&v.filters, &p.filter, "visual", set)?;
                 (vec![Snapshot::Visual(v)], label)
             }
             other => {
