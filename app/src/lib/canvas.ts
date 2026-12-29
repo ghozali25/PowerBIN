@@ -91,6 +91,36 @@ export function regionAt(regions: HitRegionDto[], x: number, y: number, kinds?: 
   return null
 }
 
+/**
+ * The data point of `visual` whose drawn box contains (`x`, `y`), for
+ * clicks that landed on paint above the datum — its data label, axis
+ * label or value text. Those texts sit in the visual's own hit group,
+ * so the click resolved to `visual` and only selected the visual: no
+ * cross-filter, although the pointer was on the bar. The smallest
+ * containing datum wins (a slice inside a larger series box).
+ */
+export function dataPointHitAt(
+  candidates: Array<{ id: string; rect: { x: number; y: number; width: number; height: number } }>,
+  visual: string,
+  x: number,
+  y: number,
+): Hit | null {
+  let best: Hit | null = null
+  let bestArea = Infinity
+  for (const c of candidates) {
+    if (c.rect.width <= 0 || c.rect.height <= 0) continue
+    if (x < c.rect.x || y < c.rect.y || x > c.rect.x + c.rect.width || y > c.rect.y + c.rect.height) continue
+    const hit = parseHit(c.id)
+    if (!hit || hit.kind !== 'dataPoint' || hit.visual !== visual) continue
+    const area = c.rect.width * c.rect.height
+    if (area < bestArea) {
+      best = hit
+      bestArea = area
+    }
+  }
+  return best
+}
+
 /** The scrollable area under (`x`, `y`): an open popup first, then lists and grids. */
 export function scrollableAt(interactions: CanvasInteractionDto[], x: number, y: number): CanvasInteractionDto | null {
   const open = interactions.find((i) => i.dropdownOpen && contains(i.popup, x, y))

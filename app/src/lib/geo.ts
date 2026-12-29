@@ -805,7 +805,7 @@ export function facingEntries<T extends { coordinates: [number, number]; value: 
   clipAngle: number | null,
 ): T[] {
   const byValue = (a: T, b: T) => Math.abs(b.value) - Math.abs(a.value);
-  if (clipAngle === null) return [...entries].sort(byValue);
+  if (clipAngle === null) return [...entries].sort(byValue).slice(0, 4);
   const rad = Math.PI / 180;
   const zOf = (e: T) => {
     const dLat = (e.coordinates[1] - centre[1]) * rad;
@@ -818,13 +818,13 @@ export function facingEntries<T extends { coordinates: [number, number]; value: 
   const scored = entries.map((e) => ({ e, z: zOf(e) })).sort((a, b) => b.z - a.z);
   const limit = Math.cos(Math.min(clipAngle, 90) * rad);
   const facing = scored.filter((x) => x.z > limit);
-  return (facing.length ? facing : scored.slice(0, 3)).map((x) => x.e).sort(byValue);
+  return (facing.length ? facing : scored).slice(0, 4).map((x) => x.e);
 }
 
 export interface GlobeChromeLayout {
-  /** 'panel' = FACING VIEWER open by default; 'chip' = collapsed
-   * to the one-line chip (top entry + value) until tapped. */
-  mode: 'chip' | 'panel';
+  /** Always 'panel': the PowerBA facing panel is passive and
+   * open, with no chip, close button or scroll. */
+  mode: 'panel';
   /** Panel width sized to its longest row, capped so it never
    * takes more than ~36% of the card width (the fixed 224px was
    * 52% of a 430px card and covered ~40% of the globe). */
@@ -840,12 +840,11 @@ export interface GlobeChromeLayout {
 
 /**
  * One chrome layout for every globe surface, from the measured
- * globe box. Default visual size (360x240 card, ~360x186 globe)
- * and anything under 560x340 collapses the facing panel to its
- * chip; only roomy cards open the panel, and then it sizes to
- * content within hard caps instead of the old fixed 224px /
- * height-96px box. `contentWidth`/`rowCount` describe the rows
- * the panel would show (estimated px of the longest row).
+ * globe box. The facing panel is always open (PowerBA contract:
+ * top four, centre first, passive), sized to content within
+ * hard caps instead of the old fixed 224px / height-96px box.
+ * `contentWidth`/`rowCount` describe the rows the panel shows
+ * (estimated px of the longest row, at most four rows).
  */
 export function globeChromeLayout(
   width: number,
@@ -854,10 +853,11 @@ export function globeChromeLayout(
 ): GlobeChromeLayout {
   const w = Math.max(0, width);
   const h = Math.max(0, height);
-  const mode = w >= 560 && h >= 340 ? 'panel' : 'chip';
+  const mode = 'panel' as const;
   const panelWidth = Math.round(Math.max(
-    148,
-    Math.min(content.contentWidth ?? 196, 224, w > 0 ? w * 0.36 : 224, Math.max(148, w - 16)),
+    // Floor shrinks on tiny cards so the reserved panel zone
+    // still leaves a readable sphere beside it.
+    Math.min(172, w > 0 ? w * 0.56 : 172)
   ));
   const rowsH = content.rowCount !== undefined
     ? 30 + content.rowCount * 21 + 10
@@ -875,7 +875,7 @@ export function globeChromeLayout(
     72,
     Math.min(rowsH, heightCap),
   ));
-  const reserveRight = mode === 'panel' ? panelWidth + 16 : 0;
+  const reserveRight = panelWidth + 16;
   const legendMaxWidth = Math.round(Math.max(
     96,
     Math.min(280, w - reserveRight - 20, w - 20),

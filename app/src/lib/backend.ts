@@ -1017,11 +1017,23 @@ export function exportVisualData(reportId: number, pageId: number, visual: strin
 // instead of sharing its promise or queueing behind it — that queue
 // is what left the column chart on its pre-filter bars while the
 // slicer mutation waited ~30s behind a decomposition query.
-const visualDataInFlight = new Map<string, Promise<Outcome<string>>>()
+/** Summarized CSV plus the grand total of each value field (same
+ * filter context, grouping dropped): a distinct-count / average
+ * measure totals as the KPI card reads, never as the sum of its
+ * grouped rows (map header 826 vs KPI 640). */
+export interface VisualData {
+  csv: string
+  totals: { name: string; value: number | null }[]
+}
+const visualDataInFlight = new Map<string, Promise<Outcome<VisualData>>>()
 const visualDataLanes = new Set<string>()
 const visualDataLaneLatest = new Map<string, string>()
 const visualDataExplicitlyCancelled = new Set<string>()
 export function visualDataCsv(reportId: number, pageId: number, visual: string, generation = 0, identity = ''): Promise<Outcome<string>> {
+  return visualData(reportId, pageId, visual, generation, identity)
+    .then((r) => (r.ok ? { ok: true as const, value: r.value.csv } : r))
+}
+export function visualData(reportId: number, pageId: number, visual: string, generation = 0, identity = ''): Promise<Outcome<VisualData>> {
   const key = visualDataKey(reportId, pageId, visual, generation, identity)
   const hit = visualDataInFlight.get(key)
   if (hit) return hit
@@ -1029,7 +1041,8 @@ export function visualDataCsv(reportId: number, pageId: number, visual: string, 
   visualDataLanes.add(lane)
   visualDataLaneLatest.set(lane, key)
   const fetchOnce = () => onPage(reportId, pageId, async (t) =>
-    map(await ops.exportVisualData({ ...t, visual, mode: 'summarized' }, { latest: lane }), (r) => r.csv ?? ''),
+    map(await ops.exportVisualData({ ...t, visual, mode: 'summarized' }, { latest: lane }),
+      (r) => ({ csv: r.csv ?? '', totals: r.totals ?? [] })),
   )
   const promise = (async () => {
     let result = await fetchOnce()
@@ -1047,7 +1060,7 @@ export function visualDataCsv(reportId: number, pageId: number, visual: string, 
     // Sales visuals on "No data" with no later generation to refetch.
     // One delayed retry: by then the refresh has landed. A genuinely
     // empty visual just pays the delay once.
-    if (result.ok && result.value.split(/\r?\n/).filter((l) => l.trim()).length <= 1) {
+    if (result.ok && result.value.csv.split(/\r?\n/).filter((l) => l.trim()).length <= 1) {
       await new Promise((r) => setTimeout(r, 1200))
       return fetchOnce()
     }

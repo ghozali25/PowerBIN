@@ -333,13 +333,14 @@ export function squareLegendLayout(
   width: number,
   height: number,
   hasLegend: boolean,
+  legendReserve = 136,
 ): { size: number; legendWidth: number } {
   // No 80px floor: on a fit-shrunken card (height 60, or width under
   // the legend reserve) the floored square overflowed its container
   // and the donut cropped top/bottom. The square and the legend
   // column together never exceed the card.
   if (!hasLegend) return { size: Math.max(40, Math.min(width, height)), legendWidth: 0 }
-  const size = Math.max(40, Math.min(height, width - 136))
+  const size = Math.max(40, Math.min(height, width - legendReserve))
   const legendWidth = Math.min(260, Math.max(Math.min(124, Math.max(72, width - size - 6)), width - size - 6))
   return { size, legendWidth }
 }
@@ -391,7 +392,10 @@ export function donutGeometry(
   top: number,
   legendRows: number,
 ): { sideLegend: boolean; R: number; cx: number; cy: number; legendH: number } {
-  const sideLegend = (height < 170 && width >= 160) || (height < 210 && width >= 320)
+  /* Side legend on short cards: the bottom band caps at 4 rows, so a
+   * 300x180 pie showed 4 of 10 categories; the side column compresses
+   * its rows and lists every category. */
+  const sideLegend = (height < 170 && width >= 160) || (height < 240 && width >= 260)
   const legendH = sideLegend ? 0 : legendRows * 15 + 12
   const R = sideLegend
     ? Math.max(12, Math.min((height - top) / 2 - 10, width * 0.27))
@@ -411,12 +415,14 @@ export const tableTextBaseline = (bandTop: number, bandHeight: number, fontSize:
 /**
  * Side-legend row density for `count` entries in `height` px, from
  * the rows' real heights: two-line rows are ~38px (label + value,
- * padding, gap), compact one-line rows ~22px, dense rows ~16px.
- * The old threshold guessed 36px for two-line rows, so a legend that
- * "fit" still scrolled its last row half-cut under the card edge.
+ * padding, gap), compact one-line rows ~22px, dense rows ~18px
+ * (16px line + 2px gap), micro rows ~12px. Dense used to be the
+ * floor, so a 10-category pie on a short editor card scrolled with
+ * only ~5 legend rows visible; micro keeps all 10 on the card.
  */
-export function legendRowLayout(count: number, height: number): 'side' | 'compact' | 'dense' {
+export function legendRowLayout(count: number, height: number): 'side' | 'compact' | 'dense' | 'micro' {
   if (count * 38 <= height) return 'side'
   if (count * 22 <= height) return 'compact'
-  return 'dense'
+  if (count * 18 <= height) return 'dense'
+  return 'micro'
 }
