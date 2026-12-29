@@ -143,7 +143,12 @@ function SquareLegend({ legend, legendCount, onMouseLeave, children }: {
   return (
     <Measure>
       {(w, h) => {
-        if (legend && w < 240) {
+        /* Viewer-width cards (<380) take the bottom legend too: the
+           side column reserved 172px, collapsed the donut to ~60px
+           on a 240px card and truncated every legend label to
+           "Categ…" beside its value + share on a 338px card. The
+           two-column bottom rows keep label + value + share whole. */
+        if (legend && w < 380) {
           /* Bottom legend is a real two-column grid (SideLegend), so
              its height is rows of two: dense 16px rows once there are
              more than 6 entries. The old flex-wrap flow put one entry
@@ -301,10 +306,12 @@ function Pie({ d, design }: { d: Data; design: string }) {
           hoveredIndex={hover} onHoverChange={setHover} format={fmt} />
       )
     : undefined;
-  /* Real data always gets a centre: NumberFlow counts the total at rest
-   * and counts to the hovered slice value + label on hover (PieCenter),
-   * so even the solid Pie/Default designs open a donut hole. */
-  const hole = design === "Donut" ? 0.30 : realRows ? 0.26 : design === "Pie" || design === "Default" ? 0 : 0.26;
+  /* Pie stays pie, donut stays donut: real data used to open a hole
+   * in every design, so a pieChart visual and a donutChart visual
+   * rendered identically in editor and viewer. Only the Donut
+   * design gets the centre hole + counting centre; the solid pie
+   * reads its slices from the legend labels beside it. */
+  const hole = design === "Donut" ? 0.30 : 0;
   return (
     <SquareLegend legend={legend} legendCount={data.length} onMouseLeave={() => setHover(null)}>
       {(size) => (
@@ -400,7 +407,7 @@ function RingView({ d, design }: { d: Data; design: string }) {
               ))}
               {/* RingCenter counts the total at rest and the hovered ring's
                   value + label on hover (NumberFlow). */}
-              <RingCenter defaultLabel={d.series?.[0] || "Total"} formatOptions={{ notation: "compact", maximumFractionDigits: 1 } as any} />
+              <RingCenter defaultLabel={d.series?.[0] || "Total"} formatOptions={{ notation: "compact", maximumFractionDigits: 1 } as any} valueClassName="font-bold tabular-nums leading-none text-[clamp(0.7rem,20cqw,1.6rem)]" labelClassName="max-w-full truncate leading-tight text-[clamp(0.55rem,8cqw,0.75rem)]" />
             </RingChart>
           </div>
         );
