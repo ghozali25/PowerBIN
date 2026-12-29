@@ -1226,6 +1226,10 @@ fn export_summarized_and_underlying_data() {
         [["Central", "3"], ["East", "1"], ["West", "1"]]
     );
     assert!(!summary.truncated);
+    // Grand total rides along: same filter context, grouping dropped.
+    assert_eq!(summary.totals.len(), 1);
+    assert_eq!(summary.totals[0].name, "Store Count");
+    assert_eq!(summary.totals[0].value, Some(5.0));
 
     let rows = env
         .underlying_data(&report, page, stores, &state, &limits)
@@ -1270,6 +1274,51 @@ fn export_summarized_and_underlying_data() {
         .unwrap();
     assert_eq!(rows.rows.len(), 2);
     assert!(rows.truncated);
+}
+
+#[test]
+fn summarized_totals_use_grand_total_not_grouped_sum() {
+    // Distinct formats per region sum past the grand distinct count
+    // (Flagship sits in two regions): the total must be the KPI-card
+    // reading, not the sum of the grouped rows.
+    let env = env();
+    let report = report(Page {
+        name: "p".into(),
+        visuals: vec![visual(
+            "map",
+            "filledMap",
+            vec![
+                projection("Category", col("Stores", "Region")),
+                projection(
+                    "Tooltips",
+                    FieldExpr::aggregation(
+                        col("Stores", "Format"),
+                        AggregationFunction::DistinctCount,
+                    ),
+                ),
+            ],
+        )],
+        ..Page::default()
+    });
+    let page = &report.pages[0];
+    let summary = env
+        .summarized_data(
+            &report,
+            page,
+            page.visual("map").unwrap(),
+            &InteractionState::new(),
+            &QueryLimits::default(),
+        )
+        .unwrap();
+    let grouped: f64 = summary
+        .rows
+        .iter()
+        .map(|r| r[1].formatted.parse::<f64>().unwrap())
+        .sum();
+    assert_eq!(summary.totals.len(), 1, "{summary:?}");
+    let total = summary.totals[0].value.unwrap();
+    assert!(total < grouped, "total {total} vs grouped sum {grouped}");
+    assert_eq!(total, 4.0);
 }
 
 #[test]
