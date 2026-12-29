@@ -30,6 +30,16 @@
 
   let floating = $state(false)
   let menu = $state<{ items: MenuItem[]; x: number; y: number; label: string } | null>(null)
+  /** The menu a mousedown just closed, and when: the click that
+   *  follows it on the same split button is the reader toggling it
+   *  shut, not reopening it (Menu closes on mousedown-capture, so
+   *  without this the second click always reopened Get data). */
+  let closedMenuLabel = ''
+  let closedMenuAt = 0
+  function closeMenu() {
+    if (menu) { closedMenuLabel = menu.label; closedMenuAt = Date.now() }
+    menu = null
+  }
   let root = $state<HTMLDivElement | null>(null)
 
   const tab = $derived(tabs.find((t) => t.id === active) ?? tabs[0] ?? null)
@@ -124,6 +134,11 @@
 
   function openMenu(b: RibbonButton, anchor: HTMLElement) {
     if (!b.menu) return
+    if (menu?.label === b.label || (closedMenuLabel === b.label && Date.now() - closedMenuAt < 350)) {
+      menu = null
+      closedMenuLabel = ''
+      return
+    }
     if (!b.menu.some((m) => m.enabled !== false && !m.header && !m.separator)) {
       const first = b.menu.find((m) => !m.header && !m.separator)
       onunavailable(b.label, first?.unavailable ?? first?.title ?? b.unavailable ?? b.title ?? 'Not available in PowerBIN (yet).')
@@ -179,6 +194,7 @@
         aria-disabled={!menuEnabled}
         title={`${b.label} options`}
         aria-haspopup="menu"
+        aria-expanded={menu?.label === b.label}
         onclick={(e) => openMenu(b, (e.currentTarget as HTMLElement).closest('.btn-wrap') as HTMLElement)}
       >
         <span class="label">{b.label}<span class="caret"><Icon name="chevronDown" size={10} /></span></span>
@@ -207,6 +223,7 @@
           aria-disabled={!menuEnabled}
           title={`${b.label} options`}
           aria-haspopup="menu"
+          aria-expanded={menu?.label === b.label}
           aria-label={`${b.label} options`}
           onclick={(e) => openMenu(b, (e.currentTarget as HTMLElement).closest('.btn-wrap') as HTMLElement)}
         >
@@ -347,7 +364,7 @@
 </div>
 
 {#if menu}
-  <Menu items={menu.items} x={menu.x} y={menu.y} label={menu.label} onclose={() => (menu = null)} {onunavailable} />
+  <Menu items={menu.items} x={menu.x} y={menu.y} label={menu.label} onclose={closeMenu} {onunavailable} />
 {/if}
 
 <style>
