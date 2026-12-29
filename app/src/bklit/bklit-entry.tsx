@@ -171,7 +171,7 @@ function DonutIsland({ data, size, innerRatio, centerLabel, format }: {
   const total = data.reduce((a, d) => a + d.value, 0) || 1;
   const fmt = format ?? compact;
   return (
-    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", height: "100%", justifyContent: "center" }}>
+    <div onMouseLeave={() => setHover(null)} style={{ display: "flex", flexDirection: "column", alignItems: "center", height: "100%", justifyContent: "center" }}>
       <PieChart data={data} size={size} innerRadius={size * innerRatio} padAngle={0.012} cornerRadius={5}
         hoverOffset={12} hoveredIndex={hover} onHoverChange={setHover}>
         {data.map((d, i) => (
@@ -182,7 +182,7 @@ function DonutIsland({ data, size, innerRatio, centerLabel, format }: {
       <div style={{ display: "flex", flexWrap: "wrap", gap: "3px 12px", justifyContent: "center", fontSize: 10.5, lineHeight: 1.35, color: "var(--chart-label)", paddingTop: 2, maxHeight: 72, overflowY: "auto" }}>
         {data.map((d, i) => (
           <span key={d.label + i}
-            onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)}
+            onMouseEnter={() => setHover(i)} onMouseLeave={() => { if (hover === i) setHover(null); }}
             style={{ display: "inline-flex", alignItems: "center", gap: 5, opacity: hover === null || hover === i ? 1 : 0.4, fontWeight: hover === i ? 700 : 400, transition: "opacity .15s" }}>
             <span style={{ width: 9, height: 9, borderRadius: "50%", background: d.color, display: "inline-block", flexShrink: 0 }} />
             {d.label} {fmt(d.value)} ({(d.value / total * 100).toFixed(1)}%)

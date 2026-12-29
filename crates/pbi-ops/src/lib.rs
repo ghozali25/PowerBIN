@@ -76,5 +76,8 @@ pub use ctx::{
 };
 pub use error::{OpError, OpErrorCode};
 pub use path_policy::PathPolicy;
+/// Relative-date card shapes, re-exported for the UI projections
+/// (`pbi-views` reads a card's editor state without a render edge).
+pub use pbi_render::query::relative::{RelativeAnchor, RelativeDateSpec, RelativePeriod};
 pub use registry::{CommandInfo, ExampleInfo, Registry};
 pub use workspace::{DEFAULT_MAX_DOCUMENTS, DocEntry, DocOptions, Workspace, WorkspaceSettings};

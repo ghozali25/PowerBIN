@@ -449,7 +449,7 @@ function variantCard(type,label){
   tsel.appendChild(b)});
  PowerBACatalog.UTILITIES.forEach(([id,label,isNew])=>{
   const b=document.createElement('button');b.type='button';b.textContent=label+(isNew?' · New':'');
-  b.setAttribute('aria-pressed','false');b.title=label+' utility layer';
+  b.setAttribute('aria-pressed','false');b.title=label;b.setAttribute('aria-label',label);
   b.onclick=()=>{const on=utilities.includes(id);
    utilities=on?utilities.filter(x=>x!==id):[...utilities,id];
    b.classList.toggle('on',!on);b.setAttribute('aria-pressed',String(!on));draw()};

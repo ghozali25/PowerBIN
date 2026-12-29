@@ -4,6 +4,7 @@
    where upstream has no prop for the effect. */
 import React, { useEffect, useId, useRef, useState } from "react";
 import { compactValue } from "../lib/displayValue";
+import { legendRowLayout, squareLegendLayout } from "../lib/chartLayout";
 import { PieChart } from "./bklit-src/charts/pie-chart";
 import { PieSlice } from "./bklit-src/charts/pie-slice";
 import { PieCenter } from "./bklit-src/charts/pie-center";
@@ -132,9 +133,11 @@ function Measure({ children }: { children: (w: number, h: number) => React.React
  * BEFORE sizing the chart so rows are never clipped. Narrow card
  * (measured width < 480): legend moves below the chart and wraps, the
  * chart shrinks to the remaining height. */
-function SquareLegend({ legend, legendCount, children }: {
-  legend?: React.ReactNode | ((layout: "side" | "bottom" | "compact") => React.ReactNode);
+function SquareLegend({ legend, legendCount, onMouseLeave, children }: {
+  legend?: React.ReactNode | ((layout: "side" | "bottom" | "compact" | "dense") => React.ReactNode);
   legendCount?: number;
+  /** Leaving chart + legend as one unit clears the shared hover. */
+  onMouseLeave?: () => void;
   children: (size: number) => React.ReactNode;
 }) {
   return (
@@ -144,7 +147,7 @@ function SquareLegend({ legend, legendCount, children }: {
           const legendH = Math.min(Math.round(h * 0.42), 132, Math.ceil((legendCount ?? 6) / 2) * 21 + 10);
           const size = Math.max(80, Math.min(w, h - legendH));
           return (
-            <div style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 6, width: "100%", height: "100%" }}>
+            <div onMouseLeave={onMouseLeave} style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 6, width: "100%", height: "100%" }}>
               <div style={{ width: size, height: size, flexShrink: 0 }}>{children(size)}</div>
               <div style={{ width: "100%", maxHeight: legendH, overflowY: "auto", flexShrink: 0 }}>
                 {typeof legend === "function" ? legend("bottom") : legend}
@@ -152,20 +155,21 @@ function SquareLegend({ legend, legendCount, children }: {
             </div>
           );
         }
-        /* Legend stays narrow (two-line rows) so the square chart, not the
-         * legend, gets the card width: donut fills the card height. */
-        const legendW = legend ? Math.min(156, Math.max(124, w * 0.38)) : 0;
-        const size = Math.max(80, Math.min(w - legendW - (legend ? 6 : 0), h));
+        /* The legend takes the width the height-bound square does not
+         * use (squareLegendLayout): a fixed narrow column squeezed
+         * compact labels against their value/share on wide cards. */
+        const { size, legendWidth: legendW } = squareLegendLayout(w, h, Boolean(legend));
         return (
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6, width: "100%", height: "100%" }}>
+          <div onMouseLeave={onMouseLeave} style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6, width: "100%", height: "100%" }}>
             <div style={{ width: size, height: size, flexShrink: 0 }}>{children(size)}</div>
             {legend ? (
-              <div style={{ width: legendW, flexShrink: 0, minWidth: 0, maxHeight: "100%", overflowY: "auto" }}>
-                {/* Two-line rows need ~36px each: with many categories
-                    they crowded/clipped at the card bottom, so dense
-                    legends switch to compact one-line rows. */}
+              <div style={{ width: legendW, flexShrink: 0, minWidth: 0, maxHeight: "100%", overflowY: "auto", scrollbarGutter: "stable" }}>
+                {/* Row density from real row heights (legendRowLayout):
+                    two-line ~38px, compact ~22px, dense ~16px, so the
+                    last row is never half-cut under the card edge and
+                    the scrollbar never overlays the value/share. */}
                 {typeof legend === "function"
-                  ? legend((legendCount ?? 0) * 36 > h ? "compact" : "side")
+                  ? legend(legendRowLayout(legendCount ?? 0, h))
                   : legend}
               </div>
             ) : null}
@@ -182,20 +186,21 @@ function SideLegend({ items, progress, hoveredIndex, onHoverChange, format, layo
   hoveredIndex?: number | null;
   onHoverChange?: (index: number | null) => void;
   format?: (value: number) => string;
-  layout?: "side" | "bottom" | "compact";
+  layout?: "side" | "bottom" | "compact" | "dense";
 }) {
   const bottom = layout === "bottom";
-  const compactRow = bottom || layout === "compact";
+  const dense = layout === "dense";
+  const compactRow = bottom || layout === "compact" || dense;
   return (
     <Legend items={items as any} hoveredIndex={hoveredIndex} onHoverChange={onHoverChange}
       className={bottom ? "!flex-row !flex-wrap justify-center gap-x-3 gap-y-1" : "!gap-0.5"}>
-      <LegendItem className="!px-1.5 !py-0.5">
+      <LegendItem className={dense ? "!px-1 !py-0" : "!px-1.5 !py-0.5"}>
         {/* One compact line per row: marker + label + value + share. */}
         {compactRow ? (
           <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
             <LegendMarker className="h-2.5 w-2.5 shrink-0" />
-            <LegendLabel className="min-w-0 flex-1 truncate text-xs font-medium" />
-            <LegendValue className="shrink-0 text-[11px] tabular-nums" formatValue={format ?? compact} showPercentage
+            <LegendLabel className={dense ? "min-w-0 flex-1 truncate text-[11px] font-medium leading-4" : "min-w-0 flex-1 truncate text-xs font-medium"} />
+            <LegendValue className={dense ? "shrink-0 text-[10px] tabular-nums leading-4" : "shrink-0 text-[11px] tabular-nums"} formatValue={format ?? compact} showPercentage
               formatPercentage={(pct: number) => `${pct.toFixed(1)}%`} />
           </div>
         ) : (
@@ -277,7 +282,7 @@ function Pie({ d, design }: { d: Data; design: string }) {
   };
   const showLegend = Boolean(realRows) || design === "Labels";
   const legend = showLegend
-    ? (layout: "side" | "bottom" | "compact") => (
+    ? (layout: "side" | "bottom" | "compact" | "dense") => (
         <SideLegend layout={layout} items={data.map((x) => ({ ...x, maxValue: total }))}
           hoveredIndex={hover} onHoverChange={setHover} format={fmt} />
       )
@@ -287,7 +292,7 @@ function Pie({ d, design }: { d: Data; design: string }) {
    * so even the solid Pie/Default designs open a donut hole. */
   const hole = design === "Donut" ? 0.30 : realRows ? 0.26 : design === "Pie" || design === "Default" ? 0 : 0.26;
   return (
-    <SquareLegend legend={legend} legendCount={data.length}>
+    <SquareLegend legend={legend} legendCount={data.length} onMouseLeave={() => setHover(null)}>
       {(size) => (
         <div style={{ position: "relative", width: size, height: size, ...(design === "Glow" ? { filter: "drop-shadow(0 0 14px color-mix(in oklch, var(--chart-1) 55%, transparent))" } : {}) }}>
           <PieChart
@@ -347,7 +352,7 @@ function RingView({ d, design }: { d: Data; design: string }) {
     return full.length > 9 ? (full.startsWith("$") ? "$" : "") + compact(v) : full;
   };
   return (
-    <SquareLegend legendCount={data.length} legend={(layout) => (
+    <SquareLegend legendCount={data.length} onMouseLeave={() => setHover(null)} legend={(layout) => (
       <SideLegend layout={layout} progress items={data.map((x) => ({ ...x, maxValue: total }))}
         hoveredIndex={hover} onHoverChange={setHover} format={fmt} />
     )}>
@@ -838,7 +843,7 @@ function SunburstReal({ d, design }: { d: Data; design: string }) {
   const centre = centreDisplay(d, 0, centreValue);
   const share = hoverMeta ? (hoverMeta.weight / real.weightTotal) * 100 : null;
   const legendArcOfGroup = groups.map((_, gi) => meta.findIndex((m) => m.group === gi && m.depth === 1));
-  const legend = (layout: "side" | "bottom" | "compact") => (
+  const legend = (layout: "side" | "bottom" | "compact" | "dense") => (
     <SideLegend layout={layout}
       items={groups.map((g, gi) => ({ label: g.name, value: g.value, maxValue: real.weightTotal, color: colCycle(gi) }))}
       hoveredIndex={hoverMeta ? hoverMeta.group : null}

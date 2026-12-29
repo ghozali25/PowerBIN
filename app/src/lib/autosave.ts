@@ -305,20 +305,43 @@ export interface DraftSlot {
 export type DraftRegistry = Record<string, DraftSlot>
 
 /**
+ * A token minted once per page load, part of every bare-name
+ * document's identity (see `documentIdentity`). Random, never stored:
+ * its whole job is to differ from the token of every earlier load.
+ */
+export function newDraftSessionToken(): string {
+  const uuid = globalThis.crypto?.randomUUID?.()
+  if (uuid) return uuid
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`
+}
+
+/**
  * The identity a draft slot is keyed by: the published slug, else the
- * file path of a file-backed document, else the session document id.
- * A bare name (`Untitled`, an upload's file name) is shared by every
- * such document, so it must never key a slot — two blank reports
- * would inherit each other's draft folder and restore path.
+ * file path of a file-backed document, else the session document id
+ * scoped by the page-load token. A bare name (`Untitled`, an upload's
+ * file name) is shared by every such document, so it must never key a
+ * slot — and neither may the bare docId: backend docIds are a
+ * per-process counter (`d1`, `d2`, …) that resets on every server
+ * restart/deploy, while the registry persists in localStorage, so the
+ * first blank report after a restart inherited the previous blank's
+ * slot — reload reopened its 3-page draft, and the converting
+ * auto-save wrote the new project into its folder, merging the old
+ * page folders back in after `pageOrder`. The token makes a session
+ * identity unique to this page load; a materialised draft reopens by
+ * its path identity, which needs no token. Without a token the legacy
+ * form is kept, so pre-token slots stay readable.
  */
 export function documentIdentity(input: {
   publishedSlug: string | null
   path: string
   docId: string | number
+  sessionToken?: string | null
 }): string {
   if (input.publishedSlug) return `slug:${input.publishedSlug}`
   if (/[/\\]/.test(input.path)) return `path:${input.path}`
-  return `session:${input.docId}`
+  return input.sessionToken
+    ? `session:${input.sessionToken}:${input.docId}`
+    : `session:${input.docId}`
 }
 
 /** The stored registry, or an empty one when absent/corrupt. Entries
@@ -371,7 +394,10 @@ export function draftSlotForDocument(
   path: string,
 ): DraftSlot | null {
   if (registry[identity]) return registry[identity]
-  if (path) {
+  // Only a real path may match by path: a bare name (`Untitled`) is
+  // shared by every blank report, so matching on it handed a new
+  // blank another document's slot.
+  if (path && /[/\\]/.test(path)) {
     for (const slot of Object.values(registry)) if (slot.path === path) return slot
   }
   return null

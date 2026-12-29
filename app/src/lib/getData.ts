@@ -13,3 +13,20 @@ export function spreadsheetDownloadUrl(raw: string): string {
   }
   return text
 }
+
+/**
+ * Rows the Get-data preview promises for a workbook entry, matching what
+ * Load actually imports. `rowCountHint` counts data rows with the header
+ * already excluded (a sheet's dimension includes the header row, so the
+ * backend subtracts it — the preview used to say 217 for a sheet that
+ * loaded 216). With "First row holds column names" off, a sheet loads
+ * that header as a data row too, so the promise grows by one; a defined
+ * Excel table always excludes its header (and totals) row.
+ */
+export function previewRows(
+  entry: { kind: string; rowCountHint?: number | null },
+  useHeaders: boolean,
+): number | null {
+  if (entry.rowCountHint == null) return null
+  return entry.kind === 'table' || useHeaders ? entry.rowCountHint : entry.rowCountHint + 1
+}

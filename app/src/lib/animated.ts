@@ -7,7 +7,7 @@
 import { axisCompactFormatter, compactValue } from './displayValue.ts'
 import { countryName, detectGeo, geoFallbackRows, isCountryLabel, quantileBuckets, wrapGeoNote } from './geo.ts'
 import { barEnd, barPath } from './barGeometry.ts'
-import { axisAssignment, axisLabelIndices, clampLabelCentre, columnWidths, declutterLabels, horizontalBarRows, tableRows, textWidth, treemapTiles, uniformLabelOrientation, usesSecondaryAxis } from './chartLayout.ts'
+import { axisAssignment, axisLabelIndices, clampLabelCentre, columnWidths, declutterLabels, horizontalBarRows, squareLegendLayout, tableGeometry, tableRows, textWidth, treemapTiles, uniformLabelOrientation, usesSecondaryAxis } from './chartLayout.ts'
 
 export { isCountryLabel }
 
@@ -856,7 +856,7 @@ export interface VisualFieldLike {
  * field name, like the format-string map; a field also bound to a
  * value role (Y/Y2/Values/…) stays drawn.
  */
-export function splitTooltipSeries(data: ChartData, fields: VisualFieldLike[]): ChartData {
+export function splitTooltipSeries(data: ChartData, fields: VisualFieldLike[], chart?: string): ChartData {
   // The summarized CSV header is the projection label: an implicit
   // aggregation reads `Average of Margin` / `Sum of Amount` there,
   // while the field DTO names it `Margin` / `Amount`. Exact matching
@@ -887,6 +887,25 @@ export function splitTooltipSeries(data: ChartData, fields: VisualFieldLike[]): 
     else drawn.push(sr)
   }
   if (drawn.length === data.series.length) return data
+  // A visual whose only measures sit in the Tooltips well (FMCG's
+  // filled map: Category + Series text, Invoice/Customer counts in
+  // Tooltips) has no other magnitude to draw: stripping every series
+  // left the auto-converted choropleth with labels only, so it
+  // retried and settled on a "No data" card in view mode while the
+  // editor fidelity map showed the countries. Promote the first
+  // tooltip measure to the drawn series — it is the visual's real
+  // magnitude, not an invented count — and keep the rest as hover
+  // rows. With a real value series bound, nothing changes above.
+  // Geo only: a tooltip-only bar stays labels-only (round 15a —
+  // Margin is a hover row, not bars), but a map without a magnitude
+  // has nothing to shade at all.
+  if (!drawn.length && tooltip.length && (chart === 'choropleth' || chart === 'globe' || chart === 'globebklit')) {
+    const first = data.series.find((sr) => tooltipNames.has(norm(sr.name)) && !valueNames.has(norm(sr.name)))
+    if (first) {
+      drawn.push(first)
+      tooltip.splice(0, 1)
+    }
+  }
   return { ...data, series: drawn, tooltipSeries: tooltip }
 }
 
@@ -2338,8 +2357,11 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       let a0 = -Math.PI / 2
       // Short visual (editor 60% zoom): circle left, legend column
       // right. A legend band below clipped its second row.
-      const sideLegend = h < 170 && w >= 160
-      const legendRows = legendLayout(labels, w, h).rows
+      // Side legend whenever the card is short and wide enough for a
+      // legend column: the bottom band capped at 6 entries hid the
+      // rest behind "+N more" and shrank the donut to reserve it.
+      const sideLegend = (h < 170 && w >= 160) || (h < 210 && w >= 320)
+      const legendRows = legendLayout(labels, w, h, labels.length).rows
       const legendH = sideLegend ? 0 : legendRows * 15 + 4
       const R = sideLegend
         ? Math.max(12, Math.min((h - top) / 2 - 6, w * 0.27))
@@ -2385,7 +2407,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       {
         const centerText = fmtSeries(d.series[0]?.name, total)
         const hole = inner || R * 0.62
-        const centerFs = Math.max(9, Math.min(17, (hole * 2 - 8) / Math.max(1, centerText.length * 0.62)))
+        const centerFs = Math.max(7, Math.min(17, (hole * 2 - 8) / Math.max(1, centerText.length * 0.62)))
         const label = d.series[0]?.name ?? 'Total'
         s += `<text class="pie-center" data-value="${total}" data-format="${esc(fmtStringFor(d.series[0]?.name, total))}" data-label="${esc(label)}" x="${cx}" y="${cy + centerFs * 0.36 - 6}" text-anchor="middle" font-size="${centerFs.toFixed(1)}" ${inner ? '' : 'opacity="0" style="paint-order:stroke;stroke:#fff;stroke-width:4px"'}>${inner ? `<title>${esc(centerText)}</title>${esc(centerText)}` : ''}</text>`
           + `<text class="pie-center-label" x="${cx}" y="${cy + centerFs * 0.36 + 9}" text-anchor="middle" font-size="${Math.max(7, Math.min(10, (hole * 1.8) / Math.max(1, label.length * 0.58))).toFixed(1)}" ${inner ? '' : 'opacity="0" style="paint-order:stroke;stroke:#fff;stroke-width:3px"'}>${inner ? esc(fitText(label, hole * 1.85, Math.max(7, Math.min(10, (hole * 1.8) / Math.max(1, label.length * 0.58))))) : ''}</text>`
@@ -2395,7 +2417,9 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         // Legend rows compress toward 12px before dropping entries;
         // the fixed 16px row also put the "+N more" line itself past
         // the card bottom on short cards.
-        const legendFit = tableRows(labels.length, h - top - 8, 14)
+        const legendAvail = h - top - 8
+        const legendFit = tableRows(labels.length, legendAvail, 14,
+          labels.length * 11 <= legendAvail ? 11 : labels.length * 8.5 <= legendAvail ? 8.5 : labels.length * 7 <= legendAvail ? 7 : 6)
         const shown = legendFit.shown
         const legendRh = Math.min(16, legendFit.rowHeight)
         const sideTexts = labels.slice(0, shown).map((lab, i) => {
@@ -2403,7 +2427,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
           return `${String(lab)} ${fmtSeries(d.series[0]?.name, vals[i])}${pct}`
         })
         const sideAvail = Math.max(10, w - lx - 20)
-        const sideFs = Math.max(8, Math.min(10, sideAvail / Math.max(1, Math.max(...sideTexts.map((t) => t.length), 1) * 0.58)))
+        const sideFs = Math.max(legendRh >= 11 ? 8 : 5.5, Math.min(10, legendRh - 1.5, sideAvail / Math.max(1, Math.max(...sideTexts.map((t) => t.length), 1) * 0.58)))
         s += labels.slice(0, shown).map((lab, i) => {
           const y = top + 12 + i * legendRh
           const text = sideTexts[i]
@@ -2412,10 +2436,11 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
           // instead of ellipsising the category name itself.
           const shownText = text.length * sideFs * 0.58 <= sideAvail ? text
             : String(lab).length * sideFs * 0.58 <= sideAvail ? String(lab) : text
-          return `<g data-legend-index="${src(i)}" data-legend-label="${esc(String(lab))}" style="cursor:pointer"><rect x="${lx - 2}" y="${y - 10}" width="${Math.max(10, w - lx - 8)}" height="15" fill="transparent"/><rect x="${lx}" y="${y - 8}" width="9" height="9" rx="2" fill="${colorFor(i)}"/><text x="${lx + 13}" y="${y}" class="l" style="font-size:${sideFs.toFixed(1)}px"><title>${esc(text)}</title>${esc(fitText(shownText, sideAvail, sideFs))}</text></g>`
+          const marker = Math.min(9, Math.max(4, legendRh - 1.5))
+          return `<g data-legend-index="${src(i)}" data-legend-label="${esc(String(lab))}" style="cursor:pointer"><rect x="${lx - 2}" y="${y - legendRh + 2}" width="${Math.max(10, w - lx - 8)}" height="${legendRh}" fill="transparent"/><rect x="${lx}" y="${y - marker + 1}" width="${marker}" height="${marker}" rx="2" fill="${colorFor(i)}"/><text x="${lx + 13}" y="${y}" class="l" style="font-size:${sideFs.toFixed(1)}px"><title>${esc(text)}</title>${esc(fitText(shownText, sideAvail, sideFs))}</text></g>`
         }).join('') + (labels.length > shown ? `<text x="${lx}" y="${Math.min(h - 4, top + 12 + shown * legendRh)}" class="l">+${labels.length - shown} more</text>` : '')
       } else {
-        s += legend(labels, vals, w, h, d.series[0]?.name, true, undefined, { indices: labels.map((_, i) => src(i)) })
+        s += legend(labels, vals, w, h, d.series[0]?.name, true, undefined, { shownCount: labels.length, indices: labels.map((_, i) => src(i)) })
       }
       return s
     }
@@ -3115,15 +3140,13 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
         numericCol[c] ? 64 : 88))
       const colW = columnWidths(needs, Math.max(40, w - 28))
       const colX = colW.map((_, c) => 14 + colW.slice(0, c).reduce((a, b) => a + b, 0))
-      const shortCard = h - top < 90
-      const headerH = shortCard ? 14 : 20
-      const rowStart = top + (shortCard ? 20 : 26)
-      // Every row fits by compressing toward 12px before any drop
-      // behind the footer (tableRows): the old 16px cap dropped the
-      // matrix's last category row while drawn rows stretched past
-      // 17px, and its "+N more rows, scroll for all" footer promised
-      // a scroll this SVG does not have.
-      const fit = tableRows(rows.length, h - rowStart - 8)
+      // Shared with hoverPoints (tableGeometry): rows compress to
+      // 10.5px and the header band compresses before any row drops
+      // behind the footer — dropped rows are unreachable in an SVG.
+      const geo = tableGeometry(rows.length, h, top)
+      const headerH = geo.headerHeight
+      const rowStart = geo.rowStart
+      const fit = geo
       const shown = fit.shown
       const rh = fit.rowHeight
       const colMax = headers.map((_, c) => Math.max(...rows.map((r) => Math.abs(num(r[c] ?? '')) || 0), 1e-9))
@@ -3132,7 +3155,7 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
       let s = `<rect x="8" y="${top + 2}" width="${w - 16}" height="${headerH}" rx="5" fill="${PAL[0]}" opacity=".16"/>`
         + headers.map((hd, c) => {
           // Shrink the header font before truncating the name.
-          const fs = Math.max(8, Math.min(12, (colW[c] - 10) / Math.max(1, hd.length * 0.58)))
+          const fs = Math.max(6.5, Math.min(12, headerH - 2, (colW[c] - 10) / Math.max(1, hd.length * 0.58)))
           return `<text x="${cellX(c)}" y="${top + headerH - 4}"${anchor(c)} class="v" style="font-size:${fs.toFixed(1)}px"><title>${esc(hd)}</title>${esc(fitText(hd, colW[c] - 10, fs))}</text>`
         }).join('')
       s += rows.slice(0, shown).map((row, i) => {
@@ -3166,7 +3189,7 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
               ? ` style="fill:${heatInk(0)};font-weight:600"`
               : ` style="fill:${heatInk(0)};opacity:.82"`
           const counts = c === firstNum
-          const cellFs = Math.max(8.5, Math.min(10, (colW[c] - 10) / Math.max(1, String(shownCell).length * 0.58)))
+          const cellFs = Math.max(5.5, Math.min(10, rh - 1.5, (colW[c] - 10) / Math.max(1, String(shownCell).length * 0.58)))
           return `${heat}<text x="${cellX(c)}" y="${y}"${anchor(c)} class="${counts ? 'bar-label' : 'l'}"${counts ? ` data-index="${i}" data-pos="${i}" data-src-index="${rowSrc[i] ?? i}" data-value="${num(cell)}" data-format="${esc(fmtStringFor(headers[c], num(cell)))}"` : ''}${cellStyle.replace('style="', `style="font-size:${cellFs.toFixed(1)}px;`)}><title>${esc(String(shownCell))}</title>${esc(fitText(String(shownCell), colW[c] - 10, cellFs))}</text>`
         }).join('')
       }).join('')
@@ -3694,8 +3717,8 @@ function geoListSvg(
  * a 520px donut, and the w<340 two-column cliff truncated at 340px
  * what fit at 339px. Reserve sites and hover geometry read `rows`
  * from here so the drawn band and the hover centre never diverge. */
-export function legendLayout(labels: readonly string[], w: number, h = Infinity): { perRow: number; rows: number; fontSize: number } {
-  const shown = Math.min(labels.length, 6)
+export function legendLayout(labels: readonly string[], w: number, h = Infinity, cap = 6): { perRow: number; rows: number; fontSize: number } {
+  const shown = Math.min(labels.length, cap)
   // Suffix allowance for " 1.2K · 36.4%" / " 900 · 27.3% of max".
   const longest = Math.max(...labels.slice(0, shown).map((l) => String(l).length), 1) + 16
   let perRow = 1
@@ -3713,7 +3736,7 @@ export function legendLayout(labels: readonly string[], w: number, h = Infinity)
 }
 
 function legend(labels: string[], vals: number[], w: number, h: number, seriesName?: string, share: boolean | 'max' = false, colors?: string[], opts?: { shownCount?: number; perRow?: number; indices?: number[] }): string {
-  const layout = legendLayout(labels, w)
+  const layout = legendLayout(labels, w, Infinity, opts?.shownCount ?? 6)
   const perRow = opts?.perRow ?? layout.perRow, cw = (w - 24) / perRow
   // Short cards: fewer legend rows (the rest is "+N more"), never a band
   // that starts above the plot or off the card.
@@ -3744,7 +3767,7 @@ function legend(labels: string[], vals: number[], w: number, h: number, seriesNa
       return `<g data-legend-index="${opts?.indices?.[i] ?? i}" data-legend-label="${esc(String(_lab))}" style="cursor:pointer"><rect x="${x - 2}" y="${y - 2}" width="${cw - 2}" height="14" fill="transparent"/><rect x="${x}" y="${y}" width="9" height="9" rx="2" fill="${colors?.[i] ?? colorFor(i)}"/><text x="${x + 13}" y="${y + 8}" class="l" style="font-size:${fs.toFixed(1)}px"><title>${esc(text)}</title>${esc(fitText(text, cw - 20, fs))}</text></g>`
     }).join('')
     // "+N more" is its own untruncated note, not a suffix fitText eats.
-    + (hidden > 0 ? `<text x="${w - 10}" y="${bandY - 6}" text-anchor="end" class="l">+${hidden} more</text>` : '')
+    + (hidden > 0 ? `<rect x="${w - 62}" y="${bandY - 16}" width="56" height="13" rx="4" fill="${BG}" opacity=".92"/><text x="${w - 10}" y="${bandY - 6}" text-anchor="end" class="l">+${hidden} more</text>` : '')
 }
 function gauge(value: number, max: number, cx: number, cy0: number, R0: number, variant: string, name: string, min = 0, top = 10, cardH = 300): string {
   const f = Math.max(0, Math.min(1, (value - min) / ((max - min) || 1)))
@@ -3873,6 +3896,41 @@ export type HoverLayout = 'x' | 'y' | 'angle' | 'ring' | 'grid' | 'none'
 const SHARE_CHARTS = ['pie', 'ring', 'funnel', 'treemap', 'chord', 'network', 'decomposition', 'pictogram']
 const ANGLE_CHARTS = ['pie', 'ring', 'sunburst', 'rose', 'radar', 'chord', 'network', 'globe', 'globebklit']
 const Y_CHARTS = ['funnel', 'gantt', 'bullet', 'lollipop', 'multirow', 'table', 'matrix', 'sankey']
+
+/** SVG datum hover highlight (AnimatedVisual): one brightness/saturate
+ * lift, plus one soft shadow for a pie/donut slice — the bklit
+ * translate-pop highlight, never a stack. The base filter is the one
+ * renderAnimated baked into the datum's style (design 'Glow'); it must
+ * be recovered by stripping the hover layers back off, NOT by reading
+ * the live inline style as-is: the previous hover's filter lives in
+ * that same style attribute, so composing on top of it appended a new
+ * brightness + drop-shadow layer on every hover (shadow thickening
+ * each pass, and surviving mouse-leave as the "base"). Stripping first
+ * makes hover/leave idempotent however often they repeat. */
+export const DATUM_HOVER_FILTER = 'brightness(1.13) saturate(1.18)'
+export const PIE_HOVER_SHADOW = 'drop-shadow(0 0 7px rgba(23,63,95,.45))'
+
+export function baseDatumFilter(styleAttr: string | null | undefined): string {
+  const raw = styleAttr?.match(/filter:([^;]+)/)?.[1]?.trim() ?? ''
+  // Strip by pattern, not exact string: the browser re-serializes the
+  // inline filter it was given (`drop-shadow(0 0 7px rgba(23,63,95,.45))`
+  // reads back as `drop-shadow(rgba(23, 63, 95, 0.45) 0px 0px 7px)`),
+  // so an exact-string strip left the shadow behind to stack.
+  const base = raw
+    .replace(/brightness\(1\.13\)/g, ' ')
+    .replace(/saturate\(1\.18\)/g, ' ')
+    .replace(/drop-shadow\((?:0(?:px)? 0(?:px)? 7px rgba\(23,\s*63,\s*95,\s*0?\.45\)|rgba\(23,\s*63,\s*95,\s*0?\.45\) 0(?:px)? 0(?:px)? 7px)\)/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return base === 'none' ? '' : base
+}
+
+export function datumHoverFilter(base: string, active: boolean, pieSlice = false): string {
+  if (!active) return base
+  return [DATUM_HOVER_FILTER, pieSlice ? PIE_HOVER_SHADOW : '', base]
+    .filter(Boolean)
+    .join(' ')
+}
 
 export function hoverLayout(chart: string, design?: string | null): HoverLayout {
   if (ANGLE_CHARTS.includes(chart)) return 'angle'
@@ -4195,11 +4253,11 @@ export function hoverPoints(
         (yearCol >= 0 ? (num(data.rows![a][yearCol]) || 0) - (num(data.rows![b][yearCol]) || 0) : 0) ||
         monthIndex(data.rows![a][monthCol] ?? '') - monthIndex(data.rows![b][monthCol] ?? ''))
     }
-    const compact = height - top < 90
-    const rowStart = top + (compact ? 20 : 26)
-    // Same row fit as the drawn table/matrix (tableRows): hover points
-    // exist for exactly the drawn rows, last row included.
-    const fit = tableRows(order.length, height - rowStart - 8)
+    // Same geometry as the drawn table/matrix (tableGeometry): hover
+    // points exist for exactly the drawn rows, last row included.
+    const geo = tableGeometry(order.length, height, top)
+    const rowStart = geo.rowStart
+    const fit = geo
     const shown = fit.shown
     const rh = fit.rowHeight
     return order.slice(0, shown).map((ri, pos) => {
@@ -4864,14 +4922,13 @@ export function hoverIndexAt(
         R = size / 2 - 9
         inner = size * (opts.design === 'Donut' ? 0.3 : 0.26)
       } else {
-        const legendW = sideLegend ? Math.min(156, Math.max(124, width * 0.38)) : 0
-        const size = Math.max(80, Math.min(width - legendW - (sideLegend ? 6 : 0), bodyH))
+        const { size, legendWidth: legendW } = squareLegendLayout(width, bodyH, sideLegend)
         cx = sideLegend ? Math.max(0, (width - (size + 6 + legendW)) / 2) + size / 2 : width / 2
         cy = titleH + bodyH / 2
         R = size / 2 - 9
         inner = chart === 'pie' ? size * (opts.design === 'Donut' ? 0.3 : 0.26) : 0
       }
-    } else if (['pie', 'ring'].includes(chart) && height < 170 && width >= 160) {
+    } else if (['pie', 'ring'].includes(chart) && ((height < 170 && width >= 160) || (height < 210 && width >= 320))) {
       // Short visual (editor zoom): renderBody draws the circle left
       // with a side legend; hover must use that same centre/radius or
       // slice hover (pop + centre counter) lands on empty card.
@@ -4886,7 +4943,7 @@ export function hoverIndexAt(
       const legendLabels = chart === 'sunburst' && points.some((pt) => pt.level === 1)
         ? points.filter((pt) => pt.level === 1).map((pt) => pt.label)
         : points.map((pt) => pt.label)
-      const legendRows = legendLayout(legendLabels, width, height).rows
+      const legendRows = legendLayout(legendLabels, width, height, chart === 'pie' || chart === 'ring' ? legendLabels.length : 6).rows
       const legendH = legendRows * 15 + (chart === 'rose' || chart === 'sunburst' ? 10 : 4)
       R = Math.max(12, Math.min(width, height - top - legendH) / 2 - (chart === 'rose' || chart === 'sunburst' ? 10 : 4))
       cy = top + (height - top - legendH) / 2

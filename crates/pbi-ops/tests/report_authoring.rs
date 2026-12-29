@@ -464,3 +464,243 @@ async fn report_filter_add_scopes_duplicate_and_undo() {
         .unwrap_err();
     assert_eq!(err.code, OpErrorCode::InvalidParams, "{}", err.message);
 }
+
+#[tokio::test]
+async fn report_filter_set_modes_scope_isolation_undo_and_clear() {
+    let dir = tmp_dir("ops-report-filter-modes-");
+    let pbip = mini_pbip(dir.path());
+    let runner = Runner::new();
+    let doc_id = runner.open(json!({ "path": pbip.to_string_lossy() })).await;
+    // Same card name at report and page scope, plus a numeric card.
+    for (scope, field) in [
+        ("page", "Sales[Region]"),
+        ("report", "Sales[Region]"),
+        ("page", "Sales[Amount]"),
+    ] {
+        runner
+            .run(
+                "report.filter.add",
+                json!({ "docId": doc_id, "page": "Overview", "scope": scope, "field": field }),
+            )
+            .await;
+    }
+    let set = |scope: &str, filter: &str, extra: serde_json::Value| {
+        let mut params =
+            json!({ "docId": doc_id, "page": "Overview", "scope": scope, "filter": filter });
+        params
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        params
+    };
+    // Categorical at page scope must not touch the report card of the
+    // same name, and vice versa.
+    runner
+        .run(
+            "report.filter.set",
+            set("page", "Region", json!({ "values": ["West"] })),
+        )
+        .await;
+    runner
+        .run(
+            "report.filter.set",
+            set("report", "Region", json!({ "values": ["East"] })),
+        )
+        .await;
+    let report_only = runner
+        .run("report.filters", json!({ "docId": doc_id }))
+        .await;
+    assert_eq!(
+        report_only["filters"]["filters"][0]["values"],
+        json!(["East"]),
+        "{report_only}"
+    );
+    let with_page = runner
+        .run(
+            "report.filters",
+            json!({ "docId": doc_id, "page": "Overview" }),
+        )
+        .await;
+    let values: Vec<&str> = with_page["filters"]["filters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|f| f["values"].as_array().unwrap().iter())
+        .filter_map(|v| v.as_str())
+        .collect();
+    assert!(
+        values.contains(&"West") && values.contains(&"East"),
+        "{with_page}"
+    );
+
+    // Advanced (text operators, two conditions) replaces the page card.
+    runner
+        .run(
+            "report.filter.set",
+            set(
+                "page",
+                "Region",
+                json!({ "mode": "advanced", "operator": "contains", "value": "est",
+                        "logic": "or", "operator2": "is", "value2": "North" }),
+            ),
+        )
+        .await;
+    // Operators are validated against the field type.
+    for (filter, extra) in [
+        (
+            "Region",
+            json!({ "mode": "advanced", "operator": "gt", "value": "3" }),
+        ),
+        (
+            "Amount",
+            json!({ "mode": "advanced", "operator": "contains", "value": "3" }),
+        ),
+        (
+            "Region",
+            json!({ "mode": "between", "lower": "A", "upper": "Z" }),
+        ),
+        (
+            "Amount",
+            json!({ "mode": "between", "lower": "20", "upper": "10" }),
+        ),
+        (
+            "Amount",
+            json!({ "mode": "relative", "anchor": "last", "duration": 3, "period": "months" }),
+        ),
+        ("Amount", json!({ "mode": "nope" })),
+    ] {
+        let err = runner
+            .try_run("report.filter.set", set("page", filter, extra))
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, OpErrorCode::InvalidParams, "{}", err.message);
+    }
+    // Between on the numeric card, then undo brings back (All).
+    runner
+        .run(
+            "report.filter.set",
+            set(
+                "page",
+                "Amount",
+                json!({ "mode": "between", "lower": "10", "upper": "20" }),
+            ),
+        )
+        .await;
+    runner.run("doc.undo", json!({ "docId": doc_id })).await;
+    runner
+        .run(
+            "report.filter.set",
+            set(
+                "page",
+                "Amount",
+                json!({ "mode": "advanced", "operator": "gte", "value": "10",
+                                        "logic": "and", "operator2": "lte", "value2": "20" }),
+            ),
+        )
+        .await;
+    // Clear only the page Region card; the report card keeps East.
+    runner
+        .run(
+            "report.filter.clear",
+            json!({ "docId": doc_id, "page": "Overview", "scope": "page", "filter": "Region" }),
+        )
+        .await;
+    let report_only = runner
+        .run("report.filters", json!({ "docId": doc_id }))
+        .await;
+    assert_eq!(
+        report_only["filters"]["filters"][0]["values"],
+        json!(["East"]),
+        "{report_only}"
+    );
+    // The saved file carries the Advanced card type and condition.
+    runner.run("doc.save", json!({ "docId": doc_id })).await;
+    let mut saved = String::new();
+    for entry in walkdir(dir.path()) {
+        if entry.extension().is_some_and(|e| e == "json") {
+            saved.push_str(&std::fs::read_to_string(&entry).unwrap_or_default());
+        }
+    }
+    assert!(
+        saved.contains("\"Advanced\""),
+        "card type not saved as Advanced"
+    );
+    assert!(
+        saved.contains("Comparison"),
+        "advanced condition not saved: {saved:.200}"
+    );
+}
+
+fn walkdir(root: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else {
+                    out.push(path);
+                }
+            }
+        }
+    }
+    out
+}
+
+#[tokio::test]
+async fn report_filter_set_relative_date_card() {
+    let Some(pbip) = common::fixture(common::PBIP) else {
+        println!("SKIP: {} missing", common::PBIP);
+        return;
+    };
+    let blob_map = common::fixture(common::BLOB_MAP).unwrap();
+    let runner = Runner::new();
+    let doc_id = runner
+        .open(json!({ "path": pbip, "blobMap": blob_map, "now": "2026-01-15T09:30:00Z" }))
+        .await;
+    runner
+        .run(
+            "report.filter.add",
+            json!({ "docId": doc_id, "report": "Overview", "page": "Executive Summary", "scope": "page", "field": "Date[Date]" }),
+        )
+        .await;
+    runner
+        .run(
+            "report.filter.set",
+            json!({ "docId": doc_id, "report": "Overview", "page": "Executive Summary", "scope": "page", "filter": "Date",
+                    "mode": "relative", "anchor": "last", "duration": 3,
+                    "period": "calendarMonths" }),
+        )
+        .await;
+    // The relative card applies on render (no unsupported warning) and
+    // undo/clear return it to (All) without touching other cards.
+    let page = runner
+        .run(
+            "canvas.render",
+            json!({ "docId": doc_id, "report": "Overview", "page": "Executive Summary" }),
+        )
+        .await;
+    assert!(
+        !page["warnings"].to_string().contains("RelativeDate"),
+        "{}",
+        page["warnings"]
+    );
+    let err = runner
+        .try_run(
+            "report.filter.set",
+            json!({ "docId": doc_id, "report": "Overview", "page": "Executive Summary", "scope": "page", "filter": "Date",
+                    "mode": "relative", "anchor": "last", "duration": 0, "period": "days" }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, OpErrorCode::InvalidParams, "{}", err.message);
+    runner.run("doc.undo", json!({ "docId": doc_id })).await;
+    runner
+        .run(
+            "report.filter.clear",
+            json!({ "docId": doc_id, "report": "Overview", "page": "Executive Summary", "scope": "page", "filter": "Date" }),
+        )
+        .await;
+}

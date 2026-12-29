@@ -512,7 +512,7 @@ const renderCards=()=>cards.map(c=>c[2]).forEach(t=>{
 (()=>{const bar=document.querySelector('.utility-bar .util-sel');let utils=[];
  PowerBACatalog.UTILITIES.forEach(([id,label,isNew])=>{
   const b=document.createElement('button');b.type='button';b.textContent=label+(isNew?' · New':'');
-  b.setAttribute('aria-pressed','false');b.title=label+' utility layer';
+  b.setAttribute('aria-pressed','false');b.title=label;b.setAttribute('aria-label',label);
   b.onclick=()=>{const on=utils.includes(id);
    utils=on?utils.filter(x=>x!==id):[...utils,id];
    b.classList.toggle('on',!on);b.setAttribute('aria-pressed',String(!on));

@@ -1,6 +1,6 @@
 // Visual types: the Visualizations pane gallery (Desktop's order) and icons per type.
 
-import type { IconName } from './icons'
+import type { IconName } from './icons.js'
 
 export interface GalleryVisual {
   /** PBIR `visualType`s shown by this gallery entry. */

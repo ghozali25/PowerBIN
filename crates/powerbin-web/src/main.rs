@@ -372,6 +372,16 @@ struct OpsRequest {
     params: Value,
 }
 
+/// Commands a published dashboard allows in view (reading) mode
+/// although they are flagged `mutates_document`: rendering, slicer /
+/// cross-filter interaction, and Filters pane card edits. None of
+/// them writes the published file (`doc.save` stays refused).
+fn view_safe_command(id: &str) -> bool {
+    id == "data.refresh"
+        || id.starts_with("canvas.")
+        || matches!(id, "report.filter.set" | "report.filter.clear")
+}
+
 async fn ops_execute(
     State(state): State<Arc<AppState>>,
     Json(req): Json<OpsRequest>,
@@ -431,7 +441,13 @@ async fn ops_execute(
         // tooltip): both are flagged mutates_document because they change
         // session/interaction state, but they never edit the document or
         // the published file, so view mode must allow them.
-        let view_safe = req.id == "data.refresh" || req.id.starts_with("canvas.");
+        // report.filter.set/clear are the Filters pane's reading-mode
+        // interaction, like a slicer selection: unlocked cards edit in
+        // view mode (Power BI reading view), auto-save is off there and
+        // doc.save stays refused below, so the published file is never
+        // written. Without this the pane rendered but every Apply was
+        // refused by the server.
+        let view_safe = view_safe_command(&req.id);
         if always_refused || (mutates && !req.edit && !view_safe) {
             lock(&state.requests).remove(&req.request_id);
             return Json(op_error_json(&OpError::invalid_params(
@@ -2177,6 +2193,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn view_mode_allows_filter_card_edits_but_not_authoring() {
+        // Reading-mode interaction: slicers and filter cards.
+        assert!(view_safe_command("canvas.setSlicer"));
+        assert!(view_safe_command("report.filter.set"));
+        assert!(view_safe_command("report.filter.clear"));
+        assert!(view_safe_command("data.refresh"));
+        // Authoring stays behind Edit mode.
+        assert!(!view_safe_command("report.filter.add"));
+        assert!(!view_safe_command("doc.save"));
+        assert!(!view_safe_command("doc.undo"));
+        assert!(!view_safe_command("model.measure.create"));
+    }
 
     #[test]
     fn slugs_are_validated() {

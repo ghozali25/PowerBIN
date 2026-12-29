@@ -684,9 +684,84 @@ pub struct FilterDto {
     /// `Categorical`, `Advanced`, `TopN`, `RelativeDate`, ...
     pub filter_type: String,
     /// DAX-like condition, e.g. `Stores[Channel] IN {"Retail"}`.
+    /// Display only: it is truncated, so the editor must read
+    /// `editor`, never parse this back into values.
     pub summary: String,
     pub hidden: bool,
     pub locked: bool,
+    /// Structured editor state of the card's condition.
+    pub editor: FilterEditorDto,
+}
+
+/// A filter card's condition as the Filters pane editor edits it
+/// (`report.filter.set` modes). `mode` is `categorical`, `advanced`,
+/// `between`, `relative` or `other` (Top N, tuple, unreadable shape:
+/// shown, not edited here).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct FilterEditorDto {
+    pub mode: String,
+    /// Column data type (`string`, `int64`, `double`, `decimal`,
+    /// `dateTime`, `boolean`, …); a measure reports `double`.
+    pub data_type: Option<String>,
+    pub is_measure: bool,
+    /// Categorical values as display text (`(Blank)` for BLANK), full
+    /// list up to a cap; see `values_truncated`.
+    pub values: Vec<String>,
+    /// More values exist than `values` holds: applying the categorical
+    /// editor would drop them, so the pane must refuse that Apply.
+    pub values_truncated: bool,
+    /// Categorical `NOT IN` (exclude the values).
+    pub inverted: bool,
+    pub advanced: Option<FilterAdvancedDto>,
+    pub between: Option<FilterBetweenDto>,
+    pub relative: Option<FilterRelativeDto>,
+}
+
+/// Advanced filtering: one or two operator conditions.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct FilterAdvancedDto {
+    /// `and` or `or` (meaningful with two conditions).
+    pub logic: String,
+    pub conditions: Vec<FilterAdvancedConditionDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct FilterAdvancedConditionDto {
+    /// `is`, `isNot`, `contains`, `doesNotContain`, `startsWith`,
+    /// `doesNotStartWith`, `isBlank`, `isNotBlank`, `gt`, `gte`,
+    /// `lt` or `lte`.
+    pub operator: String,
+    /// Display value; `None` for the blank operators.
+    pub value: Option<String>,
+}
+
+/// Between filtering: both bounds inclusive, as display text.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct FilterBetweenDto {
+    pub lower: String,
+    pub upper: String,
+}
+
+/// Relative date/time filtering.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct FilterRelativeDto {
+    /// `last`, `next` or `this`.
+    pub anchor: String,
+    pub duration: u32,
+    /// `days`, `weeks`, `calendarWeeks`, `months`, `calendarMonths`,
+    /// `years`, `calendarYears`, `minutes` or `hours`.
+    pub period: String,
+    pub include_today: bool,
 }
 
 // ---------------------------------------------------------------------------

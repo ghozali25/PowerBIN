@@ -70,7 +70,11 @@ test('Filters pane cards are editable through report.filter.set', () => {
   assert.deepEqual(parseFilterCardInput(''), [])
   const pane = src('../src/components/panes/FiltersPane.svelte')
   assert.match(pane, /onsetfilter/)
-  assert.match(pane, /parseFilterCardInput\(draftOf\(s\.id, f\)\)/)
+  // Round 16b: the typed-values fallback (distinct list unavailable)
+  // parses into the structured draft; the editor no longer seeds
+  // from the truncated summary.
+  assert.match(pane, /values: parseFilterCardInput\(\(e\.target as HTMLInputElement\)\.value\)/)
+  assert.match(pane, /draftFromEditor\(f\.editor\)/)
   const app = src('../src/App.svelte')
   assert.match(app, /ops\.reportFilterSet\(/)
   // The registry command exists and converts by field type.

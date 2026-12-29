@@ -12,7 +12,7 @@ export interface LegendItemProps {
 }
 
 export function LegendItem({ className = "", children }: LegendItemProps) {
-  const { setHoveredIndex } = useLegend();
+  const { hoveredIndex, setHoveredIndex } = useLegend();
   const { index, isHovered, item } = useLegendItem();
 
   return (
@@ -28,7 +28,9 @@ export function LegendItem({ className = "", children }: LegendItemProps) {
       data-legend-index={item.sourceIndex ?? undefined}
       data-legend-label={item.sourceIndex != null ? item.label : undefined}
       onMouseEnter={() => setHoveredIndex(index)}
-      onMouseLeave={() => setHoveredIndex(null)}
+      onMouseLeave={() => {
+        if (hoveredIndex === index) setHoveredIndex(null);
+      }}
     >
       {children}
     </div>

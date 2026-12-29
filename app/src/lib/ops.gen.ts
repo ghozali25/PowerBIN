@@ -3947,10 +3947,34 @@ export interface FilterSetParams {
   scope: string
   /** Internal filter name (as `report.filters` returns it). */
   filter: string
-  /** The values to keep (empty clears the card to (All)). */
+  /** `categorical` (default), `advanced`, `between` or `relative`. */
+  mode?: string | null
+  /** Categorical: the values to keep (empty clears the card to (All)). */
   values?: string[]
-  /** Keep everything except `values` (`NOT IN`). */
+  /** Categorical: keep everything except `values` (`NOT IN`). */
   inverted?: boolean
+  /** Advanced: first operator (see the command summary). */
+  operator?: string | null
+  /** Advanced: first comparison value (not for blank operators). */
+  value?: string | null
+  /** Advanced: `and` (default) or `or` between the two conditions. */
+  logic?: string | null
+  /** Advanced: second operator; absent means one condition. */
+  operator2?: string | null
+  /** Advanced: second comparison value. */
+  value2?: string | null
+  /** Between: inclusive lower bound. */
+  lower?: string | null
+  /** Between: inclusive upper bound. */
+  upper?: string | null
+  /** Relative: `last`, `next` or `this`. */
+  anchor?: string | null
+  /** Relative: number of periods (ignored for `this`). */
+  duration?: number | null
+  /** Relative: `days`, `calendarMonths`, … (see the summary). */
+  period?: string | null
+  /** Relative: count today as one of the days (default true). */
+  includeToday?: boolean | null
 }
 
 /** A filter specification: column filters (AND) plus what was not applied. */
@@ -8756,7 +8780,7 @@ export interface OpsCommands {
   'report.filter.clear': { params: FilterClearParams; output: FilterClearOut }
   /** Adds an (All) filter card for a field at report, page or visual scope, as one undoable edit. */
   'report.filter.add': { params: FilterAddParams; output: FilterClearOut }
-  /** Sets one report, page or visual filter card to the given values (IN, or NOT IN when inverted; empty clears to (All)) as one undoable edit. */
+  /** Sets one report, page or visual filter card in categorical (values IN/NOT IN; empty clears to (All)), advanced (operator conditions), between or relative-date mode as one undoable edit. */
   'report.filter.set': { params: FilterSetParams; output: FilterClearOut }
   /** Adds a bookmark capturing the current page and its slicer selections, as one undoable edit. */
   'report.bookmark.add': { params: BookmarkAddParams; output: BookmarkAddOut }
@@ -9387,7 +9411,7 @@ export function makeOps<O = undefined>(run: OpsRunner<O>) {
     reportFilterClear: (params: FilterClearParams, options?: O) => run('report.filter.clear', params, options),
     /** Adds an (All) filter card for a field at report, page or visual scope, as one undoable edit. */
     reportFilterAdd: (params: FilterAddParams, options?: O) => run('report.filter.add', params, options),
-    /** Sets one report, page or visual filter card to the given values (IN, or NOT IN when inverted; empty clears to (All)) as one undoable edit. */
+    /** Sets one report, page or visual filter card in categorical (values IN/NOT IN; empty clears to (All)), advanced (operator conditions), between or relative-date mode as one undoable edit. */
     reportFilterSet: (params: FilterSetParams, options?: O) => run('report.filter.set', params, options),
     /** Adds a bookmark capturing the current page and its slicer selections, as one undoable edit. */
     reportBookmarkAdd: (params: BookmarkAddParams, options?: O) => run('report.bookmark.add', params, options),

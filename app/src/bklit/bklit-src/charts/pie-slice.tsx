@@ -512,7 +512,12 @@ export const PieSlice = memo(function PieSlice({
         d={hitboxPath}
         fill="transparent"
         onMouseEnter={() => setHoveredIndex(index)}
-        onMouseLeave={() => setHoveredIndex(null)}
+        // Guarded clear: a leave that lands after the next slice's
+        // enter must not wipe that slice's hover (single hover state,
+        // only its owner clears it).
+        onMouseLeave={() => {
+          if (hoveredIndex === index) setHoveredIndex(null);
+        }}
       />
 
       {/* Visible slice - animates based on hover effect, no pointer events */}

@@ -46,7 +46,7 @@
   import TmdlView from './components/views/TmdlView.svelte'
   import * as ai from './lib/ai'
   import * as backend from './lib/backend'
-  import { AutosaveGate, ReadingStateTracker, TrailingRunner, documentIdentity, documentTitle, saveStateLabel, draftSlotForDocument, parseDraftRegistry, readingStateSignature, restorePathForBoot, reusableDraftDir, selectionSignature, upsertDraftSlot, type DraftSlot } from './lib/autosave'
+  import { AutosaveGate, ReadingStateTracker, TrailingRunner, documentIdentity, documentTitle, newDraftSessionToken, saveStateLabel, draftSlotForDocument, parseDraftRegistry, readingStateSignature, restorePathForBoot, reusableDraftDir, selectionSignature, upsertDraftSlot, type DraftSlot } from './lib/autosave'
   import { clearPqSteps, migratePqSteps } from './lib/powerQuery'
   import { dashboardSlug, isWeb, newDraftDir, publishDashboard, renameDashboard, setEditMode } from './lib/web'
   import { swalConfirm, swalInfo, swalPrompt, swalToast } from './lib/swal'
@@ -96,11 +96,13 @@
   import { uniqueMeasureName, type QuickMeasure } from './lib/quickMeasure'
   import { imageSpec, type InsertSpec } from './lib/insertVisual'
   import { GALLERY } from './lib/visuals'
-  import { LatestWins, canvasRenderIsCurrent, canvasStateKey, dataLoadState, defaultWellForField, deleteVisualKey, fallbackWellSpecs, idByName, nextVisualPlacement, parseViewRestore, resolveViewRestore, shouldClearCanvasState } from './lib/canvasEdit'
+  import { LatestWins, canvasRenderIsCurrent, canvasStateKey, dataLoadState, defaultWellForField, deleteVisualKey, fallbackWellSpecs, filterStateKey, idByName, nextVisualPlacement, parseViewRestore, resolveViewRestore, shouldClearCanvasState, viewRestoreStorageKey } from './lib/canvasEdit'
   import { centreSurface, restoreHeading } from './lib/boot'
   import { autosaveErrorMessage, sanitizeMessage } from './lib/errors'
   import { DEFAULT_ZOOM_CHOICE, paneResetKey, tabButtons, zoomChoiceForDocument, zoomStorageKey, type MenuItem, type ViewId, type ZoomMode } from './lib/shell'
-  import { readingNeighbour, readingPage, readingPages } from './lib/dashboard'
+  import { pagePositionLabel, readingNeighbour, readingPage, readingPages } from './lib/dashboard'
+  import { ToastGate } from './lib/paint'
+  import { parseColumnRef, type FilterSetPayload } from './lib/filterEditor'
 
   // ---------------------------------------------------------------------------------------------
   // State
@@ -150,6 +152,21 @@
   // Published /d/<slug>: view mode by default (portfolio visitors cannot
   // edit); explicit Edit enables the editor and auto-saves to the server.
   const publishedSlug = dashboardSlug()
+  /** Per-page-load token scoping bare-name document identities: docIds
+   * repeat after a server restart, so `session:d1` alone let a fresh
+   * blank report inherit the previous blank's draft slot, folder,
+   * view restore and styles (reload resurrected its pages). */
+  const draftSessionToken = newDraftSessionToken()
+  /** Draft-slot identity of a document summary (token-scoped). */
+  function identityOf(summary: { path: string; docId: string }): string {
+    return documentIdentity({ publishedSlug, path: summary.path, docId: summary.docId, sessionToken: draftSessionToken })
+  }
+  /** Style/Power-Query scope of a document: slug, else its cleaned
+   * path, else its session identity — never the shared bare name. */
+  function scopeOf(summary: { path: string; docId: string }): string {
+    if (publishedSlug) return publishedSlug
+    return /[/\\]/.test(summary.path) ? cleanPathForDisplay(summary.path) : identityOf(summary)
+  }
   /** Registry title of the published dashboard (rename target; slug stays). */
   let publishedTitle = $state<string | null>(null)
   /** Title renamed before publishing: shown in the title bar and
@@ -423,6 +440,11 @@
     return report.pages.find((p) => p.id === pageId) ?? report.pages.find((p) => p.name === report.startPage) ?? report.pages[0] ?? null
   })
   const pageIndex = $derived(report && page ? report.pages.indexOf(page) : -1)
+  /** The pages the tabs list, in tab order: every page while editing,
+   *  only the visible ones in the reading view. The status bar counts
+   *  over this same list, so its "Page N of M" always matches the tab
+   *  the user is looking at. */
+  const tabPages = $derived(report ? (viewMode ? readingPages(report.pages) : report.pages) : [])
   const selectedVisual = $derived(page?.visuals.find((v) => v.id === selectedVisualId) ?? null)
   const usedFields = $derived.by(() => {
     if (activeView !== 'report') return null
@@ -466,6 +488,11 @@
 
   /** Edits go through the registry's `model.*` / `doc.*` commands: they need a local model. */
   const canEdit = $derived(backend.hasBackend && localModel && doc !== null && !viewMode && !isSample)
+  /** Filter cards edit in reading (view) mode too, as in Power BI:
+   *  only locked cards and adding cards stay authoring-only. Gating
+   *  the editor on `canEdit` made every card read-only in the live
+   *  viewer, which is the surface readers actually use. */
+  const canFilterEdit = $derived(backend.hasBackend && localModel && doc !== null && !isSample)
   const defaultFidelity = $derived(doc?.summary.format === 'pbix' || doc?.summary.format === 'pbit')
   const readOnlyReason = $derived(isSample ? 'Sample is read-only: open your own file to edit, save or publish.' : null)
 
@@ -869,7 +896,10 @@
     if (!doc) return ''
     switch (activeView) {
       case 'report':
-        return report && page ? `Page ${pageIndex + 1} of ${report.pages.length}` : ''
+        // Counted over the tab list (visible pages only in the reading
+        // view); a hidden drillthrough page has no tab position, so it
+        // is named instead of numbered against a list it is not in.
+        return report && page ? (pagePositionLabel(tabPages, page.id) ?? page.displayName) : ''
       case 'table': {
         if (!dataTable) return ''
         if (!tableInfo) return `Table: ${dataTable.name}`
@@ -940,8 +970,12 @@
   // Documents
   // ---------------------------------------------------------------------------------------------
 
+  // Toasts wait for the state commit + one painted frame (see
+  // lib/paint): fired synchronously, a success toast painted over the
+  // old screen while the change it announced was still committing.
+  const toastGate = new ToastGate(() => tick())
   function toast(kind: Toast['kind'], message: string) {
-    swalToast(kind, message)
+    toastGate.show(() => swalToast(kind, message))
   }
 
   function dismiss(id: number) {
@@ -1075,7 +1109,8 @@
     suggestOpen = false
   }
 
-  const viewRestoreKey = (path: string) => `powerbin.view.${publishedSlug ?? path}`
+  const viewRestoreKey = (summary: { path: string; docId: string }) =>
+    viewRestoreStorageKey({ publishedSlug, path: summary.path, docId: summary.docId, sessionToken: draftSessionToken })
 
   /** Shows an opened document; the previously shown one is closed in the backend. */
   function showDocument(views: LoadedDocument) {
@@ -1087,12 +1122,12 @@
     // with its saved selections, not the start page.
     const wasOn = sameDoc && report && page
       ? { report: report.name, page: page.name, visual: selectedVisual?.name ?? null }
-      : parseViewRestore(sessionStorage.getItem(viewRestoreKey(summary.path)))
+      : parseViewRestore(sessionStorage.getItem(viewRestoreKey(summary)))
     backend.setCurrent(views)
     // Styles are scoped to this document (slug, else cleaned path):
     // another file with the same report/page/visual names must not
     // inherit this document's per-visual styles, or vice versa.
-    setStyleScope(publishedSlug ?? cleanPathForDisplay(summary.path))
+    setStyleScope(scopeOf(summary))
     doc = views
     if (!sameDoc) {
       // A new, opened or reloaded document starts at Actual size
@@ -1122,7 +1157,7 @@
       // untouched for when it is reopened.
       if (isWeb && !publishedSlug) {
         try {
-          const identity = documentIdentity({ publishedSlug, path: summary.path, docId: summary.docId })
+          const identity = identityOf(summary)
           const registry = readDraftRegistry()
           const slot = draftSlotForDocument(registry, identity, summary.path)
           const fileBacked = /[/\\]/.test(summary.path)
@@ -1278,13 +1313,15 @@
   async function spreadsheetImported(result: EnterDataOut) {
     getDataDialog = null
     status = { message: `Imported '${result.name}': ${result.rows} rows, ${result.columns.length} columns`, isError: false }
-    toast('info', `Imported '${result.name}' (${result.rows} rows). Add a Card or chart and bind its fields.`)
     selected = result.tableId
     run = null
     cacheNote = null
     newObject = null
     activeView = 'report'
+    // The toast announces the imported table: it fires only after the
+    // reload has put that table on screen, not over the closing dialog.
     await afterEdit()
+    toast('info', `Imported '${result.name}' (${result.rows} rows). Add a Card or chart and bind its fields.`)
   }
 
   async function closeDocument() {
@@ -1558,7 +1595,7 @@
     // adoptStyleScope migrates BEFORE switching; the old order set
     // the new scope first, so the migration check below it could
     // never fire and every design reverted at the draft path.
-    const scope = publishedSlug ?? cleanPathForDisplay(views.value.summary.path)
+    const scope = scopeOf(views.value.summary)
     const previousScope = adoptStyleScope(scope)
     if (previousScope !== null) migratePqSteps(previousScope, scope)
     doc = views.value
@@ -1678,7 +1715,7 @@
 
   function currentDraftIdentity(): string | null {
     return doc
-      ? documentIdentity({ publishedSlug, path: doc.summary.path, docId: doc.summary.docId })
+      ? identityOf(doc.summary)
       : null
   }
   function clearAutosaveTimer() {
@@ -2359,7 +2396,7 @@
     const result = tableId === null ? await ops.modelEnterData({ docId, name, ...content }) : await ops.modelEnterDataUpdate({ docId, tableId, ...content })
     if (!result.ok) return result.error
     if (docId !== doc?.summary.docId) return null
-    if (tableId !== null) clearPqSteps(publishedSlug ?? cleanPathForDisplay(doc.summary.path), result.value.name)
+    if (tableId !== null) clearPqSteps(scopeOf(doc.summary), result.value.name)
     status = { message: tableId === null ? `Create table '${result.value.name}'` : `Edit data of '${result.value.name}'`, isError: false }
     selected = result.value.tableId
     newObject = null
@@ -2936,17 +2973,22 @@
     await afterEdit()
   }
 
-  /** Filters pane eraser: clear one filter card's condition (card stays). */
+  /** Filters pane eraser: clear one filter card's condition (card stays).
+   *  The target (document, report, page, visual) is captured before the
+   *  await: completing against whatever document/page is shown by then
+   *  leaked the edit's status, undo step and reload into it. */
   async function clearFilterCard(scope: 'report' | 'page' | 'visual', filter: { name: string; displayName: string | null; field: string | null }) {
-    if (!canEdit || !doc || !report || !page) return
+    if (!canFilterEdit || !doc || !report || !page) return
+    const docId = doc.summary.docId
     const r = await ops.reportFilterClear({
-      docId: doc.summary.docId,
+      docId,
       report: report.name,
       page: page.name,
       visual: scope === 'visual' ? (selectedVisual?.name ?? null) : null,
       scope,
       filter: filter.name,
     })
+    if (docId !== doc?.summary.docId) return
     if (!r.ok) {
       fail(r.error)
       return
@@ -2960,40 +3002,63 @@
 
   async function addFilterCard(scope: 'report' | 'page' | 'visual') {
     if (!canEdit || !doc || !report || !page || !selectedField) return
+    const docId = doc.summary.docId
+    const label = selectedField.label
     const r = await ops.reportFilterAdd({
-      docId: doc.summary.docId, report: report.name, page: page.name,
+      docId, report: report.name, page: page.name,
       visual: scope === 'visual' ? (selectedVisual?.name ?? null) : null,
       scope, field: selectedField.ref,
     })
+    if (docId !== doc?.summary.docId) return
     if (!r.ok) { fail(r.error); return }
-    status = { message: `Added filter '${selectedField.label}'`, isError: false }
+    status = { message: `Added filter '${label}'`, isError: false }
     await afterEdit()
   }
 
-  /** Filters pane card editor: set a card's values (empty = (All)). */
-  async function setFilterCard(scope: 'report' | 'page' | 'visual', filter: { name: string; displayName: string | null; field: string | null }, values: string[], inverted: boolean) {
-    if (!canEdit || !doc || !report || !page) return
+  /** Filters pane card editor: apply a Basic/Advanced/Between/Relative draft. */
+  async function setFilterCard(scope: 'report' | 'page' | 'visual', filter: { name: string; displayName: string | null; field: string | null }, payload: FilterSetPayload) {
+    if (!canFilterEdit || !doc || !report || !page) return
+    const docId = doc.summary.docId
     const r = await ops.reportFilterSet({
-      docId: doc.summary.docId,
+      docId,
       report: report.name,
       page: page.name,
       visual: scope === 'visual' ? (selectedVisual?.name ?? null) : null,
       scope,
       filter: filter.name,
-      values,
-      inverted,
+      ...payload,
     })
+    if (docId !== doc?.summary.docId) return
     if (!r.ok) {
       fail(r.error)
       return
     }
+    const label = filter.displayName ?? filter.name
     status = {
-      message: values.length
-        ? `Filter '${filter.displayName ?? filter.name}' ${inverted ? 'excludes' : 'keeps'} ${values.join(', ')}`
-        : `Cleared filter '${filter.displayName ?? filter.name}'`,
+      message:
+        payload.mode === 'categorical' && payload.values.length === 0
+          ? `Cleared filter '${label}'`
+          : `Filter '${label}' updated (${payload.mode})`,
       isError: false,
     }
     await afterEdit()
+  }
+
+  /** Distinct values for a card's Basic dropdown, from the column's
+   *  loaded data (`model.group.get`); null when the field is not a
+   *  plain column or its data is not loaded, so the pane falls back
+   *  to typed values instead of inventing a list. */
+  async function loadFilterDistinct(filter: { field: string | null }): Promise<{ values: string[]; truncated: boolean } | null> {
+    if (!doc || !backend.hasBackend) return null
+    const ref = parseColumnRef(filter.field)
+    if (!ref) return null
+    const docId = doc.summary.docId
+    const r = await ops.modelGroupGet({ docId, table: ref.table, column: ref.column, limit: 1000 })
+    if (docId !== doc?.summary.docId || !r.ok || !r.value.loaded) return null
+    const values = r.value.values.map((v) =>
+      v === null ? '(Blank)' : typeof v === 'boolean' ? String(v) : String(v).replace(/T00:00:00$/, ''),
+    )
+    return { values, truncated: r.value.truncated }
   }
 
   /** Bookmarks pane Add: capture the current page + slicer selections. */
@@ -3307,7 +3372,7 @@
     }
     const saved = result.value
     if (isWeb && !publishedSlug) {
-      const identity = documentIdentity({ publishedSlug, path: summary.path, docId: summary.docId })
+      const identity = identityOf(summary)
       writeDraftSlot(identity, {
         path: `${saved.projectDir.replace(/[\\/]+$/, '')}/${saved.pbipFile}`,
         dir: folder,
@@ -3337,8 +3402,8 @@
     if (security) security = { ...security, viewAs: result.viewAs }
     const view = result.viewAs
     status = { message: view.active ? `Now viewing as ${viewAsLabel(view)}` : 'Stopped viewing as: all rows and objects are shown again', isError: false }
-    toast('info', status.message)
-    void dataChanged()
+    const message = status.message
+    void dataChanged().then(() => toast('info', message))
   }
 
   /** Modeling → Manage roles applied a role edit (one undo step): an active view follows it at once. */
@@ -3418,6 +3483,7 @@
       message: pbipCache ? 'Loading cached data…' : fromCache ? 'Loading data…' : tables ? `Refreshing ${tables.join(', ')}…` : 'Refreshing all tables…',
       isError: false,
     }
+    let doneToast: string | null = null
     const result = await backend.refresh(tables, source, (event) => {
       if (run && run.outcome === 'running' && run.docId === docId) run = applyProgress(run, event)
     })
@@ -3445,7 +3511,9 @@
       if (report.ok) {
         status = { message: done, isError: false }
         refreshPanelOpen = false
-        toast('info', status.message)
+        // Fired after dataChanged() below: the toast says the data is
+        // loaded, so the repainted visuals must already show it.
+        doneToast = done
       } else {
         status = {
           message: `${pbipCache ? 'Cached data loaded' : fromCache ? 'Data loaded' : 'Refresh finished'} in ${seconds} s: ${plural(failed, 'table')} with errors`,
@@ -3461,6 +3529,7 @@
       fail(result.error)
     }
     await dataChanged()
+    if (doneToast) toast('info', doneToast)
     drainPendingOpenLoad()
   }
 
@@ -3501,8 +3570,9 @@
     const warnings = result.report.diagnostics.filter((d) => d.severity !== 'info')
     const message = `Loaded ${plural(result.rows, 'row')} into ${table} from CSV`
     status = { message, isError: false }
-    toast(warnings.length > 0 ? 'warning' : 'info', `${message}${warnings.length > 0 ? ` (${plural(warnings.length, 'warning')}: ${warnings[0].message})` : ''}.`)
-    void dataChanged()
+    const kind = warnings.length > 0 ? 'warning' : 'info'
+    const text = `${message}${warnings.length > 0 ? ` (${plural(warnings.length, 'warning')}: ${warnings[0].message})` : ''}.`
+    void dataChanged().then(() => toast(kind, text))
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -3644,13 +3714,13 @@
 
   // Remember where the user is, for the next page reload.
   $effect(() => {
-    const path = doc?.summary.path
+    const summary = doc?.summary
     const restore = report && page
       ? { report: report.name, page: page.name, visual: selectedVisual?.name ?? null }
       : null
-    if (path && restore) {
+    if (summary && restore) {
       try {
-        sessionStorage.setItem(viewRestoreKey(path), JSON.stringify(restore))
+        sessionStorage.setItem(viewRestoreKey(summary), JSON.stringify(restore))
       } catch {
         // Storage blocked: reload falls back to the start page.
       }
@@ -3876,8 +3946,14 @@
 
   // The page's filter state (report + page filters) for the canvas (renderer slot).
   $effect(() => {
+    const docId = doc?.summary.docId ?? null
     const r = report?.id ?? null
     const p = page?.id ?? null
+    // Document in the key: report/page object ids repeat across
+    // documents, so keying on them alone did not re-run this effect
+    // when a new document landed with the same ids and names, and the
+    // previous document's filters stayed on screen.
+    void filterStateKey(doc?.summary.docId, r, p)
     void report?.name
     void page?.name
     const mine = ++filterSeq
@@ -3888,7 +3964,7 @@
       return
     }
     void backend.reportFilters(r, p).then((result) => {
-      if (mine !== filterSeq) return
+      if (mine !== filterSeq || docId !== doc?.summary.docId) return
       pageFilters = result.ok ? result.value : null
     })
   })
@@ -4888,7 +4964,7 @@
             </label>
           {/if}
           <PageTabs
-            pages={viewMode ? readingPages(report.pages) : report.pages}
+            pages={tabPages}
             reading={viewMode}
             activeId={page?.id ?? null}
             {canEdit}
@@ -4902,6 +4978,30 @@
         </div>
       {/if}
     </main>
+
+    {#if doc && viewMode && activeView === 'report'}
+      <!-- Reading view keeps the Filters pane, as in Power BI: unlocked
+           cards edit here (Basic dropdown, Advanced, Between, Relative),
+           locked/hidden cards stay as the author set them. Without this
+           the live viewer had no filter editor at all. -->
+      <Pane resetKey={paneResetKey('page', doc?.summary.docId ?? null, report?.name ?? null, page?.name ?? null)} title="Filters" icon="filter" collapsed={collapsed.filters} ontogglecollapse={() => (collapsed = { ...collapsed, filters: !collapsed.filters })} width={248}>
+        {#key doc?.summary.docId}
+        <FiltersPane
+          {report}
+          {page}
+          visual={null}
+          {selected}
+          onselect={(id) => void select(id)}
+          canEdit={false}
+          {canFilterEdit}
+          docKey={`${doc?.summary.docId ?? ''}|${report?.name ?? ''}|${page?.name ?? ''}|`}
+          onclearfilter={(scope, f) => void clearFilterCard(scope, f)}
+          onsetfilter={(scope, f, payload) => void setFilterCard(scope, f, payload)}
+          onloaddistinct={(f) => loadFilterDistinct(f)}
+        />
+        {/key}
+      </Pane>
+    {/if}
 
     {#if doc && !viewMode}
       {@render explainPane()}
@@ -4969,10 +5069,13 @@
               onclearselection={(v) => void clearCanvasSelection(v)}
               onselectvisualname={selectVisualByName}
               {canEdit}
+              {canFilterEdit}
+              docKey={`${doc?.summary.docId ?? ''}|${report?.name ?? ''}|${page?.name ?? ''}|${selectedVisual?.name ?? ''}`}
               onclearfilter={(scope, f) => void clearFilterCard(scope, f)}
               {selectedField}
               onaddfilter={(scope) => void addFilterCard(scope)}
-              onsetfilter={(scope, f, values, inverted) => void setFilterCard(scope, f, values, inverted)}
+              onsetfilter={(scope, f, payload) => void setFilterCard(scope, f, payload)}
+              onloaddistinct={(f) => loadFilterDistinct(f)}
             />
             {/key}
           </Pane>
@@ -5033,7 +5136,7 @@
     <PowerQueryDialog
       tree={doc.tree}
       docId={doc.summary.docId}
-      scope={publishedSlug ?? cleanPathForDisplay(doc.summary.path)}
+      scope={scopeOf(doc.summary)}
       initial={powerQuery.initial}
       {canEdit}
       onapply={applyPowerQuery}
