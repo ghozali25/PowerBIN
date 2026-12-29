@@ -41,6 +41,19 @@ export function publishFormProblem(title: string, slug: string): string | null {
   return slugProblem(slug)
 }
 
+/**
+ * The published-dashboard URL for a mode: Edit carries `?edit=1`, view
+ * carries no edit param. Other params survive. Edit / Back-to-view
+ * replace the address with this, so a reload (or Copy URL) keeps the
+ * mode on screen instead of snapping back to the other one.
+ */
+export function editModeUrl(href: string, edit: boolean): string {
+  const url = new URL(href)
+  if (edit) url.searchParams.set('edit', '1')
+  else url.searchParams.delete('edit')
+  return url.toString()
+}
+
 /** A dashboard published from this tab, and the document it came from. */
 export interface PublishedLink {
   slug: string

@@ -153,8 +153,18 @@ export interface GeoFallbackRow {
  */
 export function geoFallbackRows(
   entries: { label: string; value: number; sourceIndex: number }[],
+  grandTotal?: number | null,
 ): GeoFallbackRow[] {
-  const total = entries.reduce((s, e) => s + Math.abs(e.value), 0)
+  // Share denominator is the engine grand total when known: a
+  // distinct-count invoice measure grouped by country sums past the
+  // grand total (one invoice touches several countries), so shares
+  // of the grouped sum disagreed with the header/KPI total beside
+  // them. Without a grand total the grouped sum is the only total.
+  const grouped = entries.reduce((s, e) => s + Math.abs(e.value), 0)
+  const total = grandTotal !== null && grandTotal !== undefined
+    && Number.isFinite(grandTotal) && grandTotal > 0
+    ? Math.abs(grandTotal)
+    : grouped
   const max = Math.max(...entries.map((e) => Math.abs(e.value)), 0)
   return [...entries]
     .sort((a, b) => Math.abs(b.value) - Math.abs(a.value) || a.sourceIndex - b.sourceIndex)

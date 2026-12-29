@@ -237,6 +237,10 @@ export function animatedFor(visualType: string): string {
   if (t.includes('navigator') || t.includes('button')) return 'slicerpanel'
   if (t.includes('narrative') || t.includes('qna') || t.includes('paginated') || t.includes('python') || t.includes('script') || t.includes('powerapps') || t.includes('powerautomate')) return 'table'
   if (t.includes('decomposition') || t.includes('keydriver')) return 'decomposition'
+  // Custom visuals: a Sankey/choropleth type auto-converts to its own
+  // chart, never the bar fallback / globe.
+  if (t.includes('sankey')) return 'sankey'
+  if (t.includes('choropleth')) return 'choropleth'
   if (t.includes('map') || t.includes('geo')) return 'globe'
   if (t.includes('card') || t.includes('kpi') || t.includes('score')) return 'kpi'
   if (t.includes('table') || t.includes('matrix') || t.includes('pivot')) return 'table'
@@ -856,7 +860,7 @@ export interface VisualFieldLike {
  * field name, like the format-string map; a field also bound to a
  * value role (Y/Y2/Values/…) stays drawn.
  */
-export function splitTooltipSeries(data: ChartData, fields: VisualFieldLike[], chart?: string): ChartData {
+export function splitTooltipSeries(data: ChartData, fields: VisualFieldLike[], chart?: string, explicitPick = false): ChartData {
   // The summarized CSV header is the projection label: an implicit
   // aggregation reads `Average of Margin` / `Sum of Amount` there,
   // while the field DTO names it `Margin` / `Amount`. Exact matching
@@ -896,10 +900,14 @@ export function splitTooltipSeries(data: ChartData, fields: VisualFieldLike[], c
   // tooltip measure to the drawn series — it is the visual's real
   // magnitude, not an invented count — and keep the rest as hover
   // rows. With a real value series bound, nothing changes above.
-  // Geo only: a tooltip-only bar stays labels-only (round 15a —
+  // Geo/sankey auto-convert and any explicit chart pick: an
+  // auto-converted tooltip-only bar stays labels-only (round 15a —
   // Margin is a hover row, not bars), but a map without a magnitude
-  // has nothing to shade at all.
-  if (!drawn.length && tooltip.length && (chart === 'choropleth' || chart === 'globe' || chart === 'globebklit')) {
+  // has nothing to shade, a sankey flow has no width, and a chart
+  // the user explicitly picked from the catalog (Sankey on the
+  // filled map) must convert instead of blanking back to fidelity.
+  if (!drawn.length && tooltip.length
+    && (explicitPick || chart === 'choropleth' || chart === 'globe' || chart === 'globebklit' || chart === 'sankey')) {
     const first = data.series.find((sr) => tooltipNames.has(norm(sr.name)) && !valueNames.has(norm(sr.name)))
     if (first) {
       drawn.push(first)
@@ -907,6 +915,28 @@ export function splitTooltipSeries(data: ChartData, fields: VisualFieldLike[], c
     }
   }
   return { ...data, series: drawn, tooltipSeries: tooltip }
+}
+
+/**
+ * Engine grand totals aligned with the drawn series names. The CSV
+ * header carries the aggregation label (`Count of Invoice Number`)
+ * while a totals entry may name the field itself (`Invoice Number`)
+ * — exact matching missed, the geo header fell back to summing the
+ * grouped rows, and the viewer map read a different Nov invoice
+ * total than the editor KPI. Canonicalise the aggregation prefix
+ * away on both sides, like splitTooltipSeries.
+ */
+export function alignTotals(
+  seriesNames: readonly string[],
+  totals: readonly { name: string; value: number | null }[],
+): (number | null)[] {
+  const norm = (s: string) =>
+    s.trim().toLowerCase()
+      .replace(/^(?:sum|average|avg|count|distinct count|min|minimum|max|maximum|first|last|median|standard deviation|variance) of /, '')
+  return seriesNames.map((name) =>
+    totals.find((t) => t.name === name)?.value
+    ?? totals.find((t) => norm(t.name) === norm(name))?.value
+    ?? null)
 }
 
 /** True when the payload can be drawn without inventing values: a
@@ -1796,16 +1826,43 @@ export function crossTab(d: ChartData): CrossTab | null {
   }
 }
 
+/** Axis order of a matrix: chronological when every label is
+ * time-like (Year, Nov, 2025-11), else the engine's own row order
+ * (first appearance in the summarized rows). Sorting both axes by
+ * total descending — crossTab's sankey/sunburst order — reordered
+ * the viewer matrix against the editor fidelity matrix and stacked
+ * the darkest heat cells along the diagonal. */
+function matrixAxisOrder(labels: string[]): string[] {
+  const timeKeyOf = (s: string) => {
+    if (/^\d{4}$/.test(s)) return Number(s) * 12
+    const m = monthIndex(s)
+    const y = /(\d{4})/.exec(s)
+    if (m >= 0) return (y ? Number(y[1]) : 0) * 12 + m
+    const iso = /^(\d{4})[-/](\d{1,2})/.exec(s)
+    return iso ? Number(iso[1]) * 12 + Number(iso[2]) - 1 : null
+  }
+  if (labels.length > 1 && labels.every((l) => timeKeyOf(l) !== null))
+    return [...labels].sort((a, b) => (timeKeyOf(a) ?? 0) - (timeKeyOf(b) ?? 0))
+  return labels
+}
+
 /** Matrix pivot (Rows x Columns x Value) from summarized long rows.
  * crossTab only sees two TEXT dimensions, so a Year column dimension
  * (numeric) fell through to the flat table: Category/Year/QTY rows
  * repeated down the card and the year cells truncated. A dimension
  * here is text, a year/month/quarter header, or all-4-digit values;
- * columns sort chronologically when they are time-like. Null when
+ * axes keep engine/chronological order (matrixAxisOrder). Null when
  * the shape is not a two-dimension pivot. */
 export function matrixPivot(d: ChartData): CrossTab | null {
   const ct = crossTab(d)
-  if (ct) return ct
+  if (ct) {
+    // rowTotals/colTotals Maps insert in first-appearance order.
+    return {
+      ...ct,
+      rows: matrixAxisOrder([...ct.rowTotals.keys()]),
+      cols: matrixAxisOrder([...ct.colTotals.keys()]),
+    }
+  }
   const headers = d.headers ?? []
   const body = d.rows ?? []
   if (headers.length !== 3 || body.length < 2) return null
@@ -1841,22 +1898,8 @@ export function matrixPivot(d: ChartData): CrossTab | null {
   })
   if (rowTotals.size < 1 || colTotals.size < 2 || colTotals.size > 16) return null
   if (rowTotals.size >= body.length && colTotals.size >= body.length) return null
-  const timeKeyOf = (s: string) => {
-    if (/^\d{4}$/.test(s)) return Number(s) * 12
-    const m = monthIndex(s)
-    const y = /(\d{4})/.exec(s)
-    return m >= 0 ? (y ? Number(y[1]) : 0) * 12 + m : null
-  }
-  const cols = [...colTotals.keys()]
-  const chronological = cols.every((c) => timeKeyOf(c) !== null)
-  cols.sort((a, b) => chronological
-    ? (timeKeyOf(a) ?? 0) - (timeKeyOf(b) ?? 0)
-    : Math.abs(colTotals.get(b) ?? 0) - Math.abs(colTotals.get(a) ?? 0) || a.localeCompare(b))
-  const rows = [...rowTotals.keys()].sort((a, b) => {
-    const ta = timeKeyOf(a), tb = timeKeyOf(b)
-    if (ta !== null && tb !== null) return ta - tb
-    return Math.abs(rowTotals.get(b) ?? 0) - Math.abs(rowTotals.get(a) ?? 0) || a.localeCompare(b)
-  })
+  const cols = matrixAxisOrder([...colTotals.keys()])
+  const rows = matrixAxisOrder([...rowTotals.keys()])
   return {
     rowName: headers[0], colName: headers[1], valueName: headers[2],
     rows, cols, cells, cellRows, rowTotals, colTotals, total,
@@ -5017,9 +5060,21 @@ export function hoverIndexAt(
     // Ring island is concentric value/max rings with a side legend, not
     // donut slices: radius picks the ring, angle must be on its arc.
     if (chart === 'ring' && opts.island) {
-      const legendW = Math.min(156, Math.max(124, width * 0.38))
-      const size = Math.max(80, Math.min(width - legendW - 6, height))
-      const cx = Math.max(0, (width - (size + 6 + legendW)) / 2) + size / 2, cy = height / 2
+      // Mirror SquareLegend: bottom legend under 380px wide (viewer
+      // cards), side legend at/above it.
+      let size: number, cx: number, cy: number
+      if (width < 380) {
+        const rows = Math.ceil(n / 2)
+        const legendH = Math.min(Math.round(height * 0.46), 132, rows * (n > 6 ? 16 : 24) + 4)
+        size = Math.max(40, Math.min(width, height - legendH - 6))
+        cx = width / 2
+        cy = (height - (size + 6 + legendH)) / 2 + size / 2
+      } else {
+        const legendW = Math.min(156, Math.max(124, width * 0.38))
+        size = Math.max(80, Math.min(width - legendW - 6, height))
+        cx = Math.max(0, (width - (size + 6 + legendW)) / 2) + size / 2
+        cy = height / 2
+      }
       const dx = xFrac * width - cx, dy = yFrac * height - cy
       const dist = Math.hypot(dx, dy)
       const outer = size / 2 - 10
@@ -5044,26 +5099,28 @@ export function hoverIndexAt(
     let inner = 0
     if (opts.island) {
       // Mirror SquareLegend exactly: the island title row takes 24px,
-      // side legend at >=240px wide, bottom legend below that (its
+      // side legend at >=380px wide, bottom legend below that (its
       // height counts every category, not a top-6 cap); PieChart
-      // outer = size/2 - hover offset (9), hole = size * 0.30
-      // (Donut) / 0.26 (real data).
+      // outer = size/2 - hover offset (9), hole only for Donut
+      // (size * 0.30) — a solid pie has no hole to exclude.
       const titleH = opts.title ? 24 : 0
       const bodyH = Math.max(40, height - titleH)
-      const sideLegend = chart === 'pie' && width >= 240
+      const sideLegend = chart === 'pie' && width >= 380
       if (chart === 'pie' && !sideLegend) {
-        const legendH = Math.min(Math.round(bodyH * 0.42), 132, Math.ceil(n / 2) * 21 + 10)
+        const rows = Math.ceil(n / 2)
+        const legendH = Math.min(Math.round(bodyH * 0.46), 132, rows * (n > 6 ? 16 : 24) + 4)
         const size = Math.max(40, Math.min(width, bodyH - legendH - 6))
         cx = width / 2
         cy = titleH + (bodyH - (size + 6 + legendH)) / 2 + size / 2
         R = size / 2 - 9
-        inner = size * (opts.design === 'Donut' ? 0.3 : 0.26)
+        inner = opts.design === 'Donut' ? Math.max(size * 0.3, Math.min(38, size * 0.38)) : 0
       } else {
         const { size, legendWidth: legendW } = squareLegendLayout(width, bodyH, sideLegend)
         cx = sideLegend ? Math.max(0, (width - (size + 6 + legendW)) / 2) + size / 2 : width / 2
         cy = titleH + bodyH / 2
         R = size / 2 - 9
-        inner = chart === 'pie' ? size * (opts.design === 'Donut' ? 0.3 : 0.26) : 0
+        inner = chart === 'pie' && opts.design === 'Donut'
+          ? Math.max(size * 0.3, Math.min(38, size * 0.38)) : 0
       }
     } else if (['pie', 'ring'].includes(chart) && ((height < 170 && width >= 160) || (height < 210 && width >= 320))) {
       // Short visual (editor zoom): renderBody draws the circle left
