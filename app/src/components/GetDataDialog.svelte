@@ -5,7 +5,7 @@
   import * as backend from '../lib/backend'
   import { baseName } from '../lib/format'
   import { isWeb } from '../lib/web'
-  import { spreadsheetDownloadUrl } from '../lib/getData'
+  import { previewRows, spreadsheetDownloadUrl } from '../lib/getData'
   import { ops, type EnterDataOut, type WorkbookItemOut } from '../lib/ops'
 
   // Home → Get data / Excel workbook: import an .xlsx sheet, a CSV file,
@@ -171,7 +171,7 @@
         <label class="label" for="getdata-sheet">Sheet / table</label>
         <select id="getdata-sheet" value={item} onchange={(e) => pickItem((e.currentTarget as HTMLSelectElement).value)}>
           {#each items as entry (entry.item)}
-            <option value={entry.item}>{entry.name}{entry.kind === 'table' ? ' (table)' : ''}{entry.hidden ? ' (hidden)' : ''}{entry.rowCountHint != null ? ` — ${entry.rowCountHint} rows` : ''}</option>
+            <option value={entry.item}>{entry.name}{entry.kind === 'table' ? ' (table)' : ''}{entry.hidden ? ' (hidden)' : ''}{previewRows(entry, useHeaders) != null ? ` — ${previewRows(entry, useHeaders)} rows` : ''}</option>
           {/each}
         </select>
         {#if selectedItem && selectedItem.columnNames.length > 0}

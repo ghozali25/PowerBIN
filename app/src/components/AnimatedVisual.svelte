@@ -5,12 +5,14 @@
     ANIMATED_THEMES,
     animatedFor,
     animatedRenderKey,
+    baseDatumFilter,
     bklitFits,
     bklitHasTooltip,
     catalogRows,
     crossTab,
     chartData,
     countUpText,
+    datumHoverFilter,
     defaultDesignFor,
     designsFor,
     getStyle,
@@ -505,8 +507,14 @@
       // opaque than the active row and revealed the matrix rect.
       const ownOpacity = Number(el.getAttribute('opacity') ?? 1)
       el.style.opacity = ownOpacity <= 0.2 || !active.length || mine ? '' : '0.28'
-      const baseFilter = el.getAttribute('style')?.match(/filter:([^;]+)/)?.[1]?.trim() ?? ''
-      el.style.filter = active.length && mine ? `brightness(1.13) saturate(1.18)${baseFilter ? ` ${baseFilter}` : ''}` : baseFilter
+      // Base = the baked-in design filter with any hover layers from a
+      // previous pass stripped (baseDatumFilter): reading the live
+      // inline filter as the base stacked one brightness + shadow
+      // layer per hover and left the stack behind on mouse-leave.
+      // One assignment, composed from the stripped base: repeated
+      // hover is idempotent, leaving restores exactly the base.
+      const baseFilter = baseDatumFilter(el.getAttribute('style'))
+      el.style.filter = datumHoverFilter(baseFilter, active.length > 0 && mine, el.dataset.mid !== undefined)
       // Outline on the shape itself for a cross-filter selection.
       el.style.stroke = isSelected ? '#f97316' : ''
       el.style.strokeWidth = isSelected ? '2.5' : ''
@@ -530,14 +538,18 @@
           const mid = Number(el.dataset.mid)
           el.style.transformOrigin = 'center'
           el.style.transform = `translate(${Math.cos(mid) * 8}px, ${Math.sin(mid) * 8}px) scale(1.02)`
-          el.style.filter = `brightness(1.13) saturate(1.18) drop-shadow(0 0 7px rgba(23,63,95,.45))${baseFilter ? ` ${baseFilter}` : ''}`
+          // Shadow is part of the single datumHoverFilter assignment
+          // above (pieSlice), not a second filter write here.
         } else {
           // Funnel segment / tile: pop from its own centre.
           el.style.transformOrigin = 'center'
           el.style.transform = 'scale(1.045)'
         }
       } else {
+        // Leave / sibling: pop transform fully removed (filter and
+        // opacity already restored above), nothing accumulates.
         el.style.transform = ''
+        el.style.transformOrigin = ''
       }
     })
   })
@@ -822,7 +834,7 @@
       // Labels without the bound measure are not ready: hold the skeleton
       // (or the previous true chart) and refetch, never draw Count=1.
       if (r.ok && r.value.trim()) {
-        const probe = splitTooltipSeries(chartData(r.value), fields)
+        const probe = splitTooltipSeries(chartData(r.value), fields, chart)
         if ((probe.labels.length || probe.series.length) && !visualDataReady(chart, fields, probe)) {
           const retryIn = visualDataRetryDelay(attempt)
           if (retryIn !== null) { timer = setTimeout(() => { if (mine === seq) start(attempt + 1) }, retryIn); return }
@@ -865,7 +877,7 @@
       }
       // Tooltips-well fields ride along for hover rows only; they
       // must never draw as a series (Margin bars beside Revenue).
-      const data: ChartData | null = r.value.trim() ? splitTooltipSeries(chartData(r.value), fields) : null
+      const data: ChartData | null = r.value.trim() ? splitTooltipSeries(chartData(r.value), fields, chart) : null
       if (!data || (!data.labels.length && !data.series.length)) {
         // No summarized data (textbox/image/button, or query failed):
         // in the editor leave the fidelity visual visible instead of
