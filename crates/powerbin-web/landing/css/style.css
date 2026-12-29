@@ -636,7 +636,12 @@ section{position:relative}
 .dash-act{display:inline-flex;align-items:center;justify-content:center;min-width:32px;height:32px;padding:0 8px;margin-right:4px;border-radius:8px;border:1px solid var(--line);background:transparent;color:inherit;cursor:pointer;text-decoration:none}
 .dash-act:hover{border-color:rgb(249 115 22/.55)}
 .dash-del{color:#f87171}
-.dash-pager{display:flex;gap:10px;align-items:center;justify-content:flex-end;margin-top:12px;color:var(--fg-50)}
+.dash-pager{display:flex;gap:6px;align-items:center;justify-content:flex-end;flex-wrap:wrap;margin-top:12px;color:var(--fg-50)}
+.dash-pager .dash-act{margin-right:0}
+.dash-pager .dash-act:disabled{opacity:.4;cursor:default}
+.dash-pager .dash-act:disabled:hover{border-color:var(--line)}
+.dash-page-on{border-color:rgb(249 115 22/.8);background:rgb(249 115 22/.16);color:var(--fg);font-weight:600}
+.dash-pager-gap{padding:0 2px}
 
 /* Publish form and dashboard table fixes */
 .pub-form small{color:var(--fg-60);font-size:13px}
