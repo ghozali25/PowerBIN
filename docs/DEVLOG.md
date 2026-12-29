@@ -7,6 +7,102 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 
 ## 2026-12-29
 
+### Facing viewer panel 1:1 PowerBA
+- **What**: `GlobeFacingPanel` (React island) and the SVG fallback
+  panel are always open at 172px (max 56% of the card) with at
+  most four nearest-centre rows, top row highlighted, plain names,
+  compact values and the exact PowerBA styling (bg .94, border
+  `#d7e1ea`, radius 10, padding 7/8, title 700 10px uppercase
+  `#64748b`, rows 3/5 radius 6, non-top opacity .85, highlight
+  `rgba(17,141,255,.12)`, Segoe UI 11px `#173f5f`). Chip, close
+  button, row count, scrollbar and the `AnimatedVisual` facing
+  toggle are gone, so editor and view agree; `facingEntries` is
+  nearest-centre-first capped at four (flat view: top four by
+  value) and `globeChromeLayout` always returns the open panel.
+  Auto-rotate and the bullet/gradient legends are unchanged
+  (legend width now capped clear of the panel).
+- **Numbers**: new `facingPanel.test.ts` (4 tests) plus updated
+  round10b/12globe/13d/14b assertions; local server + headless
+  Chromium on the Acme sample (Store map seeded to Globe):
+  editor and view both show FACING VIEWER with Boise/Portland/
+  Seattle/Salt Lake City compact values and zero toggle buttons;
+  screenshots in `powerbin-fix-shots/facing-panel/`.
+- **Open**: live retest after merge+deploy (king). No push.
+
+### Sankey size, pie legend/centre, Visualizations grid
+- **What**: sankey node labels 13px -> 11px (`labelFontSize` prop,
+  upstream default unchanged) with narrower side margins; compact
+  `SankeyTip` body + `minWidth: 0` panel (143x68px on the Acme
+  editor card, was ~160x95). Pie/ring: `legendRowLayout` gains
+  `micro` (12px rows, 10 categories fit a 120px card), bottom legend
+  is a two-column grid, >=6 categories reserve a 172px legend column
+  (names whole beside value + share), centre-hole floor 38px radius,
+  pie/ring stay bklit islands down to 110px card height (SVG forcing
+  below 170px lost the centre in view mode), SVG fallback side legend
+  on short cards (300x180 pie: 10/10 legend entries, centre total).
+  Visualizations animated grid 6 -> 5 columns, geo caption 6.8px
+  (Choropleth scrollWidth == clientWidth), tile tooltip anchored
+  outside the pane edge instead of over the grid.
+- **Numbers**: round16d/e + round17a/c tests pass (new assertions in
+  round16d/e), vite build ok. Local server + headless Chromium, Acme
+  sample with seeded sankey/pie styles: editor sankey hover one
+  compact tooltip, editor pie legend names whole + centre 457.4K,
+  grid tooltip clear of the tiles, view mode sankey labels 11px and
+  pie island centre + legend; screenshots in
+  `powerbin-fix-shots/round19/`.
+### Publish stale link + inline form
+- **What**: `lib/publish.ts` (slugify/validation, `publishedSlugFor`
+  per-document link guard), App remembers `publishedLink` on publish
+  success and passes `currentPublishedSlug` to Backstage; ribbon
+  Publish copies the link when published, else opens File → Publish.
+  Backstage publish section is an inline form + link-preview panel
+  (grid 560px + 1fr, one column under 900px), validation height
+  reserved, slug follows title until hand-edited; already-published
+  state shows the link with Copy/Open. Sequential swal publish
+  prompts removed.
+- **Why**: publish-and-stay forgot the slug (stale link, re-publish
+  refused as taken); form page right half empty, prompts jumped.
+- **Numbers**: publish tests 4/4; headless Chromium harness (real
+  Backstage component, 1280x800): grid 980px wide, inputs 518px,
+  button y 348 before and after an invalid slug (no jump), submit
+  disabled with the reason shown; screenshots in
+  `powerbin-shots/publish/`.
+- **Open**: live retest after merge+deploy (king). No push.
+### Round twenty: unslop pages, locked dark, facing contract, shadcn pager
+- **What**: landing/home, Designs and Visuals headings name their
+  section; eyebrow crumbs, telemetry strip, statement filler,
+  scroll cue, HUD tags, rail numbers, footer wordmark, fake live
+  dots and New badges removed. Dark home theme locked: light CSS
+  block, stored/query theme and both toggles (docs page button,
+  powerba-ui topbar) deleted; home tokens unified to the landing
+  set (#060a14/#0a101e/#101828/#f97316) in landing, docs token
+  block, powerba-ui.css and app.css; app boot screen dark.
+  Dashboard pagination is nav/list with ghost Previous/Next,
+  outline current page, chevron SVG; row actions Open ghost plus
+  dropdown (Rename/Edit/Delete). Globe Facing viewer: top four,
+  centre-closest first, passive in island, SVG fallback and
+  catalog; chip/close/scroll/fly-to and the AnimatedVisual toggle
+  removed; panel width floor shrinks on tiny cards.
+- **Numbers**: new round20 tests plus updated round10b/12globe/
+  13d/14b/18 contract tests; screenshots home, Visuals, Designs
+  and the dashboard table/pager from a local static server with
+  headless Chromium.
+
+### Round-nineteen map/matrix (r19-map)
+- **What**: choropleth markers pass `showLabel` (label flips at the
+  right edge), orange pin, pale no-data land + saturated ramp, land
+  at full opacity. Animated matrix pivots two-dimension long rows
+  (Year numeric dimension included via `matrixPivot`), compact
+  fallback for big cells. `summarized_data` also queries grand
+  totals (grouping dropped, same filter context) and
+  `export.visualData` returns them; geo/heatmap headers use them
+  instead of summing grouped rows (distinct-count map 826 vs KPI
+  640).
+- **Numbers**: app tests 643/643 (round19map 5 new); Rust
+  summarized-totals tests; editor/view screenshots in
+  `powerbin-fix-shots/round19-map/`.
+- **Open**: live retest after merge+deploy (king). No push.
+
 ### Sankey double tooltip
 - **What**: `bklitHasTooltip` now includes `sankey` (the island
   renders `SankeyTooltip` for node and link hover in both realData

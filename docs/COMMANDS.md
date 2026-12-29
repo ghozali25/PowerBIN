@@ -3548,6 +3548,7 @@ Result:
 | `mode` | `"summarized"` \| `"underlying"` | What `export.visualData` exports. |
 | `columns` | string[] | Column headers. |
 | `rows` | integer | Data rows (without the header). |
+| `totals` | VisualTotalOut[] | Grand totals of the value fields (summarized mode). |
 | `truncated` | boolean | The rows were cut at the row limit (30 000). |
 | `warnings` | string[] | Filters not applied, columns left out. |
 | `path`? | string \| null | The written file. |
