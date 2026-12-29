@@ -5501,9 +5501,9 @@
     align-items: center;
     gap: 12px;
     padding: 6px 14px;
-    background: #16213a;
-    color: #f4f7fc;
-    border-bottom: 2px solid #f97316;
+    background: var(--home-bg-1);
+    color: var(--home-fg);
+    border-bottom: 1px solid var(--home-line);
   }
   /* margin-right:auto pushes Export/Copy/Edit right as one group.
      (first-of-type on .view-export broke for published dashboards:
@@ -5631,6 +5631,8 @@
     min-width: 520px;
     min-height: 0;
     background: var(--color-canvas);
+    background-image: var(--home-texture);
+    background-size: 28px 28px;
   }
 
   /* Narrow windows: the canvas minimum scales with the window and the
@@ -5740,6 +5742,9 @@
     place-items: center;
     height: 100%;
     background: var(--color-canvas);
+    background-image: var(--home-texture);
+    background-size: 28px 28px;
+    color: var(--home-fg);
   }
 
   .welcome-card {
@@ -5749,9 +5754,10 @@
     gap: 8px;
     max-width: 640px;
     padding: 32px 40px;
-    border-radius: 6px;
-    background: var(--color-pane);
-    box-shadow: 0 1.6px 3.6px rgb(0 0 0 / 0.13), 0 0.3px 0.9px rgb(0 0 0 / 0.11);
+    border: 1px solid var(--home-line);
+    border-radius: 20px;
+    background: radial-gradient(600px circle at 0% 0%, rgb(255 255 255 / 0.045), transparent 45%), var(--home-bg-2);
+    box-shadow: none;
     text-align: center;
   }
 
@@ -5799,15 +5805,16 @@
     gap: 8px;
     width: 140px;
     height: 96px;
-    border: 1px solid var(--color-border);
-    border-radius: 6px;
-    background: var(--color-pane);
+    border: 1px solid var(--home-line);
+    border-radius: 12px;
+    background: var(--home-bg-1);
+    color: var(--home-fg);
     cursor: pointer;
   }
 
   .welcome-actions button:hover:not(:disabled) {
-    border-color: var(--color-brand);
-    background: var(--color-brand-soft);
+    border-color: var(--home-accent);
+    background: #1a1e27;
   }
 
   .welcome-actions button:disabled {

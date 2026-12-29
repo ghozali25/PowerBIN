@@ -117,7 +117,18 @@
   --color-ribbon-border: #2a3c61;
   --color-pane: #f7fafc; /* tinted to match the navy ribbon / chrome */
   --color-pane-strip: #f7f9fa; /* collapsed panes */
-  --color-canvas: #eaeaea; /* around report pages and the model diagram */
+  /* King 2026-12-29: every page shares the home texture, background
+     colour and container style (landing tokens). The canvas surround
+     (editor + view mode + model diagram) is the home background with
+     its 28px dot grid; the report page itself keeps its own fill. */
+  --home-bg: #07080b;
+  --home-bg-1: #0b0d12;
+  --home-bg-2: #12151c;
+  --home-line: rgb(160 172 196 / 0.12);
+  --home-fg: #f4f5f7;
+  --home-accent: #ff6a2b;
+  --home-texture: radial-gradient(rgb(255 255 255 / 0.10) 1px, transparent 1px);
+  --color-canvas: var(--home-bg); /* around report pages and the model diagram */
   --color-pagetabs: #f7f7f7;
   --color-hover: #f0f0f0;
   --color-pressed: #e0e0e0;

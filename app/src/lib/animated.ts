@@ -3957,10 +3957,13 @@ export function bklitHasTooltip(chart: string): boolean {
   // Cartesian/point islands (incl. the realData waterfall, boxplot,
   // heatmap, gantt and scatter) draw their own tooltip + crosshair.
   // Share/centre islands (pie, ring, radial, radar, funnel, sparkline,
-  // gauge, sunburst, sankey) have hover motion only, so the Svelte
-  // tooltip names the datum. Map islands draw their own country tooltip.
+  // gauge, sunburst) have hover motion only, so the Svelte tooltip
+  // names the datum. Map islands draw their own country tooltip, and
+  // the sankey island draws its own node/link tooltip (SankeyTooltip
+  // in both realData and demo compositions) — leaving it out showed
+  // the island panel and the Svelte point-tip together on hover.
   return ['area', 'bar', 'line', 'composed', 'candlestick', 'profitloss', 'live', 'particle',
-    'waterfall', 'boxplot', 'heatmap', 'gantt', 'scatter', 'choropleth', 'globe', 'globebklit'].includes(chart)
+    'waterfall', 'boxplot', 'heatmap', 'gantt', 'scatter', 'choropleth', 'globe', 'globebklit', 'sankey'].includes(chart)
 }
 
 /** Remove native SVG <title> tooltips from generated chart markup.

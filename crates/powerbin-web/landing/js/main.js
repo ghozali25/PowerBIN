@@ -19,7 +19,7 @@
   const rowsEl = $('#dashRows'), countEl = $('#dashCount'), searchEl = $('#dashSearch'), pagerEl = $('#dashPager');
   const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   let dashboards = [], dashPage = 1;
-  const PAGE_SIZE = 10;
+  const PAGE_SIZE = 5;
   const renderDashboards = () => {
     const q = (searchEl.value || '').trim().toLowerCase();
     const list = dashboards.filter((d) => !q || `${d.title} ${d.slug} ${d.source || ''} /d/${d.slug}`.toLowerCase().includes(q));
@@ -44,13 +44,25 @@
           <button type="button" class="dash-act dash-del" data-slug="${esc(d.slug)}" title="Delete" aria-label="Delete ${esc(d.title)}">🗑</button>`}
         </td></tr>`;
     }).join('') : '<tr><td colspan="5">No dashboards match. Publish one below.</td></tr>';
+    // Numbered pager: prev/next plus page numbers, windowed with
+    // ellipses when there are many pages (first, last, current ±1).
+    const pageNums = [];
+    for (let n = 1; n <= pages; n++) {
+      if (n === 1 || n === pages || Math.abs(n - dashPage) <= 1) pageNums.push(n);
+      else if (pageNums[pageNums.length - 1] !== '…') pageNums.push('…');
+    }
     pagerEl.innerHTML = pages > 1
-      ? `<button type="button" class="dash-act" data-page="prev" ${dashPage === 1 ? 'disabled' : ''}>‹</button>
-         <span>${dashPage} / ${pages}</span>
-         <button type="button" class="dash-act" data-page="next" ${dashPage === pages ? 'disabled' : ''}>›</button>`
+      ? `<button type="button" class="dash-act" data-page="prev" aria-label="Previous page" ${dashPage === 1 ? 'disabled' : ''}>‹ Prev</button>`
+        + pageNums.map((n) => n === '…'
+          ? '<span class="dash-pager-gap" aria-hidden="true">…</span>'
+          : `<button type="button" class="dash-act${n === dashPage ? ' dash-page-on' : ''}" data-page="${n}" aria-label="Page ${n}"${n === dashPage ? ' aria-current="page"' : ''}>${n}</button>`).join('')
+        + `<button type="button" class="dash-act" data-page="next" aria-label="Next page" ${dashPage === pages ? 'disabled' : ''}>Next ›</button>`
       : '';
     pagerEl.querySelectorAll('[data-page]').forEach((b) => b.addEventListener('click', () => {
-      dashPage += b.dataset.page === 'next' ? 1 : -1; renderDashboards();
+      dashPage = b.dataset.page === 'next' ? dashPage + 1
+        : b.dataset.page === 'prev' ? dashPage - 1
+        : Number(b.dataset.page);
+      renderDashboards();
     }));
     rowsEl.querySelectorAll('[data-copy]').forEach((b) => b.addEventListener('click', async () => {
       try {

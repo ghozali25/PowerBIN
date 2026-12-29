@@ -7,6 +7,21 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 
 ## 2026-12-29
 
+### Sankey double tooltip
+- **What**: `bklitHasTooltip` now includes `sankey` (the island
+  renders `SankeyTooltip` for node and link hover in both realData
+  and demo compositions), so `AnimatedVisual` suppresses the Svelte
+  point-tip/crosshair for island sankeys; SVG fallback unchanged.
+  Test list in `animated.test.ts` moved sankey to the island-tooltip
+  side.
+- **Numbers**: app tests 638/638, vite build ok. Local server +
+  headless Chromium, Acme sample with a seeded sankey style:
+  editor and view mode, node and link hover each show exactly one
+  island tooltip (Total -> Online / Online, $144.6K, 31.6%) and
+  zero `.point-tip` elements; screenshots in
+  `powerbin-fix-shots/sankey-tip/`.
+- **Open**: live retest after merge+deploy (king). No push.
+
 ### Round-sixteen merge (areas A-G)
 - **What**: merged r16a (session-token draft identity, page-identity
   canvas state), r16b (Filters pane Basic/Advanced/Between/Relative

@@ -604,10 +604,10 @@ test('bklit gate: islands only when every category and measure is drawn', () => 
   assert.ok(bklitFits('pie', chartData('Cat,Sales\nA,5\nB,10\n')))
   // Islands with their own data panel vs Svelte-tooltip islands.
   for (const id of ['area', 'bar', 'line', 'composed', 'candlestick', 'profitloss', 'live', 'particle',
-    'waterfall', 'boxplot', 'heatmap', 'gantt', 'scatter', 'choropleth', 'globebklit'])
+    'waterfall', 'boxplot', 'heatmap', 'gantt', 'scatter', 'choropleth', 'globebklit', 'sankey'])
     assert.ok(bklitHasTooltip(id), id)
   for (const id of ['pie', 'ring', 'radial', 'radar', 'funnel', 'sparkline',
-    'gauge', 'sunburst', 'sankey'])
+    'gauge', 'sunburst'])
     assert.ok(!bklitHasTooltip(id), id)
 })
 

@@ -235,3 +235,24 @@ html[data-theme=dark] .chart canvas,html[data-theme=dark] .cat-chart canvas{filt
    Designs date-picker "Preset Sidebar" variant's own sidebar. */
 .dp-preset aside{display:grid!important}
 @media(max-width:640px){.sel button{min-height:36px}}
+
+/* King 2026-12-29: every frontend page shares the home texture,
+   background colour and container style. Home tokens (landing
+   style.css): --bg-0 #07080b, --bg-1 #0b0d12, --bg-2 #12151c,
+   --bg-3 #1a1e27, --line rgb(160 172 196/.12), --fg #f4f5f7,
+   --accent #ff6a2b, dot grid 28px + film grain. */
+html[data-theme=dark]{--pba-bg:#07080b;--pba-fg:#f4f5f7;--pba-muted:rgb(244 245 247/.68);--pba-border:rgb(160 172 196/.12);--pba-panel:#0b0d12;--pba-hover:#1a1e27}
+html[data-theme=dark] body{background:#07080b!important;background-image:radial-gradient(rgb(255 255 255/.10) 1px,transparent 1px)!important;background-size:28px 28px!important;color:#f4f5f7}
+html[data-theme=dark] body::before{content:"";position:fixed;inset:0;z-index:60;pointer-events:none;opacity:.035;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E")}
+html[data-theme=dark] .card,html[data-theme=dark] .v,html[data-theme=dark] dialog{background:radial-gradient(600px circle at 0% 0%,rgb(255 255 255/.045),transparent 45%),#12151c!important;border:1px solid rgb(160 172 196/.12)!important;border-radius:20px!important;color:#f4f5f7;box-shadow:none}
+html[data-theme=dark] .pba-topbar,html[data-theme=dark] .pba-drawer{background:#0b0d12;color:#f4f5f7;border-color:rgb(160 172 196/.12)}
+html[data-theme=dark] .pba-drawer a.active{background:rgb(255 106 43/.16);color:#ff9a5c}
+html[data-theme=dark] .stage,html[data-theme=dark] .design-stage{background:#0b0d12!important;border-color:rgb(160 172 196/.22)!important;border-radius:20px}
+html[data-theme=dark] .catalog-tabs a,html[data-theme=dark] .sel button{background:#12151c;border-color:rgb(160 172 196/.22);color:#f4f5f7}
+html[data-theme=dark] .catalog-tabs a:hover{border-color:#ff6a2b;color:#ff9a5c}
+html[data-theme=dark] .sel button.on{background:#ff6a2b;border-color:#ff6a2b;color:#120600}
+html[data-theme=dark] header p,html[data-theme=dark] .sub{color:rgb(244 245 247/.68)}
+html[data-theme=dark] .catalog-container{background:#0b0d12!important;color:#f4f5f7!important;border:1px solid rgb(160 172 196/.12);border-radius:20px}
+html[data-theme=dark] .docs-anchor-nav{background:rgba(11,13,18,.94)!important;border-color:rgb(160 172 196/.12)!important}
+html[data-theme=dark] .docs-anchor-nav a{background:#12151c!important;color:#f4f5f7!important;border-color:rgb(160 172 196/.22)!important}
+html[data-theme=dark] .utility-bar{background:#12151c!important;border-color:rgb(160 172 196/.12)!important;border-radius:20px!important;color:#f4f5f7}

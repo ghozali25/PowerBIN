@@ -1,5 +1,5 @@
 (function(){
- var q=new URLSearchParams(location.search);var theme=q.get('theme')||localStorage.getItem('powerba-theme')||'light';
+ var q=new URLSearchParams(location.search);var theme=q.get('theme')||'dark'; /* king 2026-12-29: same home theme on every page */
  document.documentElement.dataset.theme=theme;
  if(q.get('collapsed')==='1'||localStorage.getItem('powerba-collapsed')==='1')document.body.classList.add('pba-collapsed');
  var page=location.pathname;
