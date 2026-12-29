@@ -27,8 +27,8 @@ import {
   type ReportDto,
   type TmdlViewDto,
   type VisualFormatDto,
-} from './bindings'
-import type { LoadedDocument } from './model'
+} from './bindings.ts'
+import type { LoadedDocument } from './model.ts'
 import {
   cancel,
   cancelLatest,
@@ -81,15 +81,15 @@ import {
   type TooltipPageOut,
   type ViewAsOut,
   type VisualDataMode,
-} from './ops'
-import type { RefreshEvent } from './data'
-import type { DaxService } from './daxEditor'
-import { dashboardSlug, isWeb, pickAndUpload, webGet, webPost } from './web'
+} from './ops.ts'
+import type { RefreshEvent } from './data.ts'
+import type { DaxService } from './daxEditor.ts'
+import { dashboardSlug, isWeb, pickAndUpload, webGet, webPost } from './web.ts'
 import { applyWebRecent } from './recentFiles.ts'
-import { shouldRetryVisualData, visualDataKey, visualDataLatestKey } from './dashboard'
+import { shouldRetryVisualData, visualDataKey, visualDataLatestKey } from './dashboard.ts'
 
-export type * from './bindings'
-export { hasBackend } from './ops'
+export type * from './bindings.ts'
+export { hasBackend } from './ops.ts'
 
 /** Error kinds: the app commands' `AppError` kinds, the registry's codes, and `backend`. */
 export type ErrorKind = AppError['kind'] | OpsErrorKind
@@ -1340,8 +1340,7 @@ export interface DragDropHandlers {
  */
 export async function onFileDrop(handlers: DragDropHandlers): Promise<() => void> {
   if (!hasBackend || isWeb) return () => {}
-  return getCurrentWebview().onDragDropEvent((event) => {
-    switch (event.payload.type) {
+  return getCurrentWebview().onDragDropEvent((event: any) => {    switch (event.payload.type) {
       case 'enter':
       case 'over':
         handlers.hover(true)

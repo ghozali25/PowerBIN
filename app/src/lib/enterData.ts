@@ -58,10 +58,17 @@ function isDecimal(v: string): boolean {
 
 /** `yyyy-mm-dd` or `m/d/yyyy` (en-US). */
 function isDate(v: string): boolean {
+  // A real calendar date: 2026-02-31 used to detect as a date column
+  // and then fail (or blank) on Load.
   const iso = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(v)
-  if (iso) return inRange(iso[2], 1, 12) && inRange(iso[3], 1, 31)
   const us = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(v)
-  return us !== null && inRange(us[1], 1, 12) && inRange(us[2], 1, 31)
+  const [year, month, day] = iso
+    ? [Number(iso[1]), Number(iso[2]), Number(iso[3])]
+    : us
+      ? [Number(us[3]), Number(us[1]), Number(us[2])]
+      : [0, 0, 0]
+  if (!year || !inRange(String(month), 1, 12) || day < 1) return false
+  return day <= new Date(Date.UTC(year, month, 0)).getUTCDate()
 }
 
 function inRange(s: string, lo: number, hi: number): boolean {
@@ -71,18 +78,25 @@ function inRange(s: string, lo: number, hi: number): boolean {
 
 /** `h:mm`, `h:mm:ss`, optionally with a fraction and AM/PM. */
 function isTime(v: string): boolean {
-  return /^\d{1,2}:\d{1,2}(:\d{1,2}(\.\d*)?)?\s*([AaPp][Mm])?$/.test(v)
+  const m = /^(\d{1,2}):(\d{1,2})(?::(\d{1,2})(\.\d*)?)?\s*([AaPp][Mm])?$/.exec(v)
+  if (!m) return false
+  const hour = Number(m[1])
+  if (Number(m[2]) > 59 || (m[3] !== undefined && Number(m[3]) > 59)) return false
+  return m[5] ? hour >= 1 && hour <= 12 : hour <= 23
 }
 
 function looksLike(type: EnterDataTypeParam, v: string): boolean {
   switch (type) {
     case 'wholeNumber': {
       if (!/^[+-]?\d+$/.test(v)) return false
+      // 001 is a code, not the number 1: detecting it as a whole
+      // number stripped the leading zeros on Load.
+      if (/^[+-]?0\d+$/.test(v)) return false
       const n = BigInt(v)
       return n >= -(2n ** 63n) && n < 2n ** 63n
     }
     case 'decimalNumber':
-      return isDecimal(v)
+      return isDecimal(v) && Number.isFinite(Number(v)) && !/^[+-]?0\d/.test(v)
     case 'percentage':
       return v.endsWith('%') && isDecimal(v.slice(0, -1).trimEnd())
     case 'trueFalse':
@@ -176,7 +190,7 @@ export function promoteHeaders(grid: EnterDataGrid): EnterDataGrid {
   if (!first) return grid
   const columns: GridColumn[] = []
   for (const [i, c] of grid.columns.entries()) {
-    const name = first[i].trim()
+    const name = (first[i] ?? '').trim()
     const taken = columns.some((o) => o.name.toLowerCase() === name.toLowerCase())
     columns.push({ ...c, name: name === '' || taken ? nextColumnName([...columns, ...grid.columns.slice(i + 1)], i + 1) : name })
   }
@@ -248,6 +262,7 @@ function quotedEnd(text: string, start: number): number | null {
 
 /** Pastes `cells` with its top-left cell at (`row`, `column`), adding the rows and columns it needs. */
 export function paste(grid: EnterDataGrid, row: number, column: number, cells: string[][]): EnterDataGrid {
+  if (row < 0 || column < 0) return grid
   let next = grid
   const width = Math.max(0, ...cells.map((r) => r.length))
   while (next.columns.length < column + width) next = addColumn(next)
@@ -340,7 +355,7 @@ export function enterDataParams(grid: EnterDataGrid): { columns: EnterDataColumn
   while (rows.length > 0 && rows[rows.length - 1].every((v) => v.trim() === '')) rows.pop()
   return {
     columns: grid.columns.map((c, i) => ({ name: c.name.trim(), dataType: columnType(grid, i) })),
-    rows: rows.map((r) => r.map((v) => (v === '' ? null : v))),
+    rows: rows.map((r) => r.map((v) => (v.trim() === '' ? null : v))),
   }
 }
 

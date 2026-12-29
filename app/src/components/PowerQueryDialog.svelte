@@ -14,6 +14,7 @@
     pqChangeType,
     pqDeleteColumn,
     pqFilterRows,
+    pqInsertColumn,
     pqRemoveDuplicates,
     pqRenameColumn,
     pqReplaceValues,
@@ -79,32 +80,41 @@
   const dirty = $derived(steps.length > 0)
   const currentName = $derived(editableTables.find((t) => t.id === tableId)?.name ?? '')
 
+  let loadSeq = 0
   async function loadTable(id: number) {
     if (!docId) return
+    const seq = ++loadSeq
     loading = true
     error = null
-    const result = await ops.modelEnterDataGet({ docId, tableId: id })
-    loading = false
-    if (!result.ok) {
-      error = result.error
-      return
+    try {
+      const result = await ops.modelEnterDataGet({ docId, tableId: id })
+      // A slower earlier load must not overwrite the table picked last.
+      if (seq !== loadSeq) return
+      if (!result.ok) {
+        error = result.error
+        return
+      }
+      if (!result.value.enterData) {
+        error = `'${result.value.name}' is not an imported table; its query is read-only here.`
+        table = null
+        return
+      }
+      tableId = id
+      table = {
+        columns: result.value.columns.map((c) => ({ name: c.name, type: c.dataType })),
+        rows: result.value.rows.map((r) => [...r]),
+      }
+      steps = []
+      savedSteps = loadPqSteps(scope, result.value.name)
+      history = []
+      notice = null
+      column = 0
+      renameTo = table.columns[0]?.name ?? ''
+    } catch (e) {
+      if (seq === loadSeq) error = e instanceof Error ? e.message : String(e)
+    } finally {
+      if (seq === loadSeq) loading = false
     }
-    if (!result.value.enterData) {
-      error = `'${result.value.name}' is not an imported table; its query is read-only here.`
-      table = null
-      return
-    }
-    tableId = id
-    table = {
-      columns: result.value.columns.map((c) => ({ name: c.name, type: c.dataType })),
-      rows: result.value.rows.map((r) => [...r]),
-    }
-    steps = []
-    savedSteps = loadPqSteps(scope, result.value.name)
-    history = []
-    notice = null
-    column = 0
-    renameTo = table.columns[0]?.name ?? ''
   }
 
   $effect(() => {
@@ -113,8 +123,22 @@
     }
   })
 
-  function applyStep(label: string, next: PqTable) {
-    if (!table || next === table) return
+  function applyStep(label: string, next: PqTable, unchangedNotice?: string) {
+    if (!table) return
+    // A transform that changed nothing (sort already sorted, replace
+    // found nothing, rename to the same/duplicate name, delete the
+    // last column) used to add a step anyway — or silently do
+    // nothing. Say so, and keep Close & Apply honest.
+    const unchanged =
+      next === table ||
+      (next.columns.length === table.columns.length &&
+        next.rows.length === table.rows.length &&
+        next.columns.every((c, i) => c.name === table!.columns[i].name && c.type === table!.columns[i].type) &&
+        next.rows.every((row, r) => row.every((v, c) => v === table!.rows[r][c])))
+    if (unchanged) {
+      notice = unchangedNotice ?? 'Nothing changed.'
+      return
+    }
     notice = null
     history = [...history, table]
     table = next
@@ -150,24 +174,41 @@
     if (!table || tableId === null || !onapply || applying) return
     applying = true
     error = null
-    const grid = {
-      columns: table.columns.map((c) => ({ name: c.name, type: c.type })),
-      rows: table.rows.map((r) => r.map((v) => v ?? '')),
+    try {
+      const grid = {
+        columns: table.columns.map((c) => ({ name: c.name, type: c.type })),
+        rows: table.rows.map((r) => r.map((v) => v ?? '')),
+      }
+      const failed = await onapply(tableId, enterDataParams(grid), [...steps])
+      if (failed) error = failed
+      else {
+        savedSteps = appendPqSteps(scope, currentName, [...steps])
+        steps = []
+        onclose()
+      }
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e)
+    } finally {
+      applying = false
     }
-    const failed = await onapply(tableId, enterDataParams(grid), [...steps])
-    applying = false
-    if (failed) error = failed
-    else {
-      savedSteps = appendPqSteps(scope, currentName, [...steps])
-      steps = []
-      onclose()
-    }
+  }
+
+  /** Switching table or closing with unapplied steps discards them:
+   * refuse once with the reason instead of losing the transforms. */
+  function guardDirty(): boolean {
+    if (!dirty) return false
+    error = 'Unapplied steps: Close & Apply to keep them, or Discard to drop them first.'
+    return true
+  }
+
+  function requestClose() {
+    if (!guardDirty()) onclose()
   }
 
   function keydown(event: KeyboardEvent) {
     if (event.key === 'Escape') {
       event.stopPropagation()
-      onclose()
+      requestClose()
     }
   }
 </script>
@@ -190,7 +231,7 @@
         {applying ? 'Applying…' : 'Close & Apply'}
       </button>
     {/if}
-    <button class="close" onclick={onclose} title="Close without applying (Esc)" aria-label="Close"><Icon name="close" size={16} /></button>
+    <button class="close" onclick={requestClose} title="Close without applying (Esc)" aria-label="Close"><Icon name="close" size={16} /></button>
   </header>
 
   {#if mode === 'queries'}
@@ -208,7 +249,14 @@
         Table
         <select
           value={tableId ?? ''}
-          onchange={(e) => void loadTable(Number((e.currentTarget as HTMLSelectElement).value))}
+          onchange={(e) => {
+            const select = e.currentTarget as HTMLSelectElement
+            if (guardDirty()) {
+              select.value = String(tableId ?? '')
+              return
+            }
+            void loadTable(Number(select.value))
+          }}
           disabled={loading || applying}
         >
           {#each editableTables as t (t.id)}
@@ -253,8 +301,9 @@
           <legend>Column</legend>
           <div class="tool-row">
             <input bind:value={renameTo} aria-label="New column name" placeholder="New name" />
-            <button onclick={() => table && applyStep(`Renamed ${table.columns[column].name} to ${renameTo.trim()}`, pqRenameColumn(table, column, renameTo))}>Rename header</button>
-            <button onclick={() => table && applyStep(`Removed column ${table.columns[column].name}`, pqDeleteColumn(table, column))}>Delete column</button>
+            <button onclick={() => table && applyStep(`Renamed ${table.columns[column].name} to ${renameTo.trim()}`, pqRenameColumn(table, column, renameTo), renameTo.trim() === '' ? 'Enter a new name first.' : renameTo.trim() === table.columns[column].name ? 'That is already the column name.' : `A column named '${renameTo.trim()}' already exists.`)}>Rename header</button>
+            <button onclick={() => table && applyStep(`Removed column ${table.columns[column].name}`, pqDeleteColumn(table, column), 'A table keeps at least one column.')}>Delete column</button>
+            <button onclick={() => table && applyStep(`Inserted column after ${table.columns[column].name}`, pqInsertColumn(table, column))}>Insert column</button>
           </div>
           <div class="tool-row">
             <label>
@@ -294,12 +343,12 @@
               <option value="notEmpty">is not empty</option>
             </select>
             <input bind:value={filterValue} aria-label="Filter value" placeholder="Value" disabled={filterOp === 'empty' || filterOp === 'notEmpty'} />
-            <button onclick={() => table && applyStep(`Filtered ${table.columns[column].name} ${filterOp} ${filterValue}`, pqFilterRows(table, column, filterOp, filterValue))}>Filter</button>
+            <button onclick={() => table && applyStep(`Filtered ${table.columns[column].name} ${filterOp} ${filterValue}`, pqFilterRows(table, column, filterOp, filterValue), 'Every row already matches that filter — 0 rows removed.')}>Filter</button>
           </div>
           <div class="tool-row">
             <input bind:value={replaceFind} aria-label="Find value" placeholder="Find" />
             <input bind:value={replaceWith} aria-label="Replace with" placeholder="Replace with" />
-            <button onclick={() => table && applyStep(`Replaced ${replaceFind} in ${table.columns[column].name}`, pqReplaceValues(table, column, replaceFind, replaceWith))}>Replace values</button>
+            <button onclick={() => table && applyStep(`Replaced ${replaceFind} in ${table.columns[column].name}`, pqReplaceValues(table, column, replaceFind, replaceWith), replaceFind === '' ? 'Enter a value to find first.' : `'${replaceFind}' does not occur in ${table.columns[column].name}.`)}>Replace values</button>
           </div>
         </fieldset>
 

@@ -3,9 +3,9 @@
   import Icon from './Icon.svelte'
   import Modal from './Modal.svelte'
   import * as backend from '../lib/backend'
-  import { baseName } from '../lib/format'
+  import { cleanFileName } from '../lib/format'
   import { isWeb } from '../lib/web'
-  import { previewRows, spreadsheetDownloadUrl } from '../lib/getData'
+  import { isSpreadsheetUrl, previewRows, spreadsheetDownloadUrl } from '../lib/getData'
   import { ops, type EnterDataOut, type WorkbookItemOut } from '../lib/ops'
 
   // Home → Get data / Excel workbook: import an .xlsx sheet, a CSV file,
@@ -29,6 +29,13 @@
   let items = $state<WorkbookItemOut[]>([])
   let item = $state('')
   let tableName = $state('')
+  /** The user typed a table name: picking another sheet/file must not
+   * overwrite it (it silently did on every sheet change). */
+  let nameEdited = $state(false)
+  let urlTableName = $state('')
+  /** The workbook could not be inspected: Load stays disabled instead
+   * of importing an unknown first sheet. */
+  let inspectFailed = $state(false)
   let useHeaders = $state(true)
   let url = $state('')
   let busy = $state(false)
@@ -38,7 +45,9 @@
   const selectedItem = $derived(items.find((i) => i.item === item) ?? null)
 
   function nameFrom(file: string, sheet?: string): string {
-    const stem = baseName(file).replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim()
+    // cleanFileName drops the server upload stamp (<millis>-sales.xlsx
+    // became the table name "1755… sales").
+    const stem = cleanFileName(file).replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim()
     return sheet && sheet !== stem ? sheet : stem || 'Table'
   }
 
@@ -53,20 +62,22 @@
       path = picked
       items = []
       item = ''
-      tableName = nameFrom(picked)
+      inspectFailed = false
+      if (!nameEdited) tableName = nameFrom(picked)
       if (/\.xlsx$/i.test(picked)) {
         busy = true
         const result = await ops.dataInspectXlsx({ path: picked })
         busy = false
         if (!result.ok) {
           error = result.error
+          inspectFailed = true
           return
         }
         items = result.value.items
         const first = items.find((i) => !i.hidden) ?? items[0]
         if (first) {
           item = first.item
-          tableName = nameFrom(picked, first.name)
+          if (!nameEdited) tableName = nameFrom(picked, first.name)
         }
       }
     } catch (e) {
@@ -78,31 +89,37 @@
   function pickItem(next: string) {
     item = next
     const found = items.find((i) => i.item === next)
-    if (found) tableName = nameFrom(path, found.name)
+    if (found && !nameEdited) tableName = nameFrom(path, found.name)
   }
 
   async function importFile() {
-    if (!path || busy) return
+    if (!path || busy || inspectFailed) return
     busy = true
     error = null
-    const result = await ops.dataImportTable({
-      docId,
-      name: tableName.trim() || nameFrom(path),
-      path,
-      kind: isXlsx ? 'xlsx' : 'csv',
-      item: isXlsx && item ? item : null,
-      useHeaders,
-      csv: { delimiter: path.toLowerCase().endsWith('.tsv') ? '\t' : null, hasHeader: useHeaders, encoding: null },
-    })
-    busy = false
-    if (result.ok) onimported(result.value)
-    else error = result.error
+    try {
+      const result = await ops.dataImportTable({
+        docId,
+        name: tableName.trim() || nameFrom(path),
+        path,
+        kind: isXlsx ? 'xlsx' : 'csv',
+        item: isXlsx && item ? item : null,
+        useHeaders,
+        csv: { delimiter: path.toLowerCase().endsWith('.tsv') ? '\t' : null, hasHeader: useHeaders, encoding: null },
+      })
+      if (result.ok) onimported(result.value)
+      else error = result.error
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e)
+    } finally {
+      busy = false
+    }
   }
 
   async function importUrl() {
     const target = spreadsheetDownloadUrl(url)
-    if (!/^https:\/\//.test(target) || busy) {
-      error = 'Paste an https Google Sheets or Excel online share link.'
+    if (busy) return
+    if (!isSpreadsheetUrl(url)) {
+      error = 'Paste a Google Sheets, Drive file or Excel online share link (https), or a direct .csv/.xlsx link. A Drive folder link cannot be imported.'
       return
     }
     busy = true
@@ -123,7 +140,7 @@
         if (payload.status !== 'ok') throw new Error(payload.error.message)
         const result = await ops.dataImportTable({
           docId,
-          name: tableName.trim() || 'Spreadsheet',
+          name: urlTableName.trim() || 'Spreadsheet',
           path: payload.data.path,
           kind: payload.data.kind,
           useHeaders,
@@ -139,7 +156,7 @@
       if (/^\s*</.test(text)) throw new Error('That link returned a web page, not spreadsheet data. Share it as anyone with the link, or download the file and use the File tab.')
       const result = await ops.dataImportTable({
         docId,
-        name: tableName.trim() || 'Spreadsheet',
+        name: urlTableName.trim() || 'Spreadsheet',
         csvText: text,
         useHeaders,
         csv: { delimiter: null, hasHeader: useHeaders, encoding: null },
@@ -164,7 +181,7 @@
     <div class="form">
       <span class="label">File</span>
       <div class="file">
-        <span class="path mono" title={path}>{path ? baseName(path) : 'No file chosen'}</span>
+        <span class="path mono" title={path}>{path ? cleanFileName(path) : 'No file chosen'}</span>
         <button onclick={choose} disabled={!backend.hasBackend || busy}><Icon name="excel" size={14} /> Choose…</button>
       </div>
       {#if isXlsx && items.length > 0}
@@ -180,7 +197,7 @@
         {/if}
       {/if}
       <label class="label" for="getdata-name">Table name</label>
-      <input id="getdata-name" bind:value={tableName} placeholder="Table" />
+      <input id="getdata-name" bind:value={tableName} oninput={() => (nameEdited = true)} placeholder="Table" />
       <span class="label">Header</span>
       <label class="check"><input type="checkbox" bind:checked={useHeaders} /> First row holds column names</label>
     </div>
@@ -190,7 +207,7 @@
       <label class="label" for="getdata-url">Link</label>
       <input id="getdata-url" bind:value={url} placeholder="https://docs.google.com/spreadsheets/d/… or Excel online share link" />
       <label class="label" for="getdata-url-name">Table name</label>
-      <input id="getdata-url-name" bind:value={tableName} placeholder="Spreadsheet" />
+      <input id="getdata-url-name" bind:value={urlTableName} placeholder="Spreadsheet" />
       <span class="label">Header</span>
       <label class="check"><input type="checkbox" bind:checked={useHeaders} /> First row holds column names</label>
     </div>
@@ -203,7 +220,7 @@
   {#snippet footer()}
     <button onclick={onclose}>Cancel</button>
     {#if tab === 'file'}
-      <button class="primary" onclick={importFile} disabled={!path || busy}>{busy ? 'Importing…' : 'Load'}</button>
+      <button class="primary" onclick={importFile} disabled={!path || busy || inspectFailed}>{busy ? 'Importing…' : 'Load'}</button>
     {:else}
       <button class="primary" onclick={importUrl} disabled={!url.trim() || busy}>{busy ? 'Importing…' : 'Load'}</button>
     {/if}

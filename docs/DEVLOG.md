@@ -7,6 +7,26 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 
 ## 2026-12-29
 
+### Round 22 full audit merge (A+B+C)
+King: audit every function one by one, complete list, fix all at once.
+A (4f1c1a2): viewer matrix diagonal root cause was per-column heat
+normalisation (axes already chronological) — one global heat scale,
+identical-column dedupe exempt for pivot, 12-month label fit, heatmap
+chronological, Visuals Pie/Matrix/Table cards + Designs types,
+shape-matched titled skeletons, editor first-paint skeleton, custom
+matrix/pie auto-convert, design select effective default, Sankey label
+fit, facing panel uses layout height. B (484c37c): Excel/PBIX reload
+beacon + trailing autosave, import naming/inspect, Problems dedupe key,
+Power Query value conversions/validation/filter-sort-replace-dedupe by
+value, Insert column, no-op steps, dirty guard; DAX formatter/tokenizer,
+measure naming; spreadsheet URL host validation; landing table sort +
+races, DataGrid retry. C (b5a1584): editor click select-first gate (no
+cross-filter autosave on select), Filters relative/boolean/date/
+validation/layout, publish slug/edit-mode/stale link, dashboard menu
+flip/height, Problems/Visualizations/Get-data shell fixes. Merge
+conflict only landing main.js (B/C duplicate fixes unioned). Tests
+registered round22a/b/c in package.json.
+
 ### Round 21 area A: matrix diagonal, Nov invoice map, pie/donut labels
 - **What**: `matrixPivot` axes keep engine order (chronological for
   time-like labels) instead of crossTab's total-descending sort;

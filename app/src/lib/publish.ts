@@ -47,6 +47,12 @@ export function publishFormProblem(title: string, slug: string): string | null {
  * replace the address with this, so a reload (or Copy URL) keeps the
  * mode on screen instead of snapping back to the other one.
  */
+/** Only the exact `?edit=1` the Edit links carry opens the editor:
+ *  `?edit=0` / `?edit=false` / a bare `?edit` stay in view mode. */
+export function isEditModeSearch(search: string): boolean {
+  return new URLSearchParams(search).get('edit') === '1'
+}
+
 export function editModeUrl(href: string, edit: boolean): string {
   const url = new URL(href)
   if (edit) url.searchParams.set('edit', '1')

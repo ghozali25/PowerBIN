@@ -223,7 +223,9 @@ export function canHoldMeasures(table: Pick<TableDto, 'kind'>): boolean {
  * field), else the first visible table that can hold measures, else the first such table.
  */
 export function newMeasureTable<T extends Pick<TableDto, 'kind' | 'hidden'>>(tables: T[], preferred: T | null): T | null {
-  if (preferred) return preferred
+  // A preferred calculation group cannot hold the measure: fall back
+  // instead of opening New measure on a table that refuses it.
+  if (preferred && canHoldMeasures(preferred)) return preferred
   return tables.find((t) => !t.hidden && canHoldMeasures(t)) ?? tables.find(canHoldMeasures) ?? null
 }
 
@@ -743,8 +745,11 @@ export function multiEdits(targets: readonly MultiTarget[], field: MultiField, v
   const edits: EditOperation[] = []
   for (const t of targets) {
     if (multiValue(t, field) === value) continue
-    if (t.kind === 'column') edits.push({ type: 'updateColumn', columnId: t.id, ...(patch ?? { formatString: value }) })
-    else if (t.kind === 'measure') edits.push({ type: 'updateMeasure', measureId: t.id, ...(patch ?? { formatString: value }) })
+    // Clearing a format string sends null, as the single-field edit
+    // does; '' left an empty format behind.
+    const formatPatch = { formatString: value === '' ? null : value }
+    if (t.kind === 'column') edits.push({ type: 'updateColumn', columnId: t.id, ...(patch ?? formatPatch) })
+    else if (t.kind === 'measure') edits.push({ type: 'updateMeasure', measureId: t.id, ...(patch ?? formatPatch) })
     else if (patch) edits.push({ type: 'updateHierarchy', hierarchyId: t.id, ...patch })
   }
   return edits

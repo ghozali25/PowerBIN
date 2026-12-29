@@ -65,7 +65,7 @@ test('pagination is shadcn nav/list, ghost and outline, chevron SVG', () => {
 })
 
 test('dashboard actions: Open ghost plus dropdown menu', () => {
-  assert.ok(landingJs.includes('class="dash-act dash-ghost" href="/d/${esc(d.slug)}">Open</a>'))
+  assert.ok(landingJs.includes('class="dash-act dash-ghost" href="/d/${esc(d.slug)}">Open view</a>'))
   assert.ok(landingJs.includes('data-menu aria-haspopup="menu"'))
   assert.ok(landingJs.includes('class="dash-menu" role="menu"'))
   for (const item of ['>Rename</button>', '>Edit</a>', '>Delete</button>'])

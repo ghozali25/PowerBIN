@@ -38,6 +38,7 @@
     diagnosticsOpen,
     ontoggleDiagnostics,
     problems = null,
+    linting = false,
     onproblems,
   }: {
     text: string
@@ -52,6 +53,8 @@
     ontoggleDiagnostics: () => void
     /** The linter's findings on the document as edited (`null`: not linted). */
     problems?: Problem[] | null
+    /** A lint run is in flight: the count may be about to change. */
+    linting?: boolean
     /** Shows the Problems tab of the diagnostics panel. */
     onproblems?: () => void
   } = $props()
@@ -98,8 +101,8 @@
     <!-- Always offered with a document open: gating on a landed lint
          run hid Problems entirely on a fresh open (or after a failed
          lint), so there was no way to open the panel at all. -->
-    <button class="cell problems" class:active={diagnosticsOpen} onclick={onproblems} title={problems ? `Problems: ${problemsSummary(problems)} — click to show` : 'Problems: click to run the linter and show its findings'}>
-      <span class:err={problemErrors > 0}><Icon name={problemErrors > 0 ? 'error' : problems && problems.length > 0 ? 'warning' : problems ? 'check' : 'info'} size={13} /> {problemsLabel(problems ?? [])}</span>
+    <button class="cell problems" class:active={diagnosticsOpen} onclick={onproblems} aria-pressed={diagnosticsOpen} aria-busy={linting} title={linting ? 'Problems: checking…' : problems ? `Problems: ${problemsSummary(problems)} — click to show` : 'Problems: click to run the linter and show its findings'}>
+      <span class:err={problemErrors > 0}><Icon name={problemErrors > 0 ? 'error' : problems && problems.length > 0 ? 'warning' : problems ? 'check' : 'info'} size={13} /> {problemsLabel(problems ?? [])}{linting ? '…' : ''}</span>
     </button>
   {/if}
   {#if !hasBackend}
@@ -181,7 +184,8 @@
   }
 
   button.cell:hover,
-  .diag.active {
+  .diag.active,
+  .problems.active {
     background: var(--color-hover);
   }
 

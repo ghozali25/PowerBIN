@@ -48,7 +48,7 @@ export function sanitizeSvg(text: string, prefix: string): SVGSVGElement | null 
   return document.importNode(root, true) as unknown as SVGSVGElement
 }
 
-export type HitKind = 'visual' | 'dataPoint' | 'slicerItem' | 'button' | 'navItem'
+export type HitKind = 'visual' | 'dataPoint' | 'legend' | 'slicerItem' | 'button' | 'navItem'
 
 export interface Hit {
   id: string
@@ -69,6 +69,8 @@ export function parseHit(id: string): Hit | null {
     case 'slicerItem':
     case 'navItem':
       return parts.length === 3 ? { id, visual, kind: parts[1], index: Number(parts[2]) } : null
+    case 'legend':
+      return parts.length === 3 ? { id, visual, kind: 'legend', series: Number(parts[2]) } : null
     case 'dataPoint':
       return parts.length === 4 ? { id, visual, kind: 'dataPoint', series: Number(parts[2]), index: Number(parts[3]) } : null
     default:
@@ -200,4 +202,31 @@ export function shouldReopenDropdown(
   if (!intent.has(visual)) return false
   const it = interactions.find((i) => i.visual === visual)
   return !!it && !it.dropdownOpen && (it.slicerMode == null || it.slicerMode === 'dropdown')
+}
+
+/**
+ * Editor click gate: on the authoring canvas a click first selects
+ * the visual — it must not cross-filter (and, on a published
+ * dashboard, auto-save that cross-filter) just because the author
+ * clicked a bar to edit its chart. A second click on the already
+ * selected visual's data point or legend is the intentional
+ * cross-filter; re-clicking the point, Esc and the Filters pane
+ * clear it. Title/background and empty-canvas clicks only select or
+ * deselect in the editor, never clear a cross-filter. Slicer items,
+ * action buttons and navigators are controls and act on the first
+ * click. On a reader surface (`canEdit` false: sample, view) every
+ * click interacts, as before.
+ */
+export function editorClickAction(
+  canEdit: boolean,
+  selectedName: string | null,
+  hit: Hit | null,
+): 'select-only' | 'interact' {
+  if (!canEdit) return 'interact'
+  if (!hit) return 'select-only'
+  if (hit.kind === 'visual') return 'select-only'
+  if (hit.kind === 'dataPoint' || hit.kind === 'legend') {
+    return selectedName === hit.visual ? 'interact' : 'select-only'
+  }
+  return 'interact'
 }

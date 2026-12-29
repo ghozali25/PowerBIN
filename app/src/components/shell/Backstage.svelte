@@ -8,7 +8,7 @@
   import { cleanFileName, cleanPathForDisplay } from '../../lib/format'
   import { modal } from '../../lib/modal'
   import { NOT_AVAILABLE } from '../../lib/shell'
-  import { publishFormProblem, slugifyTitle } from '../../lib/publish'
+  import { publishFormProblem, slugProblem, slugifyTitle } from '../../lib/publish'
   import { isWeb } from '../../lib/web'
 
   // File menu (backstage), as in Desktop: a left command column and a content page. Save writes
@@ -140,7 +140,7 @@
   let slugEdited = $state(false)
   const formProblem = $derived(publishFormProblem(formTitle, formSlug))
   const origin = typeof location !== 'undefined' ? location.origin : ''
-  const previewSlug = $derived(formSlug.trim() || 'my-dashboard')
+  const previewSlug = $derived(formSlug.trim().toLowerCase() || 'my-dashboard')
 
   function titleInput(event: Event) {
     formTitle = (event.currentTarget as HTMLInputElement).value
@@ -149,7 +149,7 @@
 
   function slugInput(event: Event) {
     slugEdited = true
-    formSlug = (event.currentTarget as HTMLInputElement).value
+    formSlug = (event.currentTarget as HTMLInputElement).value.toLowerCase()
   }
 
   function submitPublish(event: SubmitEvent) {
@@ -294,7 +294,7 @@
               <button class="publish-primary" onclick={() => oncopypublishlink?.()}>
                 <Icon name="publish" size={18} /> Copy link
               </button>
-              <a class="publish-open" href={`/d/${publishedSlug}`}>Open dashboard</a>
+              <a class="publish-open" href={`/d/${publishedSlug}`}>Open view</a>
               {#if !readOnlySample}<a class="publish-open" href={`/d/${publishedSlug}?edit=1`}>Edit dashboard</a>{/if}
             </div>
           </div>
@@ -314,7 +314,7 @@
             </label>
             <label class="field">
               <span>URL slug</span>
-              <input class="publish-input" type="text" value={formSlug} oninput={slugInput} placeholder="my-dashboard" autocomplete="off" spellcheck="false" disabled={publishing} aria-invalid={formProblem !== null} />
+              <input class="publish-input" type="text" value={formSlug} oninput={slugInput} placeholder="my-dashboard" autocomplete="off" spellcheck="false" disabled={publishing} aria-invalid={slugProblem(formSlug) !== null} />
             </label>
             <p class="publish-problem" role="alert">{formProblem ?? ''}</p>
             <div class="publish-buttons">
@@ -678,7 +678,9 @@
   }
 
   .publish-input {
+    box-sizing: border-box;
     width: 100%;
+    min-width: 0;
     height: 38px;
     padding: 0 12px;
     border: 1px solid var(--color-border-accessible);
@@ -700,6 +702,7 @@
 
   .publish-buttons {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 12px;
   }

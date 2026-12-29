@@ -32,7 +32,7 @@ test('pager has prev/next and numbered page buttons', () => {
 test('search resets to the first page', () => {
   assert.match(main, /searchEl\.addEventListener\('input', \(\) => \{ dashPage = 1; renderDashboards\(\); \}\)/)
   // Page is clamped when the filtered list shrinks.
-  assert.match(main, /dashPage = Math\.min\(dashPage, pages\)/)
+  assert.match(main, /dashPage = Math\.max\(1, Math\.min\(dashPage, pages\)\)/)
 })
 
 test('active page and disabled prev/next are styled', () => {

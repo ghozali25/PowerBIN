@@ -64,7 +64,10 @@ const READ_ONLY = 'This document cannot be edited: it has no local model.'
 
 /** Whether the SQL filter names `column` (quoted, `"Region"`, or as a plain word, `Region`). */
 export function filterMentions(filter: string, column: string): boolean {
-  const text = filter.toLowerCase()
+  // A column name inside a text literal ('Region') is a value, not a
+  // mention: Clear filter was enabled for columns the filter never
+  // names. Strip single-quoted literals ('' is an escaped quote).
+  const text = filter.replace(/'(?:[^']|'')*'/g, "''").toLowerCase()
   const name = column.toLowerCase()
   if (text.includes(`"${name.replaceAll('"', '""')}"`)) return true
   if (!/^[a-z_][a-z0-9_]*$/.test(name)) return false

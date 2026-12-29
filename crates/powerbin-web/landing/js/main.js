@@ -18,16 +18,20 @@
   /* ---------- Dashboard management table (live from this server) ---------- */
   const rowsEl = $('#dashRows'), countEl = $('#dashCount'), searchEl = $('#dashSearch'), pagerEl = $('#dashPager');
   const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  let dashboards = [], dashPage = 1;
+  let dashboards = [], dashPage = 1, dashSort = null, dashLoadSeq = 0;
   const PAGE_SIZE = 5;
   const renderDashboards = () => {
     const q = (searchEl.value || '').trim().toLowerCase();
-    const list = dashboards.filter((d) => !q || `${d.title} ${d.slug} ${d.source || ''} /d/${d.slug}`.toLowerCase().includes(q));
+    const list = dashboards.filter((d) => !q || `${d.title || ''} ${d.slug || ''} ${d.source || ''} /d/${d.slug || ''}`.toLowerCase().includes(q));
+    if (dashSort) {
+      const { key, dir } = dashSort;
+      list.sort((a, b) => dir * String(a[key] || '').localeCompare(String(b[key] || ''), undefined, { sensitivity: 'base' }));
+    }
     countEl.textContent = q
       ? `${list.length} of ${dashboards.length} dashboard${dashboards.length === 1 ? '' : 's'}`
       : `${dashboards.length} dashboard${dashboards.length === 1 ? '' : 's'}`;
     const pages = Math.max(1, Math.ceil(list.length / PAGE_SIZE));
-    dashPage = Math.min(dashPage, pages);
+    dashPage = Math.max(1, Math.min(dashPage, pages));
     const page = list.slice((dashPage - 1) * PAGE_SIZE, dashPage * PAGE_SIZE);
     rowsEl.innerHTML = page.length ? page.map((d) => {
       const url = `${location.origin}/d/${d.slug}`;
@@ -38,7 +42,7 @@
         <td class="dash-url-cell"><a class="dash-url" href="/d/${esc(d.slug)}">${esc(url)}</a> <button type="button" class="dash-act dash-ghost" data-copy="${esc(url)}" title="Copy URL" aria-label="Copy URL for ${esc(d.title)}">Copy</button> <span class="copy-status" role="status" aria-live="polite"></span></td>
         <td>${esc((d.updated || '').slice(0, 10) || '—')}</td>
         <td class="dash-actions">
-          <a class="dash-act dash-ghost" href="/d/${esc(d.slug)}">Open</a>
+          <a class="dash-act dash-ghost" href="/d/${esc(d.slug)}">Open view</a>
           ${sample ? '' : `<span class="dash-menu-wrap">
             <button type="button" class="dash-act dash-ghost dash-icon" data-menu aria-haspopup="menu" aria-expanded="false" aria-label="More actions for ${esc(d.title)}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="5" cy="12" r="1" fill="currentColor"/><circle cx="12" cy="12" r="1" fill="currentColor"/><circle cx="19" cy="12" r="1" fill="currentColor"/></svg></button>
             <span class="dash-menu" role="menu" hidden>
@@ -48,7 +52,7 @@
             </span>
           </span>`}
         </td></tr>`;
-    }).join('') : '<tr><td colspan="5">No dashboards match. Publish one below.</td></tr>';
+    }).join('') : `<tr><td colspan="5">${dashboards.length ? 'No dashboards match the search.' : 'No dashboards yet. Publish one below.'}</td></tr>`;
     // Numbered pager: prev/next plus page numbers, windowed with
     // ellipses when there are many pages (first, last, current ±1).
     const pageNums = [];
@@ -80,8 +84,11 @@
       menu.hidden = !open;
       if (open) {
         const r = b.getBoundingClientRect();
-        menu.style.top = `${r.bottom + 6}px`;
-        menu.style.left = `${Math.max(8, r.right - 160)}px`;
+        // Flip above the button near the viewport bottom instead of
+        // clipping Rename/Edit/Delete off-screen (shadcn dropdown).
+        const below = r.bottom + 6;
+        menu.style.top = `${below + menu.offsetHeight > innerHeight - 8 ? Math.max(8, r.top - menu.offsetHeight - 6) : below}px`;
+        menu.style.left = `${Math.max(8, Math.min(r.right - 160, innerWidth - 168))}px`;
       }
       b.setAttribute('aria-expanded', String(open));
     }));
@@ -99,16 +106,17 @@
       const r0 = await Swal.fire({ ...swalBase, title: 'Rename dashboard', input: 'text', inputLabel: 'Dashboard title', inputValue: b.dataset.title, showCancelButton: true, inputValidator: (v) => v.trim() ? null : 'Title is required' });
       const title = r0.isConfirmed ? String(r0.value).trim() : null;
       if (!title || title === b.dataset.title) return;
-      let body = null;
+      let body = null, statusCode = 0;
       try {
         const res = await fetch(`/api/dashboards/${encodeURIComponent(b.dataset.rename)}`, {
           method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title }),
         });
+        statusCode = res.status;
         body = await res.json().catch(() => null);
-        if (!body) body = { error: { message: String(res.status) } };
+        if (!body) body = { error: { message: String(statusCode) } };
       } catch (err) { Swal.fire({ ...swalBase, icon: 'error', title: 'Rename failed', text: err.message }); return; }
       if (body && body.status === 'ok') { loadDashboards(); toast('success', 'Dashboard renamed'); }
-      else Swal.fire({ ...swalBase, icon: 'error', title: 'Rename failed', text: (body.error && body.error.message) || String(res.status) });
+      else Swal.fire({ ...swalBase, icon: 'error', title: 'Rename failed', text: (body.error && body.error.message) || String(statusCode) });
     }));
     rowsEl.querySelectorAll('.dash-del').forEach((btn) => btn.addEventListener('click', async () => {
       const conf = await Swal.fire({ ...swalBase, title: 'Delete dashboard?', text: `/d/${btn.dataset.slug} will be deleted. This cannot be undone.`, icon: 'warning', showCancelButton: true, confirmButtonText: 'Delete', confirmButtonColor: '#dc2626' });
@@ -117,15 +125,41 @@
       try {
         const res = await fetch(`/api/dashboards/${encodeURIComponent(btn.dataset.slug)}`, { method: 'DELETE' });
         const body = await res.json();
-        if (body && body.status === 'ok') { loadDashboards(); toast('success', 'Dashboard deleted'); }
+        if (body && body.status === 'ok') {
+          if (status.innerHTML.includes(`/d/${btn.dataset.slug}`)) status.textContent = 'That dashboard was deleted.';
+          loadDashboards(); toast('success', 'Dashboard deleted');
+        }
         else { Swal.fire({ ...swalBase, icon: 'error', title: 'Delete failed', text: (body.error && body.error.message) || String(res.status) }); btn.disabled = false; }
       } catch (err) { Swal.fire({ ...swalBase, icon: 'error', title: 'Delete failed', text: err.message }); btn.disabled = false; }
     }));
   };
-  const loadDashboards = () => fetch('/api/dashboards')
-    .then((r) => r.json())
-    .then((body) => { dashboards = (body && body.data) || []; renderDashboards(); })
-    .catch(() => { rowsEl.innerHTML = '<tr><td colspan="5">Could not load the dashboard list.</td></tr>'; });
+  const loadDashboards = () => {
+    const seq = ++dashLoadSeq;
+    return fetch('/api/dashboards')
+      .then((r) => r.json())
+      .then((body) => {
+        if (seq !== dashLoadSeq) return; // a slower earlier load must not overwrite a newer one
+        dashboards = (body && body.data) || [];
+        renderDashboards();
+      })
+      .catch(() => {
+        if (seq !== dashLoadSeq) return;
+        dashboards = []; countEl.textContent = '';
+        pagerEl.innerHTML = '';
+        rowsEl.innerHTML = '<tr><td colspan="5">Could not load the dashboard list.</td></tr>';
+      });
+  };
+  $$('.dash-sort').forEach((b) => b.addEventListener('click', () => {
+    const key = b.dataset.sort;
+    dashSort = dashSort && dashSort.key === key ? { key, dir: -dashSort.dir } : { key, dir: 1 };
+    $$('.dash-sort').forEach((x) => {
+      const th = x.closest('th');
+      if (th) th.setAttribute('aria-sort', x === b ? (dashSort.dir === 1 ? 'ascending' : 'descending') : 'none');
+      x.textContent = x.textContent.replace(/ [▲▼]$/, '') + (x === b ? (dashSort.dir === 1 ? ' ▲' : ' ▼') : '');
+    });
+    dashPage = 1;
+    renderDashboards();
+  }));
   searchEl.addEventListener('input', () => { dashPage = 1; renderDashboards(); });
   $('#dashRefresh').addEventListener('click', loadDashboards);
   loadDashboards();
@@ -135,9 +169,17 @@
       rowsEl.querySelectorAll('[data-menu]').forEach((x) => x.setAttribute('aria-expanded', 'false'));
     }
   });
+  const closeDashMenus = () => {
+    rowsEl.querySelectorAll('.dash-menu').forEach((m) => { m.hidden = true; });
+    rowsEl.querySelectorAll('[data-menu]').forEach((x) => x.setAttribute('aria-expanded', 'false'));
+  };
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') rowsEl.querySelectorAll('.dash-menu').forEach((m) => { m.hidden = true; });
+    if (e.key === 'Escape') closeDashMenus();
   });
+  // The menu is positioned once on open; scrolling or resizing left it
+  // floating away from its button.
+  addEventListener('scroll', closeDashMenus, { passive: true });
+  addEventListener('resize', closeDashMenus);
 
   /* ---------- Footer server status ---------- */
   fetch('/api/version')
@@ -147,7 +189,7 @@
 
   /* ---------- Publish form ---------- */
   const form = $('#pubForm'), status = $('#pubStatus');
-  const slugify = (t) => t.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'dashboard';
+  const slugify = (t) => t.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60).replace(/-+$/, '') || 'dashboard';
   const titleEl = form.elements.title, slugEl = form.elements.slug, slugError = $('#slugError');
   const checkSlug = () => {
     const v = slugEl.value.trim();
@@ -159,7 +201,7 @@
   titleEl.addEventListener('input', () => {
     slugEl.placeholder = titleEl.value.trim() ? `auto: ${slugify(titleEl.value.trim())}` : 'auto: sales-overview';
   });
-  slugEl.addEventListener('input', checkSlug);
+  slugEl.addEventListener('input', () => { slugEl.value = slugEl.value.toLowerCase(); checkSlug(); });
   const dropZone = $('#dropZone'), dropLabel = $('#dropLabel'), fileEl = form.elements.file;
   const showFile = () => { if (dropLabel) dropLabel.textContent = fileEl.files[0] ? fileEl.files[0].name : 'Drop the file here, or choose a file.'; };
   fileEl.addEventListener('change', showFile);
@@ -186,7 +228,7 @@
       for (let attempt = 0; attempt < 20; attempt++) {
         const data = new FormData(form);
         const suffix = attempt === 0 ? '' : `-${attempt + 1}`;
-        data.set('slug', slug.slice(0, 64 - suffix.length) + suffix);
+        data.set('slug', slug.slice(0, 64 - suffix.length).replace(/-+$/, '') + suffix);
         const res = await fetch('/api/dashboards', { method: 'POST', body: data });
         body = await res.json();
         if (body && body.status === 'ok') break;
@@ -195,7 +237,7 @@
         status.textContent = `Slug "${data.get('slug')}" is taken, trying a new one…`;
       }
       if (body && body.status === 'ok' && body.data && body.data.slug) {
-        status.innerHTML = `Published: <a href="/d/${esc(body.data.slug)}">/d/${esc(body.data.slug)}</a> · <a href="/d/${esc(body.data.slug)}?edit=1">Edit</a>. It is in the list above.`;
+        status.innerHTML = `Published: <a href="/d/${esc(body.data.slug)}">Open view</a> · <a href="/d/${esc(body.data.slug)}?edit=1">Edit</a> (/d/${esc(body.data.slug)}). It is in the list above.`;
         form.reset();
         slugEl.placeholder = 'auto: sales-overview';
         showFile();

@@ -38,7 +38,7 @@ export function compareProblems(a: Problem, b: Problem): number {
 }
 
 function problemKey(p: Problem): string {
-  return [p.rule, p.severity, p.message, p.origin ?? '', p.objectId ?? ''].join('\0')
+  return [p.rule, p.severity, p.message, p.origin ?? '', p.objectId ?? '', p.suggestion ?? ''].join('\0')
 }
 
 /** Exact duplicates collapsed, in the deterministic order. */

@@ -143,12 +143,24 @@ export const RELATIVE_PERIODS: Array<{ value: string; label: string }> = [
   { value: 'hours', label: 'Hours' },
 ]
 
+/** Period label agreeing with the duration: "last 1 Day", "last 3
+ *  Days", "this Day" (anchor `this` is always one period). */
+export function relativePeriodLabel(period: string, duration: number, anchor: string): string {
+  const label = RELATIVE_PERIODS.find((p) => p.value === period)?.label ?? period
+  const singular = anchor === 'this' || duration === 1
+  return singular ? label.replace(/s(?= \(|$)/, '') : label
+}
+
 /** The draft a card opens with: its current condition, in its current mode. */
 export function draftFromEditor(editor: FilterEditorState): FilterDraft {
   const modes = filterModes(editor)
   const wanted = editor.mode as FilterMode
   const mode = modes.includes(wanted) ? wanted : modes[0]
   const [first, second] = editor.advanced?.conditions ?? []
+  const dateValue = (v: string | null | undefined) =>
+    isDateType(editor.dataType) && v ? v.slice(0, 10) : (v ?? '')
+  const boolValue = (v: string | null | undefined) =>
+    editor.dataType === 'boolean' && !v ? 'true' : dateValue(v)
   const operators = advancedOperators(editor.dataType)
   const fallbackOperator = operators[0]?.value ?? 'is'
   return {
@@ -156,13 +168,13 @@ export function draftFromEditor(editor: FilterEditorState): FilterDraft {
     values: [...editor.values],
     inverted: editor.inverted,
     operator: first?.operator ?? fallbackOperator,
-    value: first?.value ?? '',
+    value: boolValue(first?.value),
     logic: editor.advanced?.logic === 'or' ? 'or' : 'and',
     useSecond: second != null,
     operator2: second?.operator ?? fallbackOperator,
-    value2: second?.value ?? '',
-    lower: editor.between?.lower ?? '',
-    upper: editor.between?.upper ?? '',
+    value2: boolValue(second?.value),
+    lower: dateValue(editor.between?.lower),
+    upper: dateValue(editor.between?.upper),
     anchor:
       editor.relative?.anchor === 'next' || editor.relative?.anchor === 'this'
         ? editor.relative.anchor
@@ -214,6 +226,10 @@ export function draftError(draft: FilterDraft, editor: FilterEditorState): strin
         const option = operators.find((o) => o.value === operator)
         if (!option) return `Choose ${which} operator.`
         if (option.needsValue && !value.trim()) return `Enter ${which} value.`
+        if (option.needsValue && isNumericType(editor.dataType) && !Number.isFinite(Number(value.replace(/,/g, ''))))
+          return `Enter ${which} value as a number.`
+        if (option.needsValue && isDateType(editor.dataType) && !isValidDate(value.trim()))
+          return `Enter ${which} value as a date.`
         return null
       }
       return (
@@ -223,6 +239,10 @@ export function draftError(draft: FilterDraft, editor: FilterEditorState): strin
     }
     case 'between': {
       if (!draft.lower.trim() || !draft.upper.trim()) return 'Enter both bounds.'
+      if (isNumericType(editor.dataType) && [draft.lower, draft.upper].some((v) => !Number.isFinite(Number(v.replace(/,/g, '')))))
+        return 'Enter both bounds as numbers.'
+      if (isDateType(editor.dataType) && [draft.lower, draft.upper].some((v) => !isValidDate(v.trim())))
+        return 'Enter both bounds as dates.'
       const lo = boundKey(draft.lower)
       const hi = boundKey(draft.upper)
       if (lo != null && hi != null && lo > hi) return 'The lower bound is after the upper bound.'
@@ -232,8 +252,28 @@ export function draftError(draft: FilterDraft, editor: FilterEditorState): strin
       if (draft.anchor !== 'this' && (!Number.isFinite(draft.duration) || draft.duration < 1)) {
         return 'Enter a duration of at least 1.'
       }
+      if (draft.anchor !== 'this' && !Number.isInteger(draft.duration)) {
+        return 'Enter a whole number of periods.'
+      }
       return null
   }
+}
+
+/** A real calendar date in `yyyy-mm-dd` form (2026-99-99 is not one). */
+function isValidDate(text: string): boolean {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text)
+  if (!m) return false
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]))
+  return d.getUTCFullYear() === +m[1] && d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3]
+}
+
+/**
+ * The draft still describes the card's current condition: Apply and
+ * Clear would send the same state again and churn auto-save on a
+ * published dashboard, so the pane disables them.
+ */
+export function draftIsUnchanged(draft: FilterDraft, editor: FilterEditorState): boolean {
+  return JSON.stringify(draftPayload(draft)) === JSON.stringify(draftPayload(draftFromEditor(editor)))
 }
 
 function boundKey(text: string): number | null {

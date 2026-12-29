@@ -1,6 +1,6 @@
 <!doctype html><html lang="en" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 100 100%27%3E%3Ccircle cx=%2750%27 cy=%2750%27 r=%2746%27 fill=%27%230e7490%27/%3E%3Ctext x=%2750%27 y=%2766%27 font-size=%2752%27 text-anchor=%27middle%27 fill=%27white%27 font-family=%27sans-serif%27 font-weight=%27bold%27%3EP%3C/text%3E%3C/svg%3E"><title>Visuals · PowerBIN</title>
-<script src="/docs-assets/js/powerba-anim.js?v=1e1dbdad0e"></script><script src="/docs-assets/js/bklit-catalog.js?v=r21bmap1"></script>
+<script src="/docs-assets/js/powerba-anim.js?v=1e1dbdad0e"></script><script src="/docs-assets/js/bklit-catalog.js?v=r22a1"></script>
 <style>
 body{margin:0;font-family:"Segoe UI",system-ui,sans-serif;background:linear-gradient(135deg,#dbe7f3,#eef6f5);color:#173f5f}
 header{padding:28px 32px 6px}h1{margin:0;font-size:30px;letter-spacing:-.02em}header p{color:#4a6b7c;max-width:900px}
@@ -126,7 +126,7 @@ new MutationObserver((_,o)=>{const e=document.getElementById('footStatus');
 </header><main><section class="docs-hero"><div class="wrap">
 
 <h1 class="display">Visuals</h1>
-<p class="lead">42 visuals on sample data.</p>
+<p class="lead">45 visuals on sample data.</p>
 <div class="docs-search"><input id="docsSearch" type="search" placeholder="Search visuals…" aria-label="Search Visuals"><button type="button" id="paletteBtn" aria-label="Open search palette"><kbd>⌘K</kbd></button><span class="docs-count" id="docsCount"></span></div>
 </div></section><div class="catalog-container"><section class="catalog-page" id="visuals">
 
@@ -182,6 +182,9 @@ const cards=[
 ['Slicer Panel','Category + destination multi-select','slicerpanel'],
 ['KPI Card','Sparkline, delta, target','kpipro'],
 ['Pictogram','Iraq share of top-12 destination revenue','pictogram'],
+['Pie Chart','Category revenue share · solid pie, centre total','pie'],
+['Matrix','Category × destination · heat-shaded, one global scale','matrix'],
+['Table','Category revenue and share','table'],
 ];
 const grid=document.getElementById('grid');
 cards.forEach(([t,s,id])=>{const d=document.createElement('div');d.className='card';d.innerHTML=`<h3>${t}</h3><small>${s}</small><div class="chart" id="${id}"></div>`;grid.appendChild(d);});
@@ -496,7 +499,7 @@ const OWN=new Set(['bullet','heatmap','pictogram','activity','wordcloud','linear
 const renderCards=()=>cards.map(c=>c[2]).forEach(t=>{
  const el=document.getElementById(t);if(!el||OWN.has(t))return;
  const alias={calendar:'heatmap',candle:'candlestick',kpipro:'kpi',lollipop:'bar',rose:'pie'};
- const design={gauge:'Semicircle',lollipop:'Lollipop',rose:'Rose',chord:'Ribbons',network:'Force',parallel:'Lines',stream:'Stacked',horizon:'Bands',ridge:'Rows'}[t];
+ const design={gauge:'Semicircle',lollipop:'Lollipop',rose:'Rose',chord:'Ribbons',network:'Force',parallel:'Lines',stream:'Stacked',horizon:'Bands',ridge:'Rows',pie:'Pie',matrix:'Heat',table:'Banded'}[t];
  /* Funnel stages are the top destinations by QTY, four stages only. */
  const named=rows=>rows.map(([c,v])=>[catData.destNames[c]||c,v]);
  const data=(t==='chord'||t==='network')?{...catData,flows:D.sankey}

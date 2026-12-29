@@ -13,6 +13,7 @@
     stripNativeTooltips,
     catalogRows,
     crossTab,
+    matrixPivot,
     chartData,
     countUpText,
     datumHoverFilter,
@@ -159,7 +160,11 @@
   let reactMode = $state(false)
   let host = $state<HTMLDivElement | null>(null)
   let fxCanvas = $state<HTMLCanvasElement | null>(null)
-  let loading = $state(forceAnimated)
+  // First paint is the skeleton on every animated surface: starting
+  // unloaded in the editor flashed the fidelity visual (garbled
+  // header/country tiles) until the fetch effect flipped loading on.
+  let loading = $state(!keepsFidelityVisual(visualType)
+    && (forceAnimated || (fields.length > 0 && style.mode === 'animated')))
   /** Island module still importing after data landed: loading flips
    * off at fetch resolve, so without this the overlay unmounted
    * (no svg, no island, not loading) and the fidelity card under
@@ -1018,7 +1023,10 @@
             // sunburst/sankey get composite Dim1 \u00b7 Dim2 cell labels and
             // heatmap gets the Dim1 x Dim2 matrix — the island then draws
             // the real two dimensions, never a share split.
-            const ct = ['sunburst', 'sankey', 'heatmap'].includes(chart) ? crossTab(data) : null
+            // Heatmap axes keep engine/chronological order (matrixPivot);
+            // crossTab's total-descending order reversed month columns.
+            const ct = chart === 'heatmap' ? (matrixPivot(data) ?? crossTab(data))
+              : ['sunburst', 'sankey'].includes(chart) ? crossTab(data) : null
             let islandLabels = labels
             let islandSeries = effS
             let islandSel: number[] | null = null
@@ -1319,12 +1327,38 @@
     {:else if (loading || islandPending) && !svg && !reactMode}
       {#if chartId === 'globe' || chartId === 'globebklit' || chartId === 'choropleth'}
         <div class="skeleton geo-skeleton" role="status" aria-label="Loading map" data-geo-loading="1">
+          {#if title}<div class="sk-title">{title}</div>{/if}
           <div class="sk-globe" aria-hidden="true"></div>
           <span>Loading map…</span>
         </div>
+      {:else if chartId === 'kpi' || chartId === 'card' || chartId === 'multirow'}
+        <!-- KPI skeleton is a number card, not a bar chart: the bars
+             read as data and the header/value popped in over them. -->
+        <div class="skeleton sk-kpi" role="status" aria-label="Loading visual" data-skeleton="kpi">
+          {#if title}<div class="sk-title">{title}</div>{/if}
+          <div class="sk-bar sk-value"></div>
+          <div class="sk-bar" style="width:38%"></div>
+        </div>
+      {:else if chartId === 'pie' || chartId === 'ring' || chartId === 'sunburst' || chartId === 'rose'}
+        <div class="skeleton sk-centre" role="status" aria-label="Loading visual" data-skeleton="donut">
+          {#if title}<div class="sk-title">{title}</div>{/if}
+          <div class="sk-donut" aria-hidden="true"></div>
+          <div class="sk-bar" style="width:56%"></div>
+        </div>
+      {:else if chartId === 'sankey'}
+        <div class="skeleton sk-centre" role="status" aria-label="Loading visual" data-skeleton="sankey">
+          {#if title}<div class="sk-title">{title}</div>{/if}
+          <div class="sk-sankey" aria-hidden="true"><span></span><span></span></div>
+          <div class="sk-bar" style="width:48%"></div>
+        </div>
+      {:else if chartId === 'table' || chartId === 'matrix'}
+        <div class="skeleton" role="status" aria-label="Loading visual" data-skeleton="table">
+          {#if title}<div class="sk-title">{title}</div>{/if}
+          {#each [92, 78, 86, 70, 82] as wd, i (i)}<div class="sk-bar" style="width:{wd}%"></div>{/each}
+        </div>
       {:else}
         <div class="skeleton" role="status" aria-label="Loading visual">
-          <div class="sk-bar" style="width:42%"></div>
+          {#if title}<div class="sk-title">{title}</div>{:else}<div class="sk-bar" style="width:42%"></div>{/if}
           <div class="sk-chart">
             {#each [55, 80, 40, 90, 65, 75] as hgt, i (i)}<span style="height:{hgt}%"></span>{/each}
           </div>
@@ -1461,6 +1495,30 @@
     padding: 14px;
     background: #fff;
   }
+  .sk-title {
+    font-size: 13px; font-weight: 600; color: #173f5f; line-height: 1.25;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none;
+  }
+  .sk-kpi { justify-content: center; }
+  .sk-value { width: 62%; height: 34px; border-radius: 8px; }
+  .sk-centre { align-items: center; }
+  .sk-centre .sk-title { align-self: stretch; }
+  .sk-donut {
+    flex: 1; min-height: 0; aspect-ratio: 1; max-width: 72%;
+    border-radius: 50%;
+    background: radial-gradient(circle, #fff 0 42%, #dbe7f3 43% 72%, #eef4fa 73%);
+    animation: shimmer 1.2s infinite;
+  }
+  .sk-sankey {
+    flex: 1; min-height: 0; width: 100%; display: flex;
+    justify-content: space-between; align-items: stretch;
+  }
+  .sk-sankey span {
+    width: 18%; border-radius: 6px;
+    background: linear-gradient(180deg, #dbe7f3, #eef4fa);
+    animation: shimmer 1.2s infinite;
+  }
+  .geo-skeleton .sk-title { align-self: stretch; }
   .geo-skeleton {
     align-items: center;
     justify-content: center;
