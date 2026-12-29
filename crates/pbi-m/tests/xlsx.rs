@@ -189,6 +189,11 @@ fn reads_workbook_sheets_tables_types_sparse_and_errors() {
         info[2].column_names,
         vec!["Product", "Amount", "Active", "When"]
     );
+    // Hints count data rows with the header excluded, matching the loaded
+    // row count below: the sheet ends at row 4 (3 data rows) and the
+    // table spans A1:D4 with one header row (also 3).
+    assert_eq!(info[0].row_count_hint, Some(3));
+    assert_eq!(info[2].row_count_hint, Some(3));
 
     let sales = read_workbook_item(&xlsx, "Sales", Some(WorkbookItemKind::Sheet), true, &limits)
         .expect("read Sales");
@@ -663,4 +668,30 @@ fn zip_entry_count_and_compression_ratio_are_capped() {
     );
     let err = read_workbook(&zip_owned(&bomb_files), false, false, &limits).expect_err("ratio");
     assert!(err.to_string().contains("expands more than"), "got {err}");
+}
+
+#[test]
+fn sheet_row_hint_excludes_the_header_row() {
+    // A sheet whose dimension ends at row 217 loads 216 data rows with
+    // headers on; the preview hint must promise 216, not 217.
+    let sheet = r#"<?xml version="1.0" encoding="UTF-8"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <dimension ref="A1:B217"/>
+  <sheetData>
+    <row r="1"><c r="A1" t="inlineStr"><is><t>Name</t></is></c></row>
+    <row r="217"><c r="A217"><v>1</v></c></row>
+  </sheetData>
+</worksheet>"#;
+    let files = minimal_workbook_files(
+        &[("Data", "worksheets/sheet1.xml", false)],
+        &[("xl/worksheets/sheet1.xml", sheet)],
+        &[],
+    );
+    let xlsx = zip_owned(&files);
+    let limits = XlsxLimits::default();
+    let info = inspect_workbook(&xlsx, &limits).expect("inspect");
+    assert_eq!(info[0].row_count_hint, Some(216));
+    let loaded = read_workbook_item(&xlsx, "Data", Some(WorkbookItemKind::Sheet), true, &limits)
+        .expect("read Data");
+    assert_eq!(loaded.row_count(), 216);
 }
