@@ -944,7 +944,9 @@ test('owned SVG charts: hover geometry follows the drawn mark, caps are labelled
   for (const id of ['globe', 'chord', 'network', 'decomposition', 'slicerpanel',
     'bullet', 'lollipop', 'linear', 'multirow', 'table', 'matrix', 'activity', 'treemap']) {
     const svg = renderAnimated(id, many, { width: 420, height: 300, title: 'T' })
-    assert.ok(/\+\d+ more|Other/.test(svg), `${id}: cap labelled`)
+    // Table/matrix compress rows (tableGeometry) so all 30 draw at
+    // this size; other charts cap. Either way nothing drops silently.
+    assert.ok(/\+\d+ more|Other/.test(svg) || svg.includes('>Category29</text>'), `${id}: cap labelled or all drawn`)
     const pts = hoverPoints(id, many, { width: 420, height: 300, title: 'T' })
     const datums = new Set([...svg.matchAll(/class="[^"]*\bdatum\b[^"]*" data-index="-?\d+" data-pos="(\d+)"/g)].map((m) => Number(m[1])))
     assert.equal(Math.max(...datums) + 1, pts.length, `${id}: hover points = drawn datums`)
