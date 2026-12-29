@@ -48,7 +48,8 @@ const DESIGNS={
  parallel:['Lines','Glow','Mono'],stream:['Stacked','Glow','Mono'],
  horizon:['Bands','Glow','Mono'],ridge:['Rows','Glow','Mono'],
  rose:['Rose','Glow','Mono'],lollipop:['Lollipop','Glow','Mono'],
- kpi:['Sparkline','Bars','Progress']};
+ kpi:['Sparkline','Bars','Progress'],
+ matrix:['Heat','Plain','Mono'],table:['Banded','Plain','Mono']};
 const designsFor=t=>DESIGNS[t]||['Default','Glow','Mono'];
 const TYPES=[
  ['area','Area Chart'],['bar','Bar Chart'],['boxplot','Box Plot Chart'],
@@ -59,7 +60,7 @@ const TYPES=[
  ['pie','Pie Chart'],['profitloss','Profit/Loss Line'],['radar','Radar Chart'],
  ['radial','Radial Chart'],['ring','Ring Chart'],['sankey','Sankey Chart'],
  ['scatter','Scatter Chart'],['sparkline','Sparkline'],['sunburst','Sunburst Chart'],
- ['waterfall','Waterfall Chart']];
+ ['waterfall','Waterfall Chart'],['matrix','Matrix'],['table','Table']];
 const compact=v=>Math.abs(v)>=1e12?(v/1e12).toFixed(2)+'T':Math.abs(v)>=1e9?(v/1e9).toFixed(1)+'B':
  Math.abs(v)>=1e6?(v/1e6).toFixed(1)+'M':Math.abs(v)>=1e3?(v/1e3).toFixed(1)+'K':String(Math.round(v));
 /* Centre counters tick through intermediate values like the KPI
@@ -880,6 +881,43 @@ function heatmapChart(el,d){
   hit?showTip(x,y,`${hit.rName} · ${hit.cName} · <b>${compact(hit.v)}</b>`)
    :hideTip()};
  cv.onmouseleave=hideTip;
+}
+/* Matrix/Table catalog cards (were missing from Visuals + Designs,
+   so search found neither): real combo cross-tab / category rows,
+   one global heat scale, full names in title tooltips. */
+function matrixChart(el,d){
+ const ct=crossTab(d);
+ const rows=ct.cols,cols=ct.rows;
+ const cells=rows.map((_,j)=>cols.map((_,i)=>ct.cells[i][j]));
+ const max=Math.max(...cells.flat(),1);
+ const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
+ const nameOf=x=>plainName(d,x,xLab(x));
+ el.innerHTML='<div style="overflow:auto;height:100%"><table style="border-collapse:separate;border-spacing:2px;width:100%;table-layout:fixed;font:10px system-ui">'
+  +'<thead><tr><th style="text-align:left;padding:3px;width:27%"></th>'
+  +cols.map(c=>'<th title="'+esc(nameOf(c))+'" style="text-align:right;padding:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(nameOf(c))+'</th>').join('')
+  +'</tr></thead><tbody>'
+  +rows.map((r,j)=>'<tr><th title="'+esc(nameOf(r))+'" style="text-align:left;padding:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(nameOf(r))+'</th>'
+   +cells[j].map((v,i)=>{const f=Math.abs(v)/max;
+     const bg=d.design==='Plain'?'transparent':d.design==='Mono'
+      ?'rgba(24,24,27,'+(0.08+0.5*f)+')':'rgba(17,141,255,'+(0.08+0.5*f)+')';
+     return '<td title="'+esc(nameOf(r))+' · '+esc(nameOf(cols[i]))+': '+compact(v)
+      +'" style="text-align:right;padding:3px;border-radius:4px;background:'+bg+'">'+compact(v)+'</td>'}).join('')
+   +'</tr>').join('')
+  +'</tbody></table></div>';
+}
+function tableChart(el,d){
+ const cats=catsOf(d);const total=cats.reduce((a,c)=>a+Math.abs(c[1]),0)||1;
+ const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
+ el.innerHTML='<div style="overflow:auto;height:100%"><table style="border-collapse:collapse;width:100%;font:12px system-ui">'
+  +'<thead><tr><th style="text-align:left;padding:6px">Category</th>'
+  +'<th style="text-align:right;padding:6px">Revenue</th>'
+  +'<th style="text-align:right;padding:6px">Share</th></tr></thead><tbody>'
+  +cats.map((c,i)=>'<tr title="'+esc(c[0])+': '+compact(c[1])+'" style="'
+   +(d.design==='Banded'&&i%2?'background:rgba(17,141,255,.08);':'')
+   +'"><td style="padding:5px 6px">'+esc(c[0])+'</td>'
+   +'<td style="text-align:right;padding:5px 6px;font-weight:600">'+compact(c[1])+'</td>'
+   +'<td style="text-align:right;padding:5px 6px">'+(Math.abs(c[1])/total*100).toFixed(1)+'%</td></tr>').join('')
+  +'</tbody></table></div>';
 }
 function ganttChart(el,d){
  const {ctx,size}=setup(el),cats=catsOf(d).slice(0,7);
@@ -2338,7 +2376,7 @@ const RENDER={
  'fx-glyph':fxGlyph,'fx-sparks':fxSparks,'fx-glow':fxGlow,
  chord:chordChart,network:networkChart,parallel:parallelChart,
  stream:streamChart,horizon:horizonChart,ridge:ridgeChart,
- rose:roseChart,lollipop:lollipopChart};
+ rose:roseChart,lollipop:lollipopChart,matrix:matrixChart,table:tableChart};
 /* ---- Bklit Utility layers (bklit.com Utility menu) ----
    Composable overlays over any catalog chart, computed from the same
    real months/cats/rows data the chart draws. Editor parity: same ids
@@ -2538,7 +2576,7 @@ const CANVAS_FIRST=new Set(['gauge','ring','gantt','choropleth',
  'globebklit','treemap','kpi','sparkline','funnel','waterfall','radial','radar',
  'live','particle','chord','network','parallel','stream','horizon','ridge',
  'rose','lollipop','scatter','sankey','sunburst','heatmap',
- 'candlestick','profitloss','pie']);
+ 'candlestick','profitloss','pie','matrix','table']);
 /* Lazy rendering: a catalog page holds 40+ charts; rendering all of
    them up front (React trees, SVG maps, rAF loops) made first paint
    carry ~5,000 DOM nodes. Defer each chart until it is just about to
