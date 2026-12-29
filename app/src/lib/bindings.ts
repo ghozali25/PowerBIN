@@ -394,23 +394,25 @@ export type FieldKindDto = "column" | "measure" |
 /**  Implicit aggregation of a column (`Sum(T[C])`). */
 "aggregation" | "hierarchyLevel" | "literal" | "unknown";
 
-/**  Advanced filtering: the `and` / `or` tree of conditions. */
+export type FilterAdvancedConditionDto = {
+	/**
+	 *  `is`, `isNot`, `contains`, `doesNotContain`, `startsWith`,
+	 *  `doesNotStartWith`, `isBlank`, `isNotBlank`, `gt`, `gte`,
+	 *  `lt` or `lte`.
+	 */
+	operator: string,
+	/**  Display text of the compared value; `null` for blank. */
+	value: string | null,
+};
+
+/**  Advanced filtering: one or two operator conditions. */
 export type FilterAdvancedDto = {
-	/**  `and` or `or`. */
+	/**  `and` or `or` (meaningful with two conditions). */
 	logic: string,
 	conditions: FilterAdvancedConditionDto[],
 };
 
-export type FilterAdvancedConditionDto = {
-	/**  `is`, `isNot`, `contains`, `doesNotContain`, `startsWith`,
-	 *  `doesNotStartWith`, `isBlank`, `isNotBlank`, `gt`, `gte`,
-	 *  `lt` or `lte`. */
-	operator: string,
-	/**  Display text of the compared value (`(Blank)` for BLANK). */
-	value: string,
-};
-
-/**  Between (inclusive) filtering on a numeric or date column. */
+/**  Between filtering: both bounds inclusive, as display text. */
 export type FilterBetweenDto = {
 	lower: string,
 	upper: string,
