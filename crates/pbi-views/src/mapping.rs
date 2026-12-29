@@ -480,7 +480,7 @@ fn report(r: &Report, model: Option<&Model>) -> ReportDto {
         filters: r
             .filters
             .iter()
-            .map(|f| filter(f, FilterScope::Report))
+            .map(|f| filter(f, FilterScope::Report, model))
             .collect(),
         pages: r.pages.iter().map(|pg| page(pg, model)).collect(),
         origin: origin(r.origin.as_ref()),
@@ -508,7 +508,7 @@ fn page(p: &pbi_model::Page, model: Option<&Model>) -> PageDto {
         filters: p
             .filters
             .iter()
-            .map(|f| filter(f, FilterScope::Page))
+            .map(|f| filter(f, FilterScope::Page, model))
             .collect(),
         visuals: p.visuals.iter().map(|v| visual(v, model)).collect(),
     }
@@ -543,7 +543,7 @@ fn visual(v: &Visual, model: Option<&Model>) -> VisualDto {
         filters: v
             .filters
             .iter()
-            .map(|f| filter(f, FilterScope::Visual))
+            .map(|f| filter(f, FilterScope::Visual, model))
             .collect(),
         slicer_mode: slicer_mode(v),
         sync_group: sync_group(v),
@@ -803,7 +803,7 @@ fn format_literal(l: &Literal) -> String {
     }
 }
 
-fn filter(f: &Filter, scope: FilterScope) -> FilterDto {
+fn filter(f: &Filter, scope: FilterScope, model: Option<&Model>) -> FilterDto {
     FilterDto {
         id: id(f.id),
         name: f.name.clone(),
@@ -814,7 +814,215 @@ fn filter(f: &Filter, scope: FilterScope) -> FilterDto {
         summary: filter_summary(f),
         hidden: f.is_hidden_in_view_mode,
         locked: f.is_locked_in_view_mode,
+        editor: filter_editor(f, model),
     }
+}
+
+/// Cap on categorical values sent to the editor (a hostile or huge
+/// `IN` list must not bloat the IPC payload; the pane refuses a
+/// categorical Apply when truncated instead of dropping the rest).
+const MAX_EDITOR_VALUES: usize = 2000;
+
+/// A literal as editor display text: the inverse of the display-text
+/// parsing in `report.filter.set` (`(Blank)` for BLANK, dates as the
+/// calendar day when the time is midnight).
+fn editor_value(l: &Literal) -> Option<String> {
+    Some(match l.value().ok()? {
+        LiteralValue::Text(s) => s,
+        LiteralValue::Integer(n) => n.to_string(),
+        LiteralValue::Double(n) | LiteralValue::Decimal(n) => {
+            if n.fract() == 0.0 && n.abs() < 1e15 {
+                format!("{}", n as i64)
+            } else {
+                n.to_string()
+            }
+        }
+        LiteralValue::Boolean(b) => b.to_string(),
+        LiteralValue::DateTime(s) => s.strip_suffix("T00:00:00").map_or(s.clone(), str::to_owned),
+        LiteralValue::Null => "(Blank)".to_owned(),
+    })
+}
+
+fn literal_of(e: &FieldExpr) -> Option<&Literal> {
+    match e {
+        FieldExpr::Literal(l) => Some(l),
+        _ => None,
+    }
+}
+
+/// One advanced-editor condition, when `c` is a simple operator
+/// condition on the card's own field.
+fn advanced_condition(
+    c: &Condition,
+    field: Option<&FieldExpr>,
+) -> Option<FilterAdvancedConditionDto> {
+    use pbi_model::ComparisonKind as K;
+    let on_field = |e: &FieldExpr| field.is_none_or(|f| f == e);
+    let cond = |operator: &str, value: Option<String>| FilterAdvancedConditionDto {
+        operator: operator.to_owned(),
+        value,
+    };
+    match c {
+        Condition::Comparison { kind, left, right } if on_field(left) => {
+            let lit = literal_of(right)?;
+            if matches!(lit.value(), Ok(LiteralValue::Null)) {
+                return (*kind == K::Equal).then(|| cond("isBlank", None));
+            }
+            let operator = match kind {
+                K::Equal => "is",
+                K::GreaterThan => "gt",
+                K::GreaterThanOrEqual => "gte",
+                K::LessThan => "lt",
+                K::LessThanOrEqual => "lte",
+            };
+            Some(cond(operator, Some(editor_value(lit)?)))
+        }
+        Condition::Contains { left, right } if on_field(left) => {
+            Some(cond("contains", Some(editor_value(literal_of(right)?)?)))
+        }
+        Condition::StartsWith { left, right } if on_field(left) => {
+            Some(cond("startsWith", Some(editor_value(literal_of(right)?)?)))
+        }
+        Condition::Not(inner) => {
+            let inner = advanced_condition(inner, field)?;
+            let operator = match inner.operator.as_str() {
+                "is" => "isNot",
+                "isBlank" => "isNotBlank",
+                "contains" => "doesNotContain",
+                "startsWith" => "doesNotStartWith",
+                _ => return None,
+            };
+            Some(cond(operator, inner.value))
+        }
+        _ => None,
+    }
+}
+
+/// The card's structured editor state. The summary text is truncated
+/// (12 values / 400 chars), so an editor seeded from it silently
+/// dropped every further value on Apply; this is the full state.
+fn filter_editor(f: &Filter, model: Option<&Model>) -> FilterEditorDto {
+    use pbi_model::{DataType, FilterKind};
+    let (data_type, is_measure) = match &f.field {
+        Some(FieldExpr::Column { entity, property }) => (
+            model
+                .and_then(|m| m.column(entity, property))
+                .map(|c| c.data_type.as_str().to_owned()),
+            false,
+        ),
+        Some(FieldExpr::Measure { .. } | FieldExpr::Aggregation { .. }) => {
+            (Some(DataType::Double.as_str().to_owned()), true)
+        }
+        _ => (None, false),
+    };
+    let mut editor = FilterEditorDto {
+        mode: "other".to_owned(),
+        data_type,
+        is_measure,
+        values: Vec::new(),
+        values_truncated: false,
+        inverted: false,
+        advanced: None,
+        between: None,
+        relative: None,
+    };
+    if matches!(
+        f.kind,
+        FilterKind::TopN | FilterKind::Include | FilterKind::Exclude | FilterKind::Tuple
+    ) {
+        return editor;
+    }
+    let Some(condition) = &f.condition else {
+        // An (All) card opens in the editor its type names.
+        editor.mode = match f.kind {
+            FilterKind::Advanced => "advanced",
+            FilterKind::RelativeDate | FilterKind::RelativeTime => "relative",
+            _ => "categorical",
+        }
+        .to_owned();
+        return editor;
+    };
+    let categorical = |editor: &mut FilterEditorDto, values: &[Vec<Literal>], inverted: bool| {
+        editor.mode = "categorical".to_owned();
+        editor.inverted = inverted;
+        editor.values_truncated = values.len() > MAX_EDITOR_VALUES;
+        editor.values = values
+            .iter()
+            .take(MAX_EDITOR_VALUES)
+            .filter_map(|row| row.first().and_then(editor_value))
+            .collect();
+    };
+    match condition {
+        Condition::In { exprs, values } if exprs.len() == 1 => {
+            categorical(&mut editor, values, false);
+        }
+        Condition::Not(inner) => match inner.as_ref() {
+            Condition::In { exprs, values } if exprs.len() == 1 => {
+                categorical(&mut editor, values, true);
+            }
+            _ => {
+                if let Some(c) = advanced_condition(condition, f.field.as_ref()) {
+                    editor.mode = "advanced".to_owned();
+                    editor.advanced = Some(FilterAdvancedDto {
+                        logic: "and".to_owned(),
+                        conditions: vec![c],
+                    });
+                }
+            }
+        },
+        Condition::Between { lower, upper, .. } => {
+            if let Some(spec) = pbi_ops::RelativeDateSpec::from_condition(condition) {
+                editor.mode = "relative".to_owned();
+                editor.relative = Some(FilterRelativeDto {
+                    anchor: match spec.anchor {
+                        pbi_ops::RelativeAnchor::Last => "last",
+                        pbi_ops::RelativeAnchor::Next => "next",
+                        pbi_ops::RelativeAnchor::This => "this",
+                    }
+                    .to_owned(),
+                    duration: spec.duration,
+                    period: serde_name(&spec.period),
+                    include_today: spec.include_today,
+                });
+            } else if let (Some(lo), Some(hi)) = (
+                literal_of(lower).and_then(editor_value),
+                literal_of(upper).and_then(editor_value),
+            ) {
+                editor.mode = "between".to_owned();
+                editor.between = Some(FilterBetweenDto {
+                    lower: lo,
+                    upper: hi,
+                });
+            }
+        }
+        Condition::And(a, b) | Condition::Or(a, b) => {
+            let logic = if matches!(condition, Condition::And(..)) {
+                "and"
+            } else {
+                "or"
+            };
+            if let (Some(first), Some(second)) = (
+                advanced_condition(a, f.field.as_ref()),
+                advanced_condition(b, f.field.as_ref()),
+            ) {
+                editor.mode = "advanced".to_owned();
+                editor.advanced = Some(FilterAdvancedDto {
+                    logic: logic.to_owned(),
+                    conditions: vec![first, second],
+                });
+            }
+        }
+        _ => {
+            if let Some(c) = advanced_condition(condition, f.field.as_ref()) {
+                editor.mode = "advanced".to_owned();
+                editor.advanced = Some(FilterAdvancedDto {
+                    logic: "and".to_owned(),
+                    conditions: vec![c],
+                });
+            }
+        }
+    }
+    editor
 }
 
 /// DAX-like condition text, e.g. `Stores[Channel] IN {"Retail"}`.
@@ -1784,6 +1992,100 @@ mod tests {
         assert_eq!(filter_summary(&f), "T[N] >= 5");
         f.condition = None;
         assert_eq!(filter_summary(&f), "All values (no condition)");
+    }
+
+    #[test]
+    fn filter_editor_carries_full_state_not_the_truncated_summary() {
+        // 20 values: the summary lists 12, the editor must list all 20
+        // or an Apply seeded from it would drop the rest.
+        let values: Vec<Vec<Literal>> = (0..20)
+            .map(|i| vec![Literal::text(&format!("V{i}"))])
+            .collect();
+        let f = Filter {
+            field: Some(channel()),
+            kind: FilterKind::Categorical,
+            condition: Some(Condition::In {
+                exprs: vec![channel()],
+                values,
+            }),
+            ..Filter::default()
+        };
+        assert!(filter_summary(&f).contains("… (+8 more)"));
+        let editor = filter_editor(&f, None);
+        assert_eq!(editor.mode, "categorical");
+        assert_eq!(editor.values.len(), 20);
+        assert!(!editor.values_truncated);
+        assert!(!editor.inverted);
+
+        // Advanced: contains OR is-blank.
+        let f = Filter {
+            field: Some(channel()),
+            kind: FilterKind::Advanced,
+            condition: Some(Condition::Or(
+                Box::new(Condition::Contains {
+                    left: channel(),
+                    right: FieldExpr::Literal(Literal::text("est")),
+                }),
+                Box::new(Condition::Comparison {
+                    kind: ComparisonKind::Equal,
+                    left: channel(),
+                    right: FieldExpr::Literal(Literal::null()),
+                }),
+            )),
+            ..Filter::default()
+        };
+        let editor = filter_editor(&f, None);
+        assert_eq!(editor.mode, "advanced");
+        let advanced = editor.advanced.unwrap();
+        assert_eq!(advanced.logic, "or");
+        assert_eq!(advanced.conditions[0].operator, "contains");
+        assert_eq!(advanced.conditions[0].value.as_deref(), Some("est"));
+        assert_eq!(advanced.conditions[1].operator, "isBlank");
+
+        // Between with literal bounds.
+        let date = FieldExpr::column("Date", "Date");
+        let f = Filter {
+            field: Some(date.clone()),
+            kind: FilterKind::Advanced,
+            condition: Some(Condition::Between {
+                expr: date.clone(),
+                lower: FieldExpr::Literal(Literal::datetime("2026-01-01T00:00:00")),
+                upper: FieldExpr::Literal(Literal::datetime("2026-01-31T00:00:00")),
+            }),
+            ..Filter::default()
+        };
+        let editor = filter_editor(&f, None);
+        assert_eq!(editor.mode, "between");
+        assert_eq!(editor.between.unwrap().lower, "2026-01-01");
+
+        // Relative: the Between Desktop writes for "last 3 calendar months".
+        let spec = pbi_ops::RelativeDateSpec {
+            anchor: pbi_ops::RelativeAnchor::Last,
+            duration: 3,
+            period: pbi_ops::RelativePeriod::CalendarMonths,
+            include_today: true,
+        };
+        let f = Filter {
+            field: Some(date.clone()),
+            kind: FilterKind::RelativeDate,
+            condition: Some(spec.condition(&date)),
+            ..Filter::default()
+        };
+        let editor = filter_editor(&f, None);
+        assert_eq!(editor.mode, "relative");
+        let relative = editor.relative.unwrap();
+        assert_eq!(relative.anchor, "last");
+        assert_eq!(relative.duration, 3);
+        assert_eq!(relative.period, "calendarMonths");
+
+        // Top N keeps its own editor.
+        let f = Filter {
+            field: Some(channel()),
+            kind: FilterKind::TopN,
+            condition: None,
+            ..Filter::default()
+        };
+        assert_eq!(filter_editor(&f, None).mode, "other");
     }
 
     #[test]
