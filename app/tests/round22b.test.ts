@@ -170,7 +170,7 @@ test('table/problems/modeling small counts stay honest', () => {
     { name: 'CG', kind: 'calculationGroup', hidden: false },
     { name: 'Sales', kind: 'regular', hidden: false },
   ] as never[]
-  assert.equal((newMeasureTable(tables, tables[0]) as { name: string }).name, 'Sales')
+  assert.equal((newMeasureTable(tables, tables[0]) as unknown  as { name: string }).name, 'Sales')
   assert.deepEqual(
     multiEdits(
       [{ kind: 'measure', id: 1, name: 'M', hidden: false, description: null, displayFolder: null, formatString: '0.0' }],
