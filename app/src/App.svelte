@@ -48,7 +48,7 @@
   import * as backend from './lib/backend'
   import { AutosaveGate, ReadingStateTracker, TrailingRunner, documentIdentity, documentTitle, flushSaveRequest, lastIdentityForBoot, newDraftSessionToken, saveStateLabel, draftSlotForDocument, parseDraftRegistry, readingStateSignature, restorePathForBoot, reusableDraftDir, selectionSignature, slotForShow, upsertDraftSlot, type DraftSlot } from './lib/autosave'
   import { clearPqSteps, migratePqSteps } from './lib/powerQuery'
-  import { publishedSlugFor, type PublishedLink } from './lib/publish'
+  import { editModeUrl, publishedSlugFor, type PublishedLink } from './lib/publish'
   import { dashboardSlug, isWeb, newDraftDir, publishDashboard, renameDashboard, setEditMode } from './lib/web'
   import { swalInfo, swalPrompt, swalToast } from './lib/swal'
   import type {
@@ -196,6 +196,10 @@
   function setViewMode(on: boolean) {
     viewMode = on
     setEditMode(!on && publishedSlug !== null)
+    // Keep the address in sync: Edit is ?edit=1, view has no edit
+    // param. Without this a reload after Edit reopened view mode
+    // (and Back to view from ?edit=1 reopened the editor).
+    if (publishedSlug) window.history.replaceState(null, '', editModeUrl(location.href, !on))
     // View mode is the report surface: leaving TMDL/Model/DAX active here
     // showed a blank canvas with no rail to get back.
     activeView = 'report'
@@ -264,6 +268,10 @@
   let canvasInfo = $state.raw<RenderedPage | null>(null)
   let canvasIncoming = $state.raw<RenderedPage | null>(null)
   let canvasFilters = $state.raw<FilterSpec | null>(null)
+  /** Slicer/selection state of the reading-view board, reported by
+   *  DashboardView so the view-mode Filters pane can list and clear
+   *  them like the editor pane does. */
+  let viewSelections = $state.raw<RenderedPage['selections']>([])
   /** Pages left by navigation and drillthrough, for Back (a cross-report drillthrough changes the report). */
   let navHistory = $state<{ report: number; page: number }[]>([])
   let webLink = $state<string | null>(null)
@@ -503,7 +511,11 @@
    *  only locked cards and adding cards stay authoring-only. Gating
    *  the editor on `canEdit` made every card read-only in the live
    *  viewer, which is the surface readers actually use. */
-  const canFilterEdit = $derived(backend.hasBackend && localModel && doc !== null && !isSample)
+  // The sample is included: filter cards are reading interaction (the
+  // server treats report.filter.set/clear as view-safe and refuses
+  // only doc.save for the sample; auto-save is gated on isSample).
+  // Excluding it left every sample card dead in the viewer.
+  const canFilterEdit = $derived(backend.hasBackend && localModel && doc !== null)
   const defaultFidelity = $derived(doc?.summary.format === 'pbix' || doc?.summary.format === 'pbit')
   const readOnlyReason = $derived(isSample ? 'Sample is read-only: open your own file to edit, save or publish.' : null)
 
@@ -4919,7 +4931,7 @@
       {:else}
         {#key doc.summary.docId}
           {#if activeView === 'report' && (viewMode || mobileLayout) && report && page}
-            <DashboardView docId={doc.summary.docId} {report} {page} title={displayTitle ?? displayDocName(doc.summary.fileName)} generation={dataVersion} oninteract={() => { dataVersion += 1; selectionDirty = true; if (readingTracker.markDirty('', String(++dashboardInteractSeq)) && doc) { autosaveGate.edited(doc.summary.docId); scheduleAutosave() } }} {zoomMode} {zoomPercent} onzoom={(p) => (effectiveZoom = p)} mobile={mobileLayout} {defaultFidelity} />
+            <DashboardView docId={doc.summary.docId} {report} {page} title={displayTitle ?? displayDocName(doc.summary.fileName)} generation={dataVersion} oninteract={() => { dataVersion += 1; selectionDirty = true; if (readingTracker.markDirty('', String(++dashboardInteractSeq)) && doc) { autosaveGate.edited(doc.summary.docId); scheduleAutosave() } }} {zoomMode} {zoomPercent} onzoom={(p) => (effectiveZoom = p)} mobile={mobileLayout} {defaultFidelity} onselections={(s) => (viewSelections = s)} />
           {:else if activeView === 'report'}
             <ReportView
               {report}
@@ -5061,12 +5073,15 @@
         <FiltersPane
           {report}
           {page}
-          visual={null}
+          visual={selectedVisual}
           {selected}
           onselect={(id) => void select(id)}
+          selections={viewSelections}
+          onclearselection={(v) => void clearCanvasSelection(v).then(() => { dataVersion += 1 })}
+          onselectvisualname={selectVisualByName}
           canEdit={false}
           {canFilterEdit}
-          docKey={`${doc?.summary.docId ?? ''}|${report?.name ?? ''}|${page?.name ?? ''}|`}
+          docKey={`${doc?.summary.docId ?? ''}|${report?.name ?? ''}|${page?.name ?? ''}|${selectedVisual?.name ?? ''}`}
           onclearfilter={(scope, f) => void clearFilterCard(scope, f)}
           onsetfilter={(scope, f, payload) => void setFilterCard(scope, f, payload)}
           onloaddistinct={(f) => loadFilterDistinct(f)}
