@@ -827,8 +827,7 @@ mod tests {
         assert_eq!(actual_small.scale, 1.0);
         assert_eq!(actual_small.offset, (0.0, 0.0));
         assert_eq!(actual_small.canvas_size, (1280.0, 720.0));
-        let fit_small =
-            PageLayout::compute(&page(DisplayOption::FitToPage), Some((900.0, 560.0)));
+        let fit_small = PageLayout::compute(&page(DisplayOption::FitToPage), Some((900.0, 560.0)));
         assert!(fit_small.scale < 1.0);
         assert_eq!(fit_small.canvas_size, (900.0, 560.0));
         let bad = PageLayout::compute(
