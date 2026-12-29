@@ -88,6 +88,9 @@ pub struct WorkbookItemInfo {
     pub kind: WorkbookItemKind,
     pub hidden: bool,
     pub column_names: Vec<String>,
+    /// Data rows the item loads with headers on: the header row (and a
+    /// table's totals row) is already excluded, so a preview can promise
+    /// exactly the row count the import reports.
     pub row_count_hint: Option<usize>,
 }
 
@@ -903,7 +906,12 @@ impl<'a> WorkbookPackage<'a> {
                             if let Some(r) = decode_attr(e, "ref")?
                                 && let Ok(parsed) = parse_range_ref(&r)
                             {
-                                return Ok(Some(parsed.end_row as usize));
+                                // The dimension spans the header row too;
+                                // the hint counts data rows only, matching
+                                // what a headers-on import loads (a sheet
+                                // ending at row 217 loads 216 rows, and
+                                // the preview used to promise 217).
+                                return Ok(Some(parsed.end_row.saturating_sub(1) as usize));
                             }
                         }
                         "row" => {
@@ -922,7 +930,8 @@ impl<'a> WorkbookPackage<'a> {
                 _ => {}
             }
         }
-        Ok((max_row > 0).then_some(max_row as usize))
+        // Same header exclusion as the dimension path above.
+        Ok((max_row > 0).then_some(max_row.saturating_sub(1) as usize))
     }
 
     fn read_sheet(&mut self, sheet_path: &str) -> Result<SparseSheet, MError> {
