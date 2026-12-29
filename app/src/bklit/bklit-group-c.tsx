@@ -844,7 +844,7 @@ function HeatmapReal({ d, design }: { d: Data; design: string }) {
             <text key={j} x={labelW + 5 + j * cw + cw / 2} y={headH - 6}
               textAnchor="middle" fontSize={10} fontWeight={600}
               fill="var(--chart-label,#52616d)">
-              <title>{seriesName(d, j)}</title>
+
               {trunc(seriesName(d, j), Math.max(3, Math.floor(cw / 6)))}
             </text>
           ))}
@@ -852,7 +852,7 @@ function HeatmapReal({ d, design }: { d: Data; design: string }) {
             <text key={i} x={labelW - 2} y={headH + 2 + i * ch + ch / 2}
               textAnchor="end" dominantBaseline="middle" fontSize={10}
               fill="var(--chart-label,#52616d)">
-              <title>{r.label}</title>
+
               {trunc(r.label, Math.max(4, Math.floor(labelW / 6)))}
             </text>
           ) : null)}
@@ -892,7 +892,7 @@ function HeatmapReal({ d, design }: { d: Data; design: string }) {
                       ?.getBoundingClientRect();
                     if (rect) setHover({ i, j, x: e.clientX - rect.left, y: e.clientY - rect.top });
                   }}>
-                  <title>{`${r.label} · ${seriesName(d, j)}: ${fmtFull(d, j, v)}`}</title>
+
                   {shape}
                   {(selected || isHover) && (dots ? (
                     <circle cx={x + cw / 2} cy={y + ch / 2}
@@ -1173,9 +1173,7 @@ function GanttReal({ d, design }: { d: Data; design: string }) {
                     ?.getBoundingClientRect();
                   if (rect) setHover({ i, x: e.clientX - rect.left, y: e.clientY - rect.top });
                 }}>
-                <title>{hasEnd
-                  ? `${r.label} · ${seriesName(d, 0)}: ${fmtFull(d, 0, starts[i])} · ${seriesName(d, 1)}: ${fmtFull(d, 1, ends[i])}`
-                  : `${r.label}: ${fmtFull(d, 0, starts[i])}`}</title>
+
                 {rh >= 9 && (
                   <text x={labelW - 6} y={y + barH / 2} textAnchor="end"
                     dominantBaseline="middle" fontSize={10}
