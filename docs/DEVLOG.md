@@ -5,6 +5,75 @@ every wave or merged change ([AGENTS.md §9](../AGENTS.md#9-dev-log)); details l
 the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by short hash
 (`git show <hash>`) once it is known; the entries below predate the current history and carry none.
 
+## 2026-12-29
+
+### Round-sixteen merge (areas A-G)
+- **What**: merged r16a (session-token draft identity, page-identity
+  canvas state), r16b (Filters pane Basic/Advanced/Between/Relative
+  editor in editor and view mode, leak guards), r16c (toast after
+  paint, Excel preview rows, page index over tabs), r16d (100%
+  reachability, matrix rows, donut legend), r16e (uniform
+  Visualizations grid, name-only chart tooltips), r16f (view-mode
+  PBIX auto-convert to bklit, geo tooltip magnitude) and r16g
+  (pie/donut hover shadow reset). Merge conflicts were package test
+  list, changelog/devlog unions, App imports and the SquareLegend
+  signature (dense layout + mouse-leave reset).
+- **Numbers**: merged-tree core round16a-g app tests 48/48,
+  svelte-check 0 errors (19 warnings), vite build ok; area reports
+  carry the editor/view screenshot evidence.
+- **Open**: `docs/COMMANDS.md` regeneration for the widened
+  `report.filter.set` params, clippy/full Rust workspace, and live
+  PC retest after merge+deploy (king). No push in this wave.
+
+### Round-sixteen area D: 100% reachability, matrix rows, donut legend
+- **What**: `reportZoomScale` shared by the editor canvas (actual
+  stays 1, fit is explicit; scroll reset per page, visible
+  scrollbar thumb on both surfaces). `tableGeometry` tiers
+  (roomy/compact/dense/micro) shared by the drawn matrix and its
+  hover points; dashboard card chrome scales with the board
+  (`--board-scale`), so view-mode bodies stop starving at fit.
+  Donut side legend on short-wide cards, bottom legend uncapped,
+  bklit `squareLegendLayout`/`legendRowLayout` (legend takes spare
+  width, density from real row heights, scrollbar gutter).
+  Rust layout test: ActualSize in a smaller viewport keeps scale 1
+  with a full-page canvas; FitToPage shrinks.
+- **Why**: live retest still read as clipped at 100% and the matrix
+  last row dropped in view mode (fixed chrome + 12px row floor);
+  fit view showed one matrix row and a capped donut legend.
+- **Numbers**: synthetic harness (900x560, 1280x720 page): editor
+  100% scroll 1328x768 reachable, fit scale 0.666 whole page; view
+  100% scroll 1324x818 reachable, fit scale 0.642 whole board;
+  matrix 10/10 rows and donut 8/8 labels in all four combinations.
+- **Open**: live PC retest after merge+deploy (king).
+### Round-sixteen area B: Filters pane editor (Basic/Advanced/Between/Relative), view mode, leak guards
+- **What**: root causes were stacked — the editor was gated on the
+  authoring `canEdit` (false in live view mode), view mode rendered
+  no Filters pane at all, and the web server refused mutating
+  commands for published slugs, so even a rendered pane could not
+  Apply. Non-IN cards (range/advanced/relative) had no editor, and
+  the categorical editor parsed the truncated summary (12 values),
+  dropping the rest on Apply. Now: structured `FilterDto.editor`
+  state, `report.filter.set` modes (categorical/advanced/between/
+  relative, type-validated, card `type` follows the mode, Top N
+  refused instead of converted, repeated names in one container
+  refused instead of rewriting every twin), Basic as a shadcn
+  multi-select dropdown over distinct values (`model.group.get`,
+  selected-but-unlisted values kept), pane in view mode with
+  locked/hidden authoring-only, server `view_safe_command` allows
+  card set/clear in reading mode (save still refused), drafts keyed
+  by document/report/page/visual/scope + base summary, handler
+  captures its document before awaiting.
+- **Numbers**: `app/tests/round16b.test.ts` 10/10; Rust tests in
+  `report_authoring` (modes, scope isolation, undo, clear, relative
+  on Acme), `pbi-views` editor-state unit test, `powerbin-web`
+  view-safe unit test. Full-suite numbers in the commit report.
+- **Open**: live PC retest in editor and view mode after merge+deploy
+  (king); reading-mode card edits are in-memory interaction state on
+  the slug's shared workspace (like slicer selections), not
+  per-visitor sessions, and undo stays authoring-only (Clear is the
+  reading reset); Top N cards keep their own editor; hierarchy-level
+  and unloaded columns fall back to typed Basic values.
+
 ## 2026-12-28
 
 ### Round-fifteen merge (areas A-D)
