@@ -8780,7 +8780,7 @@ export interface OpsCommands {
   'report.filter.clear': { params: FilterClearParams; output: FilterClearOut }
   /** Adds an (All) filter card for a field at report, page or visual scope, as one undoable edit. */
   'report.filter.add': { params: FilterAddParams; output: FilterClearOut }
-  /** Sets one report, page or visual filter card to the given values (IN, or NOT IN when inverted; empty clears to (All)) as one undoable edit. */
+  /** Sets one report, page or visual filter card in categorical (values IN/NOT IN; empty clears to (All)), advanced (operator conditions), between or relative-date mode as one undoable edit. */
   'report.filter.set': { params: FilterSetParams; output: FilterClearOut }
   /** Adds a bookmark capturing the current page and its slicer selections, as one undoable edit. */
   'report.bookmark.add': { params: BookmarkAddParams; output: BookmarkAddOut }
@@ -9411,7 +9411,7 @@ export function makeOps<O = undefined>(run: OpsRunner<O>) {
     reportFilterClear: (params: FilterClearParams, options?: O) => run('report.filter.clear', params, options),
     /** Adds an (All) filter card for a field at report, page or visual scope, as one undoable edit. */
     reportFilterAdd: (params: FilterAddParams, options?: O) => run('report.filter.add', params, options),
-    /** Sets one report, page or visual filter card to the given values (IN, or NOT IN when inverted; empty clears to (All)) as one undoable edit. */
+    /** Sets one report, page or visual filter card in categorical (values IN/NOT IN; empty clears to (All)), advanced (operator conditions), between or relative-date mode as one undoable edit. */
     reportFilterSet: (params: FilterSetParams, options?: O) => run('report.filter.set', params, options),
     /** Adds a bookmark capturing the current page and its slicer selections, as one undoable edit. */
     reportBookmarkAdd: (params: BookmarkAddParams, options?: O) => run('report.bookmark.add', params, options),
