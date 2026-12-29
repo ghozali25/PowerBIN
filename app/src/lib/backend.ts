@@ -1340,8 +1340,7 @@ export interface DragDropHandlers {
  */
 export async function onFileDrop(handlers: DragDropHandlers): Promise<() => void> {
   if (!hasBackend || isWeb) return () => {}
-  return getCurrentWebview().onDragDropEvent((event : { payload: { type: string; paths: string[] } })=> {
-    switch (event.payload.type) {
+  return getCurrentWebview().onDragDropEvent((event: any) => {    switch (event.payload.type) {
       case 'enter':
       case 'over':
         handlers.hover(true)
