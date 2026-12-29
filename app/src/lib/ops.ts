@@ -5,12 +5,12 @@
 // request; `cancel` / `latest` cancel a running request.
 
 import { isTauri } from '@tauri-apps/api/core'
-import { commands, events, type Json, type OpErrorDto, type OpsProgress } from './bindings'
-import { makeOps, type OpErrorCode, type OpsId, type OpsOutput, type OpsParams, type OpsResult } from './ops.gen'
-import { isWeb, webPost } from './web'
+import { commands, events, type Json, type OpErrorDto, type OpsProgress } from './bindings.ts'
+import { makeOps, type OpErrorCode, type OpsId, type OpsOutput, type OpsParams, type OpsResult } from './ops.gen.ts'
+import { isWeb, webPost } from './web.ts'
 
-export type * from './ops.gen'
-export type { OpsProgress } from './bindings'
+export type * from './ops.gen.ts'
+export type { OpsProgress } from './bindings.ts'
 
 export const hasBackend: boolean = isTauri() || isWeb
 
