@@ -172,7 +172,7 @@ test('pane is a shadcn multi-select dropdown with all four modes', () => {
 
 test('view mode renders the Filters pane and authoring keeps its own', () => {
   const app = src('../src/App.svelte')
-  assert.match(app, /canFilterEdit = \$derived\(backend\.hasBackend && localModel && doc !== null && !isSample\)/)
+  assert.match(app, /canFilterEdit = \$derived\(backend\.hasBackend && localModel && doc !== null\)/)
   assert.match(app, /\{#if doc && viewMode && activeView === 'report'\}/)
   // Both surfaces pass the wider gate and a document-scoped draft key.
   assert.equal((app.match(/\{canFilterEdit\}/g) ?? []).length, 2)
