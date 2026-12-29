@@ -12,6 +12,7 @@ jobs:
         with:
           ref: fix/round-sixteen-parity-8423d24
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
       - name: Regenerate ops.gen.ts and commands.md
         env:
           DASHCRAFT_BLESS: "1"
@@ -20,6 +21,6 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add app/src/lib/ops.gen.ts docs/commands.md
+          git add app/src/lib/ops.gen.ts docs/COMMANDS.md
           git diff --cached --quiet || git commit -m "fix: round sixteen parity 8423d24 (generated)"
           git push origin HEAD:fix/round-sixteen-parity-8423d24
