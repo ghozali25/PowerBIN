@@ -1,6 +1,6 @@
 <!doctype html><html lang="en" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 100 100%27%3E%3Ccircle cx=%2750%27 cy=%2750%27 r=%2746%27 fill=%27%230e7490%27/%3E%3Ctext x=%2750%27 y=%2766%27 font-size=%2752%27 text-anchor=%27middle%27 fill=%27white%27 font-family=%27sans-serif%27 font-weight=%27bold%27%3EP%3C/text%3E%3C/svg%3E"><title>Designs · PowerBIN</title>
-<script src="/docs-assets/js/powerba-anim.js?v=1e1dbdad0e"></script><script src="/docs-assets/js/bklit-catalog.js?v=r21bmap1"></script>
+<script src="/docs-assets/js/powerba-anim.js?v=1e1dbdad0e"></script><script src="/docs-assets/js/bklit-catalog.js?v=r22a1"></script>
 <style>
 body{margin:0;font-family:"Segoe UI",system-ui,sans-serif;background:linear-gradient(135deg,#dbe7f3,#eef6f5);color:#173f5f}
 header{padding:28px 32px 6px}h1{margin:0;font-size:30px;letter-spacing:-.02em}header p{color:#4a6b7c;max-width:900px}
@@ -409,7 +409,9 @@ function variantCard(type,label){
   kpi:'Target is illustrative',gauge:'Iraq share of top-12 destination revenue',
   ring:'Share of total revenue (1.56T, all categories)',sunburst:'Category → month revenue · last-12 combo cross-tab (1.05T)',
   sankey:'Month → category revenue · last-12 combo cross-tab (1.05T)',
-  radar:'Revenue vs invoice by period · sqrt scale'};
+  radar:'Revenue vs invoice by period · sqrt scale',
+  matrix:'Category × month revenue · heat-shaded, one global scale',
+  table:'Category revenue and share'};
  card.innerHTML=`<h3>${label}</h3> ${notes[type]?`<small class="card-sub">${notes[type]}</small> `:''}
   <div class="sel var-sel" role="group" aria-label="${label} design"></div>
   <div class="sel theme-sel" role="group" aria-label="${label} theme"></div>
