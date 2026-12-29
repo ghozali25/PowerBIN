@@ -1,5 +1,7 @@
 name: bless-generated
-on: workflow_dispatch
+on:
+  push:
+    branches: [fix/round-sixteen-parity-8423d24]
 permissions:
   contents: write
 jobs:
