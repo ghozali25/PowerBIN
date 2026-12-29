@@ -220,20 +220,28 @@ export class TrailingRunner {
       return 'queued'
     }
     this.running = true
+    let failure: unknown = null
     try {
       let next: (() => Promise<void>) | null = task
       while (next) {
         const current = next
         next = null
-        await current()
+        try {
+          await current()
+        } catch (e) {
+          // A failed write must not drop the queued trailing run: the
+          // selection/edit that queued behind it still needs saving.
+          failure ??= e
+        }
         next = this.queuedTask
         this.queuedTask = null
       }
-      return 'ran'
     } finally {
       this.running = false
       this.queuedTask = null
     }
+    if (failure !== null) throw failure
+    return 'ran'
   }
 }
 
@@ -275,8 +283,9 @@ export function draftRestoreForShow(input: {
 }): { restorePath: string | null; clearDraftDir: boolean } | null {
   if (!input.isWeb || input.publishedSlug) return null
   const fileBacked = /[/\\]/.test(input.path)
+  const draftBase = input.draftDir?.replace(/[/\\]+$/, '')
   const inDraftDir =
-    !!input.draftDir && input.path.startsWith(input.draftDir.replace(/[/\\]+$/, '') + '/')
+    !!draftBase && (input.path.startsWith(draftBase + '/') || input.path.startsWith(draftBase + '\\'))
   return {
     restorePath: fileBacked ? input.path : null,
     clearDraftDir: !!input.draftDir && !inDraftDir,

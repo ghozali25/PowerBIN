@@ -24,6 +24,15 @@ function tokenize(text: string): Token[] {
       i = stop
       continue
     }
+    if (c === '-' && text[i + 1] === '-') {
+      // DAX line comment: formatting used to split it into `- - note`
+      // and swallow the rest of the line into the expression.
+      const end = text.indexOf('\n', i)
+      const stop = end < 0 ? text.length : end
+      out.push({ text: text.slice(i, stop).trimEnd(), verbatim: true })
+      i = stop
+      continue
+    }
     if (c === '/' && text[i + 1] === '*') {
       const end = text.indexOf('*/', i + 2)
       const stop = end < 0 ? text.length : end + 2
@@ -55,13 +64,15 @@ function tokenize(text: string): Token[] {
       i += word[0].length
       continue
     }
-    const number = /^[0-9]+(\.[0-9]+)?/.exec(text.slice(i))
+    // 1.5e10 and .5 are one number: splitting them (`1.5 e10`, `. 5`)
+    // changed the expression's meaning.
+    const number = /^(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?/.exec(text.slice(i))
     if (number) {
       out.push({ text: number[0], verbatim: false })
       i += number[0].length
       continue
     }
-    const op = /^(<=|>=|<>|&&|\|\||:=)/.exec(text.slice(i))
+    const op = /^(<=|>=|<>|==|=>|&&|\|\||:=)/.exec(text.slice(i))
     out.push({ text: op ? op[0] : c, verbatim: false })
     i += op ? op[0].length : 1
   }
@@ -117,9 +128,12 @@ export function formatDax(text: string): string {
       flush()
       line = indent()
     }
-    if (line.trim() && !line.endsWith(' ') && shown !== '[' && !line.endsWith('[')) line += ' '
+    // Sales[Amount] stays glued; a bare [Measure] after an operator
+    // keeps its space.
+    const glued = shown.startsWith('[') && /[\w'\]]$/.test(line.trimEnd())
+    if (line.trim() && !line.endsWith(' ') && !glued && !line.endsWith('[')) line += ' '
     line += shown
-    if (tok.verbatim && tok.text.startsWith('//')) {
+    if (tok.verbatim && (tok.text.startsWith('//') || tok.text.startsWith('--'))) {
       flush()
       line = indent()
     }

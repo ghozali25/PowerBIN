@@ -243,8 +243,10 @@ export function animatedFor(visualType: string): string {
   if (t.includes('choropleth')) return 'choropleth'
   if (t.includes('map') || t.includes('geo')) return 'globe'
   if (t.includes('card') || t.includes('kpi') || t.includes('score')) return 'kpi'
-  if (t.includes('table') || t.includes('matrix') || t.includes('pivot')) return 'table'
-  if (t.includes('pie') || t.includes('donut') || t.includes('ring')) return 'ring'
+  if (t.includes('matrix') || t.includes('pivot')) return 'matrix'
+  if (t.includes('table')) return 'table'
+  if (t.includes('pie') || t.includes('donut')) return 'pie'
+  if (t.includes('ring')) return 'ring'
   if (t.includes('line') || t.includes('area')) return 'area'
   if (t.includes('gauge')) return 'gauge'
   if (t.includes('text') || t.includes('shape') || t.includes('image') || t.includes('button') || t.includes('group')) return 'card'
@@ -268,7 +270,7 @@ export function defaultDesignFor(chartId: string, visualType: string): string | 
       return horizontal ? 'Horizontal Stacked' : 'Stacked'
     return horizontal ? 'Horizontal' : null
   }
-  if (chartId === 'pie' && visualType === 'donutChart') return 'Donut'
+  if (chartId === 'pie' && visualType.toLowerCase().includes('donut')) return 'Donut'
   if (chartId === 'area') {
     if (visualType === 'hundredPercentStackedAreaChart') return '100% Stacked'
     if (visualType === 'stackedAreaChart') return 'Stacked'
@@ -1947,7 +1949,10 @@ function scatterLayout(d: ChartData, w: number, h: number, top: number) {
  * names the cell under the cursor, not a sqrt-grid guess. */
 interface HeatCell { row: string; col: string; value: number; index: number | null; x: number; y: number; cw: number; ch: number }
 function heatmapLayout(d: ChartData, w: number, h: number, top: number): { cells: HeatCell[]; rowLabels: string[]; colLabels: string[]; valueName: string; lx: number; ty: number } {
-  const ct = crossTab(d)
+  // Axis order like the matrix (engine/chronological), not crossTab's
+  // total-descending sankey order: month columns ran Dec..Jan and the
+  // darkest cells stair-stepped along the diagonal.
+  const ct = matrixPivot(d) ?? crossTab(d)
   const vals = d.series[0]?.values ?? []
   let rowLabels: string[], colLabels: string[], valueName: string
   let valueAt: (r: string, c: string) => { value: number; index: number | null } | null
@@ -2924,9 +2929,18 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
           const totalValue = ct
             ? (side === 'from' ? ct.rowTotals.get(name) : ct.colTotals.get(name)) ?? 0
             : side === 'from' ? total : vals[labels.findIndex((l) => String(l) === name)] ?? 0
+          // Shrink the font before ellipsising, and drop the value
+          // suffix before truncating the name itself: the old fit
+          // produced "United Arab Emi…" / "Destination0 · …" with
+          // the value (or the name) cut to a lone ellipsis.
+          const avail = side === 'from' ? lx - 26 : w - rx - 24
+          const full = side === 'from' ? name : `${name} · ${fmtSeries(valueName, totalValue)}`
+          const fs = Math.max(7, Math.min(10, avail / Math.max(1, full.length * 0.58)))
+          const shown = full.length * fs * 0.58 <= avail ? full
+            : name.length * fs * 0.58 <= avail ? name : fitText(name, avail, fs)
           const label = side === 'from'
-            ? `<text x="${x - 20}" y="${nd.y + nd.height / 2 + 3}" text-anchor="end" class="l"><title>${esc(name)}: ${fmtSeries(valueName, totalValue)}</title>${esc(fitText(name, lx - 26, 10))}</text>`
-            : `<text x="${x + 20}" y="${nd.y + nd.height / 2 + 3}" class="l"><title>${esc(name)}: ${fmtSeries(valueName, totalValue)}</title>${esc(fitText(`${name} · ${fmtSeries(valueName, totalValue)}`, w - rx - 24, 10))}</text>`
+            ? `<text x="${x - 20}" y="${nd.y + nd.height / 2 + 3}" text-anchor="end" class="l" style="font-size:${fs.toFixed(1)}px"><title>${esc(name)}: ${fmtSeries(valueName, totalValue)}</title>${esc(shown)}</text>`
+            : `<text x="${x + 20}" y="${nd.y + nd.height / 2 + 3}" class="l" style="font-size:${fs.toFixed(1)}px"><title>${esc(name)}: ${fmtSeries(valueName, totalValue)}</title>${esc(shown)}</text>`
           return `<rect x="${x - 14}" y="${nd.y}" width="14" height="${nd.height}" fill="${side === 'from' ? PAL[i % 10] : '#173f5f'}"><title>${esc(name)}: ${fmtSeries(valueName, totalValue)}</title></rect>${label}`
         }).join('')
       const heads = ct
@@ -3224,7 +3238,9 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
             return v === undefined ? '' : String(v)
           })])
         : d.rows?.length ? d.rows : labels.map((l, i) => [l, ...d.series.map((sr) => formatWithString(sr.values[i] ?? 0, null, true))])
-      const keep = rawHeaders.map((_, c) => c === 0 || !(rawHeaders.some((_, p) => p < c && rawRows.length > 0 && rawRows.every((r) => r[p] === r[c])) || (c > 0 && rawHeaders[c].trim().toLowerCase() === rawHeaders[c-1].trim().toLowerCase())))
+      // Pivot columns are axis members: two months with identical
+      // values are still two months (deduping dropped Feb whole).
+      const keep = rawHeaders.map((_, c) => pivot !== null || c === 0 || !(rawHeaders.some((_, p) => p < c && rawRows.length > 0 && rawRows.every((r) => r[p] === r[c])) || (c > 0 && rawHeaders[c].trim().toLowerCase() === rawHeaders[c-1].trim().toLowerCase())))
       const headers = rawHeaders.filter((_, c) => keep[c])
       let rows = rawRows.map((r) => r.filter((_, c) => keep[c]))
       let rowSrc = pivot
@@ -3255,8 +3271,8 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
         // column starved every other column, then truncated anyway;
         // the compact fallback (1.75M) is the readable form there.
         ...rows.slice(0, 40).map((r) => Math.min(
-          textWidth(String(r[c] ?? ''), 10) + 18, numericCol[c] ? 76 : 220)),
-        numericCol[c] ? 64 : 88))
+          textWidth(String(r[c] ?? ''), 10) + 18, numericCol[c] ? 60 : 220)),
+        numericCol[c] ? 44 : 88))
       const colW = columnWidths(needs, Math.max(40, w - 28))
       const colX = colW.map((_, c) => 14 + colW.slice(0, c).reduce((a, b) => a + b, 0))
       // Shared with hoverPoints (tableGeometry): rows compress to
@@ -3269,6 +3285,11 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
       const shown = fit.shown
       const rh = fit.rowHeight
       const colMax = headers.map((_, c) => Math.max(...rows.map((r) => Math.abs(num(r[c] ?? '')) || 0), 1e-9))
+      // One heat scale for the whole matrix (like the heatmap's
+      // global vmax): per-column maxima made every month column
+      // own a darkest cell, stair-stepping along the diagonal in
+      // the viewer even with chronological axes.
+      const heatMax = Math.max(...colMax.slice(1), 1e-9)
       const cellX = (c: number) => (numericCol[c] ? colX[c] + colW[c] - 8 : colX[c] + 2)
       const anchor = (c: number) => (numericCol[c] ? ' text-anchor="end"' : '')
       let s = `<rect x="8" y="${top + 2}" width="${w - 16}" height="${headerH}" rx="5" fill="${PAL[0]}" opacity=".16"/>`
@@ -3277,8 +3298,8 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
           // font never exceeds the (compressed) header band and the
           // baseline centres in it — the old floor + fixed baseline
           // pushed glyphs above the band into the title.
-          const fs = Math.max(5, Math.min(12, headerH - 2, (colW[c] - 10) / Math.max(1, hd.length * 0.58)))
-          return `<text x="${cellX(c)}" y="${tableTextBaseline(top + 2, headerH, fs).toFixed(1)}"${anchor(c)} class="v" style="font-size:${fs.toFixed(1)}px"><title>${esc(hd)}</title>${esc(fitText(hd, colW[c] - 10, fs))}</text>`
+          const fs = Math.max(5, Math.min(12, headerH - 2, (colW[c] - 4) / Math.max(1, hd.length * 0.58)))
+          return `<text x="${cellX(c)}" y="${tableTextBaseline(top + 2, headerH, fs).toFixed(1)}"${anchor(c)} class="v" style="font-size:${fs.toFixed(1)}px"><title>${esc(hd)}</title>${esc(fitText(hd, colW[c] - 4, fs))}</text>`
         }).join('')
       s += rows.slice(0, shown).map((row, i) => {
         const rowTop = rowStart + i * rh
@@ -3295,9 +3316,9 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
         return rowDatum + row.slice(0, cols).map((cell, c) => {
           const yearLike = /^(year|id|code|rank)$/i.test(headers[c].trim())
           const heatCell = id === 'matrix' && numericCol[c] && !yearLike && !Number.isNaN(num(cell))
-          const heatOpacity = 0.1 + 0.45 * (Math.abs(num(cell)) / colMax[c])
+          const heatOpacity = 0.1 + 0.45 * (Math.abs(num(cell)) / heatMax)
           const heat = heatCell
-            ? `<rect x="${colX[c]}" y="${y - rh + 5}" width="${Math.max(1, colW[c] - 3)}" height="${Math.max(1, rh - 3)}" rx="3" fill="${PAL[0]}" opacity="${heatOpacity}"/>` : ''
+            ? `<rect x="${colX[c]}" y="${y - rh + 5}" width="${Math.max(1, colW[c] - 3)}" height="${Math.max(1, rh - 3)}" rx="3" fill="${num(cell) < 0 ? '#e5484d' : PAL[0]}" opacity="${heatOpacity}"/>` : ''
           // Any numeric-looking cell is formatted (a mixed column used to
           // leak the raw CSV float, e.g. 25598.64999999999, verbatim).
           const shownCell = (c > 0 || numericCol[c]) && !yearLike && !Number.isNaN(num(cell)) && String(cell).trim() !== '' && d.rows?.length

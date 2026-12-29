@@ -6,7 +6,7 @@
  * that would not parse back (contains `=`, starts with `[`, outer spaces) is bracketed.
  */
 export function formulaText(name: string, expression: string): string {
-  const shown = name.includes('=') || name.startsWith('[') || name.trim() !== name ? `[${name.replaceAll(']', ']]')}]` : name
+  const shown = name.includes('=') || name.startsWith('[') || name.trim() !== name || /[\r\n]/.test(name) ? `[${name.replaceAll(']', ']]')}]` : name
   return `${shown} = ${expression.replace(/^\s*\n/, '')}`
 }
 
@@ -52,7 +52,9 @@ export function parseFormula(text: string): ParsedFormula {
   if (!scanned.ok) return scanned
   const { name, eq } = scanned
   if (!name.trim()) return { ok: false, error: 'The formula needs a name before “=”.' }
-  if (/[\r\n]/.test(name)) return { ok: false, error: 'The name before “=” must be on one line.' }
+  // A bracketed name may span lines (formulaText brackets such names
+  // so they round-trip); a bare one cannot be told from the expression.
+  if (/[\r\n]/.test(name) && !text.trimStart().startsWith('[')) return { ok: false, error: 'The name before “=” must be on one line.' }
   const expression = text.slice(eq + 1).replace(/^[ \t]*(\r\n?|\n)?/, '').trimEnd()
   if (!expression.trim()) return { ok: false, error: 'The formula needs an expression after “=”.' }
   return { ok: true, name, expression }

@@ -100,25 +100,126 @@ export function pqDeleteColumn(t: PqTable, index: number): PqTable {
 export function pqRenameColumn(t: PqTable, index: number, name: string): PqTable {
   const trimmed = name.trim()
   if (!trimmed || index < 0 || index >= t.columns.length) return t
+  if (trimmed === t.columns[index].name) return t
   if (t.columns.some((c, i) => i !== index && c.name.toLowerCase() === trimmed.toLowerCase())) return t
   const next = clone(t)
   next.columns[index].name = trimmed
   return next
 }
 
+/** Insert a blank text column after `index` (Power Query: Add column /
+ * Insert column), named Column, Column 2, … the first free name. */
+export function pqInsertColumn(t: PqTable, index: number): PqTable {
+  if (index < -1 || index >= t.columns.length) return t
+  const taken = new Set(t.columns.map((c) => c.name.toLowerCase()))
+  let name = 'Column'
+  for (let n = 2; taken.has(name.toLowerCase()); n++) name = `Column ${n}`
+  const next = clone(t)
+  next.columns.splice(index + 1, 0, { name, type: 'text' })
+  for (const row of next.rows) row.splice(index + 1, 0, null)
+  return next
+}
+
 export function pqChangeType(t: PqTable, index: number, type: EnterDataTypeParam): PqTable {
   if (index < 0 || index >= t.columns.length) return t
+  if (t.columns[index].type === type) return t
   const next = clone(t)
   next.columns[index].type = type
-  // Values that cannot be the new type become blank instead of failing
-  // the whole Close & Apply.
+  // Convert the values, as Table.TransformColumnTypes does: a
+  // percentage is a fraction (25% <-> 0.25), a decimal becoming a
+  // whole number truncates, formatted text ($1,200.50, 1.200,50,
+  // (300)) parses, 1/0 become TRUE/FALSE and back, a date gains
+  // midnight and a date/time drops its time. Only a value with no
+  // reading as the new type becomes blank instead of failing the
+  // whole Close & Apply. The old code only blanked whatever did not
+  // already spell the new type, so percentage -> decimal (and the
+  // reverse) emptied the column.
   if (type !== 'text') {
     for (const row of next.rows) {
       const v = row[index]
-      if (v != null && v.trim() !== '' && !pqValueFits(type, v)) row[index] = null
+      if (v != null && v.trim() !== '') row[index] = pqConvertValue(type, v)
     }
   }
   return next
+}
+
+function pqConvertValue(type: EnterDataTypeParam, value: string): string | null {
+  const v = value.trim()
+  if (pqValueFits(type, v)) return type === 'trueFalse' ? v.toUpperCase() : v
+  switch (type) {
+    case 'wholeNumber':
+    case 'decimalNumber':
+    case 'fixedDecimalNumber': {
+      if (/^(true|false)$/i.test(v)) return /^true$/i.test(v) ? '1' : '0'
+      const n = pqNumber(v)
+      if (n === null) return null
+      return formatPqNumber(type === 'wholeNumber' ? Math.trunc(n) : n)
+    }
+    case 'percentage': {
+      const n = pqNumber(v)
+      return n === null ? null : `${formatPqNumber(n * 100)}%`
+    }
+    case 'trueFalse':
+      if (v === '1') return 'TRUE'
+      if (v === '0') return 'FALSE'
+      return null
+    case 'date': {
+      const datePart = v.split(/[ T]/)[0]
+      return pqValueFits('date', datePart) ? datePart : null
+    }
+    case 'dateTime':
+      return pqValueFits('date', v) ? `${v} 00:00:00` : null
+    case 'time': {
+      const timePart = v.split(/[ T]/).slice(1).join(' ')
+      return timePart && pqValueFits('time', timePart) ? timePart : null
+    }
+    default:
+      return null
+  }
+}
+
+/** A real calendar date: 2026-02-31 and 13/40/2026 are not dates. */
+function pqIsCalendarDate(v: string): boolean {
+  const iso = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(v)
+  const us = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(v)
+  const [year, month, day] = iso
+    ? [Number(iso[1]), Number(iso[2]), Number(iso[3])]
+    : us
+      ? [Number(us[3]), Number(us[1]), Number(us[2])]
+      : [0, 0, 0]
+  if (!year || month < 1 || month > 12 || day < 1) return false
+  return day <= new Date(Date.UTC(year, month, 0)).getUTCDate()
+}
+
+function pqIsClockTime(v: string): boolean {
+  const m = /^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AaPp][Mm])?$/.exec(v)
+  if (!m) return false
+  const hour = Number(m[1])
+  const minute = Number(m[2])
+  const second = m[3] === undefined ? 0 : Number(m[3])
+  if (minute > 59 || second > 59) return false
+  return m[4] ? hour >= 1 && hour <= 12 : hour <= 23
+}
+
+/** Sortable instant of a date / date-time cell, or null. */
+function pqDateValue(v: string): number | null {
+  const [datePart, ...rest] = v.trim().split(/[ T]/)
+  if (!pqIsCalendarDate(datePart)) return null
+  const iso = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(datePart)
+  const us = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(datePart)
+  const [year, month, day] = iso
+    ? [Number(iso[1]), Number(iso[2]), Number(iso[3])]
+    : [Number(us![3]), Number(us![1]), Number(us![2])]
+  let ms = Date.UTC(year, month - 1, day)
+  const timePart = rest.join(' ').trim()
+  if (timePart) {
+    if (!pqIsClockTime(timePart)) return null
+    const m = /^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AaPp][Mm])?$/.exec(timePart)!
+    let hour = Number(m[1])
+    if (m[4]) hour = (hour % 12) + (/pm/i.test(m[4]) ? 12 : 0)
+    ms += ((hour * 60 + Number(m[2])) * 60 + Number(m[3] ?? 0)) * 1000
+  }
+  return ms
 }
 
 export function pqValueFits(type: EnterDataTypeParam, value: string): boolean {
@@ -136,11 +237,13 @@ export function pqValueFits(type: EnterDataTypeParam, value: string): boolean {
     case 'trueFalse':
       return /^(true|false)$/i.test(v)
     case 'date':
-      return /^\d{4}-\d{1,2}-\d{1,2}$/.test(v) || /^\d{1,2}\/\d{1,2}\/\d{4}$/.test(v)
-    case 'dateTime':
-      return pqValueFits('date', v.split(/[ T]/)[0]) && /\d{1,2}:\d{2}/.test(v)
+      return pqIsCalendarDate(v)
+    case 'dateTime': {
+      const [datePart, ...rest] = v.split(/[ T]/)
+      return pqIsCalendarDate(datePart) && rest.length > 0 && pqIsClockTime(rest.join(' ').trim())
+    }
     case 'time':
-      return /^\d{1,2}:\d{2}(:\d{2})?\s*([AaPp][Mm])?$/.test(v)
+      return pqIsClockTime(v)
   }
 }
 
@@ -165,8 +268,14 @@ export function pqAddColumn(t: PqTable, name: string, expression: string): PqTab
     const value = evalPqNode(ast, next.columns, row)
     return value === null ? null : typeof value === 'number' ? formatPqNumber(value) : value
   })
-  const numeric = values.every((v) => v === null || /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(v))
-  const whole = numeric && values.every((v) => v === null || /^[+-]?\d+$/.test(v))
+  // No values to judge by (empty table, all blank): the expression
+  // decides — text/concatenation is text, arithmetic is decimal. The
+  // vacuous `every` used to call every such column wholeNumber.
+  const hasValue = values.some((v) => v !== null)
+  const numeric = hasValue
+    ? values.every((v) => v === null || /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(v))
+    : ast.kind !== 'text' && !(ast.kind === 'binary' && ast.op === '&')
+  const whole = hasValue && numeric && values.every((v) => v === null || /^[+-]?\d+$/.test(v))
   next.columns.push({ name: trimmed, type: whole ? 'wholeNumber' : numeric ? 'decimalNumber' : 'text' })
   next.rows.forEach((row, i) => row.push(values[i]))
   return next
@@ -435,32 +544,51 @@ export function pqFilterRows(t: PqTable, index: number, op: PqFilterOp, value: s
   if (index < 0 || index >= t.columns.length) return t
   const next = clone(t)
   const wanted = value.trim().toLowerCase()
-  const wantedNum = Number(value)
+  // A blank filter value means blank cells only: Number('') is 0, so
+  // "equals (blank)" used to match every zero as well. Numbers compare
+  // through pqNumber, so $1,200, 25% and 1.200,50 filter as numbers;
+  // dates compare as instants, not as m/d/yyyy text.
+  const wantedNum = wanted === '' ? null : pqNumber(value)
+  const wantedDate = wanted === '' ? null : pqDateValue(value)
   next.rows = next.rows.filter((row) => {
     const cell = row[index]
     const text = (cell ?? '').trim()
-    const num = Number(text)
-    const numeric = text !== '' && Number.isFinite(num) && Number.isFinite(wantedNum)
-    const compareText = !Number.isFinite(wantedNum)
+    if (op === 'empty') return text === ''
+    if (op === 'notEmpty') return text !== ''
+    if (op === 'contains') return text.toLowerCase().includes(wanted)
+    if (wanted === '') return op === 'equals' ? text === '' : op === 'notEquals' ? text !== '' : false
+    const cellNum = text === '' ? null : pqNumber(text)
+    const cellDate = text === '' ? null : pqDateValue(text)
+    // A numeric/date filter against a cell with no such reading:
+    // not equal, and no ordering (bad > 10 is not true).
+    if ((wantedNum !== null || wantedDate !== null) && cellNum === null && cellDate === null) {
+      return op === 'notEquals'
+    }
+    const cmp =
+      wantedNum !== null && cellNum !== null
+        ? Math.sign(cellNum - wantedNum)
+        : wantedDate !== null && cellDate !== null
+          ? Math.sign(cellDate - wantedDate)
+          : text.toLowerCase() < wanted
+            ? -1
+            : text.toLowerCase() > wanted
+              ? 1
+              : 0
     switch (op) {
-      case 'empty':
-        return text === ''
-      case 'notEmpty':
-        return text !== ''
       case 'equals':
-        return numeric ? num === wantedNum : text.toLowerCase() === wanted
+        return cmp === 0
       case 'notEquals':
-        return numeric ? num !== wantedNum : text.toLowerCase() !== wanted
-      case 'contains':
-        return text.toLowerCase().includes(wanted)
+        return cmp !== 0
       case 'gt':
-        return numeric ? num > wantedNum : compareText && text.toLowerCase() > wanted
+        return cmp > 0
       case 'gte':
-        return numeric ? num >= wantedNum : compareText && text.toLowerCase() >= wanted
+        return cmp >= 0
       case 'lt':
-        return numeric ? num < wantedNum : compareText && text.toLowerCase() < wanted
+        return cmp < 0
       case 'lte':
-        return numeric ? num <= wantedNum : compareText && text.toLowerCase() <= wanted
+        return cmp <= 0
+      default:
+        return true
     }
   })
   return next
@@ -470,18 +598,26 @@ export function pqSortRows(t: PqTable, index: number, direction: 'asc' | 'desc')
   if (index < 0 || index >= t.columns.length) return t
   const next = clone(t)
   const sign = direction === 'asc' ? 1 : -1
+  // Numbers sort as numbers even when formatted ($1,200, 25%), dates
+  // as instants (12/31/2025 before 01/01/2026); blanks and text in a
+  // numeric column stay last in both directions.
+  const key = (v: string): { rank: number; value: number } => {
+    const n = pqNumber(v)
+    if (n !== null) return { rank: 0, value: n }
+    const d = pqDateValue(v)
+    if (d !== null) return { rank: 1, value: d }
+    return { rank: 2, value: 0 }
+  }
   next.rows.sort((a, b) => {
     const x = (a[index] ?? '').trim()
     const y = (b[index] ?? '').trim()
     if (x === '' && y === '') return 0
     if (x === '') return 1
     if (y === '') return -1
-    const nx = Number(x)
-    const ny = Number(y)
-    const xNum = Number.isFinite(nx)
-    const yNum = Number.isFinite(ny)
-    if (xNum && yNum) return sign * (nx - ny)
-    if (xNum !== yNum) return xNum ? -1 : 1
+    const kx = key(x)
+    const ky = key(y)
+    if (kx.rank !== ky.rank) return kx.rank - ky.rank
+    if (kx.rank < 2) return sign * (kx.value - ky.value)
     return sign * x.localeCompare(y, undefined, { sensitivity: 'base' })
   })
   return next
@@ -496,9 +632,15 @@ export function pqRemoveDuplicates(t: PqTable, index?: number): PqTable {
   const next = clone(t)
   const seen = new Set<string>()
   next.rows = next.rows.filter((row) => {
+    // 1, 1.0 and $1 are one value; text keys stay case-insensitive.
+    const cellKey = (c: string | null) => {
+      const text = (c ?? '').trim()
+      const n = text === '' ? null : pqNumber(text)
+      return n !== null ? `n:${n}` : text.toLowerCase()
+    }
     const key = index === undefined || index < 0 || index >= t.columns.length
-      ? row.map((c) => (c ?? '').trim().toLowerCase()).join('\u0000')
-      : (row[index] ?? '').trim().toLowerCase()
+      ? row.map(cellKey).join('\u0000')
+      : cellKey(row[index])
     if (seen.has(key)) return false
     seen.add(key)
     return true
@@ -518,11 +660,15 @@ export function pqReplaceValues(
   for (const row of next.rows) {
     const cell = row[index]
     if (cell === null) continue
-    row[index] = wholeCell
-      ? cell.trim().toLowerCase() === find.trim().toLowerCase()
-        ? replace
-        : cell
-      : cell.split(find).join(replace)
+    if (wholeCell) {
+      if (cell.trim().toLowerCase() === find.trim().toLowerCase()) {
+        row[index] = replace === '' ? null : replace
+      }
+    } else {
+      // Substring replace matches the whole-cell rule: case-insensitive.
+      const escaped = find.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      row[index] = cell.replace(new RegExp(escaped, 'gi'), () => replace)
+    }
   }
   return next
 }

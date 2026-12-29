@@ -39,6 +39,9 @@ export function definitionError(expression: string): string | null {
   const e = expression.trim()
   if (e === '') return 'Enter a definition, e.g. (x) => x * 2'
   if (!e.startsWith('(') || !e.includes('=>')) return 'A definition has parameters and a body: (x) => x * 2'
+  const arrow = e.indexOf('=>')
+  if (!e.slice(0, arrow).trimEnd().endsWith(')')) return 'Close the parameter list before =>: (x) => x * 2'
+  if (e.slice(arrow + 2).trim() === '') return 'Enter a body after =>, e.g. (x) => x * 2'
   return null
 }
 

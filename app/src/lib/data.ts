@@ -93,9 +93,13 @@ export function csvFallback(s: Status): boolean {
 
 /** `3,900`, `12.3K`, `1.2M`. */
 export function compactCount(n: number): string {
-  if (n < 10_000) return n.toLocaleString()
-  if (n < 1_000_000) return `${(n / 1000).toFixed(n < 100_000 ? 1 : 0)}K`
-  return `${(n / 1_000_000).toFixed(1)}M`
+  const sign = n < 0 ? '-' : ''
+  const abs = Math.abs(n)
+  if (abs < 10_000) return n.toLocaleString()
+  // 999,950 rounds to 1000K unless the unit is promoted first.
+  if (abs < 999_950) return `${sign}${(abs / 1000).toFixed(abs < 100_000 ? 1 : 0)}K`
+  if (abs < 999_950_000) return `${sign}${(abs / 1_000_000).toFixed(1)}M`
+  return `${sign}${(abs / 1_000_000_000).toFixed(1)}B`
 }
 
 /** Tooltip of a table status chip. */
@@ -150,7 +154,7 @@ export function columnTooltip(c: GridColumn): string {
 
 /** `Stores[Channel] IN {"Retail"}`. */
 export function filterSummary(f: ColumnFilter): string {
-  const values = f.values.map((v) => (v == null ? 'BLANK' : typeof v === 'string' ? `"${v}"` : String(v)))
+  const values = f.values.map((v) => (v == null ? 'BLANK' : typeof v === 'string' ? `"${v.replaceAll('"', '""')}"` : String(v)))
   return `${daxColumnRef(f.table, f.column)} ${f.exclude ? 'NOT IN' : 'IN'} {${values.join(', ')}}`
 }
 
