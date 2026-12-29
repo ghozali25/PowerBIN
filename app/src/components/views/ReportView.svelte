@@ -246,6 +246,8 @@
        instead of a scrollable one. */
     scrollbar-color: #8fa9c2 transparent;
     background: var(--color-canvas);
+    background-image: var(--home-texture);
+    background-size: 28px 28px;
   }
 
   .surround::-webkit-scrollbar {
