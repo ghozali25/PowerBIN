@@ -12,22 +12,24 @@ import { GALLERY } from '../src/lib/visuals.ts'
 // "Switch visual to …"). Now: one uniform grid (same 6 columns as
 // the gallery, fixed row height, tiles stretch to their cell, the
 // geo caption is contained inside the tile) and every chart tile's
-// title + aria-label is exactly the chart name.
+// data-tip + aria-label is exactly the chart name (round17c: native
+// title= never showed on inert/disabled tiles, so the pane renders
+// its own name-only tooltip from data-tip; title= would double it).
 
 const src = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8')
 const pane = src('../src/components/panes/VisualizationsPane.svelte')
 
 test('chart tile tooltips and aria-labels are the chart name only', () => {
   // Gallery (fidelity visuals), animated charts, effects, utilities.
-  assert.match(pane, /aria-label=\{g\.label\}[\s\S]*?title=\{g\.label\}/)
-  assert.match(pane, /title=\{c\.label\}/)
+  assert.match(pane, /aria-label=\{g\.label\}[\s\S]*?data-tip=\{g\.label\}/)
+  assert.match(pane, /data-tip=\{c\.label\}/)
   assert.match(pane, /aria-label=\{c\.label\}/)
-  assert.equal((pane.match(/title=\{e\.label\}/g) ?? []).length, 2, 'effect tiles + chips')
-  assert.match(pane, /title=\{u\.label\} aria-label=\{u\.label\}/)
+  assert.equal((pane.match(/data-tip=\{e\.label\}/g) ?? []).length, 2, 'effect tiles + chips')
+  assert.match(pane, /data-tip=\{u\.label\} aria-label=\{u\.label\}/)
   // No bla-bla in any chart tooltip.
   assert.ok(!/new in PowerBIN/i.test(pane), 'no "new in PowerBIN" tooltip text')
   assert.ok(!pane.includes('c.note') && !pane.includes('e.note') && !pane.includes('u.note'), 'catalog notes stay out of tooltips')
-  assert.ok(!/title=\{[^}]*Switch visual to/.test(pane), 'no action-verb tooltip')
+  assert.ok(!/data-tip=\{[^}]*Switch visual to/.test(pane), 'no action-verb tooltip')
   assert.ok(!/aria-label=\{`[^`]*\$\{g\.label\}`\}/.test(pane), 'gallery aria-label is the name, not a sentence')
   // Catalog names themselves carry no marketing suffix.
   for (const c of [...ANIMATED_CHARTS, ...ANIMATED_EFFECTS, ...ANIMATED_UTILITIES, ...GALLERY]) {
