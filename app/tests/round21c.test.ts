@@ -39,7 +39,7 @@ test('pagination uses shadcn Pagination metrics and ellipsis icon', () => {
 test('dashboard table uses shadcn Table metrics', () => {
   // Wrapper rounded border; header h-12 px-4; cells p-4; row hover;
   // last row border removed.
-  assert.match(landingCss, /\.dash-table-wrap\{overflow-x:auto;border:1px solid var\(--line\);border-radius:8px\}/)
+  assert.match(landingCss, /\.dash-table-wrap\{overflow-x:auto;border:1px solid var\(--line\);border-radius:8px;min-height:368px\}/)
   assert.match(landingCss, /\.dash-table th\{[^}]*height:48px;padding:0 16px/)
   assert.match(landingCss, /\.dash-table td\{padding:16px/)
   assert.match(landingCss, /\.dash-table tbody tr:hover\{background:rgb\(255 255 255\/\.04\)\}/)
@@ -59,7 +59,7 @@ test('publish success offers view and edit URLs', () => {
     'landing publish result links Edit (?edit=1)',
   )
   // Backstage: Open dashboard is the shareable view URL; Edit is separate.
-  assert.ok(backstage.includes('href={`/d/${publishedSlug}`}>Open dashboard</a>'))
+  assert.ok(backstage.includes('href={`/d/${publishedSlug}`}>Open view</a>'))
   assert.ok(backstage.includes('href={`/d/${publishedSlug}?edit=1`}>Edit dashboard</a>'))
 })
 
