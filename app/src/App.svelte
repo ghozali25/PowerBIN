@@ -49,7 +49,7 @@
   import { AutosaveGate, ReadingStateTracker, TrailingRunner, documentIdentity, documentTitle, flushSaveRequest, lastIdentityForBoot, newDraftSessionToken, saveStateLabel, draftSlotForDocument, parseDraftRegistry, readingStateSignature, restorePathForBoot, reusableDraftDir, selectionSignature, slotForShow, upsertDraftSlot, type DraftSlot } from './lib/autosave'
   import { clearPqSteps, migratePqSteps } from './lib/powerQuery'
   import { editModeUrl, isEditModeSearch, publishedSlugFor, type PublishedLink } from './lib/publish'
-  import { dashboardSlug, isWeb, newDraftDir, publishDashboard, renameDashboard, setEditMode } from './lib/web'
+  import { dashboardSlug, exportServerFile, isWeb, newDraftDir, publishDashboard, renameDashboard, setEditMode } from './lib/web'
   import { swalInfo, swalPrompt, swalToast } from './lib/swal'
   import type {
     BlobMapDto,
@@ -1068,7 +1068,28 @@
       if (!(await saveDocument())) return
       if (!doc) return
       const scope = getStyleScope()
-      const published = await publishDashboard(slug, title, doc.summary.path)
+      // Re-publishing your own slug updates it: the slug is taken by
+      // this same document (same published path, or the same source
+      // file name after a re-upload), not by someone else's dashboard.
+      let overwrite = currentPublishedSlug === slug
+      if (!overwrite) {
+        try {
+          const existing = (await (await fetch(`/api/dashboards/${slug}`)).json()) as {
+            status?: string
+            data?: { path?: string; source?: string }
+          }
+          if (
+            existing.status === 'ok' &&
+            (existing.data?.path === doc.summary.path ||
+              (existing.data?.source && cleanFileName(existing.data.source) === cleanFileName(doc.summary.fileName)))
+          ) {
+            overwrite = true
+          }
+        } catch {
+          // Registry unreachable: publish as new and let the server decide.
+        }
+      }
+      const published = await publishDashboard(slug, title, doc.summary.path, overwrite)
       pendingTitle = title
       publishedLink = { slug: published.slug, docId: doc.summary.docId, path: doc.summary.path }
       migratePqSteps(scope, published.slug)
@@ -1076,9 +1097,9 @@
       const url = `${location.origin}${published.url}`
       try {
         await navigator.clipboard.writeText(url)
-        toast('info', `Published: ${url} (copied)`)
+        toast('info', overwrite ? `Updated: ${url} (copied)` : `Published: ${url} (copied)`)
       } catch {
-        toast('info', `Published: ${url}`)
+        toast('info', overwrite ? `Updated: ${url}` : `Published: ${url}`)
       }
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e)
@@ -2847,7 +2868,7 @@
     await afterEdit()
   }
 
-  async function toggleField(table: string, field: string, isValue: boolean, isUsed: boolean) {
+  async function toggleField(table: string, field: string, isValue: boolean, isUsed: boolean, isMeasure = false) {
     if (!canEdit || !doc || !report || !page || !selectedVisual) {
       status = { message: 'Select a visual first, then check a field to bind it', isError: true }
       return
@@ -2866,8 +2887,13 @@
       if (!r.ok) { fail(r.error); return }
       status = { message: `Removed ${field} from visual`, isError: false }
     } else {
-      const role = defaultWellForField(fallbackWellSpecs(visual.visualType), visual.fields, isValue)
-      if (!role) { fail('This visual has no field well for that field.'); return }
+      const role = defaultWellForField(fallbackWellSpecs(visual.visualType), visual.fields, isValue, { visualType: visual.visualType, isMeasure })
+      if (!role) {
+        fail(isMeasure
+          ? `${field} is a measure: a slicer filters by a column, so pick a column for its Field well.`
+          : 'This visual has no field well for that field.')
+        return
+      }
       const r = await ops.reportVisualAddField({ docId: doc.summary.docId, report: report.name, page: page.name, visual: visual.name, role, field: daxColumnRef(table, field) })
       if (!r.ok) { fail(r.error); return }
       status = { message: `Added ${field} to visual`, isError: false }
@@ -4531,6 +4557,23 @@
     }
   }
 
+  /** File → Export → Power BI file (PBIX), web: download the open
+   * PBIX with its unsaved report edits; model/Power Query edits are
+   * refused by the server instead of silently left out. */
+  async function exportPbix() {
+    if (!doc) return
+    try {
+      // No saveDocument first: an unpublished PBIX would convert to a
+      // PBIP draft. The server flushes unsaved report edits into the
+      // PBIX itself before serving it.
+      await exportServerFile(doc.summary.path, cleanFileName(doc.summary.fileName))
+      toast('info', `Exported ${cleanFileName(doc.summary.fileName)}.`)
+      backstage = null
+    } catch (e) {
+      fail(e instanceof Error ? e.message : String(e))
+    }
+  }
+
   async function pickAndOpen(kind: 'file' | 'folder') {
     if (!(await confirmDiscard())) return
     try {
@@ -4824,7 +4867,7 @@
         values={measureValues}
         current={activeView === 'table' ? (dataTable?.name ?? null) : null}
         contextItems={dataContext}
-        ontogglefield={(t, f, m, u) => void toggleField(t, f, m, u)}
+        ontogglefield={(t, f, m, u, isMeasure) => void toggleField(t, f, m, u, isMeasure)}
         {initialShowHidden}
       />
     {/key}
@@ -4837,7 +4880,7 @@
   {#if viewMode}
     <div class="view-bar">
       <span class="view-note">View mode</span><nav class="view-nav"><a href="/">Dashboards</a><a href="/visuals">Visuals</a><a href="/designs">Designs</a><a href="/app">Open app</a></nav>
-      {#if publishedSlug}{#if isSample}<button class="view-edit view-export" disabled aria-disabled="true" title={readOnlyReason}>Export</button>{:else}<a class="view-edit view-export" class:disabled={!doc} aria-disabled={!doc} href={doc ? `/api/dashboards/${publishedSlug}/export` : undefined} download title="Download the source file">Export</a>{/if}
+      {#if publishedSlug}{#if isSample}<button class="view-edit view-export" disabled aria-disabled="true" title={readOnlyReason}>Export</button>{:else}<a class="view-edit view-export" class:disabled={!doc} aria-disabled={!doc} href={doc ? `/api/dashboards/${publishedSlug}/export` : undefined} download title={doc?.summary.format === 'pbix' ? 'Download this dashboard as a PBIX file, unsaved report edits included' : 'Download the source file'}>Export{doc?.summary.format === 'pbix' ? ' PBIX' : ''}</a>{/if}
       <button class="view-edit view-export" disabled={!doc} onclick={() => { void navigator.clipboard?.writeText(editModeUrl(location.href, false)).then(() => toast('info', 'URL copied')).catch(() => toast('warning', location.href)) }}>Copy URL</button>{/if}
       <button class="view-edit" disabled={!doc} onclick={() => setViewMode(false)}>Edit</button>
     </div>
@@ -5572,7 +5615,9 @@
     onsave={canEdit && !saving ? () => void saveDocument() : null}
     onsaveas={canEdit && !saving ? () => void saveAsProject() : null}
     canExport={localModel}
+    docFormat={doc?.summary.format ?? null}
     onexport={(kind) => void exportDocument(kind)}
+    onexportpbix={() => void exportPbix()}
     oncompare={doc ? (kind) => void (kind === 'disk' ? compareWithDisk() : compareWithPath(kind)) : null}
     onoptions={openAiOptions}
     onnew={() => void newBlankDocument()}
