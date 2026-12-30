@@ -4941,18 +4941,31 @@ async fn enter_data_tables_through_the_registry() {
         assert_eq!(refused.code, OpErrorCode::InvalidParams, "{taken}");
         assert!(refused.message.contains("query"), "{}", refused.message);
     }
+    // A regular import table (Orders) materialises from its loaded
+    // rows for Power Query; a calculated table (Date) cannot.
+    r.run("data.refresh", with_doc(json!({}))).await;
     let not_enter_data = r
         .try_run(
             "model.enterData.update",
-            with_doc(json!({"table": "Orders", "columns": [{"name": "A"}]})),
+            with_doc(json!({"table": "Date", "columns": [{"name": "A"}]})),
         )
         .await;
     assert_eq!(error_code(not_enter_data), OpErrorCode::InvalidParams);
     let orders = r
         .run("model.enterData.get", with_doc(json!({"table": "Orders"})))
         .await;
+    assert_eq!(orders["enterData"], json!(true), "{orders}");
+    assert!(
+        orders["rows"]
+            .as_array()
+            .is_some_and(|rows| !rows.is_empty()),
+        "Orders materialised with its loaded rows: {orders}"
+    );
+    let date = r
+        .run("model.enterData.get", with_doc(json!({"table": "Date"})))
+        .await;
     assert_eq!(
-        (&orders["enterData"], &orders["rows"]),
+        (&date["enterData"], &date["rows"]),
         (&json!(false), &json!([]))
     );
     r.run(
@@ -7027,4 +7040,68 @@ fn saved_relationships(dir: &Path) -> String {
         .find(|p| p.extension().is_some_and(|e| e == "SemanticModel"))
         .unwrap();
     std::fs::read_to_string(model.join("definition/relationships.tmdl")).unwrap()
+}
+
+#[tokio::test]
+async fn pbix_table_materialises_for_power_query_and_round_trips() {
+    let Some(pbix) = fixture(MS_PBIX) else {
+        eprintln!("SKIP: {MS_PBIX} missing");
+        return;
+    };
+    let r = Runner::new();
+    let doc = r.open(json!({"path": pbix})).await;
+    let with_doc = |params: Value| {
+        let mut params = params;
+        params["docId"] = json!(doc);
+        params
+    };
+    r.run("data.refresh", with_doc(json!({}))).await;
+    let tables = r.run("data.tables", with_doc(json!({}))).await;
+    let candidate = tables["tables"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| {
+            t["rows"]
+                .as_u64()
+                .is_some_and(|rows| (1..=5000).contains(&rows))
+                && t["loaded"] == json!(true)
+                && t["kind"] == json!("regular")
+                && t["hidden"] == json!(false)
+        })
+        .unwrap_or_else(|| panic!("no loaded PBIX table with rows: {tables}"))
+        .clone();
+    let name = candidate["name"].as_str().unwrap().to_owned();
+    let got = r
+        .run("model.enterData.get", with_doc(json!({"table": name})))
+        .await;
+    assert_eq!(got["enterData"], json!(true), "{got}");
+    assert_eq!(
+        got["rows"].as_array().unwrap().len() as u64,
+        candidate["rows"].as_u64().unwrap(),
+        "every loaded row materialised: {got}"
+    );
+    // Close & Apply with the same content: the source query becomes
+    // the static rows and reads back identical.
+    let columns: Vec<Value> = got["columns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| json!({"name": c["name"], "dataType": c["dataType"]}))
+        .collect();
+    let out = r
+        .run(
+            "model.enterData.update",
+            with_doc(json!({"table": name, "columns": columns, "rows": got["rows"]})),
+        )
+        .await;
+    assert_eq!(out["rows"], candidate["rows"], "{out}");
+    let again = r
+        .run("model.enterData.get", with_doc(json!({"table": name})))
+        .await;
+    assert_eq!(again["rows"], got["rows"], "round-trip rows differ");
+    assert_eq!(
+        again["columns"], got["columns"],
+        "round-trip columns differ"
+    );
 }
