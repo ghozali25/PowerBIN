@@ -412,8 +412,10 @@ test('hover: share charts sort largest-first with share row and cross-filter pos
   const d = chartData('Channel,Sales\nRetail,75\nOnline,200\nOutlet,25\n')
   const pie = hoverPoints('pie', d)
   assert.deepEqual(pie.map((p) => p.label), ['Online', 'Retail', 'Outlet'])
-  // index = original CSV row (cross-filter), pos = drawn position.
-  assert.deepEqual(pie.map((p) => p.index), [1, 0, 2])
+  // index = backend hit position (pie query sorts by value desc, so
+  // the drawn position), pos = drawn position. The CSV row index
+  // selected the wrong slice (Retail click -> Outlet, r25).
+  assert.deepEqual(pie.map((p) => p.index), [0, 1, 2])
   assert.deepEqual(pie.map((p) => p.pos), [0, 1, 2])
   assert.equal(pie[0].rows.at(-1)?.name, 'Share')
   assert.equal(pie[0].rows.at(-1)?.value, '66.7%')
@@ -1020,7 +1022,9 @@ test('audit 1: share datum data-src-index is the original row, data-pos drawn', 
     assert.equal(pairs.find(([, pos]) => pos === 0)?.[0], 1, `${id} first drawn is Online`)
     const pts = hoverPoints(id, d, { width: 420, height: 320, title: 'T' })
     assert.equal(pts[0].label, 'Online', id)
-    assert.equal(pts[0].index, 1, `${id} hover index`)
+    // Pie/ring/funnel hit index is the drawn position (backend sorts
+    // by value); other share charts keep the original row.
+    assert.equal(pts[0].index, ['pie', 'ring', 'funnel'].includes(id) ? 0 : 1, `${id} hover index`)
     assert.equal(pts[0].pos, 0, `${id} hover pos`)
   }
 })

@@ -40,16 +40,16 @@ const editor = (patch: Partial<FilterEditorState>): FilterEditorState => ({
   ...patch,
 })
 
-test('editor click: data/title/empty select first, second click interacts', () => {
+test('editor click: data point cross-filters on first click, title/empty select only', () => {
   const hit = (kind: string, visual = 'Sales') => ({ id: 'x', visual, kind: kind as never })
-  // Unselected visual: data point and legend only select it.
-  assert.equal(editorClickAction(true, null, hit('dataPoint')), 'select-only')
-  assert.equal(editorClickAction(true, 'Other', hit('legend')), 'select-only')
-  // Already selected: the intentional cross-filter path.
+  // First click on a data point/legend cross-filters (and selects),
+  // editor and view alike; re-clicking the point clears it.
+  assert.equal(editorClickAction(true, null, hit('dataPoint')), 'interact')
+  assert.equal(editorClickAction(true, 'Other', hit('legend')), 'interact')
   assert.equal(editorClickAction(true, 'Sales', hit('dataPoint')), 'interact')
   assert.equal(editorClickAction(true, 'Sales', hit('legend')), 'interact')
-  // Title/background and empty canvas never clear a cross-filter in
-  // the editor (Esc / Filters pane / re-click point clear it).
+  // Title/background only selects; empty canvas deselects and the
+  // canvas clears an active cross-filter there.
   assert.equal(editorClickAction(true, 'Sales', hit('visual')), 'select-only')
   assert.equal(editorClickAction(true, 'Sales', null), 'select-only')
   // Controls stay controls on the first click.

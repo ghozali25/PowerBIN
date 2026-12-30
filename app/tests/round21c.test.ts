@@ -5,8 +5,8 @@ import { editModeUrl } from '../src/lib/publish.ts'
 
 // Round 21c: landing table/pagination on exact shadcn metrics, the
 // published edit URL stays in sync with Edit/Back-to-view, and the
-// reading-view Filters pane shows slicer/selection cards and edits
-// unlocked cards on the sample too (server allows it; save stays shut).
+// view mode has no Filters pane (slicer visuals only, king r25); the
+// editor pane edits unlocked cards on the sample too (save stays shut).
 
 const src = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8')
 const landingJs = src('../../crates/powerbin-web/landing/js/main.js')
@@ -80,17 +80,16 @@ test('Edit and Back to view sync the URL so reload keeps the mode', () => {
   assert.match(app, /history\.replaceState\(null, '', editModeUrl\(location\.href, !on\)\)/)
 })
 
-test('reading-view Filters pane gets selections, clear and visual scope', () => {
-  // DashboardView reports the rendered selections up.
-  assert.ok(dashboardView.includes('onselections?:'), 'callback prop')
-  assert.ok(dashboardView.includes('onselections?.(r.value.selections)'), 'reported on hydrate')
-  // The view-mode pane receives them plus clear/select and the visual.
-  const viewPane = app.slice(app.indexOf('{#if doc && viewMode'), app.indexOf('{#if doc && !viewMode}'))
-  assert.ok(viewPane.includes('selections={viewSelections}'), 'slicer/selection cards in view')
-  assert.ok(viewPane.includes('onclearselection='), 'clear works in view')
-  assert.ok(viewPane.includes('onselectvisualname={selectVisualByName}'), 'card title selects visual')
-  assert.ok(viewPane.includes('visual={selectedVisual}'), 'visual filter scope in view')
+test('view mode has no Filters pane; editor keeps its own', () => {
+  // King r25: view mode filters only through slicer visuals.
+  assert.ok(!app.includes('{#if doc && viewMode'), 'no view-mode pane block')
+  assert.ok(!app.includes('viewSelections'), 'no view selections plumbing')
+  assert.ok(!dashboardView.includes('onselections'), 'no selections callback')
+  const editorPane = app.slice(app.indexOf('{#if panes.filters}'))
+  assert.ok(editorPane.includes('<FiltersPane'), 'editor Filters pane stays')
+  assert.ok(editorPane.includes('selections={canvasInfo?.selections ?? []}'), 'editor cards')
 })
+
 
 test('sample filter cards edit in view mode; save stays refused', () => {
   // canFilterEdit no longer excludes the sample: the server treats

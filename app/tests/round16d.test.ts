@@ -162,7 +162,9 @@ test('pie legend lists 10/10 and the centre total survives a short card', () => 
   // Centre hole floor keeps the total readable when the legend
   // shrinks the square.
   assert.match(group, /Math\.max\(size \* hole, Math\.min\(38, size \* 0\.38\)\)/)
-  assert.match(group, /<PieCenter[^>]*valueClassName=/)
+  // Centre is ChartStatFlow over the hole (signed raw value + measure
+  // format, round 25c), same value/label classes as PieCenter had.
+  assert.match(group, /<ChartStatFlow value=\{centreValue\}[\s\S]*?valueClassName=/)
 })
 
 test('sankey labels and tooltip are chart-label sized, not oversized', () => {
