@@ -375,8 +375,23 @@ pub fn remove_projection(
     Ok(removed)
 }
 
+/// Replaces a projection's field, refreshing the query/native refs the
+/// new field implies (an unwrapped aggregation must not keep the
+/// `Sum(Sales.Amount)` queryRef of the wrapped field).
+pub fn set_projection_field(projection: &mut Projection, field: FieldExpr) {
+    let fresh = make_projection(projection.role.clone(), field);
+    projection.field = fresh.field;
+    projection.query_ref = fresh.query_ref;
+    projection.native_query_ref = fresh.native_query_ref;
+}
+
 /// Moves `role[index]` into `to_role` (defaulting to `role`) at `to_index`,
 /// preserving any sort on the moved field unless well rules evict it.
+/// An aggregation moved into a columns-only well (matrix Values → Rows,
+/// chart Y → Category) unwraps to its base column: the category is the
+/// column itself, and keeping `Sum of Amount` as a row header grouped
+/// by the summed value. Summarizing a plain column moved the other way
+/// needs the model, so the command layer applies `summarized_field`.
 pub fn move_projection(
     visual: &mut Visual,
     role: &str,
@@ -389,6 +404,13 @@ pub fn move_projection(
     })?;
     let mut item = visual.projections.remove(pos);
     let target = to_role.unwrap_or(role);
+    if target != role
+        && well_spec(&visual.visual_type, target).is_some_and(|w| !w.accepts_measures)
+        && let FieldExpr::Aggregation { expr, .. } = &item.field
+    {
+        let base = (**expr).clone();
+        set_projection_field(&mut item, base);
+    }
     let saved_sort = std::mem::take(&mut visual.sort);
     target.clone_into(&mut item.role);
     add_projection(visual, target, item, to_index)?;
@@ -414,10 +436,39 @@ pub fn change_visual_type(visual: &mut Visual, visual_type: &str) -> Result<(), 
     visual.visual_type = visual_type.to_owned();
     let wells = wells_for_visual_type(visual_type);
     for p in &mut visual.projections {
-        if well_spec(visual_type, &p.role).is_none()
-            && let Some(role) = remapped_role(wells, &p.field)
-        {
+        // A role that exists on the new type can still be the wrong
+        // well for the field kind: a table's plain columns sit in
+        // `Values`, which a matrix reads as its measure well — kept
+        // there, Region became a value column and the matrix had no
+        // rows. Likewise a measure kept in a slicer's `Values` (the
+        // role exists) left an invalid slicer that filtered nothing.
+        let spec = well_spec(visual_type, &p.role);
+        let kind_mismatch = match spec {
+            None => true,
+            Some(w) if !w.accepts_measures && p.field.is_measure() => true,
+            Some(w) if !w.accepts_measures && matches!(p.field, FieldExpr::Aggregation { .. }) => {
+                false
+            }
+            Some(_) => {
+                matches!(visual_type, "pivotTable" | "matrix")
+                    && p.role == "Values"
+                    && matches!(
+                        p.field,
+                        FieldExpr::Column { .. } | FieldExpr::HierarchyLevel { .. }
+                    )
+            }
+        };
+        if kind_mismatch && let Some(role) = remapped_role(wells, &p.field) {
             role.clone_into(&mut p.role);
+        }
+        // `Sum of Amount` landing in a columns-only well (slicer
+        // Field, matrix Rows) is the Amount column itself, whether
+        // it kept its role or was remapped there from chart Y.
+        if well_spec(visual_type, &p.role).is_some_and(|w| !w.accepts_measures)
+            && let FieldExpr::Aggregation { expr, .. } = &p.field
+        {
+            let base = (**expr).clone();
+            set_projection_field(p, base);
         }
     }
     let mut counts: HashMap<&str, usize> = HashMap::new();
@@ -425,12 +476,26 @@ pub fn change_visual_type(visual: &mut Visual, visual_type: &str) -> Result<(), 
         let Some(spec) = well_spec(visual_type, &p.role) else {
             return false;
         };
+        // No value well to move to (a slicer): the measure drops
+        // instead of staying in a columns-only well.
+        if !spec.accepts_measures && p.field.is_measure() {
+            return false;
+        }
         let n = counts.entry(spec.role).or_insert(0);
         if *n >= spec.max_fields {
             return false;
         }
         *n += 1;
         true
+    });
+    // Group by well in catalog order (stable within a well): a matrix
+    // bound Values-first converted to a table showed the measure
+    // column before its row/column dimensions.
+    visual.projections.sort_by_key(|p| {
+        wells
+            .iter()
+            .position(|w| w.role == p.role)
+            .unwrap_or(usize::MAX)
     });
     if has_series_y_exclusion(visual_type) && visual.projections_for("Series").count() > 0 {
         let mut kept_y = false;
