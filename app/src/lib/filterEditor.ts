@@ -212,6 +212,28 @@ export function draftIsCurrent(
   return stored != null && stored.baseSummary === summary
 }
 
+/**
+ * Identity of the condition a draft was drafted against: the full
+ * editor state, not the card summary. The summary is truncated
+ * (long IN lists, long bounds), so two different conditions can
+ * share one summary string — a Between draft typed against January
+ * resurfaced after the card moved to June under the same truncated
+ * summary, and Apply would have re-sent the stale bounds.
+ */
+export function draftBaseKey(editor: FilterEditorState): string {
+  return JSON.stringify([
+    editor.mode,
+    editor.dataType,
+    editor.isMeasure,
+    editor.values,
+    editor.valuesTruncated,
+    editor.inverted,
+    editor.advanced,
+    editor.between,
+    editor.relative,
+  ])
+}
+
 /** Validation message for a draft, or null when it can be applied. */
 export function draftError(draft: FilterDraft, editor: FilterEditorState): string | null {
   switch (draft.mode) {

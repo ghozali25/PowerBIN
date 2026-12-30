@@ -422,7 +422,8 @@ export function donutGeometry(
    * 300x180 pie showed 4 of 10 categories; the side column compresses
    * its rows and lists every category. */
   const sideLegend = (height < 170 && width >= 160) || (height < 240 && width >= 260)
-  const legendH = sideLegend ? 0 : legendRows * 15 + 12
+  // Dense all-categories band: 11px rows past 4 (legendLayout/legend).
+  const legendH = sideLegend ? 0 : legendRows > 4 ? legendRows * 11 + 12 : legendRows * 15 + 12
   const R = sideLegend
     ? Math.max(12, Math.min((height - top) / 2 - 10, width * 0.27))
     : Math.max(12, Math.min(width, height - top - legendH) / 2 - 8)

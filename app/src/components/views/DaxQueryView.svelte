@@ -11,18 +11,23 @@
     running: boolean
     cancelled: boolean
     resultIndex: number
+    /** The query text the current result/error belongs to (stale check). */
+    ranText: string | null
+    /** The result was produced before any data was loaded. */
+    ranWithoutData: boolean
   }
 
   export function newTab(id: number, text: string): DaxTab {
-    return { id, name: `Query ${id}`, text, result: null, error: null, running: false, cancelled: false, resultIndex: 0 }
+    return { id, name: `Query ${id}`, text, result: null, error: null, running: false, cancelled: false, resultIndex: 0, ranText: null, ranWithoutData: false }
   }
 </script>
 
 <script lang="ts">
   import Icon from '../Icon.svelte'
   import * as backend from '../../lib/backend'
-  import { findAll, findNext, formatDax, replaceAll } from '../../lib/daxText'
-  import { formatCellValue } from '../../lib/format'
+  import { findAll, findNext, formatDax, indentLines, replaceAll, resultToTsv } from '../../lib/daxText'
+  import { daxCellDisplay } from '../../lib/format'
+  import { sanitizeMessage } from '../../lib/errors'
 
   // DAX query view: a query editor (line numbers, Ctrl/⌘ + / to comment), the command bar
   // (Run = F5 or Ctrl/⌘ + Enter, Cancel), the results grid ("Result n of m", copy as TSV) and
@@ -52,23 +57,40 @@
 
   const tab = $derived(tabs.find((t) => t.id === active) ?? tabs[0])
   const lineCount = $derived((tab?.text.match(/\n/g)?.length ?? 0) + 1)
-  const result = $derived(tab?.result?.tables[tab.resultIndex] ?? tab?.result?.tables[0] ?? null)
+  const resultIndex = $derived(
+    tab?.result ? Math.min(Math.max(tab.resultIndex, 0), tab.result.tables.length - 1) : 0,
+  )
+  const result = $derived(tab?.result?.tables[resultIndex] ?? null)
+  /** The shown result/error no longer matches the editor text (or the data). */
+  const stale = $derived(
+    !!tab && (tab.result != null || tab.error != null) &&
+      (tab.ranText !== tab.text || (tab.ranWithoutData && hasData)),
+  )
 
   function update(id: number, patch: Partial<DaxTab>) {
     tabs = tabs.map((t) => (t.id === id ? { ...t, ...patch } : t))
   }
 
-  /** Runs the current query (or the selected text, as in Desktop). */
-  export async function run() {
-    const t = tab
+  /**
+   * Runs a query (the active tab's, or the selected text as in Desktop).
+   * `targetId` runs that tab's whole text: a quick query opening a new tab
+   * must not slice it with the previous tab's editor selection.
+   */
+  export async function run(targetId?: number) {
+    const t = targetId == null ? tab : tabs.find((x) => x.id === targetId)
     if (!t || t.running) return
-    const selection = editor && editor.selectionStart !== editor.selectionEnd ? t.text.slice(editor.selectionStart, editor.selectionEnd) : ''
+    const selection =
+      targetId == null && editor && editor.selectionStart !== editor.selectionEnd
+        ? t.text.slice(editor.selectionStart, editor.selectionEnd)
+        : ''
     const query = selection.trim() ? selection : t.text
+    const withoutData = !hasData
     update(t.id, { running: true, cancelled: false, error: null })
     const outcome = await backend.runDaxQuery(query)
-    if (outcome.ok) update(t.id, { running: false, result: outcome.value, resultIndex: 0, error: null })
+    if (outcome.ok)
+      update(t.id, { running: false, result: outcome.value, resultIndex: 0, error: null, ranText: t.text, ranWithoutData: withoutData })
     else if (outcome.kind === 'cancelled') update(t.id, { running: false, cancelled: true })
-    else update(t.id, { running: false, error: outcome.error })
+    else update(t.id, { running: false, error: sanitizeMessage(outcome.error), ranText: t.text, ranWithoutData: withoutData })
   }
 
   export async function cancel() {
@@ -84,7 +106,7 @@
     const endBreak = t.text.indexOf('\n', Math.max(s, e - 1))
     const end = endBreak < 0 ? t.text.length : endBreak
     const lines = t.text.slice(start, end).split('\n')
-    const changed = lines.map((l) => (add ? `// ${l}` : l.replace(/^(\s*)\/\/ ?/, '$1'))).join('\n')
+    const changed = lines.map((l) => (add ? (l.trim() === '' ? l : `// ${l}`) : l.replace(/^(\s*)\/\/ ?/, '$1'))).join('\n')
     update(t.id, { text: t.text.slice(0, start) + changed + t.text.slice(end) })
     queueMicrotask(() => editor?.setSelectionRange(start, start + changed.length))
   }
@@ -93,7 +115,14 @@
   export function format() {
     const t = tab
     if (!t) return
-    update(t.id, { text: formatDax(t.text) })
+    const formatted = formatDax(t.text)
+    const sel = editor ? { s: editor.selectionStart, e: editor.selectionEnd, top: editor.scrollTop } : null
+    update(t.id, { text: formatted })
+    if (sel)
+      queueMicrotask(() => {
+        editor?.setSelectionRange(Math.min(sel.s, formatted.length), Math.min(sel.e, formatted.length))
+        if (editor) editor.scrollTop = sel.top
+      })
   }
 
   /** Find / Replace (Home → Find / Replace): opens the find bar. */
@@ -126,8 +155,10 @@
     if (!t || !editor || !findText) return
     if (all) {
       const r = replaceAll(t.text, findText, replaceText)
+      const at = Math.min(editor.selectionStart, r.text.length)
       update(t.id, { text: r.text })
       findStatus = `Replaced ${r.count}`
+      queueMicrotask(() => editor?.setSelectionRange(at, at))
       return
     }
     const { selectionStart: s0, selectionEnd: e0 } = editor
@@ -145,11 +176,12 @@
     const t = newTab(nextId(), text)
     tabs = [...tabs, t]
     active = t.id
-    if (runNow) queueMicrotask(() => void run())
+    if (runNow) queueMicrotask(() => void run(t.id))
   }
 
   function closeTab(id: number) {
     if (tabs.length <= 1) return
+    if (tabs.find((t) => t.id === id)?.running) void cancel()
     const i = tabs.findIndex((t) => t.id === id)
     tabs = tabs.filter((t) => t.id !== id)
     if (active === id) active = (tabs[Math.max(0, i - 1)] ?? tabs[0]).id
@@ -168,15 +200,27 @@
       event.preventDefault()
       const t = tab
       if (!t || !editor) return
-      const start = t.text.lastIndexOf('\n', editor.selectionStart - 1) + 1
-      comment(!/^\s*\/\//.test(t.text.slice(start)))
-    } else if (event.key === 'Tab' && !event.shiftKey && editor) {
+      // Mixed lines comment first; only an all-commented block uncomments
+      // (deciding from the first line alone uncommented half a block).
+      const { selectionStart: s0, selectionEnd: e0 } = editor
+      const start = t.text.lastIndexOf('\n', s0 - 1) + 1
+      const endBreak = t.text.indexOf('\n', Math.max(s0, e0 - 1))
+      const block = t.text.slice(start, endBreak < 0 ? t.text.length : endBreak).split('\n')
+      comment(block.some((l) => l.trim() !== '' && !/^\s*\/\//.test(l)))
+    } else if (event.key === 'Tab' && editor) {
       event.preventDefault()
       const { selectionStart: s, selectionEnd: e } = editor
       const t = tab
       if (!t) return
-      update(t.id, { text: `${t.text.slice(0, s)}\t${t.text.slice(e)}` })
-      queueMicrotask(() => editor?.setSelectionRange(s + 1, s + 1))
+      if (s === e && !event.shiftKey) {
+        update(t.id, { text: `${t.text.slice(0, s)}\t${t.text.slice(e)}` })
+        queueMicrotask(() => editor?.setSelectionRange(s + 1, s + 1))
+      } else {
+        // A selection indents/outdents its lines; it is never replaced.
+        const r = indentLines(t.text, s, e, event.shiftKey)
+        update(t.id, { text: r.text })
+        queueMicrotask(() => editor?.setSelectionRange(r.start, r.end))
+      }
     }
   }
 
@@ -184,21 +228,21 @@
     if (gutter && editor) gutter.scrollTop = editor.scrollTop
   }
 
+  let copiedTimer: ReturnType<typeof setTimeout> | null = null
   async function copyResult() {
     if (!result) return
-    const head = result.columns.map((c) => c.name).join('\t')
-    const body = result.rows.map((r) => r.map((c) => c.text).join('\t')).join('\n')
     try {
-      await navigator.clipboard.writeText(`${head}\n${body}`)
+      await navigator.clipboard.writeText(resultToTsv(result.columns, result.rows))
       copied = true
-      setTimeout(() => (copied = false), 1200)
+      if (copiedTimer) clearTimeout(copiedTimer)
+      copiedTimer = setTimeout(() => (copied = false), 1200)
     } catch {
       copied = false
     }
   }
 </script>
 
-<div class="dax-view">
+<div class="dax-view" onkeydown={(e) => { if (e.key === 'F5' || ((e.ctrlKey || e.metaKey) && e.key === 'Enter')) { e.preventDefault(); void run() } }}>
   <div class="command-bar">
     {#if tab?.running}
       <button class="run cancel" onclick={() => void cancel()} title="Cancel the running query">
@@ -218,9 +262,9 @@
 
   {#if findOpen}
     <div class="find-bar" role="search">
-      <input bind:this={findInput} bind:value={findText} placeholder="Find" aria-label="Find" onkeydown={(e) => e.key === 'Enter' && findStep()} />
+      <input bind:this={findInput} bind:value={findText} placeholder="Find" aria-label="Find" oninput={() => (findStatus = '')} onkeydown={(e) => { if (e.key === 'Enter') findStep(); else if (e.key === 'Escape') { e.stopPropagation(); findOpen = false; editor?.focus() } }} />
       <button onclick={findStep}>Find next</button>
-      <input bind:value={replaceText} placeholder="Replace with" aria-label="Replace with" />
+      <input bind:value={replaceText} placeholder="Replace with" aria-label="Replace with" onkeydown={(e) => { if (e.key === 'Enter') replaceStep(false); else if (e.key === 'Escape') { e.stopPropagation(); findOpen = false; editor?.focus() } }} />
       <button onclick={() => replaceStep(false)}>Replace</button>
       <button onclick={() => replaceStep(true)}>Replace all</button>
       <span class="muted">{findStatus}</span>
@@ -240,7 +284,7 @@
         autocomplete="off"
         wrap="off"
         value={tab.text}
-        oninput={(e) => update(tab.id, { text: (e.currentTarget as HTMLTextAreaElement).value })}
+        oninput={(e) => { findStatus = ''; update(tab.id, { text: (e.currentTarget as HTMLTextAreaElement).value }) }}
         onkeydown={keydown}
         onscroll={syncScroll}
         aria-label="DAX query"
@@ -251,17 +295,19 @@
   <section class="results" aria-label="Results">
     <header>
       <strong>Results</strong>
-      {#if tab?.result && tab.result.tables.length > 1}
-        <select value={tab.resultIndex} onchange={(e) => update(tab.id, { resultIndex: Number((e.currentTarget as HTMLSelectElement).value) })} aria-label="Result table">
+      {#if tab?.result && !tab.error && tab.result.tables.length > 1}
+        <select value={resultIndex} onchange={(e) => { copied = false; update(tab.id, { resultIndex: Number((e.currentTarget as HTMLSelectElement).value) }) }} aria-label="Result table">
           {#each tab.result.tables as _, i (i)}<option value={i}>Result {i + 1} of {tab.result.tables.length}</option>{/each}
         </select>
       {/if}
-      {#if result}
+      {#if result && !tab?.error}
         <span class="muted">
           {result.totalRows.toLocaleString()} row{result.totalRows === 1 ? '' : 's'}{result.truncated ? ` (first ${result.rows.length.toLocaleString()} shown)` : ''} · {tab?.result?.durationMs.toLocaleString()} ms
         </span>
-        <button class="cmd" onclick={copyResult} title="Copy the result as tab-separated text"><Icon name="copy" size={14} /> {copied ? 'Copied' : 'Copy'}</button>
+        <button class="cmd" onclick={copyResult} title={result.truncated ? `Copy the first ${result.rows.length.toLocaleString()} rows as tab-separated text` : 'Copy the result as tab-separated text'}><Icon name="copy" size={14} /> {copied ? 'Copied' : result.truncated ? `Copy first ${result.rows.length.toLocaleString()}` : 'Copy'}</button>
       {/if}
+      {#if tab?.cancelled && tab.result && !tab.error}<span class="muted">Last run cancelled; showing the previous result.</span>{/if}
+      {#if stale && !tab?.running}<span class="muted">{tab?.ranWithoutData && hasData ? 'Ran before data loaded; run again for current values.' : 'Query changed since this result.'}</span>{/if}
     </header>
     <div class="grid">
       {#if tab?.error}
@@ -275,14 +321,15 @@
       {:else}
         <table>
           <thead>
-            <tr>{#each result.columns as c, i (i)}<th class:num={c.numeric} title={`${c.name} · ${c.dataType}${c.formatString ? ` · ${c.formatString}` : ''}`}>{c.name}</th>{/each}</tr>
+            <tr>{#each result.columns as c, i (i)}<th scope="col" class:num={c.numeric} title={`${c.name} · ${c.dataType}${c.formatString ? ` · ${c.formatString}` : ''}`}>{c.name}</th>{/each}</tr>
           </thead>
           <tbody>
             {#each result.rows as row, r (r)}
-              <tr>{#each row as cell, i (i)}<td class:num={result.columns[i]?.numeric} class:blank={cell.isBlank} title={cell.isBlank ? undefined : cell.text}>{cell.isBlank ? '' : formatCellValue(cell.text, result.columns[i]?.formatString, result.columns[i]?.numeric)}</td>{/each}</tr>
+              <tr>{#each row as cell, i (i)}<td class:num={result.columns[i]?.numeric} class:blank={cell.isBlank} title={cell.isBlank ? undefined : cell.text}>{cell.isBlank ? '' : daxCellDisplay(cell.text, result.columns[i]?.formatString, result.columns[i]?.numeric)}</td>{/each}</tr>
             {/each}
           </tbody>
         </table>
+        {#if result.rows.length === 0}<p class="empty-hint">The query returned 0 rows.</p>{/if}
       {/if}
     </div>
   </section>
@@ -290,7 +337,7 @@
   <nav class="query-tabs" aria-label="Queries">
     {#each tabs as t (t.id)}
       <span class="qtab" class:active={t.id === tab?.id}>
-        <button class="qname" onclick={() => (active = t.id)}>
+        <button class="qname" onclick={(e) => { copied = false; active = t.id; (e.currentTarget as HTMLElement).scrollIntoView({ block: 'nearest', inline: 'nearest' }) }}>
           {#if t.running}<span class="spinner" aria-hidden="true" title="Running"></span>
           {:else if t.error}<span class="state error" title="Error"><Icon name="error" size={12} /></span>
           {:else if t.cancelled}<span class="state" title="Cancelled"><Icon name="stop" size={12} /></span>
@@ -507,8 +554,14 @@
     display: flex;
     flex: none;
     height: var(--pagetabs-height);
+    overflow-x: auto;
+    overflow-y: hidden;
     border-top: 1px solid var(--color-border);
     background: var(--color-pagetabs);
+  }
+
+  .qtab {
+    flex: none;
   }
 
   .qtab {
@@ -563,9 +616,13 @@
   }
 
   .qadd {
+    position: sticky;
+    right: 0;
+    flex: none;
     width: 40px;
     height: 100%;
     margin: 0;
+    background: var(--color-pagetabs);
   }
 
   .qclose:hover,

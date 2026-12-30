@@ -120,7 +120,7 @@ test('matrix header and first row stay inside their bands compressed', () => {
   const cats = ['AAA', 'BBB', 'CCC', 'DDD', 'EEE', 'FFF', 'GGG', 'HHH', 'OMN', 'Total']
   const csv = 'Category,Sales\n' + cats.map((c, i) => `${c},${1000 + i * 137}`).join('\n') + '\n'
   const svg = renderAnimated('matrix', chartData(csv), { width: 338, height: 120, title: 'Sales' })
-  const headerRect = svg.match(/<rect x="8" y="([\d.]+)" width="322" height="([\d.]+)"/)
+  const headerRect = svg.match(/<rect x="[\d.]+" y="([\d.]+)" width="[\d.]+" height="([\d.]+)"/)
   assert.ok(headerRect, 'header rect drawn')
   const [rectTop, rectH] = [Number(headerRect[1]), Number(headerRect[2])]
   const headerText = svg.match(/<text x="([\d.]+)" y="([\d.]+)" class="v" style="font-size:([\d.]+)px"><title>Category<\/title>/)

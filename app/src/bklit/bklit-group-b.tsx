@@ -7,7 +7,6 @@ import { compactValue } from "../lib/displayValue";
 import { bottomLegendCols, bottomLegendLayout, legendRowLayout, squareLegendLayout } from "../lib/chartLayout";
 import { PieChart } from "./bklit-src/charts/pie-chart";
 import { PieSlice } from "./bklit-src/charts/pie-slice";
-import { PieCenter } from "./bklit-src/charts/pie-center";
 import { RingChart } from "./bklit-src/charts/ring-chart";
 import { Ring } from "./bklit-src/charts/ring";
 import { RingCenter } from "./bklit-src/charts/ring-center";
@@ -225,7 +224,7 @@ function SideLegend({ items, progress, hoveredIndex, onHoverChange, format, layo
             <LegendMarker className={micro ? "h-2 w-2 shrink-0" : "h-2.5 w-2.5 shrink-0"} />
             <LegendLabel className={micro ? "min-w-0 flex-1 truncate text-[10px] font-medium leading-3" : dense ? "min-w-0 flex-1 truncate text-[11px] font-medium leading-4" : "min-w-0 flex-1 truncate text-xs font-medium"} />
             <LegendValue className={micro ? "shrink-0 text-[9px] tabular-nums leading-3" : dense ? "shrink-0 text-[10px] tabular-nums leading-4" : "shrink-0 text-[11px] tabular-nums"} formatValue={format ?? compact} showPercentage
-              formatPercentage={(pct: number) => `${pct.toFixed(1)}%`} />
+              formatPercentage={(pct: number) => pct !== 0 && Math.abs(pct) < 0.05 ? `${pct < 0 ? "-" : ""}<0.1%` : `${pct.toFixed(1)}%`} />
           </div>
         ) : (
           /* Side legend is narrow by design: label on its own line,
@@ -237,7 +236,7 @@ function SideLegend({ items, progress, hoveredIndex, onHoverChange, format, layo
             </div>
             <div style={{ paddingLeft: 16 }}>
               <LegendValue className="shrink-0 text-[11px] tabular-nums" formatValue={format ?? compact} showPercentage
-                formatPercentage={(pct: number) => `${pct.toFixed(1)}%`} />
+                formatPercentage={(pct: number) => pct !== 0 && Math.abs(pct) < 0.05 ? `${pct < 0 ? "-" : ""}<0.1%` : `${pct.toFixed(1)}%`} />
             </div>
           </div>
         )}
@@ -278,25 +277,38 @@ function PieSelection({ selected }: { selected: number[] }) {
 
 function Pie({ d, design }: { d: Data; design: string }) {
   const [hover, setHover] = useState<number | null>(null);
-  /* Real data: every category (no top-6 / Other fold). Slices need a
-   * positive value; non-positive categories cannot be drawn as a share. */
+  /* Real data: every category (no top-6 / Other fold). Negative and
+   * zero categories used to vanish from slice AND legend while the
+   * SVG fallback drew them (by magnitude, signed legend) — editor
+   * and viewer disagreed on the category list. Geometry uses the
+   * magnitude like the fallback; legend/centre keep the signed raw
+   * value, and a zero category keeps its legend row with no slice. */
   const realRows: [string, number, number?][] | null = d.realData && d.rows?.length
-    ? d.rows.map((r) => [r.label, r.values[0] ?? 0, r.sourceIndex] as [string, number, number?]).filter((r) => r[1] > 0)
+    ? d.rows.map((r) => [r.label, r.values[0] ?? 0, r.sourceIndex] as [string, number, number?])
     : null;
-  // Largest first, exactly like hoverPoints/renderAnimated share
-  // order: unsorted island slices made an angle click cross-filter
-  // whichever category owned that angle in sorted order.
-  const rows = realRows ? [...realRows].sort((a, b) => b[1] - a[1]) : topN(d.cats, 6);
-  const total = rows.reduce((a, r) => a + r[1], 0) || 1;
+  // Largest magnitude first, exactly like hoverPoints/renderAnimated
+  // share order: unsorted island slices made an angle click
+  // cross-filter whichever category owned that angle in sorted order.
+  const rows = realRows
+    ? [...realRows].sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))
+    : topN(d.cats, 6);
+  const magTotal = rows.reduce((a, r) => a + Math.abs(r[1]), 0);
+  const signedTotal = rows.reduce((a, r) => a + r[1], 0);
   const data = rows.map(([label, value, sourceIndex], i) => ({
-    label, value, sourceIndex, color: label === "Other" && !realRows ? "#94a3b8" : colCycle(i),
+    label: label.trim() || "(Blank)",
+    value: Math.abs(value),
+    rawValue: value,
+    sourceIndex,
+    color: label === "Other" && !realRows ? "#94a3b8" : colCycle(i),
   }));
-  /* Selection indices address the full category list; in real mode the
-   * slice list drops non-positive rows, so remap by label. */
+  /* Selection indices address the full category list; remap by
+   * sourceIndex (duplicate labels selected the first namesake). */
   const selSlices = (d.selectedIndices ?? [])
     .map((idx) => {
+      const bySource = data.findIndex((x) => x.sourceIndex === idx);
+      if (bySource >= 0) return bySource;
       const label = d.realData && d.rows?.length ? d.rows[idx]?.label : d.cats[idx]?.[0];
-      return data.findIndex((x) => x.label === label);
+      return data.findIndex((x) => x.label === (label?.trim() || "(Blank)"));
     })
     .filter((i) => i >= 0);
   const patterns = ["diagonal-up", "grid-dotted", "horizontal", "diagonal-down", "vertical", "grid"];
@@ -305,12 +317,18 @@ function Pie({ d, design }: { d: Data; design: string }) {
     return full.length > 9 ? (full.startsWith("$") ? "$" : "") + compact(v) : full;
   };
   const showLegend = Boolean(realRows) || design === "Labels";
-  /* Legend share divides by the engine grand total like the centre
-   * (distinct-count slices sum past it; shares summed past 100%). */
-  const shareTotal = realRows ? d.totals?.[0] ?? total : total;
+  /* Legend share: signed value over the drawn magnitude total; the
+   * engine grand total only when positive with no negative slice
+   * (distinct-count). A negative/tiny grand total divided shares to
+   * thousands of percent. */
+  const grand = realRows ? d.totals?.[0] : null;
+  const shareTotal = grand != null && grand > 0 && !rows.some((r) => r[1] < 0)
+    ? grand
+    : magTotal;
   const legend = showLegend
     ? (layout: LegendLayout) => (
-        <SideLegend layout={layout} items={data.map((x) => ({ ...x, maxValue: shareTotal }))}
+        <SideLegend layout={layout}
+          items={data.map((x) => ({ ...x, value: x.rawValue, maxValue: shareTotal }))}
           hoveredIndex={hover} onHoverChange={setHover} format={fmt} />
       )
     : undefined;
@@ -320,10 +338,29 @@ function Pie({ d, design }: { d: Data; design: string }) {
    * design gets the centre hole + counting centre; the solid pie
    * reads its slices from the legend labels beside it. */
   const hole = design === "Donut" ? 0.30 : 0;
+  /* Centre: signed total at rest (engine grand total when known),
+   * signed slice on hover — geometry values are magnitudes, so the
+   * raw value is mapped back here. */
+  const centreRest = realRows ? grand ?? signedTotal : signedTotal;
+  const centreValue = hover !== null && data[hover] ? data[hover].rawValue : centreRest;
+  const centreLabel = hover !== null && data[hover] ? data[hover].label : d.series?.[0] || "Total";
+  // A single slice / tiny slices: padAngle notched the full ring and
+  // ate slices under ~0.2% whole.
+  const drawn = data.filter((x) => x.value > 0).length;
+  const minShare = magTotal > 0 ? Math.min(...data.filter((x) => x.value > 0).map((x) => x.value / magTotal), 1) : 1;
+  const pad = drawn <= 1 ? 0 : design === "Exploded" ? 0.045 : Math.min(0.012, minShare * Math.PI);
   return (
     <SquareLegend legend={legend} legendCount={data.length} legendLabels={data.map((x) => x.label)} onMouseLeave={() => setHover(null)}>
       {(size) => (
         <div style={{ position: "relative", width: size, height: size, ...(design === "Glow" ? { filter: "drop-shadow(0 0 14px color-mix(in oklch, var(--chart-1) 55%, transparent))" } : {}) }}>
+          {magTotal <= 0 ? (
+            /* All zero/blank: equal coloured slices fabricated shares;
+               one grey ring/pie with the centre total, like the SVG. */
+            <svg width={size} height={size} role="img" aria-label={`${d.series?.[0] || "Total"}: ${fmt(0)}`}>
+              <circle cx={size / 2} cy={size / 2} r={size / 2 - 10} fill={hole > 0 ? "none" : "#d4d4d8"}
+                stroke="#d4d4d8" strokeWidth={hole > 0 ? Math.max(10, size * (0.5 - hole)) : 0} />
+            </svg>
+          ) : (
           <PieChart
             data={data as any}
             size={size}
@@ -334,8 +371,8 @@ function Pie({ d, design }: { d: Data; design: string }) {
             innerRadius={hole > 0 ? Math.max(size * hole, Math.min(38, size * 0.38)) : 0}
             /* Exploded: upstream has no static explode offset; a wide padAngle
                + corner radius separates every slice, hover translate pops it. */
-            padAngle={design === "Exploded" ? 0.045 : 0.012}
-            cornerRadius={design === "Exploded" ? 6 : 4}
+            padAngle={pad}
+            cornerRadius={drawn <= 1 ? 0 : design === "Exploded" ? 6 : 4}
             hoverOffset={design === "Exploded" ? 14 : 9}
             hoveredIndex={hover}
             onHoverChange={setHover}
@@ -354,14 +391,20 @@ function Pie({ d, design }: { d: Data; design: string }) {
                 {...(design === "Pattern" ? { fill: `url(#gb-pie-${d.__uid ?? 0}-${i})` } : {})}
               />
             ))}
-            {hole > 0 ? (
-              <PieCenter defaultLabel={d.series?.[0] || "Total"} prefix=""
-                totalValue={realRows ? d.totals?.[0] ?? undefined : undefined} formatOptions={{ notation: "compact", maximumFractionDigits: 1 } as any}
-                valueClassName="font-bold tabular-nums leading-none text-[clamp(0.7rem,20cqw,1.6rem)]"
-                labelClassName="max-w-full truncate leading-tight text-[clamp(0.55rem,8cqw,0.75rem)]" />
-            ) : null}
             {selSlices.length ? <PieSelection selected={selSlices} /> : null}
           </PieChart>
+          )}
+          {hole > 0 ? (
+            <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", pointerEvents: "none" }}>
+              <div style={{ display: "flex", flexDirection: "column", alignItems: "center", textAlign: "center", maxWidth: Math.max(40, size * hole * 2 - 12) }}>
+                <ChartStatFlow value={centreValue} label={centreLabel}
+                  formatValue={d.formatValue ? fmt : undefined}
+                  formatOptions={{ notation: "compact", maximumFractionDigits: 1 } as any}
+                  valueClassName="font-bold tabular-nums leading-none text-[clamp(0.7rem,20cqw,1.6rem)]"
+                  labelClassName="max-w-full truncate leading-tight text-[clamp(0.55rem,8cqw,0.75rem)]" />
+              </div>
+            </div>
+          ) : null}
         </div>
       )}
     </SquareLegend>

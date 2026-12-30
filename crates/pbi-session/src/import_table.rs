@@ -133,28 +133,98 @@ fn read_xlsx(
     })
 }
 
-/// Delimiter of a CSV whose first record uses `;`, tab or `|` more than
-/// commas (Indonesian/European Excel writes `;`). Only used when the
-/// caller left the comma default.
+/// Delimiter of a CSV whose records use `;`, tab or `|` more than commas
+/// (Indonesian/European Excel writes `;`). Only used when the caller left
+/// the comma default. The first lines are scanned together: a title row
+/// (`Sales report 2026`) above a `;`-delimited header used to make the
+/// whole file import as one column. A candidate must appear on at least
+/// two lines (or be the only delimiter present) so one stray `;` in a
+/// comma file's text cell cannot win.
 fn detect_delimiter(text: &str) -> u8 {
-    let first = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
-    let mut counts = [(b',', 0usize), (b';', 0), (b'\t', 0), (b'|', 0)];
-    let mut quoted = false;
-    for b in first.bytes() {
-        if b == b'"' {
-            quoted = !quoted;
-        } else if !quoted {
-            for (d, n) in &mut counts {
-                if b == *d {
-                    *n += 1;
+    let candidates = *b",;\t|";
+    // Per candidate: (lines containing it, total occurrences).
+    let mut stats = [(0usize, 0usize); 4];
+    for line in text.lines().filter(|l| !l.trim().is_empty()).take(10) {
+        let mut counts = [0usize; 4];
+        let mut quoted = false;
+        for b in line.bytes() {
+            if b == b'"' {
+                quoted = !quoted;
+            } else if !quoted {
+                for (i, d) in candidates.iter().enumerate() {
+                    if b == *d {
+                        counts[i] += 1;
+                    }
                 }
             }
         }
+        for (i, n) in counts.iter().enumerate() {
+            if *n > 0 {
+                stats[i].0 += 1;
+                stats[i].1 += n;
+            }
+        }
     }
-    counts
-        .into_iter()
-        .max_by_key(|(_, n)| *n)
-        .map_or(b',', |(d, n)| if n == 0 { b',' } else { d })
+    let best = (0..candidates.len())
+        .filter(|&i| stats[i].1 > 0)
+        .max_by_key(|&i| (stats[i].0, stats[i].1));
+    match best {
+        Some(i) if stats[i].0 >= 2 || stats.iter().filter(|s| s.1 > 0).count() == 1 => {
+            candidates[i]
+        }
+        _ => b',',
+    }
+}
+
+/// The `csv` reader skips empty lines outright, so an interior blank row
+/// vanished and the imported row count changed silently. Rewrite each
+/// interior empty line (outside a quoted field) as a quoted empty field,
+/// which the reader returns as a one-field blank record that `finish`
+/// pads to the table width. Leading/trailing blank lines stay as they
+/// are (skipped / trimmed).
+fn preserve_blank_rows(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut in_quotes = false;
+    let mut seen_content = false;
+    let mut i = 0;
+    while i < bytes.len() {
+        let at_line_start = i == 0 || bytes[i - 1] == b'\n';
+        if at_line_start && !in_quotes && seen_content {
+            // An empty line: `\n` or `\r\n` right at the line start.
+            let nl = if bytes[i] == b'\n' {
+                Some(i)
+            } else if bytes[i] == b'\r' && bytes.get(i + 1) == Some(&b'\n') {
+                Some(i + 1)
+            } else {
+                None
+            };
+            if let Some(nl) = nl
+                && text[nl + 1..].chars().any(|c| !c.is_whitespace())
+            {
+                out.push_str("\"\"\n");
+                i = nl + 1;
+                continue;
+            }
+        }
+        let b = bytes[i];
+        if b == b'"' {
+            if in_quotes && bytes.get(i + 1) == Some(&b'"') {
+                out.push_str("\"\"");
+                i += 2;
+                continue;
+            }
+            in_quotes = !in_quotes;
+        }
+        if !b.is_ascii_whitespace() {
+            seen_content = true;
+        }
+        // Push the whole UTF-8 char, not one byte of it.
+        let ch_len = text[i..].chars().next().map_or(1, char::len_utf8);
+        out.push_str(&text[i..i + ch_len]);
+        i += ch_len;
+    }
+    out
 }
 
 fn parse_csv_text(text: &str, options: &CsvOptions) -> Result<ImportedTable, String> {
@@ -171,6 +241,7 @@ fn parse_csv_text(text: &str, options: &CsvOptions) -> Result<ImportedTable, Str
                 )
             })?
     };
+    let text = preserve_blank_rows(text);
     let mut reader = csv::ReaderBuilder::new()
         .delimiter(delimiter)
         .has_headers(false)
@@ -179,7 +250,13 @@ fn parse_csv_text(text: &str, options: &CsvOptions) -> Result<ImportedTable, Str
     let mut records: Vec<Vec<String>> = Vec::new();
     for record in reader.records() {
         let record = record.map_err(|e| format!("invalid CSV: {e}"))?;
-        if record.len() == 1 && record.get(0).is_some_and(|f| f.trim().is_empty()) {
+        // Leading blank lines are not a header; interior blank rows are
+        // data (dropping them silently changed the imported row count),
+        // and trailing ones are trimmed by `finish`.
+        if records.is_empty()
+            && record.len() == 1
+            && record.get(0).is_some_and(|f| f.trim().is_empty())
+        {
             continue;
         }
         records.push(record.iter().map(str::to_owned).collect());
@@ -285,6 +362,25 @@ mod tests {
         assert_eq!(table.columns, ["Store", "Sales", "Sales 2", "Column4"]);
         assert_eq!(table.rows.len(), 2);
         assert_eq!(table.rows[0][1].as_deref(), Some("10"));
+    }
+
+    #[test]
+    fn csv_title_row_and_interior_blank_row() {
+        // A title row above a `;` header: delimiter detection must look
+        // past the first line instead of importing one column.
+        let table = parse_csv_text(
+            "Sales report 2026\nStore;Sales\nA;10\n\nB;20\n",
+            &CsvOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(table.columns, ["Sales report 2026", "Column2"]);
+        // Header is the title row here, so the `;` header is data row 1;
+        // the interior blank row is kept, not silently dropped.
+        assert_eq!(table.rows.len(), 4);
+        assert!(table.rows[2].iter().all(Option::is_none));
+        let table = parse_csv_text("Store;Sales\nA;10\nB;20\n", &CsvOptions::default()).unwrap();
+        assert_eq!(table.columns, ["Store", "Sales"]);
+        assert_eq!(table.rows.len(), 2);
     }
 
     #[test]

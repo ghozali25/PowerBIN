@@ -170,14 +170,16 @@ test('pane is a shadcn multi-select dropdown with all four modes', () => {
   assert.doesNotMatch(pane, /filterCardValues/)
 })
 
-test('view mode renders the Filters pane and authoring keeps its own', () => {
+test('view mode has no Filters pane, authoring keeps its own', () => {
   const app = src('../src/App.svelte')
   assert.match(app, /canFilterEdit = \$derived\(backend\.hasBackend && localModel && doc !== null\)/)
-  assert.match(app, /\{#if doc && viewMode && activeView === 'report'\}/)
-  // Both surfaces pass the wider gate and a document-scoped draft key.
-  assert.equal((app.match(/\{canFilterEdit\}/g) ?? []).length, 2)
-  assert.equal((app.match(/docKey=\{/g) ?? []).length, 2)
+  // King r25: view mode filters only through slicer visuals.
+  assert.ok(!app.includes('{#if doc && viewMode'), 'no view-mode Filters pane')
+  // The editor surface passes the wider gate and a document key.
+  assert.equal((app.match(/\{canFilterEdit\}/g) ?? []).length, 1)
+  assert.equal((app.match(/docKey=\{/g) ?? []).length, 1)
   // Handler captures the document before awaiting, so a late completion
   // cannot repaint/status into the document opened meanwhile.
   assert.match(app, /if \(docId !== doc\?\.summary\.docId\) return/)
 })
+

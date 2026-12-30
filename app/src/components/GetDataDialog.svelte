@@ -6,7 +6,7 @@
   import { cleanFileName } from '../lib/format'
   import { sanitizeMessage } from '../lib/errors'
   import { isWeb } from '../lib/web'
-  import { isSpreadsheetUrl, previewRows, spreadsheetDownloadUrl } from '../lib/getData'
+  import { isCsvDownloadUrl, isSpreadsheetUrl, previewRows, spreadsheetDownloadUrl, tableNameFromUrl } from '../lib/getData'
   import { ops, type EnterDataOut, type WorkbookItemOut } from '../lib/ops'
 
   // Home → Get data / Excel workbook: import an .xlsx sheet, a CSV file,
@@ -40,7 +40,15 @@
   let useHeaders = $state(true)
   let url = $state('')
   let busy = $state(false)
+  /** Inspecting a workbook (Load must not read "Importing…" yet). */
+  let inspecting = $state(false)
   let error = $state<string | null>(null)
+
+  /** Closing mid-import used to let onimported fire into a closed dialog. */
+  function close() {
+    if (!busy) onclose()
+  }
+  const urlInvalid = $derived(url.trim() !== '' && !isSpreadsheetUrl(url))
 
   const isXlsx = $derived(/\.xlsx$/i.test(path))
   const selectedItem = $derived(items.find((i) => i.item === item) ?? null)
@@ -60,6 +68,9 @@
         { name: 'CSV / text', extensions: ['csv', 'tsv', 'txt'] },
       ])
       if (!picked) return
+      // A typed name survives sheet changes, not a different file: the
+      // old file's name was silently imported for the new one.
+      if (picked !== path) nameEdited = false
       path = picked
       items = []
       item = ''
@@ -67,14 +78,21 @@
       if (!nameEdited) tableName = nameFrom(picked)
       if (/\.xlsx$/i.test(picked)) {
         busy = true
+        inspecting = true
         const result = await ops.dataInspectXlsx({ path: picked })
         busy = false
+        inspecting = false
         if (!result.ok) {
           error = sanitizeMessage(result.error)
           inspectFailed = true
           return
         }
         items = result.value.items
+        if (items.length === 0) {
+          error = 'That workbook has no readable sheets or tables.'
+          inspectFailed = true
+          return
+        }
         const first = items.find((i) => !i.hidden) ?? items[0]
         if (first) {
           item = first.item
@@ -83,6 +101,7 @@
       }
     } catch (e) {
       busy = false
+      inspecting = false
       error = `Open dialog failed: ${String(e)}`
     }
   }
@@ -123,6 +142,10 @@
       error = 'Paste a Google Sheets, Drive file or Excel online share link (https), or a direct .csv/.xlsx link. A Drive folder link cannot be imported.'
       return
     }
+    if (!isWeb && !isCsvDownloadUrl(url)) {
+      error = 'On desktop only a Google Sheets link or a direct .csv/.tsv link can be imported by link. Download the workbook and use the File tab.'
+      return
+    }
     busy = true
     error = null
     try {
@@ -135,13 +158,17 @@
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ url: target }),
         })
-        const payload = (await response.json()) as
+        const payload = (await response.json().catch(() => null)) as
           | { status: 'ok'; data: { path: string; kind: string } }
           | { status: 'error'; error: { message: string } }
+          | null
+        if (!payload) throw new Error(`Download failed (${response.status}). Check the link is shared as anyone with the link.`)
         if (payload.status !== 'ok') throw new Error(payload.error.message)
+        if (payload.data.kind !== 'xlsx' && payload.data.kind !== 'csv')
+          throw new Error('That link did not return spreadsheet data.')
         const result = await ops.dataImportTable({
           docId,
-          name: urlTableName.trim() || 'Spreadsheet',
+          name: urlTableName.trim() || tableNameFromUrl(url),
           path: payload.data.path,
           kind: payload.data.kind,
           useHeaders,
@@ -157,7 +184,7 @@
       if (/^\s*</.test(text)) throw new Error('That link returned a web page, not spreadsheet data. Share it as anyone with the link, or download the file and use the File tab.')
       const result = await ops.dataImportTable({
         docId,
-        name: urlTableName.trim() || 'Spreadsheet',
+        name: urlTableName.trim() || tableNameFromUrl(url),
         csvText: text,
         useHeaders,
         csv: { delimiter: null, hasHeader: useHeaders, encoding: null },
@@ -172,10 +199,10 @@
   }
 </script>
 
-<Modal title="Get data" width={640} {onclose}>
+<Modal title="Get data" width={640} onclose={close}>
   <div class="tabs" role="tablist" aria-label="Data source">
-    <button role="tab" aria-selected={tab === 'file'} class:active={tab === 'file'} onclick={() => (tab = 'file')}>Excel / CSV file</button>
-    <button role="tab" aria-selected={tab === 'url'} class:active={tab === 'url'} onclick={() => (tab = 'url')}>Google Sheets / Excel online link</button>
+    <button role="tab" aria-selected={tab === 'file'} class:active={tab === 'file'} disabled={busy} onclick={() => { tab = 'file'; error = null }}>Excel / CSV file</button>
+    <button role="tab" aria-selected={tab === 'url'} class:active={tab === 'url'} disabled={busy} onclick={() => { tab = 'url'; error = null }}>Google Sheets / Excel online link</button>
   </div>
 
   {#if tab === 'file'}
@@ -189,16 +216,20 @@
         <label class="label" for="getdata-sheet">Sheet / table</label>
         <select id="getdata-sheet" value={item} onchange={(e) => pickItem((e.currentTarget as HTMLSelectElement).value)}>
           {#each items as entry (entry.item)}
-            <option value={entry.item}>{entry.name}{entry.kind === 'table' ? ' (table)' : ''}{entry.hidden ? ' (hidden)' : ''}{previewRows(entry, useHeaders) != null ? ` — ${previewRows(entry, useHeaders)} rows` : ''}</option>
+            <option value={entry.item}>{entry.name}{entry.kind === 'table' ? ' (table)' : ''}{entry.hidden ? ' (hidden)' : ''}{entry.columnNames.length > 0 && previewRows(entry, useHeaders) != null ? ` — ${previewRows(entry, useHeaders)} rows` : ''}</option>
           {/each}
         </select>
+        {#if selectedItem?.hidden}
+          <span class="label"></span>
+          <span class="columns">This sheet is hidden in the workbook.</span>
+        {/if}
         {#if selectedItem && selectedItem.columnNames.length > 0}
           <span class="label">Columns</span>
-          <span class="columns">{selectedItem.columnNames.join(', ')}</span>
+          <span class="columns">{useHeaders || selectedItem.kind === 'table' ? selectedItem.columnNames.join(', ') : selectedItem.columnNames.map((_, i) => `Column${i + 1}`).join(', ') + ' (first row loads as data)'}</span>
         {/if}
       {/if}
       <label class="label" for="getdata-name">Table name</label>
-      <input id="getdata-name" bind:value={tableName} oninput={() => (nameEdited = true)} placeholder="Table" />
+      <input id="getdata-name" bind:value={tableName} oninput={() => (nameEdited = true)} placeholder="Table" onkeydown={(e) => e.key === 'Enter' && void importFile()} />
       <span class="label">Header</span>
       <label class="check"><input type="checkbox" bind:checked={useHeaders} /> First row holds column names</label>
     </div>
@@ -206,12 +237,13 @@
   {:else}
     <div class="form">
       <label class="label" for="getdata-url">Link</label>
-      <input id="getdata-url" bind:value={url} placeholder="https://docs.google.com/spreadsheets/d/… or Excel online share link" />
+      <input id="getdata-url" bind:value={url} placeholder="https://docs.google.com/spreadsheets/d/… or Excel online share link" oninput={() => (error = null)} onkeydown={(e) => e.key === 'Enter' && void importUrl()} />
       <label class="label" for="getdata-url-name">Table name</label>
-      <input id="getdata-url-name" bind:value={urlTableName} placeholder="Spreadsheet" />
+      <input id="getdata-url-name" bind:value={urlTableName} placeholder="Spreadsheet" onkeydown={(e) => e.key === 'Enter' && void importUrl()} />
       <span class="label">Header</span>
       <label class="check"><input type="checkbox" bind:checked={useHeaders} /> First row holds column names</label>
     </div>
+    {#if urlInvalid}<p class="error" role="alert">Paste a Google Sheets, Drive file or Excel online share link (https), or a direct .csv/.xlsx link. A folder link cannot be imported.</p>{/if}
     <p class="muted note">The sheet must be shared as anyone with the link. Google Sheets imports the first sheet (or the sheet in the link); Excel online imports the first sheet. The rows are stored in this document.</p>
   {/if}
 
@@ -219,11 +251,11 @@
     <p class="error" role="alert">{error}</p>
   {/if}
   {#snippet footer()}
-    <button onclick={onclose}>Cancel</button>
+    <button onclick={close} disabled={busy}>Cancel</button>
     {#if tab === 'file'}
-      <button class="primary" onclick={importFile} disabled={!path || busy || inspectFailed}>{busy ? 'Importing…' : 'Load'}</button>
+      <button class="primary" onclick={importFile} disabled={!path || busy || inspectFailed}>{inspecting ? 'Inspecting…' : busy ? 'Importing…' : 'Load'}</button>
     {:else}
-      <button class="primary" onclick={importUrl} disabled={!url.trim() || busy}>{busy ? 'Importing…' : 'Load'}</button>
+      <button class="primary" onclick={importUrl} disabled={!url.trim() || busy || urlInvalid}>{busy ? 'Importing…' : 'Load'}</button>
     {/if}
   {/snippet}
 </Modal>

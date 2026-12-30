@@ -12,6 +12,7 @@
     checklistValues,
     draftError,
     draftFromEditor,
+    draftBaseKey,
     draftIsCurrent,
     draftIsUnchanged,
     draftPayload,
@@ -101,16 +102,16 @@
   const keyOf = (scope: FilterScopeName, f: FilterDto) => filterDraftKey(docKey, scope, f.name)
 
   /** Editor drafts, keyed by document+page+visual+scope+name and the
-   *  summary they were drafted against, so a draft cannot leak into a
+   *  editor state they were drafted against, so a draft cannot leak into a
    *  same-named card on another page/visual/document or survive an
    *  apply/undo that changed the card under it. */
   let drafts = $state<Record<string, { baseSummary: string; draft: FilterDraft }>>({})
   const draftOf = (scope: FilterScopeName, f: FilterDto): FilterDraft => {
     const stored = drafts[keyOf(scope, f)]
-    return draftIsCurrent(stored, f.summary) ? stored.draft : draftFromEditor(f.editor)
+    return draftIsCurrent(stored, draftBaseKey(f.editor)) ? stored.draft : draftFromEditor(f.editor)
   }
   const setDraft = (scope: FilterScopeName, f: FilterDto, draft: FilterDraft) => {
-    drafts = { ...drafts, [keyOf(scope, f)]: { baseSummary: f.summary, draft } }
+    drafts = { ...drafts, [keyOf(scope, f)]: { baseSummary: draftBaseKey(f.editor), draft } }
   }
   const patchDraft = (scope: FilterScopeName, f: FilterDto, patch: Partial<FilterDraft>) =>
     setDraft(scope, f, { ...draftOf(scope, f), ...patch })

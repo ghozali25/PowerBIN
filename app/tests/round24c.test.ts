@@ -75,9 +75,9 @@ test('dropdown intent survives Updating rerenders, explicit close wins', () => {
   assert.deepEqual([...dropdownIntentAfterClick(open, null, open)], [])
 })
 
-test('first click selects a chart, slicer controls act at once', () => {
+test('first click cross-filters a chart, slicer controls act at once', () => {
   const hit = (kind: string, visual = 'Sales') => ({ id: 'x', visual, kind: kind as never })
-  assert.equal(editorClickAction(true, null, hit('dataPoint')), 'select-only')
+  assert.equal(editorClickAction(true, null, hit('dataPoint')), 'interact')
   assert.equal(editorClickAction(true, 'Sales', hit('dataPoint')), 'interact')
   assert.equal(editorClickAction(true, null, hit('slicerItem', 'Year')), 'interact')
   assert.equal(editorClickAction(true, null, hit('button', 'Year')), 'interact')

@@ -114,12 +114,6 @@
             <p>{previewError}</p>
           </div>
         {:else if preview}
-          <div class="status-strip" role="status">
-            <span>{previewStatusText(preview)}</span>
-            {#if loading}
-              <span class="muted">Updating…</span>
-            {/if}
-          </div>
           {#if preview.error}
             {@const err = pqPreviewErrorText(preview.error, preview.loadedRows)}
             <div class="error-banner" role="alert">
@@ -199,6 +193,14 @@
               <code class="scalar-val">{preview.summary ?? ''}</code>
             </div>
           {/if}
+        {/if}
+        {#if preview}
+          <footer class="status-strip" role="status">
+            <span>{previewStatusText(preview)}</span>
+            {#if loading}
+              <span class="muted">Updating…</span>
+            {/if}
+          </footer>
         {/if}
       </div>
 
@@ -318,8 +320,10 @@
     padding: 4px 10px;
     font-size: 11.5px;
     color: var(--color-text-muted);
-    border-bottom: 1px solid var(--color-border);
+    border-top: 1px solid var(--color-border);
     background: var(--color-pane-strip);
+    flex: none;
+    margin-top: auto;
   }
   .grid-scroll {
     flex: 1;
@@ -408,6 +412,7 @@
     white-space: pre-wrap;
   }
   .record-view {
+    min-height: 0;
     margin: 0;
     padding: 8px 12px;
     overflow: auto;
@@ -428,6 +433,7 @@
     font-family: var(--font-mono);
   }
   .list-view {
+    min-height: 0;
     margin: 8px 12px;
     padding-left: 20px;
     overflow: auto;

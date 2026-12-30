@@ -22,12 +22,20 @@ export function pqPreviewErrorText(raw: string, loadedRows: boolean): { title: s
   return { title: 'This step could not be evaluated.', detail }
 }
 
-/** Converts an `m.preview` cell JSON value to a display string. */
+/** Converts an `m.preview` cell JSON value to a display string.
+ * Never throws: a circular/bigint cell used to crash the whole
+ * preview render, and NaN/Infinity read as data. */
 export function formatPreviewCell(value: unknown): string {
   if (value === null || value === undefined) return ''
   if (typeof value === 'boolean') return value ? 'TRUE' : 'FALSE'
-  if (typeof value === 'string' || typeof value === 'number') return String(value)
-  return JSON.stringify(value)
+  if (typeof value === 'number') return Number.isFinite(value) ? String(value) : ''
+  if (typeof value === 'string') return value
+  if (typeof value === 'bigint') return value.toString()
+  try {
+    return JSON.stringify(value) ?? ''
+  } catch {
+    return ''
+  }
 }
 
 function cellErrorKey(row: number, column: string): string {
@@ -54,37 +62,48 @@ export function shouldAutoPreview(language: string, code: string): boolean {
   return language === 'm' && code.trim().length > 0
 }
 
-/** Builds a compact footer/header summary for an evaluated M preview step. */
+/** Builds the compact footer summary for an evaluated M preview step.
+ * A truncated preview whose total is unknown must not state the shown
+ * count as the table's row count (the footer read "100 rows" for a
+ * 100-row cap), cell errors and the loaded-rows label apply to every
+ * result kind, and a stale total below the shown count is not shown. */
 export function previewStatusText(preview: MPreviewOut): string {
   const errCount = preview.cellErrors?.length ?? 0
   const errSuffix = errCount > 0 ? ` · ${errCount} cell ${errCount === 1 ? 'error' : 'errors'}` : ''
+  const loaded = preview.loadedRows ? 'Loaded rows · ' : ''
+  const cols = (n: number) => `${n} ${n === 1 ? 'col' : 'cols'}`
 
   switch (preview.resultKind) {
     case 'table': {
       const shown = preview.rows?.length ?? 0
-      const cols = preview.columns?.length ?? 0
+      const colCount = preview.columns?.length ?? 0
       const rowPart =
-        preview.truncated && preview.totalRows != null
-          ? `Showing ${shown} of ${preview.totalRows} rows × ${cols} cols`
-          : `${shown} ${shown === 1 ? 'row' : 'rows'} × ${cols} ${cols === 1 ? 'col' : 'cols'}`
-      return `${preview.loadedRows ? 'Loaded rows · ' : ''}${rowPart}${errSuffix}`
+        preview.truncated && preview.totalRows != null && preview.totalRows > shown
+          ? `Showing ${shown} of ${preview.totalRows} rows × ${cols(colCount)}`
+          : preview.truncated
+            ? `Showing first ${shown} rows × ${cols(colCount)}`
+            : `${shown} ${shown === 1 ? 'row' : 'rows'} × ${cols(colCount)}`
+      return `${loaded}${rowPart}${errSuffix}`
     }
     case 'list': {
       const count = preview.items?.length ?? 0
-      return `${count} ${count === 1 ? 'item' : 'items'}${preview.truncated ? ' (truncated)' : ''}`
+      const part = preview.truncated
+        ? `Showing first ${count} ${count === 1 ? 'item' : 'items'}`
+        : `${count} ${count === 1 ? 'item' : 'items'}`
+      return `${loaded}${part}${errSuffix}`
     }
     case 'record': {
       const count = preview.fields?.length ?? 0
-      return `${count} ${count === 1 ? 'field' : 'fields'}`
+      return `${loaded}${count} ${count === 1 ? 'field' : 'fields'}${errSuffix}`
     }
     case 'scalar':
-      return 'Scalar value'
+      return `${loaded}Scalar value${errSuffix}`
     case 'function':
-      return 'Function'
+      return `${loaded}Function${errSuffix}`
     case 'binary':
-      return 'Binary value'
+      return `${loaded}Binary value${errSuffix}`
     default:
-      return 'Value'
+      return `${loaded}Value${errSuffix}`
   }
 }
 

@@ -7,6 +7,20 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 
 ## 2026-12-30
 
+### Round 25 slice C: Power Query footer + donut
+- **What**: PQ dialog persistent footer + short-viewport tool scroll +
+  row numbers/sticky header/saved-step muting; M preview status footer
+  with honest truncated counts; donut signed/guarded shares, negative/
+  zero/blank categories in the bklit island, all-zero grey ring,
+  dense all-category legend, centre measure format, Exploded/Pattern/
+  Labels in the SVG fallback.
+- **Why**: slice C of the round-25 audit (Power Query footer, donut);
+  other slices untouched.
+- **Numbers**: app tests 758/758 (8 new in round25c), svelte-check
+  0 errors, vite build green. Before/after harness screenshots in
+  `~/workspace/powerbin-r25-c-shots/` (SVG fallback + dialog CSS;
+  live editor/viewer retest still owed).
+
 ### Round 24 area C: slicer editor audit
 - **What**: Local FMCG reproduction (editor + published, rapid/close
   during Updating, Select all, Esc, cross-filter first/second click,

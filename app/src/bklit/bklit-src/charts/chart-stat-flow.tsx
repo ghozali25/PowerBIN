@@ -99,6 +99,10 @@ export interface ChartStatFlowProps {
   valueClassName?: string;
   labelClassName?: string;
   icon?: ReactNode;
+  /** Measure format (currency/percent/format string): applied to the
+   * counted value per frame, so the centre reads like the legend
+   * ("$2.8M", "+25.0%") instead of a bare compact number. */
+  formatValue?: (value: number) => string;
 }
 
 /**
@@ -114,6 +118,7 @@ export function ChartStatFlow({
   valueClassName = "text-2xl font-bold",
   labelClassName = "text-xs",
   icon,
+  formatValue,
 }: ChartStatFlowProps) {
   /* Raw-value count, formatted per frame. NumberFlow digit-roll
      garbled the centre mid-transition (digits overlapping the hole)
@@ -146,8 +151,10 @@ export function ChartStatFlow({
     return () => cancelAnimationFrame(raf);
   }, [value]);
   const staticValue = useMemo(
-    () => formatStatValue(countedValue, formatOptions, prefix, suffix, value),
-    [countedValue, formatOptions, prefix, suffix, value]
+    () => formatValue
+      ? formatValue(countedValue)
+      : formatStatValue(countedValue, formatOptions, prefix, suffix, value),
+    [countedValue, formatOptions, prefix, suffix, value, formatValue]
   );
 
   return (

@@ -171,3 +171,48 @@ export function replaceAll(text: string, needle: string, replacement: string, ca
   }
   return { text: out + text.slice(last), count: matches.length }
 }
+
+/**
+ * One TSV field for Copy: a cell containing a tab, newline or quote is
+ * quoted (quotes doubled), as Excel expects on paste. Unquoted, one
+ * such cell silently shifted every following column and row.
+ */
+export function tsvField(text: string): string {
+  return /[\t\n\r"]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text
+}
+
+/** A DAX result as TSV (header + rows), safe to paste into a spreadsheet. */
+export function resultToTsv(
+  columns: readonly { name: string }[],
+  rows: readonly (readonly { text: string; isBlank: boolean }[])[],
+): string {
+  const head = columns.map((c) => tsvField(c.name)).join('\t')
+  const body = rows.map((r) => r.map((c) => tsvField(c.isBlank ? '' : c.text)).join('\t')).join('\n')
+  return body ? `${head}\n${body}` : head
+}
+
+/**
+ * Indents (`outdent: false`) or outdents the lines a selection touches,
+ * for Tab / Shift+Tab in the query editor. Tab used to replace a
+ * multiline selection with a single tab character, deleting the text.
+ * Returns the new text and the selection covering the touched lines.
+ */
+export function indentLines(
+  text: string,
+  selStart: number,
+  selEnd: number,
+  outdent: boolean,
+): { text: string; start: number; end: number } {
+  const start = text.lastIndexOf('\n', selStart - 1) + 1
+  const endBreak = text.indexOf('\n', Math.max(selStart, selEnd - 1))
+  const end = endBreak < 0 ? text.length : endBreak
+  const lines = text.slice(start, end).split('\n')
+  const changed = lines
+    .map((l) => (outdent ? l.replace(/^\t|^ {1,4}/, '') : l.trim() === '' ? l : `\t${l}`))
+    .join('\n')
+  return {
+    text: text.slice(0, start) + changed + text.slice(end),
+    start,
+    end: start + changed.length,
+  }
+}
