@@ -614,6 +614,10 @@ pub struct VisualDto {
     pub slicer_selection: Option<Vec<String>>,
     /// The saved selection is inverted ("select all" minus these values).
     pub slicer_selection_inverted: bool,
+    /// The slicer shows a "Select all" row
+    /// (`selection.selectAllCheckboxEnabled`), so the published viewer
+    /// offers the same row the editor popup does.
+    pub slicer_select_all: bool,
 }
 
 /// What a projected field refers to.
