@@ -46,6 +46,13 @@ export interface PieCenterProps {
    * slice's share of the total, and 100 at rest — a gauge-style readout.
    */
   valueDisplay?: "value" | "percent";
+  /**
+   * Engine grand total shown at rest instead of the slice sum
+   * (distinct-count measures: grouped slices sum past the total).
+   * Hover still counts to the slice value; slice geometry and
+   * legend shares keep the grouped sum they are drawn from.
+   */
+  totalValue?: number;
 }
 
 /**
@@ -68,6 +75,7 @@ export function PieCenter({
   prefix,
   suffix: suffixProp,
   valueDisplay = "value",
+  totalValue: totalOverride,
 }: PieCenterProps) {
   const { data, totalValue, innerRadius, geometryScrubbing } = usePieStable();
   const { hoveredIndex } = usePieHover();
@@ -77,7 +85,11 @@ export function PieCenter({
     effectiveHoveredIndex === null ? null : data[effectiveHoveredIndex];
   const percentMode = valueDisplay === "percent";
   const suffix = suffixProp ?? (percentMode ? "%" : undefined);
-  const rawValue = hoveredData ? hoveredData.value : totalValue;
+  const restValue =
+    !percentMode && totalOverride !== undefined && Number.isFinite(totalOverride)
+      ? totalOverride
+      : totalValue;
+  const rawValue = hoveredData ? hoveredData.value : restValue;
   const share = totalValue > 0 ? (rawValue / totalValue) * 100 : 0;
   const displayValue = percentMode ? Math.round(share) : rawValue;
   const displayLabel = hoveredData ? hoveredData.label : defaultLabel;
@@ -106,7 +118,7 @@ export function PieCenter({
           value: displayValue,
           label: displayLabel,
           isHovered: Boolean(hoveredData),
-          data: hoveredData ?? { label: defaultLabel, value: totalValue },
+          data: hoveredData ?? { label: defaultLabel, value: restValue },
         })}
       </div>
     );
