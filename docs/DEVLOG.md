@@ -7,6 +7,25 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 
 ## 2026-12-30
 
+### Round 24 area C: slicer editor audit
+- **What**: Local FMCG reproduction (editor + published, rapid/close
+  during Updating, Select all, Esc, cross-filter first/second click,
+  slicer↔bar conversion). Dropdown intent/reopen, first-click select
+  gate, Esc clear + autosave persist, and conversion wells already
+  held. Fixed: all-checked now comes only from an explicit inverted
+  selection, not the persisted `isInvertedSelectionMode` property
+  (`pbi-render` slicer draw + `pbi-ops` `slicer_click`), so editor and
+  viewer agree on All/nothing-checked and Select all toggles both
+  ways; published dropdown gains the Select all row
+  (`VisualDto.slicerSelectAll`, `canvas.setSlicer` invert) and an All
+  footer/summary; editor popup overlay z-index above selection chrome.
+- **Numbers**: round24c app tests 6/6; screenshots in
+  `powerbin-r24-c-shots/` beside the worktree.
+- **Open**: fidelity conversion still reloads views/diagram/security/
+  filters/lint per type change (conversion lag outside the animated
+  cache); converting a slicer to a chart drops its selection, so
+  converting back starts at All.
+
 ### Round 23 area A: conversion lag, Table/Matrix field, table measure, slicer editor
 - **What**: AnimatedVisual caches the last drawn payload by data
   identity (generation+fields+sort); style-only conversion redraws
