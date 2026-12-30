@@ -7,7 +7,7 @@ use arrow::array::Array;
 use arrow::record_batch::RecordBatch;
 use arrow::util::display::{ArrayFormatter, FormatOptions};
 use pbi_engine::PageRequest;
-use pbi_model::{ChangeEvent, Model, TableKind};
+use pbi_model::{ChangeEvent, Model, TableKind, names_eq};
 use pbi_session::{
     CsvOptions, CsvSource, DerivedColumn, Session, SessionLimits, WorkbookItemInfo,
     WorkbookItemKind, XlsxOptions, XlsxSource, inspect_xlsx, parse_imported_csv, read_import_file,
@@ -45,11 +45,26 @@ fn truncate(text: String, max: usize) -> String {
 }
 
 /// `Table[Column]` → (`Table`, `Column`), as DAX query results name columns.
-fn split_qualified(name: &str) -> Option<(&str, &str)> {
+/// DAX escapes are undone (`'O''Brien'[Amt]`, `Sales[Am]]ount]`): keeping them
+/// made the model lookup miss, so the column lost its type and format string.
+fn split_qualified(name: &str) -> Option<(String, String)> {
     let open = name.find('[')?;
     let column = name.get(open + 1..)?.strip_suffix(']')?;
     let table = name.get(..open)?.trim();
-    (!table.is_empty()).then_some((table.trim_matches('\''), column))
+    if table.is_empty() {
+        return None;
+    }
+    let table = table
+        .strip_prefix('\'')
+        .and_then(|t| t.strip_suffix('\''))
+        .map_or_else(|| table.to_owned(), |t| t.replace("''", "'"));
+    Some((table, column.replace("]]", "]")))
+}
+
+/// `[Measure]` → `Measure` (a measure column of a DAX query result).
+fn split_measure(name: &str) -> Option<String> {
+    let inner = name.strip_prefix('[')?.strip_suffix(']')?;
+    (!inner.is_empty()).then(|| inner.replace("]]", "]"))
 }
 
 /// Columns of `batch`: model columns (of `table`, or `Table[Column]`
@@ -67,7 +82,31 @@ pub(crate) fn result_columns(
             let column = match table {
                 Some(t) => model.column(t, f.name()),
                 None => split_qualified(f.name())
-                    .and_then(|(t, c)| model.table(t).and_then(|t| t.column(c))),
+                    .and_then(|(t, c)| model.table(&t).and_then(|t| t.column(&c))),
+            };
+            // A measure column (`[Margin %]`, `Orders[Margin %]`) carries the
+            // measure's format string: without it the DAX grid showed a
+            // percent measure as a raw decimal and dropped currency symbols.
+            let measure_format = if column.is_none() && table.is_none() {
+                let qualified = split_qualified(f.name());
+                let bare = split_measure(f.name());
+                model.tables.iter().find_map(|t| {
+                    if let Some((owner, _)) = &qualified
+                        && !names_eq(&t.name, owner)
+                    {
+                        return None;
+                    }
+                    let wanted = qualified
+                        .as_ref()
+                        .map(|(_, c)| c.as_str())
+                        .or(bare.as_deref())?;
+                    t.measures
+                        .iter()
+                        .find(|m| names_eq(&m.name, wanted))
+                        .and_then(|m| m.format_string.clone())
+                })
+            } else {
+                None
             };
             ResultColumnOut {
                 name: f.name().clone(),
@@ -75,7 +114,9 @@ pub(crate) fn result_columns(
                     || f.data_type().to_string(),
                     |c| c.data_type.as_str().to_owned(),
                 ),
-                format_string: column.and_then(|c| c.format_string.clone()),
+                format_string: column
+                    .and_then(|c| c.format_string.clone())
+                    .or(measure_format),
             }
         })
         .collect()
@@ -1016,5 +1057,62 @@ impl Command for DataRemoveDerivedColumn {
             .await?;
         entry.bump_generation();
         Ok(DerivedColumnOut::of(&info))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use arrow::array::{ArrayRef, Float64Array};
+    use arrow::datatypes::{DataType, Field, Schema};
+    use pbi_model::{Measure, Table};
+
+    use super::*;
+
+    fn batch(names: &[&str]) -> RecordBatch {
+        let fields: Vec<Field> = names
+            .iter()
+            .map(|n| Field::new(*n, DataType::Float64, true))
+            .collect();
+        let columns: Vec<ArrayRef> = names
+            .iter()
+            .map(|_| Arc::new(Float64Array::from(vec![0.5])) as ArrayRef)
+            .collect();
+        RecordBatch::try_new(Arc::new(Schema::new(fields)), columns)
+            .unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    #[test]
+    fn dax_result_columns_carry_measure_formats() {
+        let mut orders = Table::new("Orders");
+        let mut margin = Measure::new("Margin %", "0.5");
+        margin.format_string = Some("0.0%".into());
+        orders.measures.push(margin);
+        let mut obrien = Table::new("O'Brien");
+        let mut total = Measure::new("Total", "1");
+        total.format_string = Some("$#,0".into());
+        obrien.measures.push(total);
+        let model = Model {
+            tables: vec![orders, obrien],
+            ..Model::default()
+        };
+        let columns = result_columns(
+            &model,
+            None,
+            &batch(&[
+                "[Margin %]",
+                "Orders[Margin %]",
+                "'O''Brien'[Total]",
+                "[Other]",
+            ]),
+        );
+        let formats: Vec<Option<&str>> =
+            columns.iter().map(|c| c.format_string.as_deref()).collect();
+        assert_eq!(formats, [Some("0.0%"), Some("0.0%"), Some("$#,0"), None]);
+        assert_eq!(
+            split_qualified("Sales[Am]]ount]"),
+            Some(("Sales".into(), "Am]ount".into()))
+        );
     }
 }
