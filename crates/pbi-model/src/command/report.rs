@@ -11,7 +11,7 @@ use crate::query::FieldExpr;
 use crate::report::{Page, Visual, VisualInteraction};
 use crate::report_wells::{
     add_projection, change_visual_type, make_projection, move_projection, remove_projection,
-    resolve_field_in_document, summarized_field,
+    resolve_field_in_document, set_projection_field, summarized_field,
 };
 
 const MAX_PAGES: usize = 10_000;
@@ -475,14 +475,38 @@ pub struct MoveVisualField {
 
 impl Command for MoveVisualField {
     fn apply(&self, doc: &mut Document) -> Result<Applied, CommandError> {
-        edit_visual(doc, self.visual, self.label(), |_, _, v| {
+        edit_visual(doc, self.visual, self.label(), |d, _, v| {
+            // A plain column moved into a summarizing well (matrix
+            // Rows → Values, chart Category → Y) becomes its implicit
+            // measure, exactly as binding it there would; left plain
+            // it grouped the matrix by every distinct amount.
+            let target = self.to_role.clone().unwrap_or_else(|| self.role.clone());
+            let moved = v
+                .projections_for(&self.role)
+                .nth(self.index)
+                .map(|p| p.field.clone());
             move_projection(
                 v,
                 &self.role,
                 self.index,
                 self.to_role.as_deref(),
                 self.to_index,
-            )
+            )?;
+            let visual_type = v.visual_type.clone();
+            if target != self.role
+                && let Some(field) = moved
+                && let Some(p) = v
+                    .projections
+                    .iter_mut()
+                    .rev()
+                    .find(|p| p.role == target && p.field == field)
+            {
+                let summarized = summarized_field(d, &visual_type, &target, field);
+                if summarized != p.field {
+                    set_projection_field(p, summarized);
+                }
+            }
+            Ok(())
         })
     }
 
