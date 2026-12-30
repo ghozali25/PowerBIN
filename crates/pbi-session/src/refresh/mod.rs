@@ -1049,7 +1049,7 @@ mod tests {
             } => {
                 assert_eq!(
                     hint,
-                    "This DAX feature is not implemented in DashCraft yet."
+                    "This DAX feature is not implemented in PowerBIN yet."
                 );
             }
             other => panic!("{other:?}"),
