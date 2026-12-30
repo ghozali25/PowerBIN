@@ -5,6 +5,50 @@ every wave or merged change ([AGENTS.md §9](../AGENTS.md#9-dev-log)); details l
 the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by short hash
 (`git show <hash>`) once it is known; the entries below predate the current history and carry none.
 
+## 2026-12-30
+
+### Round 23 area A: conversion lag, Table/Matrix field, table measure, slicer editor
+- **What**: AnimatedVisual caches the last drawn payload by data
+  identity (generation+fields+sort); style-only conversion redraws
+  from cache, retries still refetch. `resetStyleChart` gains a silent
+  mode; the pane notifies after the fidelity conversion settles and
+  restores the prior style on failure. Backend `change_visual_type`
+  remaps by field kind (table columns → matrix Rows, measure out of
+  slicer Field, aggregation unwraps into columns-only wells, wells
+  grouped in catalog order); `move_projection`/command summarize into
+  Values and unwrap into Rows. Pane pending wells mirror the remap
+  (`remapFieldsForVisualType`), bind state refuses
+  duplicate/full/measure-blocked and labels Replace, chips move
+  across wells. Data-pane checkbox: matrix third category → Rows,
+  measure on slicer → clear message. Animated table: dedupe only
+  same-header+same-values, backend grand-total row, `fieldFormats`
+  aliases countNonNull/median/stdDev/var headers.
+- **Numbers**: app tests 724/724 (7 new round23a), svelte-check 0
+  errors (24 pre-existing warnings), pbi-model 191+11 tests,
+  clippy -D warnings clean. Harness screenshot (table Total row,
+  matrix, converted bar, matrix/slicer wells) in
+  `powerbin-r23a-shots/r23a.png` beside the worktree.
+- **Open**: live editor/view retest after merge/update; conversion
+  cache is per mounted visual (a remount still fetches once).
+### Round 23c: Power Query PBIX, export PBIX, publish slug
+King retest bugs: Power Query could not transform PBIX tables, no
+PBIX export, re-publishing your own slug refused. `model.enterData.get`
+/`.update` now materialise a regular M import table from its loaded
+rows (never unloaded/failed/"View as"-filtered/binary/over-cap), the
+dialog lists PBIX tables and warns Close & Apply replaces the source
+query; PQ value fixes (-$ currency, cross-type filter, date dedupe,
+replace-to-blank, blanked count). Web export: File → Export → PBIX
+(`/api/export-file`) and view-mode Export PBIX flush unsaved report
+edits, refuse model/PQ edits with the remedy, Unicode download names,
+PBIP zip restricted to the project. Publish: own-slug republish is an
+update (same file server-side, same source in the form), form limits
+match the server (slug 64, title 120, sample slug), publishable-file
+allowlist, publish/delete/export serialised per slug, atomic registry,
+case-variant API slugs. Tests: round23c (4), pbi-ops e2e PBIX
+materialise round-trip + Orders/Date, powerbin-web 11; screenshots of
+view Export PBIX, PQ on Regional Sales Accounts (300 rows) and File →
+Export taken locally.
+
 ## 2026-12-29
 
 ### Round 22 full audit merge (A+B+C)
