@@ -268,10 +268,6 @@
   let canvasInfo = $state.raw<RenderedPage | null>(null)
   let canvasIncoming = $state.raw<RenderedPage | null>(null)
   let canvasFilters = $state.raw<FilterSpec | null>(null)
-  /** Slicer/selection state of the reading-view board, reported by
-   *  DashboardView so the view-mode Filters pane can list and clear
-   *  them like the editor pane does. */
-  let viewSelections = $state.raw<RenderedPage['selections']>([])
   /** Pages left by navigation and drillthrough, for Back (a cross-report drillthrough changes the report). */
   let navHistory = $state<{ report: number; page: number }[]>([])
   let webLink = $state<string | null>(null)
@@ -5052,7 +5048,7 @@
       {:else}
         {#key doc.summary.docId}
           {#if activeView === 'report' && (viewMode || mobileLayout) && report && page}
-            <DashboardView docId={doc.summary.docId} {report} {page} title={displayTitle ?? displayDocName(doc.summary.fileName)} generation={dataVersion} oninteract={() => { dataVersion += 1; selectionDirty = true; if (readingTracker.markDirty('', String(++dashboardInteractSeq)) && doc) { autosaveGate.edited(doc.summary.docId); scheduleAutosave() } }} {zoomMode} {zoomPercent} onzoom={(p) => (effectiveZoom = p)} mobile={mobileLayout} {defaultFidelity} onselections={(s) => (viewSelections = s)} />
+            <DashboardView docId={doc.summary.docId} {report} {page} title={displayTitle ?? displayDocName(doc.summary.fileName)} generation={dataVersion} oninteract={() => { dataVersion += 1; selectionDirty = true; if (readingTracker.markDirty('', String(++dashboardInteractSeq)) && doc) { autosaveGate.edited(doc.summary.docId); scheduleAutosave() } }} {zoomMode} {zoomPercent} onzoom={(p) => (effectiveZoom = p)} mobile={mobileLayout} {defaultFidelity} />
           {:else if activeView === 'report'}
             <ReportView
               {report}
@@ -5183,33 +5179,6 @@
         </div>
       {/if}
     </main>
-
-    {#if doc && viewMode && activeView === 'report'}
-      <!-- Reading view keeps the Filters pane, as in Power BI: unlocked
-           cards edit here (Basic dropdown, Advanced, Between, Relative),
-           locked/hidden cards stay as the author set them. Without this
-           the live viewer had no filter editor at all. -->
-      <Pane resetKey={paneResetKey('page', doc?.summary.docId ?? null, report?.name ?? null, page?.name ?? null)} title="Filters" icon="filter" collapsed={collapsed.filters} ontogglecollapse={() => (collapsed = { ...collapsed, filters: !collapsed.filters })} width={248}>
-        {#key doc?.summary.docId}
-        <FiltersPane
-          {report}
-          {page}
-          visual={selectedVisual}
-          {selected}
-          onselect={(id) => void select(id)}
-          selections={viewSelections}
-          onclearselection={(v) => void clearCanvasSelection(v).then(() => { dataVersion += 1 })}
-          onselectvisualname={selectVisualByName}
-          canEdit={false}
-          {canFilterEdit}
-          docKey={`${doc?.summary.docId ?? ''}|${report?.name ?? ''}|${page?.name ?? ''}|${selectedVisual?.name ?? ''}`}
-          onclearfilter={(scope, f) => void clearFilterCard(scope, f)}
-          onsetfilter={(scope, f, payload) => void setFilterCard(scope, f, payload)}
-          onloaddistinct={(f) => loadFilterDistinct(f)}
-        />
-        {/key}
-      </Pane>
-    {/if}
 
     {#if doc && !viewMode}
       {@render explainPane()}
