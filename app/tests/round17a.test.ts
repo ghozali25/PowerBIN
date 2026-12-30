@@ -94,7 +94,7 @@ test('island square + legend never overflow a fit-shrunken card', () => {
   assert.deepEqual(squareLegendLayout(400, 300, false), { size: 300, legendWidth: 0 })
   // Bottom-legend branch and the measure gate no longer crop/blank.
   const group = src('../src/bklit/bklit-group-b.tsx')
-  assert.match(group, /Math\.max\(40, Math\.min\(w, h - legendH - 6\)\)/)
+  assert.match(group, /bottomLegendLayout\(w, h, legendCount \?\? 6, cols\)/)
   assert.match(group, /box\[1\] > 24/)
 })
 
