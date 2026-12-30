@@ -27,6 +27,7 @@
     onStyleChange,
     styleChangeAffects,
     plotSlotGeometry,
+    fieldFormats,
     formatSeriesValue,
     formatWithString,
     splitTooltipSeries,
@@ -214,31 +215,17 @@
     islandSelectedPositions(sourceIndices, selectedSet)
   let svgSeq = $state(0)
   let lastFetchKey = ''
+  /** Last drawn payload + its data identity. A chart/design/effect/
+   * theme/utility conversion changes only the drawing, not the
+   * data: refetching summarized CSV through the serial ops queue on
+   * every tile click was the conversion lag (the old chart sat
+   * dimmed until the queue drained). Only a payload that actually
+   * drew is cached, so not-ready/empty retry paths still refetch. */
+  let dataCache: { key: string; csv: string; totals: { name: string; value: number | null }[] } | null = null
   let lastStyleKey = ''
   let lastReplayToken = 0
   let lastRenderedChart = ''
-  const formats = $derived.by(() => {
-    const map: Record<string, string | null> = {}
-    for (const f of fields) {
-      // Dynamic format string (Sales (Scaled): $457.4K) wins over the
-      // absent static one; formatWithString resolves its IF branches.
-      const fmt = f.formatStringDefinition ?? f.formatString
-      map[f.displayName] = fmt
-      if (f.field) map[f.field] = fmt
-      // Summarized CSV headers carry the aggregation label
-      // (`Sum of Amount`, `Average of Margin`): alias the format
-      // under those names or axis/tooltip formatting missed them.
-      const aggPrefix: Record<string, string[]> = {
-        sum: ['Sum of'], average: ['Average of'], avg: ['Average of'],
-        count: ['Count of'], distinctCount: ['Count of', 'Distinct count of'],
-        min: ['Min of', 'Minimum of'], max: ['Max of', 'Maximum of'],
-      }
-      for (const prefix of aggPrefix[f.aggregation ?? ''] ?? [])
-        for (const base of [f.field, f.displayName])
-          if (base) map[`${prefix} ${base}`] = fmt
-    }
-    return map
-  })
+  const formats = $derived(fieldFormats(fields))
   const layout = $derived(hoverLayout(pointsChart || chartId, pointsDesign))
   const islandOwnsTip = $derived(reactMode && bklitHasTooltip(pointsChart))
   const selectedSet = $derived(new Set(selectedPoints ?? (selectedPoint === null ? [] : [selectedPoint])))
@@ -598,7 +585,7 @@
         const v = from + (target - from) * (1 - Math.pow(1 - f, 3))
         node.dataset.shown = String(v)
         if (el.classList.contains('pie-center')) centreShown = v
-        setSvgText(el, f < 1 ? countUpText(v, target, fmt) : finalText)
+        setSvgText(el, f < 1 ? countUpText(v, target, fmt, from) : finalText)
         if (f < 1) requestAnimationFrame(tick)
       }
       requestAnimationFrame(tick)
@@ -846,7 +833,8 @@
     lastReplayToken = replayToken
     let timer: ReturnType<typeof setTimeout> | null = null
     let geoWatch: ReturnType<typeof setTimeout>[] = []
-    const start = (attempt = 0) => { void backend.visualData(reportId, pageId, visualName, generation, `${fieldsKey}|${sortChanged ? 'sorted' : ''}`).then((r) => {
+    const dataKey = `${reportId}|${pageId}|${visualName}|${generation}|${fieldsKey}|${sortChanged ? 'sorted' : ''}`
+    const process = (attempt: number, r: Awaited<ReturnType<typeof backend.visualData>>) => {
       if (mine !== seq) return
       // Labels without the bound measure are not ready: hold the skeleton
       // (or the previous true chart) and refetch, never draw Count=1.
@@ -895,6 +883,10 @@
       // Tooltips-well fields ride along for hover rows only; they
       // must never draw as a series (Margin bars beside Revenue).
       const data: ChartData | null = r.value.csv.trim() ? splitTooltipSeries(chartData(r.value.csv), fields, chart, explicitPick) : null
+      // Engine grand totals ride the SVG path too (donut centre, map
+      // header/share): only the island payload carried them, so the
+      // fallback counted the grouped distinct-count sum.
+      if (data) data.totals = alignTotals(data.series.map((sr) => sr.name), r.value.totals)
       if (!data || (!data.labels.length && !data.series.length)) {
         // No summarized data (textbox/image/button, or query failed):
         // in the editor leave the fidelity visual visible instead of
@@ -920,7 +912,8 @@
       }
       const pal = (ANIMATED_THEMES[theme ?? 'Default'] ?? ANIMATED_THEMES.Default).pal
       lastData = data
-      points = hoverPoints(chart, data, { design, height, width, title, formats: fmtMap, palette: pal, preserveOrder: sortChanged })
+      dataCache = { key: dataKey, csv: r.value.csv, totals: r.value.totals }
+      points = hoverPoints(chart, data, { design, height, width, title, formats: fmtMap, palette: pal, preserveOrder: sortChanged, totals: r.value.totals })
       clearHover()
       pointsChart = chart
       pointsDesign = design
@@ -928,7 +921,7 @@
       const sameChart = lastRenderedChart === chart
       let svgStr: string
       try {
-        svgStr = renderAnimated(chart, data, { width, height, title, effect, gaugeVariant: variant, design, theme, formats: fmtMap, utilities: utils, brushRange: untrack(() => brushRange), expectSeries: !visualDataReady(chart, fields, { labels: data.labels, series: [], headers: data.headers, rows: data.rows }), preserveOrder: sortChanged, legendSeries })
+        svgStr = renderAnimated(chart, data, { width, height, title, effect, gaugeVariant: variant, design, theme, formats: fmtMap, utilities: utils, brushRange: untrack(() => brushRange), expectSeries: !visualDataReady(chart, fields, { labels: data.labels, series: [], headers: data.headers, rows: data.rows }), preserveOrder: sortChanged, legendSeries, totals: r.value.totals })
       } catch {
         unmountIsland()
         clearFx()
@@ -1136,7 +1129,19 @@
       } else {
         drawSvg()
       }
-    }) }
+    }
+    const start = (attempt = 0) => {
+      // Style-only conversion: redraw the drawn payload at once
+      // instead of queueing a fresh summarized-data fetch. A retry
+      // (attempt > 0) always refetches: the cached payload was not
+      // ready for the new chart.
+      if (attempt === 0 && dataCache?.key === dataKey) {
+        process(0, { ok: true, value: { csv: dataCache.csv, totals: dataCache.totals } })
+        return
+      }
+      void backend.visualData(reportId, pageId, visualName, generation, `${fieldsKey}|${sortChanged ? 'sorted' : ''}`)
+        .then((r) => { if (mine === seq) process(attempt, r) })
+    }
     if (resizeOnly) timer = setTimeout(start, 180)
     else start()
     return () => {
