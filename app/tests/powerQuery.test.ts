@@ -49,6 +49,7 @@ test('previewStatusText formats truncated tables, cell errors, lists and records
     rows: [['x', null]],
     totalRows: 250,
     truncated: true,
+    loadedRows: false,
     cellErrors: [{ row: 0, column: 'B', reason: 'DataFormat.Error', message: 'bad' }],
   }
   assert.equal(previewStatusText(truncatedTable), 'Showing 1 of 250 rows × 2 cols · 1 cell error')
@@ -60,6 +61,7 @@ test('previewStatusText formats truncated tables, cell errors, lists and records
     steps: [{ index: 0, name: 'Items', formula: '{1, 2}' }],
     resultKind: 'list',
     truncated: false,
+    loadedRows: false,
     items: ['1', '2'],
   }
   assert.equal(previewStatusText(listPreview), '2 items')
