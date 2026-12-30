@@ -4,13 +4,13 @@
   import { activeCoverage, coverageKey, uncoveredCards, type FormatCoverage } from '../../lib/formatPane'
   import * as backend from '../../lib/backend'
   import type { FormatCardDto, PageDto, VisualDto, VisualFormatDto } from '../../lib/bindings'
-  import { buildWellRows, fallbackWellSpecs, nextVisualPlacement, rovingGridIndex, wellSpecsFor } from '../../lib/canvasEdit'
+  import { buildWellRows, fallbackWellSpecs, nextVisualPlacement, remapFieldsForVisualType, rovingGridIndex, wellBindState, wellSpecsFor } from '../../lib/canvasEdit'
   import { fieldTooltip } from '../../lib/model'
   import { ops, type OpsOutcome, type VisualWellOut } from '../../lib/ops'
   import { NOT_AVAILABLE } from '../../lib/shell'
   import { GALLERY, galleryEntry, visualKind } from '../../lib/visuals'
   import { chartIconSvg } from '../../lib/chartIcons'
-  import { ANIMATED_CHARTS, ANIMATED_EFFECTS, ANIMATED_THEMES, ANIMATED_UTILITIES, FIDELITY, GAUGE_VARIANTS, animatedFor, cleanUtilities, defaultDesignFor, designsFor, getStyle, onStyleChange, resetStyleChart, setStyle, styleChangeAffects, styleForChartChange } from '../../lib/animated'
+  import { ANIMATED_CHARTS, ANIMATED_EFFECTS, ANIMATED_THEMES, ANIMATED_UTILITIES, FIDELITY, GAUGE_VARIANTS, animatedFor, cleanUtilities, defaultDesignFor, designsFor, getStyle, notifyStyleChange, onStyleChange, resetStyleChart, setStyle, styleChangeAffects, styleForChartChange } from '../../lib/animated'
 
   const wellCache = new Map<string, VisualWellOut[]>()
 
@@ -155,7 +155,7 @@
   // the previous visual must not label the new visual's fields.
   const wellRows = $derived(
     pendingType
-      ? buildWellRows(visual?.fields ?? [], fallbackWellSpecs(pendingType))
+      ? buildWellRows(remapFieldsForVisualType(visual?.fields ?? [], pendingType), fallbackWellSpecs(pendingType))
       : visual
         ? buildWellRows(visual.fields, wellSpecsFor(visual.visualType, wellSpecsType, wellSpecs))
         : [],
@@ -223,8 +223,8 @@
     })
   })
 
-  async function runOp<T>(fn: () => Promise<OpsOutcome<T>>, label: string, selectFrom?: (v: T) => string | undefined) {
-    if (!canEdit || !docId || busy) return
+  async function runOp<T>(fn: () => Promise<OpsOutcome<T>>, label: string, selectFrom?: (v: T) => string | undefined): Promise<boolean> {
+    if (!canEdit || !docId || busy) return false
     busy = true
     editError = null
     try {
@@ -232,12 +232,13 @@
       if (!r.ok) {
         editError = r.error
         onstatus?.(r.error, true)
-        return
+        return false
       }
       await onedited?.(selectFrom ? { selectVisual: selectFrom(r.value) } : undefined)
       // Status last: it must describe the settled state (new visual
       // selected, wells shown), not the pre-refresh one.
       onstatus?.(label, false)
+      return true
     } finally {
       busy = false
     }
@@ -248,11 +249,22 @@
     pendingType = visualType
     const done = () => { if (pendingType === visualType) pendingType = null }
     if (visual && !insertMode && !visual.isGroup) {
-      if (reportName) resetStyleChart(reportName, page.name, visual.name, defaultFidelity)
+      // Silent reset, notified once the conversion settles: notifying
+      // up front redrew/refetched the old type before the edit even
+      // queued (conversion lag, two entrances). On failure the
+      // previous style returns, with its notify.
+      const prevStyle = reportName ? getStyle(reportName, page.name, visual.name, defaultFidelity) : null
+      if (reportName) resetStyleChart(reportName, page.name, visual.name, defaultFidelity, { notify: false })
       void runOp(
         () => ops.reportVisualChangeType({ docId, report: reportName ?? undefined, page: page.name, visual: visual.name, visualType }),
         `Changed visual to ${label}`,
-      ).then(done)
+      ).then((ok) => {
+        if (reportName && visual && page) {
+          if (ok) notifyStyleChange(reportName, page.name, visual.name)
+          else if (prevStyle) setStyle(reportName, page.name, visual.name, prevStyle)
+        }
+        done()
+      })
     } else {
       const rect = nextVisualPlacement({ width: page.width, height: page.height, count: page.visuals.length, existing: page.visuals.map((v) => v.position) })
       insertMode = false
@@ -293,6 +305,23 @@
     void runOp(
       () => ops.reportVisualRemoveField({ docId, report: reportName ?? undefined, page: page.name, visual: visual.name, role, index }),
       `Removed ${label}`,
+    )
+  }
+
+  function moveBoundTo(role: string, index: number, toRole: string, toLabel: string, label: string) {
+    if (!visual || !page || !docId) return
+    void runOp(
+      () =>
+        ops.reportVisualMoveField({
+          docId,
+          report: reportName ?? undefined,
+          page: page.name,
+          visual: visual.name,
+          role,
+          index,
+          toRole,
+        }),
+      `Moved ${label} to ${toLabel}`,
     )
   }
 
@@ -439,18 +468,24 @@
           <div class="well-head">
             <h4>{w.displayName}</h4>
             {#if canEdit}
-              {@const blocked = !selectedField || (selectedField.isMeasure && !w.acceptsMeasures)}
+              {@const bindState = wellBindState(w, selectedField)}
               <button
                 class="bind-btn"
-                disabled={busy || blocked}
-                title={!selectedField
+                disabled={busy || (bindState !== 'bind' && bindState !== 'replace')}
+                title={bindState === 'no-selection'
                   ? 'Select a column or measure in the Data pane first'
-                  : selectedField.isMeasure && !w.acceptsMeasures
+                  : bindState === 'measure-blocked'
                     ? `${w.displayName} only accepts columns`
-                    : `Bind ${selectedField.label} to ${w.displayName}`}
+                    : bindState === 'duplicate'
+                      ? `${selectedField?.label} is already in ${w.displayName}`
+                      : bindState === 'full'
+                        ? `${w.displayName} takes at most ${w.maxFields} fields`
+                        : bindState === 'replace'
+                          ? `Replace the ${w.displayName} field with ${selectedField?.label}`
+                          : `Bind ${selectedField?.label} to ${w.displayName}`}
                 onclick={() => bindSelected(w.role, w.displayName)}
               >
-                + {selectedField ? selectedField.label : 'Bind field'}
+                {bindState === 'replace' ? 'Replace with' : '+'} {selectedField ? selectedField.label : 'Bind field'}
               </button>
             {/if}
           </div>
@@ -481,6 +516,15 @@
                         onclick={() => moveBound(w.role, item.roleIndex, 1, item.dto.displayName)}
                       >↓</button>
                     {/if}
+                    {#each wellRows.filter((o) => o.role !== w.role && (item.dto.kind !== 'measure' || o.acceptsMeasures)) as o (o.role)}
+                      <button
+                        class="chip-act move-to"
+                        disabled={busy || o.items.length >= o.maxFields}
+                        aria-label={`Move ${item.dto.displayName} to ${o.displayName}`}
+                        title={o.items.length >= o.maxFields ? `${o.displayName} is full` : `Move to ${o.displayName}`}
+                        onclick={() => moveBoundTo(w.role, item.roleIndex, o.role, o.displayName, item.dto.displayName)}
+                      >→{o.displayName}</button>
+                    {/each}
                     <button
                       class="chip-act remove"
                       disabled={busy}
@@ -1050,6 +1094,13 @@
     border-color: var(--color-border-strong);
     background: var(--color-hover);
     color: var(--color-text);
+  }
+
+  .chip-act.move-to {
+    width: auto;
+    padding: 0 4px;
+    font-size: 10px;
+    white-space: nowrap;
   }
 
   .chip-act.remove:hover:not(:disabled) {
