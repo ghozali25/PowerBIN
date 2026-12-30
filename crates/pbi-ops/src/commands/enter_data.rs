@@ -629,7 +629,7 @@ impl Command for ModelEnterDataUpdate {
         CommandMeta {
             id: "model.enterData.update",
             title: "Edit an Enter data table",
-            summary: "Replaces the columns and rows of an Enter data table (or a regular import table materialised from its loaded rows, whose source query the static rows then replace) as one undoable edit; kept columns keep their identity, lineage tags, measures and relationships, and the table is loaded again.",
+            summary: "Replaces an Enter data or materialised import table's columns and rows as one undoable edit, keeping kept columns' identity and relationships, then reloads it.",
             category: Category::Edit,
             mutates_document: true,
             since: SINCE_0_6_0,
@@ -736,7 +736,7 @@ impl Command for ModelEnterDataGet {
         CommandMeta {
             id: "model.enterData.get",
             title: "Read an Enter data table",
-            summary: "Returns the columns, types and rows of an Enter data table as stored, or of a regular import table materialised from its loaded rows (Power Query on a PBIX table), or says that the table cannot be materialised.",
+            summary: "Returns an Enter data table's columns, types and rows, or a materialised import table's loaded rows, or says it cannot be materialised.",
             category: Category::Inspect,
             since: SINCE_0_6_0,
             examples: &[("Read a table", r#"{"docId": "d1", "table": "Targets"}"#)],
