@@ -394,30 +394,6 @@ export type FieldKindDto = "column" | "measure" |
 /**  Implicit aggregation of a column (`Sum(T[C])`). */
 "aggregation" | "hierarchyLevel" | "literal" | "unknown";
 
-export type FilterAdvancedConditionDto = {
-	/**
-	 *  `is`, `isNot`, `contains`, `doesNotContain`, `startsWith`,
-	 *  `doesNotStartWith`, `isBlank`, `isNotBlank`, `gt`, `gte`,
-	 *  `lt` or `lte`.
-	 */
-	operator: string,
-	/**  Display value; `None` for the blank operators. */
-	value: string | null,
-};
-
-/**  Advanced filtering: one or two operator conditions. */
-export type FilterAdvancedDto = {
-	/**  `and` or `or` (meaningful with two conditions). */
-	logic: string,
-	conditions: FilterAdvancedConditionDto[],
-};
-
-/**  Between filtering: both bounds inclusive, as display text. */
-export type FilterBetweenDto = {
-	lower: string,
-	upper: string,
-};
-
 export type FilterDto = {
 	id: number,
 	name: string,
@@ -428,11 +404,9 @@ export type FilterDto = {
 	field: string | null,
 	/**  `Categorical`, `Advanced`, `TopN`, `RelativeDate`, ... */
 	filterType: string,
-	/**
-	 *  DAX-like condition, e.g. `Stores[Channel] IN {"Retail"}`.
+	/**  DAX-like condition, e.g. `Stores[Channel] IN {"Retail"}`.
 	 *  Display only: it is truncated, so the editor must read
-	 *  `editor`, never parse this back into values.
-	 */
+	 *  `editor`, never parse this back into values. */
 	summary: string,
 	hidden: boolean,
 	locked: boolean,
@@ -440,29 +414,43 @@ export type FilterDto = {
 	editor: FilterEditorDto,
 };
 
-/**
- *  A filter card's condition as the Filters pane editor edits it
+/**  Advanced filtering: one or two operator conditions. */
+export type FilterAdvancedDto = {
+	/**  `and` or `or` (meaningful with two conditions). */
+	logic: string,
+	conditions: FilterAdvancedConditionDto[],
+};
+
+export type FilterAdvancedConditionDto = {
+	/**  `is`, `isNot`, `contains`, `doesNotContain`, `startsWith`,
+	 *  `doesNotStartWith`, `isBlank`, `isNotBlank`, `gt`, `gte`,
+	 *  `lt` or `lte`. */
+	operator: string,
+	/**  Display value; `None` for the blank operators. */
+	value: string | null,
+};
+
+/**  Between filtering: both bounds inclusive, as display text. */
+export type FilterBetweenDto = {
+	lower: string,
+	upper: string,
+};
+
+/**  A filter card's condition as the Filters pane editor edits it
  *  (`report.filter.set` modes). `mode` is `categorical`, `advanced`,
  *  `between`, `relative` or `other` (Top N, tuple, unreadable shape:
- *  shown, not edited here).
- */
+ *  shown, not edited here). */
 export type FilterEditorDto = {
 	mode: string,
-	/**
-	 *  Column data type (`string`, `int64`, `double`, `decimal`,
-	 *  `dateTime`, `boolean`, …); a measure reports `double`.
-	 */
+	/**  Column data type (`string`, `int64`, `double`, `decimal`,
+	 *  `dateTime`, `boolean`, …); a measure reports `double`. */
 	dataType: string | null,
 	isMeasure: boolean,
-	/**
-	 *  Categorical values as display text (`(Blank)` for BLANK), full
-	 *  list up to a cap; see `values_truncated`.
-	 */
+	/**  Categorical values as display text (`(Blank)` for BLANK), full
+	 *  list up to a cap; see `values_truncated`. */
 	values: string[],
-	/**
-	 *  More values exist than `values` holds: applying the categorical
-	 *  editor would drop them, so the pane must refuse that Apply.
-	 */
+	/**  More values exist than `values` holds: applying the categorical
+	 *  editor would drop them, so the pane must refuse that Apply. */
 	valuesTruncated: boolean,
 	/**  Categorical `NOT IN` (exclude the values). */
 	inverted: boolean,
@@ -476,10 +464,8 @@ export type FilterRelativeDto = {
 	/**  `last`, `next` or `this`. */
 	anchor: string,
 	duration: number,
-	/**
-	 *  `days`, `weeks`, `calendarWeeks`, `months`, `calendarMonths`,
-	 *  `years`, `calendarYears`, `minutes` or `hours`.
-	 */
+	/**  `days`, `weeks`, `calendarWeeks`, `months`, `calendarMonths`,
+	 *  `years`, `calendarYears`, `minutes` or `hours`. */
 	period: string,
 	includeToday: boolean,
 };
@@ -927,6 +913,12 @@ export type VisualDto = {
 	slicerSelection: string[] | null,
 	/**  The saved selection is inverted ("select all" minus these values). */
 	slicerSelectionInverted: boolean,
+	/**
+	 *  The slicer shows a "Select all" row
+	 *  (`selection.selectAllCheckboxEnabled`), so the published viewer
+	 *  offers the same row the editor popup does.
+	 */
+	slicerSelectAll: boolean,
 };
 
 /**

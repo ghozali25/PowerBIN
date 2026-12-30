@@ -142,6 +142,17 @@ export function slicerCheckedValues(
   return options.filter((opt) => slicerOptionChecked(state, opt))
 }
 
+/** Every option checked (explicit select-all, or an explicit selection
+ * covering all options): the Select all row's checked state. No
+ * selection ("All", nothing checked) is not all-checked — editor and
+ * published viewer draw that state the same way. */
+export function slicerAllChecked(
+  options: readonly string[],
+  state: SlicerSelectionState | undefined,
+): boolean {
+  return options.length > 0 && slicerCheckedValues(options, state).length === options.length
+}
+
 /** Checked count for the slicer title; inverted counts the options not excluded. */
 export function slicerSelectedCount(
   options: readonly string[],
@@ -378,7 +389,9 @@ export function slicerDropdownSummary(
   state: SlicerSelectionState | undefined,
 ): string {
   const checked = slicerCheckedValues(options, state)
-  if (!state || (!state.inverted && state.values.length === 0)) return 'All'
+  // No selection and explicit select-all both read "All", as the
+  // editor dropdown summary does.
+  if (!state || state.values.length === 0) return 'All'
   if (checked.length === 1) return checked[0]
   if (checked.length > 1) return `${checked.length} selected`
   // Explicit selection whose values are not in the option list yet.

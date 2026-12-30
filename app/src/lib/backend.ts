@@ -27,8 +27,8 @@ import {
   type ReportDto,
   type TmdlViewDto,
   type VisualFormatDto,
-} from './bindings.ts'
-import type { LoadedDocument } from './model.ts'
+} from './bindings'
+import type { LoadedDocument } from './model'
 import {
   cancel,
   cancelLatest,
@@ -81,15 +81,15 @@ import {
   type TooltipPageOut,
   type ViewAsOut,
   type VisualDataMode,
-} from './ops.ts'
-import type { RefreshEvent } from './data.ts'
-import type { DaxService } from './daxEditor.ts'
-import { dashboardSlug, isWeb, pickAndUpload, webGet, webPost } from './web.ts'
+} from './ops'
+import type { RefreshEvent } from './data'
+import type { DaxService } from './daxEditor'
+import { dashboardSlug, isWeb, pickAndUpload, webGet, webPost } from './web'
 import { applyWebRecent } from './recentFiles.ts'
-import { shouldRetryVisualData, visualDataKey, visualDataLatestKey } from './dashboard.ts'
+import { shouldRetryVisualData, visualDataKey, visualDataLatestKey } from './dashboard'
 
-export type * from './bindings.ts'
-export { hasBackend } from './ops.ts'
+export type * from './bindings'
+export { hasBackend } from './ops'
 
 /** Error kinds: the app commands' `AppError` kinds, the registry's codes, and `backend`. */
 export type ErrorKind = AppError['kind'] | OpsErrorKind
@@ -914,9 +914,10 @@ export function applySlicers(reportId: number, pageId: number, visual: string | 
   return onPage(reportId, pageId, (t) => ops.canvasApplySlicers({ ...t, visual }))
 }
 
-/** Replaces a slicer's selection by value (`canvas.setSlicer`); empty clears it. */
-export function setSlicer(reportId: number, pageId: number, visual: string, values: (string | number)[]): Promise<Outcome<RenderedPage>> {
-  return onPage(reportId, pageId, (t) => ops.canvasSetSlicer({ ...t, visual, values }))
+/** Replaces a slicer's selection by value (`canvas.setSlicer`); empty
+ * clears it, empty with `invert` is explicit select-all. */
+export function setSlicer(reportId: number, pageId: number, visual: string, values: (string | number)[], invert = false): Promise<Outcome<RenderedPage>> {
+  return onPage(reportId, pageId, (t) => ops.canvasSetSlicer({ ...t, visual, values, invert }))
 }
 
 export function setSlicerSearch(reportId: number, pageId: number, visual: string, text: string): Promise<Outcome<RenderedPage>> {
@@ -1340,7 +1341,8 @@ export interface DragDropHandlers {
  */
 export async function onFileDrop(handlers: DragDropHandlers): Promise<() => void> {
   if (!hasBackend || isWeb) return () => {}
-  return getCurrentWebview().onDragDropEvent((event: any) => {    switch (event.payload.type) {
+  return getCurrentWebview().onDragDropEvent((event) => {
+    switch (event.payload.type) {
       case 'enter':
       case 'over':
         handlers.hover(true)

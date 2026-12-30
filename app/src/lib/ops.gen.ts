@@ -4972,6 +4972,16 @@ export interface MPreviewOut {
   fields?: MPreviewFieldOut[] | null
   items?: string[] | null
   summary?: string | null
+  /**
+   * Why the step could not be evaluated; `steps` and `formula`
+   * are still returned, and with `tableId` the loaded rows too.
+   */
+  error?: string | null
+  /**
+   * The rows are the table's loaded model rows, not an evaluation
+   * of this step (the step failed; see `error`).
+   */
+  loadedRows: boolean
 }
 
 export interface MPreviewParams {
@@ -4983,6 +4993,12 @@ export interface MPreviewParams {
   stepIndex?: number | null
   /** Maximum rows or list items to materialize (default 100, maximum 1000). */
   maxRows?: number | null
+  /**
+   * The model table this query loads (with `docId`): when the step
+   * cannot be evaluated (a `File.Contents` source, say), the rows
+   * already loaded in the model are previewed instead of no data.
+   */
+  tableId?: number | null
 }
 
 export interface MQueryStepOut {
