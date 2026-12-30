@@ -136,6 +136,15 @@ struct AppState {
     workspaces: Mutex<HashMap<String, Arc<Workspace>>>,
     requests: Mutex<HashMap<String, CancellationToken>>,
     dashboards: Mutex<Vec<Dashboard>>,
+    /// Serialises publish/delete/export of a slug: the taken-check,
+    /// the file copy and the registry update are one step, so two
+    /// publishes of the same slug cannot both succeed (the second
+    /// overwriting the first's file) and an export cannot read a
+    /// half-overwritten PBIX.
+    publish_lock: Mutex<()>,
+    /// Serialises registry writes so an older snapshot cannot land
+    /// after a newer one.
+    registry_lock: Mutex<()>,
 }
 
 impl AppState {
@@ -164,9 +173,32 @@ impl AppState {
     }
 
     fn save_dashboards(&self) -> std::io::Result<()> {
+        let _guard = lock(&self.registry_lock);
         let list = lock(&self.dashboards).clone();
         let text = serde_json::to_string_pretty(&list).unwrap_or_else(|_| "[]".into());
-        std::fs::write(self.dashboards_file(), text)
+        // Atomic replace: a crash mid-write must not truncate the
+        // registry and unpublish every dashboard.
+        let tmp = self.config.data_dir.join(format!(
+            ".dashboards-{}-{}.tmp",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        let written =
+            std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, self.dashboards_file()));
+        if written.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        written
+    }
+
+    /// The dashboard a slug names, case-insensitively (`FMCG` finds
+    /// `fmcg`, as the `/d/<slug>` redirect already promises).
+    fn dashboard_for(&self, slug: &str) -> Option<Dashboard> {
+        let dashboards = self.list_dashboards();
+        let canonical = canonical_slug(&dashboards, slug)?.to_owned();
+        dashboards.into_iter().find(|d| d.slug == canonical)
     }
 
     /// The workspace of one dashboard slug (created on first use), or the
@@ -927,6 +959,32 @@ fn valid_slug(slug: &str) -> bool {
         && !slug.ends_with('-')
 }
 
+/// A publish title: trimmed, 1-120 characters (the rename rule), or
+/// the slug when none was given.
+fn publish_title(title: Option<&str>, slug: &str) -> Result<String, Value> {
+    let title = title.map(str::trim).filter(|t| !t.is_empty());
+    match title {
+        None => Ok(slug.to_owned()),
+        Some(t) if t.chars().count() <= 120 => Ok(t.to_owned()),
+        Some(_) => Err(app_error(
+            "invalidArgument",
+            "title must be 1-120 characters",
+        )),
+    }
+}
+
+/// Whether a file may be published as a dashboard (the formats the
+/// app opens as a report/model). Anything else (`.html`, `.exe`, the
+/// registry itself) is refused instead of becoming a dead slug whose
+/// export serves the uploaded bytes back.
+fn publishable_file(path: &Path) -> bool {
+    path.extension().and_then(|x| x.to_str()).is_some_and(|x| {
+        ["pbix", "pbit", "pbip", "bim"]
+            .iter()
+            .any(|ok| x.eq_ignore_ascii_case(ok))
+    })
+}
+
 fn safe_file_name(name: &str) -> String {
     let base = Path::new(name).file_name().map_or_else(
         || "upload.pbix".to_owned(),
@@ -1179,7 +1237,7 @@ async fn get_dashboard(
     State(state): State<Arc<AppState>>,
     UrlPath(slug): UrlPath<String>,
 ) -> Response {
-    match state.list_dashboards().iter().find(|d| d.slug == slug) {
+    match state.dashboard_for(&slug) {
         Some(d) => Json(ok(
             json!({"slug": d.slug, "title": d.title, "path": d.path, "source": d.source.as_deref().map(clean_display_name), "updated": d.updated.clone().or_else(|| file_mtime_iso(Path::new(&d.path))), "readOnly": d.slug == SAMPLE_SLUG}),
         ))
@@ -1192,30 +1250,220 @@ async fn get_dashboard(
     }
 }
 
+/// `Content-Disposition` for a download name: an ASCII fallback plus
+/// the RFC 5987 UTF-8 name, so a source called `Laporan Penjualan
+/// — 2026.pbix` (or with CJK characters) downloads under its own name
+/// instead of underscores. Quotes/CRLF can never reach the header.
+fn content_disposition(name: &str) -> String {
+    let base = Path::new(name).file_name().map_or_else(
+        || "dashboard.pbix".to_owned(),
+        |n| n.to_string_lossy().into_owned(),
+    );
+    let cleaned: String = base
+        .chars()
+        .map(|c| if c == '"' || c.is_control() { '_' } else { c })
+        .collect();
+    let cleaned = if cleaned.trim().is_empty() || cleaned.starts_with('.') {
+        "dashboard.pbix".to_owned()
+    } else {
+        cleaned
+    };
+    let fallback = safe_file_name(&cleaned);
+    let mut encoded = String::new();
+    for byte in cleaned.bytes() {
+        if byte.is_ascii_alphanumeric()
+            || matches!(
+                byte,
+                b'!' | b'#' | b'$' | b'&' | b'+' | b'-' | b'.' | b'^' | b'_' | b'`' | b'|' | b'~'
+            )
+        {
+            encoded.push(char::from(byte));
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    format!("attachment; filename=\"{fallback}\"; filename*=UTF-8''{encoded}")
+}
+
+/// Export must not silently serve the file as it was before the
+/// editor's unsaved edits: report edits are written back into the
+/// PBIX first (as auto-save does), and model/Power Query edits —
+/// which a PBIX's embedded model cannot hold — refuse the export
+/// with the remedy instead of downloading a stale dashboard.
+fn flush_unsaved_pbix(state: &AppState, dashboard: &Dashboard) -> Result<(), String> {
+    flush_unsaved_pbix_at(state, Some(&dashboard.slug), Path::new(&dashboard.path))
+}
+
+/// [`flush_unsaved_pbix`] for a server file path: the open document
+/// may live in its slug workspace or the default (unpublished upload)
+/// workspace.
+fn flush_unsaved_pbix_at(state: &AppState, slug: Option<&str>, path: &Path) -> Result<(), String> {
+    let workspaces: Vec<(Option<String>, Arc<Workspace>)> = {
+        let map = lock(&state.workspaces);
+        match slug {
+            Some(slug) => map
+                .get(slug)
+                .cloned()
+                .map(|ws| vec![(Some(slug.to_owned()), ws)])
+                .unwrap_or_default(),
+            None => map
+                .iter()
+                .map(|(key, ws)| ((!key.is_empty()).then(|| key.clone()), Arc::clone(ws)))
+                .collect(),
+        }
+    };
+    let target = path.canonicalize().ok();
+    for (slug, workspace) in &workspaces {
+        for entry in workspace.documents() {
+            let same_file = entry
+                .path()
+                .canonicalize()
+                .ok()
+                .zip(target.clone())
+                .is_some_and(|(a, b)| a == b);
+            if !same_file {
+                continue;
+            }
+            let session = entry.session();
+            if !session.is_pbix() || !session.is_document_dirty() {
+                return Ok(());
+            }
+            if session.saved_document().model != session.document().model {
+                return Err(
+                "export would not include the unsaved model/Power Query edits: a PBIX cannot                  hold them. Use Save as project to keep those edits, or undo them and export again"
+                    .to_owned(),
+            );
+            }
+            return match save_pbix_in_place(
+                state,
+                slug.as_deref(),
+                workspace,
+                &json!({"docId": entry.id()}),
+            ) {
+                Some(result) if result.get("status").and_then(Value::as_str) == Some("ok") => {
+                    Ok(())
+                }
+                Some(result) => Err(result
+                    .pointer("/error/message")
+                    .and_then(Value::as_str)
+                    .unwrap_or("the unsaved edits could not be written into the PBIX")
+                    .to_owned()),
+                None => Err("the unsaved edits could not be written into the PBIX".to_owned()),
+            };
+        }
+    }
+    Ok(())
+}
+
+#[derive(Debug, Deserialize)]
+struct ExportFileRequest {
+    path: String,
+}
+
+/// `POST /api/export-file`: download a PBIX/PBIT/BIM file already on
+/// this server (an unpublished upload, File → Export → PBIX in the
+/// editor), unsaved report edits flushed first. Only files inside
+/// the data dir; the bundled sample is not exportable this way.
+async fn export_file(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<ExportFileRequest>,
+) -> Response {
+    let _publish_guard = lock(&state.publish_lock);
+    let canon = match PathBuf::from(&req.path).canonicalize() {
+        Ok(path) => path,
+        Err(e) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(app_error("notFound", format!("export: {e}"))),
+            )
+                .into_response();
+        }
+    };
+    let inside = state
+        .config
+        .data_dir
+        .canonicalize()
+        .is_ok_and(|root| canon.starts_with(&root));
+    if !inside || canon.is_dir() || !publishable_file(&canon) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(app_error(
+                "pathDenied",
+                "only a .pbix, .pbit, .pbip or .bim file already on this server can be exported",
+            )),
+        )
+            .into_response();
+    }
+    if canon
+        .extension()
+        .is_some_and(|x| x.eq_ignore_ascii_case("pbix"))
+        && let Err(message) = flush_unsaved_pbix_at(&state, None, &canon)
+    {
+        return (
+            StatusCode::CONFLICT,
+            Json(app_error("unsupported", message)),
+        )
+            .into_response();
+    }
+    match std::fs::read(&canon) {
+        Ok(bytes) => (
+            [
+                (header::CONTENT_TYPE, "application/octet-stream".to_owned()),
+                (
+                    header::CONTENT_DISPOSITION,
+                    content_disposition(&clean_display_name(&canon.file_name().map_or_else(
+                        || "dashboard.pbix".into(),
+                        |n| n.to_string_lossy().into_owned(),
+                    ))),
+                ),
+            ],
+            bytes,
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::NOT_FOUND,
+            Json(app_error("notFound", format!("export: {e}"))),
+        )
+            .into_response(),
+    }
+}
+
 /// `GET /api/dashboards/{slug}/export`: download the dashboard's source
-/// file. A `.pbix`/`.pbit` is served as-is; a PBIP project (the bundled
-/// sample) is zipped (stored, no compression) with its sibling folders so
-/// the download opens as a project.
+/// file, unsaved report edits included. A `.pbix`/`.pbit` is served
+/// as-is after that flush; a PBIP project is zipped (stored, no
+/// compression) with its sibling folders so the download opens as a
+/// project.
 async fn export_dashboard(
     State(state): State<Arc<AppState>>,
     UrlPath(slug): UrlPath<String>,
 ) -> Response {
-    let Some(d) = state.list_dashboards().into_iter().find(|d| d.slug == slug) else {
+    // No publish/delete may swap the file mid-read (see `publish_lock`).
+    let _publish_guard = lock(&state.publish_lock);
+    let Some(d) = state.dashboard_for(&slug) else {
         return (
             StatusCode::NOT_FOUND,
             Json(app_error("notFound", format!("no dashboard '{slug}'"))),
         )
             .into_response();
     };
+    let slug = d.slug.clone();
     let path = PathBuf::from(&d.path);
+    if path
+        .extension()
+        .is_some_and(|x| x.eq_ignore_ascii_case("pbix"))
+        && let Err(message) = flush_unsaved_pbix(&state, &d)
+    {
+        return (
+            StatusCode::CONFLICT,
+            Json(app_error("unsupported", message)),
+        )
+            .into_response();
+    }
     let download = |name: String, bytes: Vec<u8>| {
         (
             [
                 (header::CONTENT_TYPE, "application/octet-stream".to_owned()),
-                (
-                    header::CONTENT_DISPOSITION,
-                    format!("attachment; filename=\"{name}\""),
-                ),
+                (header::CONTENT_DISPOSITION, content_disposition(&name)),
             ],
             bytes,
         )
@@ -1230,9 +1478,12 @@ async fn export_dashboard(
             // a header: quotes or CRLF would break (or inject into) the
             // Content-Disposition.
             Ok(bytes) => download(
-                safe_file_name(&clean_display_name(
-                    &d.source.clone().unwrap_or_else(|| format!("{slug}.pbix")),
-                )),
+                clean_display_name(&d.source.clone().unwrap_or_else(|| {
+                    path.file_name().map_or_else(
+                        || format!("{slug}.pbix"),
+                        |n| n.to_string_lossy().into_owned(),
+                    )
+                })),
                 bytes,
             ),
             Err(e) => (
@@ -1251,7 +1502,10 @@ async fn export_dashboard(
         )
             .into_response();
     };
-    match collect_project_files(&dir) {
+    let stem = path
+        .file_stem()
+        .map_or_else(|| slug.clone(), |n| n.to_string_lossy().into_owned());
+    match collect_project_files(&dir, &stem) {
         Ok(files) => download(format!("{slug}.zip"), zip_stored(&files)),
         Err(reason) => (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -1266,12 +1520,14 @@ async fn export_dashboard(
 const MAX_EXPORT_FILES: usize = 10_000;
 const MAX_EXPORT_BYTES: u64 = 512 * 1024 * 1024;
 
-/// The files of a PBIP project folder for [`export_dashboard`], sorted by
-/// relative path. Symbolic links are never followed (a link inside the
-/// project must not pull files from outside it into the download), the
-/// dashboard registry and stale `.pbix`/`.pbit` sources left beside the
-/// project by auto-save are left out, and the total size is capped.
-fn collect_project_files(dir: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
+/// The files of a PBIP project for [`export_dashboard`], sorted by
+/// relative path: only `<stem>.pbip` and its `<stem>.Report` /
+/// `<stem>.SemanticModel` siblings — never the rest of the folder the
+/// project happens to sit in (a sample in a repository folder would
+/// otherwise zip the repository). Symbolic links are never followed
+/// (a link inside the project must not pull files from outside it
+/// into the download), and the total size is capped.
+fn collect_project_files(dir: &Path, stem: &str) -> Result<Vec<(String, Vec<u8>)>, String> {
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
     let mut total: u64 = 0;
     let mut stack = vec![dir.to_path_buf()];
@@ -1287,6 +1543,20 @@ fn collect_project_files(dir: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
                 continue;
             }
             let p = entry.path();
+            if cur == dir {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                let is_project_file = name
+                    .strip_suffix(".pbip")
+                    .is_some_and(|s| s.eq_ignore_ascii_case(stem))
+                    || name.rsplit_once('.').is_some_and(|(s, ext)| {
+                        s.eq_ignore_ascii_case(stem)
+                            && (ext.eq_ignore_ascii_case("Report")
+                                || ext.eq_ignore_ascii_case("SemanticModel"))
+                    });
+                if !is_project_file {
+                    continue;
+                }
+            }
             if kind.is_dir() {
                 stack.push(p);
                 continue;
@@ -1393,6 +1663,9 @@ async fn publish_dashboard(
 ) -> Json<Value> {
     let result = async {
         let (fields, file) = read_multipart(multipart, state.config.max_upload_bytes).await?;
+        // Taken-check + file write + registry as one step (see
+        // `publish_lock`); the upload itself is already read.
+        let _publish_guard = lock(&state.publish_lock);
         let slug = fields.get("slug").cloned().unwrap_or_default();
         if !valid_slug(&slug) {
             return Err(app_error(
@@ -1406,15 +1679,17 @@ async fn publish_dashboard(
                 "that slug is the bundled read-only sample; choose another slug",
             ));
         }
-        let title = fields
-            .get("title")
-            .filter(|t| !t.trim().is_empty())
-            .cloned()
-            .unwrap_or_else(|| slug.clone());
+        let title = publish_title(fields.get("title").map(String::as_str), &slug)?;
         let overwrite = fields
             .get("overwrite")
             .is_some_and(|v| v == "true" || v == "1");
         let file = file.ok_or_else(|| app_error("invalidArgument", "no file field"))?;
+        if !publishable_file(Path::new(&file.file_name)) {
+            return Err(app_error(
+                "invalidArgument",
+                "publish a .pbix, .pbit, .pbip or .bim file",
+            ));
+        }
         {
             let list = lock(&state.dashboards);
             if !overwrite && list.iter().any(|d| d.slug == slug) {
@@ -1485,8 +1760,9 @@ async fn rename_dashboard(
     UrlPath(slug): UrlPath<String>,
     Json(req): Json<RenameRequest>,
 ) -> Response {
+    let slug = state.dashboard_for(&slug).map_or(slug, |d| d.slug);
     let title = req.title.trim().to_owned();
-    if title.is_empty() || title.len() > 120 {
+    if title.is_empty() || title.chars().count() > 120 {
         return Json(app_error(
             "invalidArgument",
             "title must be 1-120 characters",
@@ -1541,6 +1817,8 @@ async fn publish_from_path(
     Json(req): Json<PublishPathRequest>,
 ) -> Json<Value> {
     let result = (|| -> Result<Value, Value> {
+        // Taken-check + copy + registry as one step (see `publish_lock`).
+        let _publish_guard = lock(&state.publish_lock);
         if !valid_slug(&req.slug) {
             return Err(app_error(
                 "invalidArgument",
@@ -1574,9 +1852,27 @@ async fn publish_from_path(
                 "only files already on this server can be published",
             ));
         }
+        // A dashboard is a report/model file, not any server file:
+        // without this the registry itself (dashboards.json) or an
+        // uploaded .html could be published under a slug.
+        if canon.is_dir() || !publishable_file(&canon) {
+            return Err(app_error(
+                "invalidArgument",
+                "publish a .pbix, .pbit, .pbip or .bim file (for a project folder, publish its .pbip file)",
+            ));
+        }
+        let title = publish_title(req.title.as_deref(), &req.slug)?;
         {
             let list = lock(&state.dashboards);
-            if !req.overwrite && list.iter().any(|d| d.slug == req.slug) {
+            // Re-publishing your own slug from the very file it
+            // already points at is an update, not a collision.
+            let own_file = list.iter().any(|d| {
+                d.slug == req.slug
+                    && Path::new(&d.path)
+                        .canonicalize()
+                        .is_ok_and(|existing| existing == canon)
+            });
+            if !req.overwrite && !own_file && list.iter().any(|d| d.slug == req.slug) {
                 return Err(app_error(
                     "unsupported",
                     format!(
@@ -1689,10 +1985,7 @@ async fn publish_from_path(
         }
         let dashboard = Dashboard {
             slug: req.slug.clone(),
-            title: req
-                .title
-                .filter(|t| !t.trim().is_empty())
-                .unwrap_or_else(|| req.slug.clone()),
+            title,
             source: Some(file_name),
             updated: Some(now_iso()),
             path: dest.to_string_lossy().into_owned(),
@@ -1808,6 +2101,8 @@ async fn delete_dashboard(
     State(state): State<Arc<AppState>>,
     UrlPath(slug): UrlPath<String>,
 ) -> Response {
+    let _publish_guard = lock(&state.publish_lock);
+    let slug = state.dashboard_for(&slug).map_or(slug, |d| d.slug);
     // The slug becomes a folder under `published/` below: only a slug
     // `valid_slug` accepts may reach `remove_dir_all`, even if the
     // registry file was hand-edited to contain `../…`.
@@ -2093,6 +2388,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         workspaces: Mutex::new(HashMap::new()),
         requests: Mutex::new(HashMap::new()),
         dashboards: Mutex::new(dashboards),
+        publish_lock: Mutex::new(()),
+        registry_lock: Mutex::new(()),
         config,
     });
     let body_limit = state.config.max_upload_bytes + 1024 * 1024;
@@ -2160,6 +2457,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .route("/api/dashboards/from-path", post(publish_from_path))
         .route("/api/drafts/new", post(new_draft))
+        .route("/api/export-file", post(export_file))
         .route("/api/dashboards/{slug}/export", get(export_dashboard))
         .route(
             "/api/dashboards/{slug}",
@@ -2371,13 +2669,47 @@ mod tests {
         // Left beside the project by auto-save / the registry itself.
         std::fs::write(root.join("Sales.pbix"), b"stale").unwrap();
         std::fs::write(root.join("dashboards.json"), b"[]").unwrap();
+        // Unrelated neighbours of the project folder stay out.
+        std::fs::write(root.join("notes.txt"), b"private").unwrap();
+        std::fs::create_dir_all(root.join("Other.Report")).unwrap();
+        std::fs::write(root.join("Other.Report/report.json"), b"{}").unwrap();
         #[cfg(unix)]
         std::os::unix::fs::symlink("/etc/hostname", root.join("Sales.Report/linked")).unwrap();
-        let files = collect_project_files(&root).unwrap();
+        let files = collect_project_files(&root, "Sales").unwrap();
         let names: Vec<&str> = files.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(names, ["Sales.Report/report.json", "Sales.pbip"]);
         let _ = std::fs::remove_dir_all(&root);
     }
+    #[test]
+    fn publish_title_and_file_rules_match_the_form() {
+        assert_eq!(publish_title(Some("  Sales  "), "sales").unwrap(), "Sales");
+        assert_eq!(publish_title(None, "sales").unwrap(), "sales");
+        assert_eq!(publish_title(Some("   "), "sales").unwrap(), "sales");
+        assert!(publish_title(Some(&"x".repeat(121)), "sales").is_err());
+        assert!(publishable_file(Path::new("FMCG.PBIX")));
+        assert!(publishable_file(Path::new("a.pbit")));
+        assert!(publishable_file(Path::new("a.pbip")));
+        assert!(!publishable_file(Path::new("dashboards.json")));
+        assert!(!publishable_file(Path::new("page.html")));
+        assert!(!publishable_file(Path::new("noext")));
+    }
+
+    #[test]
+    fn export_download_name_keeps_unicode_safely() {
+        let header = content_disposition("Laporan \u{2014} \u{9500}\u{552e}.pbix");
+        assert!(
+            header.contains("filename*=UTF-8''Laporan%20%E2%80%94%20"),
+            "{header}"
+        );
+        assert!(!header.contains(['\r', '\n']));
+        let hostile = content_disposition("x\"\r\nSet-Cookie: y.pbix");
+        assert!(!hostile.contains(['\r', '\n']), "{hostile}");
+        assert_eq!(
+            content_disposition("../../etc/passwd"),
+            content_disposition("passwd")
+        );
+    }
+
     #[test]
     fn spreadsheet_import_hosts_are_google_and_microsoft_only() {
         for ok in [

@@ -56,6 +56,9 @@ export interface Data {
   formatValue?: (series: number, value: number) => string;
   /** Real visual rows: every category, values aligned with `series`. */
   rows?: { label: string; values: number[]; sourceIndex?: number }[];
+  /** Grand total per series from the engine (grouping dropped);
+   * null/absent = grouped-row sum. */
+  totals?: (number | null)[];
   /** True when rows/series are the visual's real data (editor/view). */
   realData?: true;
   /** Selected category indices: outline follows the datum shape. */
@@ -347,7 +350,8 @@ function Pie({ d, design }: { d: Data; design: string }) {
               />
             ))}
             {hole > 0 ? (
-              <PieCenter defaultLabel={d.series?.[0] || "Total"} prefix="" formatOptions={{ notation: "compact", maximumFractionDigits: 1 } as any}
+              <PieCenter defaultLabel={d.series?.[0] || "Total"} prefix=""
+                totalValue={realRows ? d.totals?.[0] ?? undefined : undefined} formatOptions={{ notation: "compact", maximumFractionDigits: 1 } as any}
                 valueClassName="font-bold tabular-nums leading-none text-[clamp(0.7rem,20cqw,1.6rem)]"
                 labelClassName="max-w-full truncate leading-tight text-[clamp(0.55rem,8cqw,0.75rem)]" />
             ) : null}

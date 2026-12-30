@@ -3,7 +3,7 @@
   import Icon from './Icon.svelte'
   import QueriesView from './views/QueriesView.svelte'
   import type { ModelTreeDto } from '../lib/bindings'
-  import { enterDataParams, isEnterDataTable, TYPE_OPTIONS, typeLabel } from '../lib/enterData'
+  import { enterDataParams, isEnterDataTable, isTransformableTable, TYPE_OPTIONS, typeLabel } from '../lib/enterData'
   import { modal } from '../lib/modal'
   import { ops, type EnterDataTypeParam } from '../lib/ops'
   import {
@@ -23,10 +23,12 @@
     type PqTable,
   } from '../lib/powerQuery'
 
-  // Home → Transform data: basic Power Query transforms for imported /
-  // Enter-data tables (delete/add/rename column, change type, filter,
-  // sort, remove duplicates, replace values, Close & Apply), plus the
-  // read-only M queries, parameters and DAX of the model.
+  // Home → Transform data: basic Power Query transforms for imported,
+  // Enter-data and PBIX tables (delete/add/rename column, change type,
+  // filter, sort, remove duplicates, replace values, Close & Apply),
+  // plus the read-only M queries, parameters and DAX of the model. A
+  // PBIX table's loaded rows are materialised; Close & Apply replaces
+  // its source query with the transformed rows (said in the dialog).
   let {
     tree,
     docId = null,
@@ -54,7 +56,13 @@
   let selected = $state<number | null>(untrack(() => initial))
   let mode = $state<'transform' | 'queries'>(untrack(() => (initial === null ? 'transform' : 'queries')))
 
-  const editableTables = $derived(tree.tables.filter((t) => isEnterDataTable(t)))
+  const editableTables = $derived(tree.tables.filter((t) => isTransformableTable(t)))
+  /** The picked table came from a source query (PBIX/import), not
+   * Enter data: applying replaces that query with static rows. */
+  const replacesSourceQuery = $derived.by(() => {
+    const picked = editableTables.find((t) => t.id === tableId)
+    return picked !== undefined && !isEnterDataTable(picked)
+  })
   let tableId = $state<number | null>(null)
   let table = $state.raw<PqTable | null>(null)
   let steps = $state<string[]>([])
@@ -91,12 +99,21 @@
       // A slower earlier load must not overwrite the table picked last.
       if (seq !== loadSeq) return
       if (!result.ok) {
+        // Show the table that was picked (not the previous one under
+        // its name) with the reason it could not load.
+        tableId = id
+        table = null
+        steps = []
+        history = []
         error = result.error
         return
       }
       if (!result.value.enterData) {
-        error = `'${result.value.name}' is not an imported table; its query is read-only here.`
+        tableId = id
         table = null
+        steps = []
+        history = []
+        error = `'${result.value.name}' cannot be transformed here: its loaded rows cannot be materialised (binary columns, too many rows, data not loaded, or "View as" filtering is on). Its query stays read-only in the Queries tab.`
         return
       }
       tableId = id
@@ -111,7 +128,11 @@
       column = 0
       renameTo = table.columns[0]?.name ?? ''
     } catch (e) {
-      if (seq === loadSeq) error = e instanceof Error ? e.message : String(e)
+      if (seq === loadSeq) {
+        tableId = id
+        table = null
+        error = e instanceof Error ? e.message : String(e)
+      }
     } finally {
       if (seq === loadSeq) loading = false
     }
@@ -223,7 +244,7 @@
     </div>
     <span class="note">
       {mode === 'transform'
-        ? 'Transforms apply to imported Excel/CSV and Enter data tables. Other queries stay read-only.'
+        ? 'Transforms apply to PBIX, imported Excel/CSV and Enter data tables.'
         : "M queries, parameters and DAX, evaluated offline on Refresh."}
     </span>
     {#if mode === 'transform' && table}
@@ -240,8 +261,8 @@
     </div>
   {:else if editableTables.length === 0}
     <div class="empty">
-      <p>No imported table to transform yet.</p>
-      <p class="muted">Use Home → Get data to import an Excel workbook, CSV, or Google Sheets link, or Enter data for a typed table. Then transform it here.</p>
+      <p>No table to transform yet.</p>
+      <p class="muted">Open a PBIX, use Home → Get data to import an Excel workbook, CSV, or Google Sheets link, or Enter data for a typed table. Then transform it here. Calculated and remote (DirectQuery) tables stay read-only.</p>
     </div>
   {:else}
     <div class="toolbar">
@@ -293,6 +314,10 @@
       <p class="notice" role="status">{notice}</p>
     {/if}
 
+    {#if replacesSourceQuery && table}
+      <p class="notice" role="status">Close &amp; Apply replaces this table's source query with the transformed rows below. Refresh will no longer re-read the original source; Undo brings the query back.</p>
+    {/if}
+
     {#if loading}
       <p class="empty muted">Loading table…</p>
     {:else if table}
@@ -310,12 +335,16 @@
               Type
               <select
                 value={table.columns[column]?.type}
-                onchange={(e) =>
-                  table &&
-                  applyStep(
-                    `Changed type of ${table.columns[column].name}`,
-                    pqChangeType(table, column, (e.currentTarget as HTMLSelectElement).value as EnterDataTypeParam),
-                  )}
+                onchange={(e) => {
+                  if (!table) return
+                  const next = pqChangeType(table, column, (e.currentTarget as HTMLSelectElement).value as EnterDataTypeParam)
+                  const blanked = table.rows.filter((row, r) => (row[column] ?? '').trim() !== '' && next.rows[r][column] === null).length
+                  const before = steps.length
+                  applyStep(`Changed type of ${table.columns[column].name}`, next)
+                  if (blanked > 0 && steps.length > before) {
+                    notice = `${blanked} ${blanked === 1 ? 'value' : 'values'} could not be read as the new type and ${blanked === 1 ? 'is' : 'are'} now blank. Undo step brings ${blanked === 1 ? 'it' : 'them'} back.`
+                  }
+                }}
               >
                 {#each TYPE_OPTIONS as option (option.value)}
                   <option value={option.value}>{option.label}</option>
@@ -343,7 +372,7 @@
               <option value="notEmpty">is not empty</option>
             </select>
             <input bind:value={filterValue} aria-label="Filter value" placeholder="Value" disabled={filterOp === 'empty' || filterOp === 'notEmpty'} />
-            <button onclick={() => table && applyStep(`Filtered ${table.columns[column].name} ${filterOp} ${filterValue}`, pqFilterRows(table, column, filterOp, filterValue), 'Every row already matches that filter — 0 rows removed.')}>Filter</button>
+            <button onclick={() => table && applyStep(`Filtered ${table.columns[column].name} ${{ equals: 'equals', notEquals: 'does not equal', contains: 'contains', gt: 'greater than', gte: 'greater than or equal', lt: 'less than', lte: 'less than or equal', empty: 'is empty', notEmpty: 'is not empty' }[filterOp]}${filterOp === 'empty' || filterOp === 'notEmpty' ? '' : ` ${filterValue.trim() === '' ? '(blank)' : filterValue}`}`, pqFilterRows(table, column, filterOp, filterValue), 'Every row already matches that filter — 0 rows removed.')}>Filter</button>
           </div>
           <div class="tool-row">
             <input bind:value={replaceFind} aria-label="Find value" placeholder="Find" />

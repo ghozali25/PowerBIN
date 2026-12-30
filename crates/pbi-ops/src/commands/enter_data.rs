@@ -3,8 +3,9 @@
 //! them ([`pbi_core::enter_data`]).
 
 use pbi_core::enter_data::{EnterData, EnterDataColumn, EnterDataType};
+use pbi_engine::Value as EngineValue;
 use pbi_model::{
-    ChangeEvent, Column, ColumnKind, CreateTable, ObjectId, ObjectPath, PartitionMode,
+    ChangeEvent, Column, ColumnKind, CreateTable, DataType, ObjectId, ObjectPath, PartitionMode,
     PartitionSource, SetTableDefinition, SummarizeBy, Table, names_eq,
 };
 use pbi_session::Session;
@@ -165,6 +166,155 @@ fn table_content(table: &Table) -> Option<EnterData> {
     single_query(table).and_then(EnterData::parse)
 }
 
+/// The Enter-data type a model column materialises as, or `None` for a
+/// column whose values cannot ride in a static query (binary/variant).
+fn materialized_type(column: &Column) -> Option<EnterDataType> {
+    Some(match column.data_type {
+        DataType::String | DataType::Automatic => EnterDataType::Text,
+        DataType::Int64 => EnterDataType::WholeNumber,
+        DataType::Double => {
+            if column
+                .format_string
+                .as_deref()
+                .is_some_and(|f| f.contains('%'))
+            {
+                EnterDataType::Percentage
+            } else {
+                EnterDataType::DecimalNumber
+            }
+        }
+        DataType::Decimal => EnterDataType::FixedDecimalNumber,
+        DataType::Boolean => EnterDataType::TrueFalse,
+        DataType::DateTime => {
+            match pbi_model::props::find_annotation(
+                &column.annotations,
+                "UnderlyingDateTimeDataType",
+            ) {
+                Some(v) if v.eq_ignore_ascii_case("date") => EnterDataType::Date,
+                Some(v) if v.eq_ignore_ascii_case("time") => EnterDataType::Time,
+                _ => EnterDataType::DateTime,
+            }
+        }
+        DataType::Binary | DataType::Variant | DataType::Unknown(_) => return None,
+    })
+}
+
+/// One loaded cell as Enter-data text of type `ty`: `Some(None)` is a
+/// blank, `None` a value a static query cannot hold (non-finite number).
+fn materialized_cell(value: &EngineValue, ty: EnterDataType) -> Option<Option<String>> {
+    Some(match value {
+        EngineValue::Blank => None,
+        EngineValue::Boolean(b) => Some(if *b { "TRUE" } else { "FALSE" }.to_owned()),
+        EngineValue::Integer(i) => Some(i.to_string()),
+        EngineValue::Double(d) => {
+            if !d.is_finite() {
+                return None;
+            }
+            if ty == EnterDataType::Percentage {
+                Some(format!("{}%", d * 100.0))
+            } else {
+                Some(d.to_string())
+            }
+        }
+        EngineValue::Decimal(_) => Some(value.to_string()),
+        EngineValue::String(text) => Some(text.to_string()),
+        EngineValue::DateTime(_) => {
+            let text = value.to_string();
+            Some(match ty {
+                EnterDataType::Date => text.split(' ').next().unwrap_or_default().to_owned(),
+                EnterDataType::Time => text
+                    .split_once(' ')
+                    .map_or_else(|| text.clone(), |(_, t)| t.to_owned()),
+                _ => text,
+            })
+        }
+    })
+}
+
+/// The loaded rows of a regular import table (a PBIX table, say) as
+/// Enter-data content, so Power Query can transform it: the table's
+/// data columns (source names and types) and every loaded row. `None`
+/// when the table cannot be materialised safely: not one M import
+/// partition, a calculation group, "View as" row filtering (the batch
+/// would hold only the allowed rows), a binary/variant column, data
+/// not loaded, or more cells than a static query may hold. Close &
+/// Apply then replaces the source query with these rows, which the
+/// dialog says before the user applies anything.
+fn materialized_content(session: &Session, table: &Table) -> Option<EnterData> {
+    single_query(table)?;
+    if session.view_as().is_some() {
+        return None;
+    }
+    // Never materialise an unloaded table: its batch is an empty
+    // schema, and Close & Apply would wipe the table with zero rows.
+    // A failed last refresh keeps previous rows, which are not the
+    // source's current data either.
+    let info = session
+        .tables()
+        .into_iter()
+        .find(|t| names_eq(&t.name, &table.name))?;
+    if !info.loaded || !info.last_refresh.as_ref().is_some_and(|r| r.status.is_ok()) {
+        return None;
+    }
+    let mut columns: Vec<EnterDataColumn> = Vec::new();
+    let mut model_columns: Vec<&Column> = Vec::new();
+    for column in &table.columns {
+        let ColumnKind::Data { source_column } = &column.kind else {
+            continue;
+        };
+        let name = if source_column.trim().is_empty() {
+            column.name.clone()
+        } else {
+            source_column.clone()
+        };
+        if columns.iter().any(|c| names_eq(&c.name, &name)) {
+            return None;
+        }
+        columns.push(EnterDataColumn {
+            name,
+            data_type: materialized_type(column)?,
+        });
+        model_columns.push(column);
+    }
+    if columns.is_empty() {
+        return None;
+    }
+    let batch = session.table_batch(&table.name).ok()?;
+    if batch.num_rows().saturating_mul(columns.len()) > pbi_core::enter_data::MAX_CELLS {
+        return None;
+    }
+    let mut by_column: Vec<Vec<Option<String>>> = Vec::with_capacity(columns.len());
+    for (column, model) in columns.iter().zip(&model_columns) {
+        let index = batch
+            .schema()
+            .fields()
+            .iter()
+            .position(|f| f.name() == &model.name)
+            .or_else(|| {
+                batch
+                    .schema()
+                    .fields()
+                    .iter()
+                    .position(|f| names_eq(f.name(), &model.name))
+            })?;
+        let values = pbi_engine::value::values_from_array(batch.column(index)).ok()?;
+        let mut cells = Vec::with_capacity(values.len());
+        for value in &values {
+            cells.push(materialized_cell(value, column.data_type)?);
+        }
+        by_column.push(cells);
+    }
+    let rows = (0..batch.num_rows())
+        .map(|r| {
+            by_column
+                .iter()
+                .map(|cells| cells.get(r).cloned().unwrap_or_default())
+                .collect()
+        })
+        .collect();
+    Some(EnterData { columns, rows })
+}
+
 /// The model column a query column loads.
 fn model_column<'t>(table: &'t Table, source: &str) -> Option<&'t Column> {
     table.columns.iter().find(|c| match &c.kind {
@@ -211,8 +361,9 @@ pub(crate) fn find_table(session: &Session, id: ObjectId) -> Result<Table, OpErr
 
 fn not_enter_data(table: &Table) -> OpError {
     OpError::invalid_params(format!(
-        "'{}' is not an Enter data table: its query is not the static table Power BI Desktop's Create Table dialog writes",
-        table.name
+        "'{}' cannot be transformed here: it is not an Enter data table, and its loaded rows cannot be materialised (one M import partition, no binary columns, data loaded, at most {} cells, no \"View as\" filtering)",
+        table.name,
+        pbi_core::enter_data::MAX_CELLS
     ))
 }
 
@@ -478,7 +629,7 @@ impl Command for ModelEnterDataUpdate {
         CommandMeta {
             id: "model.enterData.update",
             title: "Edit an Enter data table",
-            summary: "Replaces the columns and rows of a table created with Enter data as one undoable edit; kept columns keep their identity, lineage tags, measures and relationships, and the table is loaded again.",
+            summary: "Replaces an Enter data or materialised import table's columns and rows as one undoable edit, keeping kept columns' identity and relationships, then reloads it.",
             category: Category::Edit,
             mutates_document: true,
             since: SINCE_0_6_0,
@@ -496,7 +647,17 @@ impl Command for ModelEnterDataUpdate {
         let session = entry.session();
         let id = table_target(session, params.table_id, params.table.as_deref())?;
         let table = find_table(session, id)?;
-        let old = table_content(&table).ok_or_else(|| not_enter_data(&table))?;
+        // An Enter data table as stored; any other regular import
+        // table (a PBIX table) from its loaded rows, so Power Query
+        // transforms work there too. The static query written below
+        // replaces the source query either way.
+        let old = match table_content(&table) {
+            Some(data) => data,
+            None => {
+                let _ = entry.ensure_loaded(ctx).await;
+                materialized_content(session, &table).ok_or_else(|| not_enter_data(&table))?
+            }
+        };
         let data = content(params.columns, params.rows)?;
         let expression = data
             .to_m()
@@ -558,8 +719,9 @@ pub struct GetEnterDataParams {
 pub struct EnterDataGetOut {
     pub table_id: u64,
     pub name: String,
-    /// `false` when the table was not created with Enter data (`columns`
-    /// and `rows` are then empty).
+    /// `false` when the table is neither an Enter data table nor a
+    /// regular import table whose loaded rows can be materialised
+    /// (`columns` and `rows` are then empty).
     pub enter_data: bool,
     pub columns: Vec<EnterDataColumnOut>,
     /// The rows as stored: one value per column, as text (`null`: blank).
@@ -574,7 +736,7 @@ impl Command for ModelEnterDataGet {
         CommandMeta {
             id: "model.enterData.get",
             title: "Read an Enter data table",
-            summary: "Returns the columns, types and rows stored in the query of a table created with Enter data (to edit them again), or says that the table is not one.",
+            summary: "Returns an Enter data table's columns, types and rows, or a materialised import table's loaded rows, or says it cannot be materialised.",
             category: Category::Inspect,
             since: SINCE_0_6_0,
             examples: &[("Read a table", r#"{"docId": "d1", "table": "Targets"}"#)],
@@ -582,17 +744,22 @@ impl Command for ModelEnterDataGet {
         }
     }
 
-    async fn run(
-        ws: &Workspace,
-        params: Self::Params,
-        _ctx: &Ctx,
-    ) -> Result<Self::Output, OpError> {
+    async fn run(ws: &Workspace, params: Self::Params, ctx: &Ctx) -> Result<Self::Output, OpError> {
         let entry = doc(ws, &params.doc_id)?;
         resolve::require_model(&entry)?;
         let session = entry.session();
         let id = table_target(session, params.table_id, params.table.as_deref())?;
         let table = find_table(session, id)?;
-        let (enter_data, columns, rows) = match table_content(&table) {
+        let content = match table_content(&table) {
+            Some(data) => Some(data),
+            None => {
+                // A PBIX/import table: load its embedded data, then
+                // materialise the rows for the transform dialog.
+                let _ = entry.ensure_loaded(ctx).await;
+                materialized_content(session, &table)
+            }
+        };
+        let (enter_data, columns, rows) = match content {
             Some(data) => (true, columns_out(&table, &data), data.rows),
             None => (false, Vec::new(), Vec::new()),
         };

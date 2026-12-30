@@ -120,3 +120,28 @@ export async function renameDashboard(slug: string, title: string): Promise<void
   const result = (await response.json()) as ApiResult<unknown>
   if (result.status !== 'ok') throw new Error(result.error.message)
 }
+
+/** File → Export → PBIX (web): download a server file (the open
+ * document's upload/published copy) with unsaved report edits
+ * flushed by the server. Throws the server's reason when the export
+ * would miss model/Power Query edits. */
+export async function exportServerFile(path: string, fileName: string): Promise<void> {
+  const response = await fetch('/api/export-file', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ path }),
+  })
+  if (!response.ok) {
+    const result = (await response.json().catch(() => null)) as ApiResult<unknown> | null
+    throw new Error(
+      result && result.status === 'error' ? result.error.message : `Export failed (${response.status}).`,
+    )
+  }
+  const blob = await response.blob()
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = fileName
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(url), 10_000)
+}

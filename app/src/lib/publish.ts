@@ -29,6 +29,10 @@ const SLUG_SHAPE = /^[a-z0-9][a-z0-9-]*[a-z0-9]$|^[a-z0-9]$/
 export function slugProblem(slug: string): string | null {
   const value = slug.trim()
   if (!value) return 'Enter a URL slug.'
+  // The server's rules (valid_slug + the bundled sample), checked here
+  // so the form says so before publishing instead of failing after.
+  if (value.length > 64) return 'Use at most 64 characters in the URL slug.'
+  if (value === 'acme-outfitters') return 'That slug is the bundled sample. Choose a different slug.'
   if (!SLUG_SHAPE.test(value)) {
     return 'Use lowercase letters, digits and dashes; start and end with a letter or digit.'
   }
@@ -38,6 +42,7 @@ export function slugProblem(slug: string): string | null {
 /** Why this title/slug pair cannot be published, or `null` when it can. */
 export function publishFormProblem(title: string, slug: string): string | null {
   if (!title.trim()) return 'Enter a dashboard title.'
+  if (title.trim().length > 120) return 'Use at most 120 characters in the dashboard title.'
   return slugProblem(slug)
 }
 

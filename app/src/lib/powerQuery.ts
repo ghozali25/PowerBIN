@@ -511,6 +511,12 @@ function pqNumber(value: string | number | null): number | null {
     percent = true
     text = text.slice(0, -1).trim()
   }
+  // The sign may sit before the currency (-$1,200) or after it
+  // ($-1,200); both spellings blanked / mis-filtered before.
+  if (/^[+-]/.test(text)) {
+    if (text.startsWith('-')) sign = -sign
+    text = text.slice(1).trim()
+  }
   text = text.replace(/^(?:[$€£]|Rp)\s*/i, '').replace(/\s/g, '')
   if (/^[+-]/.test(text)) {
     if (text.startsWith('-')) sign = -sign
@@ -560,10 +566,11 @@ export function pqFilterRows(t: PqTable, index: number, op: PqFilterOp, value: s
     const cellNum = text === '' ? null : pqNumber(text)
     const cellDate = text === '' ? null : pqDateValue(text)
     // A numeric/date filter against a cell with no such reading:
-    // not equal, and no ordering (bad > 10 is not true).
-    if ((wantedNum !== null || wantedDate !== null) && cellNum === null && cellDate === null) {
-      return op === 'notEquals'
-    }
+    // not equal, and no ordering (bad > 10 is not true). A date cell
+    // has no numeric reading and a numeric cell no date reading, so
+    // "greater than 0" must not match 2026-01-01 by text comparison.
+    if (wantedNum !== null && cellNum === null) return op === 'notEquals'
+    if (wantedNum === null && wantedDate !== null && cellDate === null) return op === 'notEquals'
     const cmp =
       wantedNum !== null && cellNum !== null
         ? Math.sign(cellNum - wantedNum)
@@ -636,7 +643,10 @@ export function pqRemoveDuplicates(t: PqTable, index?: number): PqTable {
     const cellKey = (c: string | null) => {
       const text = (c ?? '').trim()
       const n = text === '' ? null : pqNumber(text)
-      return n !== null ? `n:${n}` : text.toLowerCase()
+      if (n !== null) return `n:${n}`
+      // 2026-01-01 and 1/1/2026 are one date value.
+      const d = text === '' ? null : pqDateValue(text)
+      return d !== null ? `d:${d}` : text.toLowerCase()
     }
     const key = index === undefined || index < 0 || index >= t.columns.length
       ? row.map(cellKey).join('\u0000')
@@ -665,9 +675,11 @@ export function pqReplaceValues(
         row[index] = replace === '' ? null : replace
       }
     } else {
-      // Substring replace matches the whole-cell rule: case-insensitive.
+      // Substring replace matches the whole-cell rule: case-insensitive,
+      // and a cell emptied by the replace becomes blank, not ''.
       const escaped = find.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-      row[index] = cell.replace(new RegExp(escaped, 'gi'), () => replace)
+      const next = cell.replace(new RegExp(escaped, 'gi'), () => replace)
+      row[index] = next === '' ? null : next
     }
   }
   return next

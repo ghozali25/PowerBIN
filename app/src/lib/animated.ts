@@ -490,17 +490,36 @@ export function styleForChartChange(current: VisualStyle, chart: string): Visual
  * user's look and survive (AnimatedVisual drops a design the new
  * counterpart does not offer); other designs/effects reset.
  * Mode/theme stay. */
-export function resetStyleChart(report: string, page: string, visual: string, defaultFidelity = false): void {
+export function resetStyleChart(
+  report: string,
+  page: string,
+  visual: string,
+  defaultFidelity = false,
+  opts: { notify?: boolean } = {},
+): void {
   const cur = getStyle(report, page, visual, defaultFidelity)
   // Part of the fidelity type-change edit that follows it, not a step
   // of its own: one Ctrl+Z undoes that edit, not this reset alone.
+  // Silent during the conversion: notifying here redrew (and
+  // refetched) the OLD visual type with its auto chart, then the
+  // edit landed and the new type drew again — two entrances and a
+  // queued data fetch ahead of the conversion itself. The caller
+  // notifies once the edit settles (notifyStyleChange), or restores
+  // the previous style with a notify when the edit fails.
   applyStyle(report, page, visual, {
     ...cur,
     chart: null,
     design: cur.design === 'Glow' ? cur.design : null,
     effect: cur.effect === 'fx-glow' ? cur.effect : null,
     gaugeVariant: null,
-  }, { record: false })
+  }, { record: false, notify: opts.notify })
+}
+
+/** Fires the style-change listeners for one visual without changing
+ * its style (the settle step of a silent resetStyleChart). */
+export function notifyStyleChange(report: string, page: string, visual: string): void {
+  const key = styleKey(report, page, visual)
+  listeners.forEach((fn) => fn(key))
 }
 
 /** Geo island failure text (world geometry fetch failed / still
@@ -621,7 +640,7 @@ function applyStyle(
   page: string,
   visual: string,
   style: VisualStyle,
-  opts: { label?: string; record?: boolean } = {},
+  opts: { label?: string; record?: boolean; notify?: boolean } = {},
 ): void {
   const map = load()
   const key = styleKey(report, page, visual)
@@ -639,7 +658,7 @@ function applyStyle(
   // re-picking the same Animated chart replays its entrance.
   // Only the target visual (or its page default) re-renders: a style
   // change on one chart must not replay every KPI count-up.
-  listeners.forEach((fn) => fn(key))
+  if (opts.notify !== false) listeners.forEach((fn) => fn(key))
 }
 
 export function setStyle(report: string, page: string, visual: string, style: VisualStyle, label?: string): void {
@@ -757,6 +776,11 @@ export interface ChartData {
    * table, narrative) render their real values, not "No data". */
   headers?: string[]
   rows?: string[][]
+  /** Engine grand total per drawn series (grouping dropped), aligned
+   * with `series`; null/absent = grouped-row sum. Distinct-count and
+   * average measures do not total by summing grouped rows, so the
+   * donut centre and map header count this, not the slice sum. */
+  totals?: (number | null)[]
 }
 
 export function parseCsv(csv: string): string[][] {
@@ -935,10 +959,22 @@ export function alignTotals(
   const norm = (s: string) =>
     s.trim().toLowerCase()
       .replace(/^(?:sum|average|avg|count|distinct count|min|minimum|max|maximum|first|last|median|standard deviation|variance) of /, '')
-  return seriesNames.map((name) =>
-    totals.find((t) => t.name === name)?.value
-    ?? totals.find((t) => norm(t.name) === norm(name))?.value
-    ?? null)
+  // Each totals entry is one value field: consume it once, exact
+  // names first, then aggregation-stripped names in engine order.
+  // Count + Distinct count of the same field both strip to the field
+  // name, and the old find() handed both series the first total —
+  // the map/donut counted the distinct total for the plain count.
+  const used = new Set<number>()
+  const out: (number | null)[] = seriesNames.map(() => null)
+  const take = (i: number, match: (t: { name: string }) => boolean) => {
+    const j = totals.findIndex((t, k) => !used.has(k) && match(t))
+    if (j >= 0) { used.add(j); out[i] = totals[j].value }
+  }
+  seriesNames.forEach((name, i) => take(i, (t) => t.name === name))
+  seriesNames.forEach((name, i) => {
+    if (out[i] === null) take(i, (t) => norm(t.name) === norm(name))
+  })
+  return out
 }
 
 /** True when the payload can be drawn without inventing values: a
@@ -1226,8 +1262,19 @@ export function formatWithString(vIn: number, fmt: string | null | undefined, ex
  * the value is clamped between 0 and the target (a frame timestamp
  * before the start must not show a negative number).
  */
-export function countUpText(v: number, target: number, fmt: string | null | undefined): string {
-  const clamped = target >= 0 ? Math.min(Math.max(v, 0), target) : Math.max(Math.min(v, 0), target)
+export function countUpText(
+  v: number, target: number, fmt: string | null | undefined, from = 0,
+): string {
+  // Clamp between the start and the target, not between 0 and the
+  // target: the donut centre counts DOWN from the total to a hovered
+  // slice, and the 0-clamp pinned every frame at the slice value.
+  const lo = Math.min(from, target), hi = Math.max(from, target)
+  let clamped = Math.min(Math.max(v, lo), hi)
+  // An integer target with no decimal format counts in whole units:
+  // a Count of Invoice centre flashed 0.4 / 12.34 on the way up.
+  if (Number.isInteger(target) && !fmt?.includes('%')
+    && !/\.[0#]/.test(fmt?.split(';')[0] ?? ''))
+    clamped = Math.round(clamped)
   if (fmt && !fmt.includes('%') && Math.abs(target) >= 1000 && !/,(?=[^0-9]*$|[^0-9]*[A-Za-z"'])/.test(fmt.split(';')[0])) {
     const currency = /[$€£¥]/.exec(fmt)?.[0] ?? ''
     return `${currency}${compact(clamped)}`
@@ -1257,6 +1304,46 @@ export function formatSeriesValue(
   if (/%|yoy|growth|margin|\brate\b|\bratio\b/i.test(hint) && Math.abs(v) <= 5 && !fmt?.includes('%'))
     return formatWithString(v, '+0.0%;-0.0%')
   return formatWithString(v, fmt, exact)
+}
+
+/**
+ * Format strings by every name a summarized CSV header can carry for
+ * a bound field: display name, field name, and the aggregation label
+ * (`Sum of Amount`, `Count of Order ID`, `Average of Margin`). The
+ * alias table missed `countNonNull`, so a Count-of table measure
+ * lost its format and read raw; median/stdDev/var headers likewise.
+ */
+export function fieldFormats(
+  fields: Array<{
+    displayName: string
+    field: string | null
+    formatString: string | null
+    formatStringDefinition?: string | null
+    aggregation?: string | null
+  }>,
+): Record<string, string | null> {
+  const aggPrefix: Record<string, string[]> = {
+    sum: ['Sum of'],
+    average: ['Average of'], avg: ['Average of'],
+    count: ['Count of'], countNonNull: ['Count of'],
+    distinctCount: ['Count of', 'Distinct count of'],
+    min: ['Min of', 'Minimum of'], max: ['Max of', 'Maximum of'],
+    median: ['Median of'],
+    stdDev: ['Standard deviation of'], variance: ['Variance of'], var: ['Variance of'],
+    first: ['First of'], last: ['Last of'],
+  }
+  const map: Record<string, string | null> = {}
+  for (const f of fields) {
+    // Dynamic format string (Sales (Scaled): $457.4K) wins over the
+    // absent static one; formatWithString resolves its IF branches.
+    const fmt = f.formatStringDefinition ?? f.formatString
+    map[f.displayName] = fmt
+    if (f.field) map[f.field] = fmt
+    for (const prefix of aggPrefix[f.aggregation ?? ''] ?? [])
+      for (const base of [f.field, f.displayName])
+        if (base) map[`${prefix} ${base}`] = fmt
+  }
+  return map
 }
 
 /** A series value formatted with its model format string (or compact). */
@@ -1579,7 +1666,7 @@ export function utilityOverlaySvg(
 export function renderAnimated(
   chartId: string,
   data: ChartData,
-  opts: { width: number; height: number; title?: string | null; effect?: string | null; gaugeVariant?: string | null; design?: string | null; theme?: string | null; formats?: Record<string, string | null>; utilities?: string[] | null; brushRange?: { start: number; end: number } | null; expectSeries?: boolean; preserveOrder?: boolean; legendSeries?: boolean },
+  opts: { width: number; height: number; title?: string | null; effect?: string | null; gaugeVariant?: string | null; design?: string | null; theme?: string | null; formats?: Record<string, string | null>; utilities?: string[] | null; brushRange?: { start: number; end: number } | null; expectSeries?: boolean; preserveOrder?: boolean; legendSeries?: boolean; totals?: Array<{ name: string; value: number | null }> },
 ): string {
   const { width: w, height: h } = opts
   const theme = ANIMATED_THEMES[opts.theme ?? 'Default'] ?? ANIMATED_THEMES.Default
@@ -1632,7 +1719,7 @@ export function renderAnimated(
   const title = opts.title && !titleAsLabel ? `<text x="12" y="20" class="t">${esc(fitText(opts.title, w - 24, 13))}</text>` : ''
   const top = opts.title && !titleAsLabel ? 30 : 10
   const grads = PAL.slice(0, 10).map((c, i) => `<linearGradient id="${GRAD}${i}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${c}"/><stop offset="1" stop-color="${c}" stop-opacity=".55"/></linearGradient>`).join('')
-  const body = renderBody(chartId, data, w, h, top, opts.gaugeVariant ?? null, opts.expectSeries ?? false, opts.preserveOrder ?? false)
+  const body = renderBody(chartId, data, w, h, top, opts.gaugeVariant ?? null, opts.expectSeries ?? false, opts.preserveOrder ?? false, opts.totals)
   const utility = utilityOverlayGroup(chartId, data, {
     width: w, height: h, title: opts.title, utilities: opts.utilities,
     palette: PAL, ink, dark, brushRange: opts.brushRange, uid: GRAD,
@@ -1835,16 +1922,31 @@ export function crossTab(d: ChartData): CrossTab | null {
  * the viewer matrix against the editor fidelity matrix and stacked
  * the darkest heat cells along the diagonal. */
 function matrixAxisOrder(labels: string[]): string[] {
-  const timeKeyOf = (s: string) => {
-    if (/^\d{4}$/.test(s)) return Number(s) * 12
-    const m = monthIndex(s)
-    const y = /(\d{4})/.exec(s)
-    if (m >= 0) return (y ? Number(y[1]) : 0) * 12 + m
-    const iso = /^(\d{4})[-/](\d{1,2})/.exec(s)
-    return iso ? Number(iso[1]) * 12 + Number(iso[2]) - 1 : null
+  // Strict whole-label time shapes only (parseDateLabel), plus
+  // quarters and Mon-YY: the loose month-token match read category
+  // rows like "May Special" / "January Sale" as months and sorted
+  // the row axis by them, and it dropped the day of a date column
+  // (2025-11-15 before 2025-11-02) and the year of Nov-25 vs
+  // Jan-26 — each scramble restacked dark cells on the diagonal.
+  const timeKeyOf = (s: string): number | null => {
+    const t = s.trim()
+    const q = /^(?:(\d{4})[\s-]?)?Q([1-4])(?:[\s-](\d{4}))?$/i.exec(t)
+      ?? /^quarter\s+([1-4])(?:[\s,]+(\d{4}))?$/i.exec(t)
+    if (q) {
+      const year = Number(q[1]?.length === 4 ? q[1] : q[2]?.length === 4 ? q[2] : q[3] ?? 0)
+      const quarter = Number(q[1]?.length === 1 ? q[1] : q[2])
+      return year * 372 + quarter * 93
+    }
+    const monYy = new RegExp(`^(${MONTH_NAME})\\.?[-\\s](\\d{2})$`, 'i').exec(t)
+    if (monYy) return (2000 + Number(monYy[2])) * 372 + (monthOfName(monYy[1]) + 1) * 31
+    return timeKey(t)
   }
   if (labels.length > 1 && labels.every((l) => timeKeyOf(l) !== null))
     return [...labels].sort((a, b) => (timeKeyOf(a) ?? 0) - (timeKeyOf(b) ?? 0))
+  // A numeric axis (Month 1..12, Year, code) sorts numerically: the
+  // engine's text order ran 1, 10, 11, 12, 2… down the matrix.
+  if (labels.length > 1 && labels.every((l) => /^-?\d+(\.\d+)?$/.test(l.trim())))
+    return [...labels].sort((a, b) => Number(a) - Number(b))
   return labels
 }
 
@@ -2134,7 +2236,7 @@ function calendarLayout(labels: string[], w: number, h: number, top: number) {
   }
 }
 
-function renderBody(id: string, d: ChartData, w: number, h: number, top: number, variant: string | null, expectSeries = false, preserveOrder = false): string {
+function renderBody(id: string, d: ChartData, w: number, h: number, top: number, variant: string | null, expectSeries = false, preserveOrder = false, totals?: Array<{ name: string; value: number | null }>): string {
   const labels = d.labels
   // Text-only visuals (slicer values, narrative, text table): render the
   // real labels/rows; card/table show the text itself. A magnitude
@@ -2519,11 +2621,15 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       // number between the two (data-value = total). A solid pie has no
       // hole, so its centre shows only on hover (opacity via effect).
       {
-        const centerText = fmtSeries(d.series[0]?.name, total)
+        // Centre counts the engine grand total when known: grouped
+        // distinct counts sum past it (826 slices, 640 invoices) and
+        // the centre disagreed with the KPI/map header beside it.
+        const centreTotal = d.totals?.[0] ?? total
+        const centerText = fmtSeries(d.series[0]?.name, centreTotal)
         const hole = inner || R * 0.62
         const centerFs = Math.max(7, Math.min(17, (hole * 2 - 8) / Math.max(1, centerText.length * 0.62)))
         const label = d.series[0]?.name ?? 'Total'
-        s += `<text class="pie-center" data-value="${total}" data-format="${esc(fmtStringFor(d.series[0]?.name, total))}" data-label="${esc(label)}" x="${cx}" y="${cy + centerFs * 0.36 - 6}" text-anchor="middle" font-size="${centerFs.toFixed(1)}" ${inner ? '' : 'opacity="0" style="paint-order:stroke;stroke:#fff;stroke-width:4px"'}>${inner ? `<title>${esc(centerText)}</title>${esc(centerText)}` : ''}</text>`
+        s += `<text class="pie-center" data-value="${centreTotal}" data-format="${esc(fmtStringFor(d.series[0]?.name, centreTotal))}" data-label="${esc(label)}" x="${cx}" y="${cy + centerFs * 0.36 - 6}" text-anchor="middle" font-size="${centerFs.toFixed(1)}" ${inner ? '' : 'opacity="0" style="paint-order:stroke;stroke:#fff;stroke-width:4px"'}>${inner ? `<title>${esc(centerText)}</title>${esc(centerText)}` : ''}</text>`
           + `<text class="pie-center-label" x="${cx}" y="${cy + centerFs * 0.36 + 9}" text-anchor="middle" font-size="${Math.max(7, Math.min(10, (hole * 1.8) / Math.max(1, label.length * 0.58))).toFixed(1)}" ${inner ? '' : 'opacity="0" style="paint-order:stroke;stroke:#fff;stroke-width:3px"'}>${inner ? esc(fitText(label, hole * 1.85, Math.max(7, Math.min(10, (hole * 1.8) / Math.max(1, label.length * 0.58))))) : ''}</text>`
       }
       if (sideLegend) {
@@ -2786,7 +2892,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       // (the island draws the real map when geometry loads).
       if (!detectGeo(labels.map(String)).geographic)
         return geoListSvg(labels, vals, labels.map((_, i) => src(i)), d.series[0]?.name, w, h, top,
-          GEO_NOTE_MAP)
+          GEO_NOTE_MAP, d.totals?.[0])
       const cols = Math.ceil(Math.sqrt(vals.length * (w / Math.max(h - top, 1))))
       const rows = Math.ceil(vals.length / cols)
       const cw = (w - 24) / cols, ch = (h - top - 16) / rows
@@ -2964,7 +3070,8 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       // pin positions. City labels also list here: only the island
       // geocodes places, and a list beats fake coordinates.
       if (!detectGeo(labels.map(String)).geographic)
-        return geoListSvg(labels, vals, labels.map((_, i) => src(i)), d.series[0]?.name, w, h, top)
+        return geoListSvg(labels, vals, labels.map((_, i) => src(i)), d.series[0]?.name, w, h, top,
+          GEO_NOTE_PINS, d.totals?.[0])
       // Globe fallback (island unavailable). The two globes stay
       // distinct even here: PowerBA = blue ocean sphere + orange
       // pins with stems; Bklit = pale sphere + quantile bucket
@@ -3240,7 +3347,16 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
         : d.rows?.length ? d.rows : labels.map((l, i) => [l, ...d.series.map((sr) => formatWithString(sr.values[i] ?? 0, null, true))])
       // Pivot columns are axis members: two months with identical
       // values are still two months (deduping dropped Feb whole).
-      const keep = rawHeaders.map((_, c) => pivot !== null || c === 0 || !(rawHeaders.some((_, p) => p < c && rawRows.length > 0 && rawRows.every((r) => r[p] === r[c])) || (c > 0 && rawHeaders[c].trim().toLowerCase() === rawHeaders[c-1].trim().toLowerCase())))
+      // A flat table drops only a true duplicate export column —
+      // same header AND same values (a sparkline scalar repeating
+      // its measure). Two distinct measures that happen to agree
+      // row for row (Sales vs Sales LY in a flat year) are both
+      // bound fields and both stay.
+      const keep = rawHeaders.map((_, c) => pivot !== null || c === 0 || !rawHeaders.some((_, p) =>
+        p < c
+        && rawHeaders[p].trim().toLowerCase() === rawHeaders[c].trim().toLowerCase()
+        && rawRows.length > 0
+        && rawRows.every((r) => r[p] === r[c])))
       const headers = rawHeaders.filter((_, c) => keep[c])
       let rows = rawRows.map((r) => r.filter((_, c) => keep[c]))
       let rowSrc = pivot
@@ -3275,10 +3391,24 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
         numericCol[c] ? 44 : 88))
       const colW = columnWidths(needs, Math.max(40, w - 28))
       const colX = colW.map((_, c) => 14 + colW.slice(0, c).reduce((a, b) => a + b, 0))
+      // Table grand-total row (Desktop parity): the backend totals
+      // are the measure evaluated with grouping dropped, so an
+      // average/distinct-count totals as the KPI reads, never as a
+      // row sum invented here. Only a flat table with every row on
+      // screen and a text column to carry the label; a truncated
+      // table keeps its "+N more" footer instead.
+      const alignedTotals = id === 'table' && totals?.length && rows.length > 1
+        ? alignTotals(headers, totals)
+        : headers.map(() => null)
+      const totalLabelCol = headers.findIndex((hd, c) =>
+        !numericCol[c] && alignedTotals[c] === null && !/^(year|id|code|rank)$/i.test(hd.trim()))
+      const hasTotalRow = totalLabelCol >= 0
+        && alignedTotals.some((v, c) => v !== null && numericCol[c]
+          && !/^(year|id|code|rank)$/i.test(headers[c].trim()))
       // Shared with hoverPoints (tableGeometry): rows compress to
       // 10.5px and the header band compresses before any row drops
       // behind the footer — dropped rows are unreachable in an SVG.
-      const geo = tableGeometry(rows.length, h, top)
+      const geo = tableGeometry(rows.length + (hasTotalRow ? 1 : 0), h, top)
       const headerH = geo.headerHeight
       const rowStart = geo.rowStart
       const fit = geo
@@ -3348,6 +3478,25 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
           return `${heat}<text x="${cellX(c)}" y="${tableTextBaseline(rowTop, rh, cellFs).toFixed(1)}"${anchor(c)} class="${counts ? 'bar-label' : 'l'}"${counts ? ` data-index="${i}" data-pos="${i}" data-src-index="${rowSrc[i] ?? i}" data-value="${num(cell)}" data-format="${esc(fmtStringFor(headers[c], num(cell)))}"` : ''}${cellStyle.replace('style="', `style="font-size:${cellFs.toFixed(1)}px;`)}><title>${esc(String(shownCell))}</title>${esc(displayCell)}</text>`
         }).join('')
       }).join('')
+      if (hasTotalRow && shown > rows.length) {
+        const rowTop = rowStart + rows.length * rh
+        const cellFs = Math.max(5, Math.min(10, rh - 1))
+        s += `<rect x="8" y="${rowTop + 1}" width="${w - 16}" height="${Math.max(2, rh - 3)}" rx="4" fill="${PAL[0]}" opacity=".14"/>`
+          + headers.map((hd, c) => {
+            const v = alignedTotals[c]
+            const text = c === totalLabelCol
+              ? 'Total'
+              : v !== null && numericCol[c] && !/^(year|id|code|rank)$/i.test(hd.trim())
+                ? formatSeriesValue(hd, v, FORMATS[hd], null, true)
+                : ''
+            if (!text) return ''
+            const fitted = fitText(text, colW[c] - 10, cellFs)
+            const display = fitted.includes('…') && v !== null && numericCol[c]
+              ? `${text.match(/^[^\d\-.,\s]+/)?.[0] ?? ''}${compact(v)}`
+              : fitted
+            return `<text x="${cellX(c)}" y="${tableTextBaseline(rowTop, rh, cellFs).toFixed(1)}"${anchor(c)} class="v" style="font-size:${cellFs.toFixed(1)}px;font-weight:700;fill:${heatInk(0)}"><title>${esc(text)}</title>${esc(display)}</text>`
+          }).join('')
+      }
       return s + (rows.length > shown ? `<rect x="0" y="${h - 18}" width="${w}" height="18" fill="${BG}"/><rect x="${w - 7}" y="${rowStart}" width="4" height="${Math.max(12, (h - rowStart - 22) * shown / rows.length)}" rx="2" fill="${PAL[0]}" opacity=".45"/><text x="${w - 16}" y="${h - 6}" text-anchor="end" class="l">+${rows.length - shown} more rows</text>` : '')
     }
     case 'treemap': {
@@ -3821,14 +3970,16 @@ const geoHatchDefs = (): string =>
 function geoListSvg(
   labels: string[], vals: number[], indices: number[],
   seriesName: string | undefined, w: number, h: number, top: number,
-  note = GEO_NOTE_PINS,
+  note = GEO_NOTE_PINS, grandTotal?: number | null,
 ): string {
+  // Header + shares count the engine grand total like the island
+  // map: the SVG fallback summed grouped distinct counts instead.
   const rows = geoFallbackRows(labels.map((label, i) => ({
     label: String(label), value: vals[i] ?? 0, sourceIndex: indices[i] ?? i,
-  })))
+  })), grandTotal)
   const lay = geoListLayout(rows.length, w, h, top, note)
   const shown = rows.slice(0, lay.shown)
-  const total = vals.reduce((a, v) => a + v, 0)
+  const total = grandTotal ?? vals.reduce((a, v) => a + v, 0)
   const totalText = fmtSeries(seriesName, total)
   // Series name gets what the total actually leaves: the fixed
   // w-120 reserve let a wide formatted total run over the name
@@ -4334,7 +4485,7 @@ const fmtHover = (name: string, v: number, formats: Record<string, string | null
 export function hoverPoints(
   chart: string,
   data: ChartData,
-  opts: { design?: string | null; height?: number; width?: number; title?: string | null; formats?: Record<string, string | null>; palette?: string[]; preserveOrder?: boolean } = {},
+  opts: { design?: string | null; height?: number; width?: number; title?: string | null; formats?: Record<string, string | null>; palette?: string[]; preserveOrder?: boolean; totals?: Array<{ name: string; value: number | null }> } = {},
 ): HoverPoint[] {
   const pal = opts.palette ?? ANIMATED_THEMES.Default.pal
   const formats = opts.formats ?? {}
@@ -4456,7 +4607,18 @@ export function hoverPoints(
     }
     // Same geometry as the drawn table/matrix (tableGeometry): hover
     // points exist for exactly the drawn rows, last row included.
-    const geo = tableGeometry(order.length, height, top)
+    // A drawn grand-total row reserves one geometry row (renderBody).
+    const aligned = chart === 'table' && opts.totals?.length && order.length > 1
+      ? alignTotals(headers, opts.totals)
+      : headers.map(() => null)
+    const numericCol = headers.map((_, c) => data.rows!.length > 0
+      && data.rows!.every((r) => (r[c] ?? '') === '' || !Number.isNaN(num(r[c] ?? '')))
+      && data.rows!.some((r) => !Number.isNaN(num(r[c] ?? ''))))
+    const hasTotalRow = headers.some((hd, c) => !numericCol[c] && aligned[c] === null
+        && !/^(year|id|code|rank)$/i.test(hd.trim()))
+      && aligned.some((v, c) => v !== null && numericCol[c]
+        && !/^(year|id|code|rank)$/i.test(headers[c].trim()))
+    const geo = tableGeometry(order.length + (hasTotalRow ? 1 : 0), height, top)
     const rowStart = geo.rowStart
     const fit = geo
     const shown = fit.shown
