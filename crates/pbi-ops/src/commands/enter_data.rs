@@ -240,20 +240,24 @@ fn materialized_cell(value: &EngineValue, ty: EnterDataType) -> Option<Option<St
 /// not loaded, or more cells than a static query may hold. Close &
 /// Apply then replaces the source query with these rows, which the
 /// dialog says before the user applies anything.
-fn materialized_content(session: &Session, table: &Table) -> Option<EnterData> {
+pub(crate) fn materialized_content(session: &Session, table: &Table) -> Option<EnterData> {
     single_query(table)?;
     if session.view_as().is_some() {
         return None;
     }
     // Never materialise an unloaded table: its batch is an empty
     // schema, and Close & Apply would wipe the table with zero rows.
-    // A failed last refresh keeps previous rows, which are not the
-    // source's current data either.
+    // A failed refresh (File.Contents and other sources that cannot
+    // run here) keeps the rows already loaded in the model; those
+    // are exactly the rows Power Query can still transform, and the
+    // dialog warns that applying replaces the source query. Blocking
+    // after a failed refresh but allowing before it made PBIX tables
+    // untransformable as soon as Refresh was pressed.
     let info = session
         .tables()
         .into_iter()
         .find(|t| names_eq(&t.name, &table.name))?;
-    if !info.loaded || !info.last_refresh.as_ref().is_some_and(|r| r.status.is_ok()) {
+    if !info.loaded {
         return None;
     }
     let mut columns: Vec<EnterDataColumn> = Vec::new();
