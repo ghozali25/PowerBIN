@@ -101,8 +101,14 @@ in
     assert_eq!(t1.cell_errors.len(), 1);
     assert_eq!(t1.cell_errors[0].column, "B");
 
-    // Step 2 fails cleanly
-    assert!(preview_step(src, Some(2), &shared, &opts).is_err());
+    // Step 2 cannot evaluate, but the preview still returns every step
+    // and the formula with the failure in `error` (a query that cannot
+    // run here must not look like a query with no steps).
+    let p2 = preview_step(src, Some(2), &shared, &opts).expect("step 2 preview");
+    assert_eq!(p2.step_index, 2);
+    assert_eq!(p2.steps.len(), 3);
+    assert!(p2.error.is_some(), "{p2:?}");
+    assert!(matches!(p2.content, PreviewContent::Other { .. }), "{p2:?}");
     // Out of bounds index fails cleanly
     assert!(preview_step(src, Some(99), &shared, &opts).is_err());
 }
