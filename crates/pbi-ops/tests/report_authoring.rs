@@ -135,8 +135,8 @@ async fn report_authoring_commands_execute_undo_redo_and_save() {
     // Pie chart has no Series well: the legend column remaps to Category
     // (as Desktop's gallery conversion does) and Y survives.
     assert_eq!(changed["fields"].as_array().unwrap().len(), 2);
-    assert_eq!(changed["fields"][0]["role"], "Y");
-    assert_eq!(changed["fields"][1]["role"], "Category");
+    assert_eq!(changed["fields"][0]["role"], "Category");
+    assert_eq!(changed["fields"][1]["role"], "Y");
 
     let removed = runner
         .run(
