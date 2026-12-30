@@ -65,7 +65,7 @@
       <div class="code">
         {#key current.id}
           {#if current.language === 'm'}
-            <MPreviewPanel code={current.code} {docId} />
+            <MPreviewPanel code={current.code} {docId} tableId={current.tableId ?? null} />
           {:else}
             <CodeView text={current.code} language={current.language} />
           {/if}

@@ -3,7 +3,7 @@
   import { parseCsv } from '../../lib/animated'
   import { DEFAULT_RELATIVE_DURATION, clampThumb, draftThumbValue, effectiveIsDate, normalizeRangeText, parseDate, periodFor, rangeBoxText, rangeEnds, rangeText, relativePeriods, shouldAdoptHydratedDraft, shouldAdoptRelativeDraft, slicerKind, step as rangeStep, thumbPercent } from '../../lib/slicerRange'
   import type { RangeOut } from '../../lib/ops.gen'
-  import { dashboardBoardScale, isDropdownMode, mergeSlicerStates, slicerCheckedValues, slicerDropdownSummary, slicerControlScale, slicerFitScale, slicerOptionChecked, slicerOptionLabel, slicerOptionsFromRows, slicerSelectedCount, slicerStateKey, slicerStatesFromSelections, slicerWireValue, svgOnlyForVisual, toggleMultiValue, type SlicerSelectionState } from '../../lib/dashboard'
+  import { dashboardBoardScale, isDropdownMode, mergeSlicerStates, slicerAllChecked, slicerCheckedValues, slicerDropdownSummary, slicerControlScale, slicerFitScale, slicerOptionChecked, slicerOptionLabel, slicerOptionsFromRows, slicerSelectedCount, slicerStateKey, slicerStatesFromSelections, slicerWireValue, svgOnlyForVisual, toggleMultiValue, type SlicerSelectionState } from '../../lib/dashboard'
   import { visualFieldsKey } from '../../lib/canvasEdit'
   import * as backend from '../../lib/backend'
   import type { PageDto, ReportDto, VisualDto } from '../../lib/bindings'
@@ -411,6 +411,26 @@
     }
   }
 
+  /** Select all row (same row the editor popup shows when the slicer
+   * enables it): checks every option as an explicit inverted
+   * selection; clicking it again clears back to All/nothing-checked. */
+  async function toggleSelectAll(v: VisualDto) {
+    const beforeValues = slicerValue[v.name] ?? []
+    const beforeInverted = !!slicerInverted[v.name]
+    const all = slicerAllChecked(slicerChoices(v), slicerStateOf(v.name))
+    slicerValue = { ...slicerValue, [v.name]: [] }
+    slicerInverted = { ...slicerInverted, [v.name]: !all }
+    const ok = await runSlicer(v, () =>
+      all
+        ? backend.clearSelections(report.id, page.id, v.name)
+        : backend.setSlicer(report.id, page.id, v.name, [], true),
+    )
+    if (!ok) {
+      slicerValue = { ...slicerValue, [v.name]: beforeValues }
+      slicerInverted = { ...slicerInverted, [v.name]: beforeInverted }
+    }
+  }
+
   // Range slicers (Between/Before/After/Single): dual-thumb slider plus
   // min/max boxes, wired to canvas.setRange like the editor. Dragging a
   // thumb updates the boxes live; releasing it (change) applies through
@@ -763,6 +783,21 @@
                     </button>
                     {#if openDropdown === v.name}
                       <div class="dropdown-popover" role="listbox" aria-multiselectable="true" aria-label={v.title ?? v.fields[0]?.displayName ?? 'Filter'}>
+                        {#if v.slicerSelectAll && slicerChoices(v).length > 0}
+                          <label class="dropdown-item dropdown-select-all" class:checked={slicerAllChecked(slicerChoices(v), slicerStateOf(v.name))}>
+                            <input
+                              type="checkbox"
+                              checked={slicerAllChecked(slicerChoices(v), slicerStateOf(v.name))}
+                              onchange={() => void toggleSelectAll(v)}
+                            />
+                            <span class="dropdown-checkbox" aria-hidden="true">
+                              {#if slicerAllChecked(slicerChoices(v), slicerStateOf(v.name))}
+                                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+                              {/if}
+                            </span>
+                            <span class="dropdown-item-label">Select all</span>
+                          </label>
+                        {/if}
                         {#each slicerChoices(v) as opt (opt)}
                           <label class="dropdown-item" class:checked={slicerChecked(v, opt)}>
                             <input
@@ -783,7 +818,7 @@
                           {/if}
                         {/each}
                         <div class="dropdown-footer">
-                          <span>{slicerCount(v)} selected</span>
+                          <span>{slicerCount(v) === 0 ? 'All' : `${slicerCount(v)} selected`}</span>
                           <button type="button" class="dropdown-clear" disabled={slicerCount(v) === 0 && !slicerInverted[v.name]} onclick={() => void clearSlicer(v)}>Clear all</button>
                         </div>
                       </div>
