@@ -549,6 +549,7 @@ fn visual(v: &Visual, model: Option<&Model>) -> VisualDto {
         sync_group: sync_group(v),
         slicer_selection: selection.as_ref().map(|(values, _)| values.clone()),
         slicer_selection_inverted: selection.is_some_and(|(_, inverted)| inverted),
+        slicer_select_all: slicer_select_all(v),
     }
 }
 
@@ -609,6 +610,18 @@ fn slicer_mode(v: &Visual) -> Option<String> {
         Ok(LiteralValue::Text(text)) if !text.trim().is_empty() => Some(text.trim().to_owned()),
         _ => None,
     }
+}
+
+/// Whether the slicer shows a "Select all" row
+/// (`selection.selectAllCheckboxEnabled`).
+fn slicer_select_all(v: &Visual) -> bool {
+    if !v.visual_type.to_lowercase().contains("slicer") {
+        return false;
+    }
+    v.objects
+        .pointer("/selection/0/properties/selectAllCheckboxEnabled/expr/Literal/Value")
+        .and_then(Value::as_str)
+        .is_some_and(|raw| matches!(Literal::new(raw).value(), Ok(LiteralValue::Boolean(true))))
 }
 
 /// The sync group of a slicer (`syncGroup.groupName`, legacy

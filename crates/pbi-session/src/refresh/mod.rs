@@ -1047,10 +1047,7 @@ mod tests {
                 unsupported: true,
                 ..
             } => {
-                assert_eq!(
-                    hint,
-                    "This DAX feature is not implemented in DashCraft yet."
-                );
+                assert_eq!(hint, "This DAX feature is not implemented in PowerBIN yet.");
             }
             other => panic!("{other:?}"),
         }

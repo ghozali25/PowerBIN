@@ -680,6 +680,11 @@ pub struct MPreviewParams {
     /// Maximum rows or list items to materialize (default 100, maximum 1000).
     #[serde(default)]
     pub max_rows: Option<usize>,
+    /// The model table this query loads (with `docId`): when the step
+    /// cannot be evaluated (a `File.Contents` source, say), the rows
+    /// already loaded in the model are previewed instead of no data.
+    #[serde(default)]
+    pub table_id: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -740,6 +745,14 @@ pub struct MPreviewOut {
     pub items: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
+    /// Why the step could not be evaluated; `steps` and `formula`
+    /// are still returned, and with `tableId` the loaded rows too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// The rows are the table's loaded model rows, not an evaluation
+    /// of this step (the step failed; see `error`).
+    #[serde(default)]
+    pub loaded_rows: bool,
 }
 
 fn preview_cell_to_json(cell: PreviewCellValue) -> Value {
@@ -791,6 +804,8 @@ impl MPreviewOut {
             fields: None,
             items: None,
             summary: None,
+            error: preview.error,
+            loaded_rows: false,
         };
         match preview.content {
             PreviewContent::Table(PreviewTable {
@@ -888,15 +903,60 @@ impl Command for MPreview {
         }
         let max_rows = bounded("maxRows", raw_max, MAX_PREVIEW_ROWS)?;
         let cancel = ctx.cancel_token().child_token();
-        let preview = if let Some(ref doc_id) = p.doc_id {
+        let mut out = if let Some(ref doc_id) = p.doc_id {
             let entry = doc(ws, doc_id)?;
-            entry
+            let preview = entry
                 .session()
                 .preview_m_steps(&p.text, p.step_index, Some(max_rows), cancel)
-                .await?
+                .await?;
+            let mut out = MPreviewOut::of(preview);
+            // The step cannot run here (File.Contents and other data
+            // access): preview the rows already loaded in the model
+            // for this table instead of an empty pane. The error
+            // stays, so the UI can say these are loaded rows.
+            if out.error.is_some()
+                && let Some(table_id) = p.table_id
+            {
+                let _ = entry.ensure_loaded(ctx).await;
+                let session = entry.session();
+                if let Ok(table) =
+                    super::enter_data::find_table(session, pbi_model::ObjectId(table_id))
+                    && let Some(data) = super::enter_data::materialized_content(session, &table)
+                {
+                    out.result_kind = "table".into();
+                    out.columns = data
+                        .columns
+                        .iter()
+                        .map(|c| MPreviewColumnOut {
+                            name: c.name.clone(),
+                            m_type: c.data_type.m_type().to_owned(),
+                        })
+                        .collect();
+                    out.total_rows = Some(data.rows.len());
+                    out.truncated = data.rows.len() > max_rows;
+                    out.rows = data
+                        .rows
+                        .into_iter()
+                        .take(max_rows)
+                        .map(|row| {
+                            row.into_iter()
+                                .map(|cell| cell.map_or(Value::Null, Value::String))
+                                .collect()
+                        })
+                        .collect();
+                    out.summary = None;
+                    out.loaded_rows = true;
+                }
+            }
+            out
         } else {
-            preview_m_standalone(p.text, p.step_index, Some(max_rows), cancel).await?
+            MPreviewOut::of(
+                preview_m_standalone(p.text, p.step_index, Some(max_rows), cancel).await?,
+            )
         };
-        Ok(MPreviewOut::of(preview))
+        if out.error.is_none() {
+            out.loaded_rows = false;
+        }
+        Ok(out)
     }
 }

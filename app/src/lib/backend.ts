@@ -10,7 +10,7 @@
 // up in the model tree, canvas pages addressed by report and page ids).
 // Degrades gracefully when the UI runs in a plain browser (`npm run dev`) without the backend.
 
-import { getCurrentWebview } from '@tauri-apps/api/webview'
+import { getCurrentWebview, type DragDropEvent } from '@tauri-apps/api/webview'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { open, save as saveDialog } from '@tauri-apps/plugin-dialog'
 import {
@@ -914,9 +914,10 @@ export function applySlicers(reportId: number, pageId: number, visual: string | 
   return onPage(reportId, pageId, (t) => ops.canvasApplySlicers({ ...t, visual }))
 }
 
-/** Replaces a slicer's selection by value (`canvas.setSlicer`); empty clears it. */
-export function setSlicer(reportId: number, pageId: number, visual: string, values: (string | number)[]): Promise<Outcome<RenderedPage>> {
-  return onPage(reportId, pageId, (t) => ops.canvasSetSlicer({ ...t, visual, values }))
+/** Replaces a slicer's selection by value (`canvas.setSlicer`); empty
+ * clears it, empty with `invert` is explicit select-all. */
+export function setSlicer(reportId: number, pageId: number, visual: string, values: (string | number)[], invert = false): Promise<Outcome<RenderedPage>> {
+  return onPage(reportId, pageId, (t) => ops.canvasSetSlicer({ ...t, visual, values, invert }))
 }
 
 export function setSlicerSearch(reportId: number, pageId: number, visual: string, text: string): Promise<Outcome<RenderedPage>> {
@@ -1340,7 +1341,8 @@ export interface DragDropHandlers {
  */
 export async function onFileDrop(handlers: DragDropHandlers): Promise<() => void> {
   if (!hasBackend || isWeb) return () => {}
-  return getCurrentWebview().onDragDropEvent((event: any) => {    switch (event.payload.type) {
+  return getCurrentWebview().onDragDropEvent((event: { payload: DragDropEvent }) => {
+    switch (event.payload.type) {
       case 'enter':
       case 'over':
         handlers.hover(true)

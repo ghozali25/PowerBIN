@@ -249,6 +249,69 @@ in
         .await
         .unwrap_err();
     assert_eq!(bad.code, OpErrorCode::InvalidParams);
+
+    // A File.Contents source cannot run here, but the preview still
+    // returns every step and the formula instead of failing whole
+    // (the Queries tab showed "Applied Steps 0" and no data).
+    let file_query = r#"let
+    Source = Csv.Document(File.Contents("sales.csv"), [Delimiter = ",", Columns = 2]),
+    #"Promoted Headers" = Table.PromoteHeaders(Source, [PromoteAllScalars = true]),
+    #"Changed Type" = Table.TransformColumnTypes(#"Promoted Headers", {{"Item", type text}})
+in
+    #"Changed Type""#;
+    let out = r
+        .run("m.preview", json!({"text": file_query, "maxRows": 10}))
+        .await;
+    assert_eq!(out["steps"].as_array().unwrap().len(), 3, "{out}");
+    assert_eq!(out["stepName"], "Changed Type");
+    assert!(
+        out["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("File.Contents")),
+        "{out}"
+    );
+    assert_eq!(out["loadedRows"], json!(false));
+}
+
+#[tokio::test]
+async fn m_preview_file_contents_falls_back_to_loaded_rows() {
+    let dir = tmp_dir("ops_preview_loaded");
+    let pbip = mini_pbip(dir.path());
+    let r = Runner::new();
+    let d = r.open(json!({"path": pbip})).await;
+    r.run("data.refresh", json!({"docId": d})).await;
+    let got = r
+        .run("model.enterData.get", json!({"docId": d, "table": "Sales"}))
+        .await;
+    assert_eq!(got["enterData"], json!(true), "{got}");
+    let table_id = got["tableId"].clone();
+
+    // The same table, but its query now reads a local file: the
+    // preview shows the loaded model rows and says so via error +
+    // loadedRows, with the steps intact.
+    let file_query = r#"let
+    Source = Csv.Document(File.Contents("sales.csv"), [Delimiter = ",", Columns = 3]),
+    #"Changed Type" = Table.TransformColumnTypes(Source, {{"Item", type text}})
+in
+    #"Changed Type""#;
+    let out = r
+        .run(
+            "m.preview",
+            json!({"docId": d, "text": file_query, "tableId": table_id, "maxRows": 5}),
+        )
+        .await;
+    assert_eq!(out["steps"].as_array().unwrap().len(), 2, "{out}");
+    assert_eq!(out["resultKind"], "table", "{out}");
+    assert_eq!(out["loadedRows"], json!(true), "{out}");
+    assert!(
+        out["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("File.Contents")),
+        "{out}"
+    );
+    assert_eq!(out["totalRows"], 60, "{out}");
+    assert_eq!(out["rows"].as_array().unwrap().len(), 5, "{out}");
+    assert_eq!(out["truncated"], json!(true), "{out}");
 }
 
 #[tokio::test]

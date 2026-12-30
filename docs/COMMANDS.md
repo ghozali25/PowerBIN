@@ -2316,6 +2316,7 @@ Parameters:
 | `text` | string | Power Query M text to inspect and preview. |
 | `stepIndex` (optional) | integer \| null | Zero-based step index to evaluate (defaults to the final step). |
 | `maxRows` (optional) | integer \| null | Maximum rows or list items to materialize (default 100, maximum 1000). |
+| `tableId` (optional) | integer \| null | The model table this query loads (with `docId`): when the step cannot be evaluated (a `File.Contents` source, say), the rows already loaded in the model are previewed instead of no data. |
 
 Result:
 
@@ -2335,6 +2336,8 @@ Result:
 | `fields`? | MPreviewFieldOut[] \| null |  |
 | `items`? | string[] \| null |  |
 | `summary`? | string \| null |  |
+| `error`? | string \| null | Why the step could not be evaluated; `steps` and `formula` are still returned, and with `tableId` the loaded rows too. |
+| `loadedRows` | boolean | The rows are the table's loaded model rows, not an evaluation of this step (the step failed; see `error`). |
 
 Examples:
 

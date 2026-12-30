@@ -572,7 +572,7 @@ mod tests {
             .unwrap();
         let h = hover(unsupported.name, 0, &Environment::unknown()).unwrap();
         assert!(!h.supported);
-        assert!(h.markdown().contains("DashCraft does not evaluate"));
+        assert!(h.markdown().contains("PowerBIN does not evaluate"));
     }
 
     #[test]

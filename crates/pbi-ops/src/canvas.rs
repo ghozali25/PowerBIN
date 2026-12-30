@@ -3569,12 +3569,14 @@ fn slicer_click(
     let o = props.objects();
     let strict = o.bool("selection", "strictSingleSelect").unwrap_or(false);
     let ctrl_mode = o.bool("selection", "singleSelect").unwrap_or(true);
-    let inverted_mode = o
-        .bool("data", "isInvertedSelectionMode")
-        .or_else(|| o.bool("general", "isInvertedSelectionMode"))
-        .unwrap_or(false);
     let current = current.cloned().unwrap_or_default();
-    let all_checked = current.is_all() && (inverted_mode || current.inverted);
+    // Only an explicit inverted selection the reader made counts as
+    // all-checked. The persisted `isInvertedSelectionMode` property
+    // with no filter is "All" with nothing checked, as the published
+    // viewer draws it: a year click excluded that year in the
+    // editor while the viewer selected only it, and the Select all
+    // row could never uncheck.
+    let all_checked = current.is_all() && current.inverted;
     if index == SELECT_ALL_INDEX {
         let next = if all_checked {
             SlicerSelection::default()
@@ -4700,6 +4702,66 @@ mod tests {
         let (both, _) =
             slicer_click(Some(&east), &visual, &theme, &dv, 2, true).unwrap_or_default();
         assert_eq!(both.values.len(), 2);
+    }
+
+    #[test]
+    fn slicer_click_inverted_property_alone_selects_the_clicked_value() {
+        // Dropdown, multi-select, Select all
+        // enabled, persisted `isInvertedSelectionMode` with no filter.
+        // Editor and published viewer must agree: clicking 2021 selects
+        // only that year (the viewer), it does not exclude it.
+        use pbi_render::dataview::{Categorical, CategoryColumn};
+        let cell = |v: i64| CellValue {
+            raw: Value::Integer(v),
+            formatted: v.to_string(),
+            format: None,
+            sparkline: None,
+        };
+        let dv = DataView {
+            categorical: Some(Categorical {
+                categories: vec![CategoryColumn {
+                    meta_idx: 0,
+                    values: vec![cell(2019), cell(2020), cell(2021), cell(2022)],
+                }],
+                ..Categorical::default()
+            }),
+            ..DataView::default()
+        };
+        let lit = |v: &str| serde_json::json!({"expr": {"Literal": {"Value": v}}});
+        let visual = Visual {
+            objects: serde_json::json!({
+                "data": [{"properties": {
+                    "mode": lit("'Dropdown'"),
+                    "isInvertedSelectionMode": lit("true"),
+                }}],
+                "selection": [{"properties": {
+                    "singleSelect": lit("false"),
+                    "selectAllCheckboxEnabled": lit("true"),
+                }}],
+            }),
+            ..Visual::default()
+        };
+        let theme = ThemeResolver::new(Theme::from_values(None, None));
+        let click = |cur: Option<&SlicerSelection>, i: usize| {
+            slicer_click(cur, &visual, &theme, &dv, i, false)
+                .unwrap_or_default()
+                .0
+        };
+        let only2021 = click(None, 2);
+        assert_eq!(only2021.values, vec![vec![Value::Integer(2021)]]);
+        assert!(!only2021.inverted, "2021 selected, not excluded");
+        // Select all checks everything (explicit inverted, no filter);
+        // clicking it again unchecks back to All/nothing-checked.
+        let all = click(Some(&only2021), SELECT_ALL_INDEX);
+        assert!(all.inverted && all.values.is_empty());
+        assert_eq!(
+            click(Some(&all), SELECT_ALL_INDEX),
+            SlicerSelection::default()
+        );
+        // From explicit select-all, an item click excludes that item.
+        let not2021 = click(Some(&all), 2);
+        assert!(not2021.inverted);
+        assert_eq!(not2021.values, vec![vec![Value::Integer(2021)]]);
     }
 
     #[test]

@@ -4,6 +4,7 @@
   import Modal from './Modal.svelte'
   import * as backend from '../lib/backend'
   import { cleanFileName } from '../lib/format'
+  import { sanitizeMessage } from '../lib/errors'
   import { isWeb } from '../lib/web'
   import { isSpreadsheetUrl, previewRows, spreadsheetDownloadUrl } from '../lib/getData'
   import { ops, type EnterDataOut, type WorkbookItemOut } from '../lib/ops'
@@ -69,7 +70,7 @@
         const result = await ops.dataInspectXlsx({ path: picked })
         busy = false
         if (!result.ok) {
-          error = result.error
+          error = sanitizeMessage(result.error)
           inspectFailed = true
           return
         }
@@ -107,9 +108,9 @@
         csv: { delimiter: path.toLowerCase().endsWith('.tsv') ? '\t' : null, hasHeader: useHeaders, encoding: null },
       })
       if (result.ok) onimported(result.value)
-      else error = result.error
+      else error = sanitizeMessage(result.error)
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e)
+      error = sanitizeMessage(e instanceof Error ? e.message : String(e))
     } finally {
       busy = false
     }
@@ -164,7 +165,7 @@
       if (!result.ok) throw new Error(result.error)
       onimported(result.value)
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e)
+      error = sanitizeMessage(e instanceof Error ? e.message : String(e))
     } finally {
       busy = false
     }

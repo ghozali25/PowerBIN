@@ -84,6 +84,12 @@ pub struct StepPreview {
     pub formula: String,
     pub steps: Vec<QueryStepInfo>,
     pub content: PreviewContent,
+    /// Why the selected step could not be evaluated (an unsupported
+    /// source such as `File.Contents`, say). The step list and formula
+    /// are still returned: a query that cannot run here must not look
+    /// like a query with no steps. `content` is then `Other` with the
+    /// same message, unless the caller fills in loaded rows.
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -137,10 +143,28 @@ pub fn preview_step(
     let owned_shared = shared.clone();
 
     let engine = Engine::new(options.eval_options.clone());
-    let content = engine.run(move |it| {
+    let evaluated = engine.run(move |it| {
         let val = eval_doc(it, &owned_src, &target_doc, &owned_shared)?;
         extract_preview_content(it, val, max_rows)
-    })?;
+    });
+    // A step that cannot run (File.Contents and other data access,
+    // an unsupported function) is a preview result, not a failed
+    // preview: the caller still gets every step and the formula, so
+    // the Queries tab shows the query instead of "0 steps". Only
+    // cancellation, resource limits and internal errors fail.
+    let (content, error) = match evaluated {
+        Ok(content) => (content, None),
+        Err(e) if is_fatal_eval_error(&e) => return Err(e),
+        Err(e) => {
+            let message = e.to_string();
+            (
+                PreviewContent::Other {
+                    summary: message.clone(),
+                },
+                Some(message),
+            )
+        }
+    };
 
     Ok(StepPreview {
         step_index: target_idx,
@@ -148,6 +172,7 @@ pub fn preview_step(
         formula: selected.formula,
         steps: plan.infos,
         content,
+        error,
     })
 }
 

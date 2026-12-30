@@ -927,6 +927,12 @@ export type VisualDto = {
 	slicerSelection: string[] | null,
 	/**  The saved selection is inverted ("select all" minus these values). */
 	slicerSelectionInverted: boolean,
+	/**
+	 *  The slicer shows a "Select all" row
+	 *  (`selection.selectAllCheckboxEnabled`), so the published viewer
+	 *  offers the same row the editor popup does.
+	 */
+	slicerSelectAll: boolean,
 };
 
 /**

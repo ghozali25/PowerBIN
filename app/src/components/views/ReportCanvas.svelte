@@ -1873,9 +1873,11 @@
     transform-origin: 0 0;
   }
 
-  /* Popups overflow the page; only the popup itself takes pointer events. */
+  /* Popups overflow the page; only the popup itself takes pointer
+     events. Above the selection chrome (z 3): the selected slicer's
+     outline/handles clipped its popup's Select all row. */
   .overlay-layer {
-    z-index: 2;
+    z-index: 4;
     pointer-events: none;
   }
 

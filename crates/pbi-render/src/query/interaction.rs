@@ -30,8 +30,9 @@
 //!   condition and applied through the
 //!   [`FilterBuilder`](super::filter::FilterBuilder).
 //! - `isInvertedSelectionMode` (in `objects.data` or `objects.general`)
-//!   without a `filter` means "everything selected": no filter (a dropdown
-//!   showing "All"), so the persisted selection is empty.
+//!   without a `filter` means no filter (a dropdown showing "All" with
+//!   nothing checked, editor and published viewer alike), so the
+//!   persisted selection is empty.
 //! - Slicer *visual-level* filters (`filterConfig`) only restrict the
 //!   slicer's own value list; they are not its selection.
 //! - `syncGroup` (`{groupName, fieldChanges, filterChanges}`; in a PBIX

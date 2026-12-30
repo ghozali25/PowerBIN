@@ -4,6 +4,7 @@
   import * as backend from '../lib/backend'
   import type { CsvLoad } from '../lib/backend'
   import { baseName } from '../lib/format'
+  import { sanitizeMessage } from '../lib/errors'
 
   // "Load CSV manually…": stand-in data for a table whose source cannot be refreshed offline.
   let {
@@ -61,13 +62,13 @@
     const result = await backend.loadCsv(table, path, { delimiter: effectiveDelimiter, hasHeader, encoding: encoding || null })
     loading = false
     if (result.ok) onloaded(result.value)
-    else error = result.error
+    else error = sanitizeMessage(result.error)
   }
 </script>
 
 <Modal title={`Load CSV manually — ${table}`} {onclose}>
   {#if reason}
-    <p class="reason" title={reason}><Icon name="warning" size={14} /> {reason}</p>
+    <p class="reason" title={sanitizeMessage(reason)}><Icon name="warning" size={14} /> {sanitizeMessage(reason)}</p>
   {/if}
   <p class="muted intro">
     Columns are matched by name (the model's source column, then the column name, case-insensitive), or by position

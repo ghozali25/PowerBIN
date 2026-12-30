@@ -243,6 +243,9 @@ export interface QueryItem {
   subtitle: string
   language: CodeLanguage
   code: string
+  /** The model table this query loads (a partition entry): its loaded
+   * rows preview when the source cannot run here. */
+  tableId?: number
 }
 
 export const QUERY_SECTIONS: ReadonlyArray<QueryItem['section']> = [
@@ -278,6 +281,7 @@ export function queryItems(tree: ModelTreeDto): QueryItem[] {
         subtitle: `${p.kind === 'm' ? 'M partition' : `${p.sourceType} partition`} of ${t.name} · ${p.mode}`,
         language: p.kind === 'm' ? 'm' : 'text',
         code: p.expression ?? '',
+        tableId: t.id,
       })
     }
     if (t.expression != null) {

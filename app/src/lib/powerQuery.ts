@@ -1,4 +1,26 @@
+import { sanitizeMessage } from './errors.ts'
 import type { MPreviewCellErrorOut, MPreviewOut } from './ops.gen.ts'
+
+/**
+ * A step-evaluation error as the Queries tab says it. A source that
+ * cannot run here (`File.Contents`, `Excel.Workbook`, `Sql.Database`,
+ * …) is not a broken query: the rows loaded in the model are shown
+ * and Transform edits those. The raw backend text (sanitised: no
+ * server paths, no internal product name) stays as the detail.
+ */
+export function pqPreviewErrorText(raw: string, loadedRows: boolean): { title: string; detail: string } {
+  const detail = sanitizeMessage(raw)
+  const source = /\b(File\.Contents|Folder\.Files|Excel\.Workbook|Csv\.Document|Web\.Contents|Sql\.Database|Odbc\.|OleDb\.|AzureStorage\.|SharePoint\.|AnalysisServices\.|PostgreSQL\.|MySQL\.|Oracle\.|Snowflake\.|Databricks\.)/.exec(raw)?.[1]
+  if (source || /unsupported M function|does not evaluate|never accesses/i.test(raw)) {
+    return {
+      title: loadedRows
+        ? `This query reads from a source PowerBIN cannot open here${source ? ` (${source})` : ''}. Showing the rows already loaded in the model; Transform edits those rows.`
+        : `This query reads from a source PowerBIN cannot open here${source ? ` (${source})` : ''}, and no loaded rows are available for it.`,
+      detail,
+    }
+  }
+  return { title: 'This step could not be evaluated.', detail }
+}
 
 /** Converts an `m.preview` cell JSON value to a display string. */
 export function formatPreviewCell(value: unknown): string {
@@ -45,7 +67,7 @@ export function previewStatusText(preview: MPreviewOut): string {
         preview.truncated && preview.totalRows != null
           ? `Showing ${shown} of ${preview.totalRows} rows × ${cols} cols`
           : `${shown} ${shown === 1 ? 'row' : 'rows'} × ${cols} ${cols === 1 ? 'col' : 'cols'}`
-      return `${rowPart}${errSuffix}`
+      return `${preview.loadedRows ? 'Loaded rows · ' : ''}${rowPart}${errSuffix}`
     }
     case 'list': {
       const count = preview.items?.length ?? 0
@@ -741,6 +763,24 @@ export function appendPqSteps(scope: string | null, tableName: string, steps: st
   map[key] = [...(map[key] ?? []), ...steps]
   pqStepsStore(map)
   return [...map[key]]
+}
+
+/**
+ * Removes one Close & Apply's steps from the stored list (Undo of
+ * that apply): only when they are still the newest stored steps, so
+ * a later apply's steps are never dropped by an older undo.
+ */
+export function removePqSteps(scope: string | null, tableName: string, steps: string[]): string[] {
+  const key = pqStepsKey(scope, tableName)
+  if (!key || steps.length === 0) return loadPqSteps(scope, tableName)
+  const map = pqStepsMap()
+  const stored = map[key] ?? []
+  const tail = stored.slice(stored.length - steps.length)
+  if (tail.length !== steps.length || tail.some((s, i) => s !== steps[i])) return [...stored]
+  map[key] = stored.slice(0, stored.length - steps.length)
+  if (map[key].length === 0) delete map[key]
+  pqStepsStore(map)
+  return [...(map[key] ?? [])]
 }
 
 /** Drops a table's stored steps (its content was replaced outside Power Query). */

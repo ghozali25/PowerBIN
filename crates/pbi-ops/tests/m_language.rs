@@ -383,7 +383,7 @@ async fn hover_signature_help_and_completion_against_the_model() {
         h["unsupported"]
             .as_str()
             .unwrap()
-            .starts_with("DashCraft does not evaluate 'Web.Contents'."),
+            .starts_with("PowerBIN does not evaluate 'Web.Contents'."),
         "{h}"
     );
     // Nothing on white space or in a text literal.

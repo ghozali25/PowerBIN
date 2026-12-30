@@ -1,10 +1,12 @@
 <script lang="ts">
   import { untrack } from 'svelte'
   import { hasBackend, ops, type MPreviewOut } from '../../lib/ops'
+  import { sanitizeMessage } from '../../lib/errors'
   import {
     buildCellErrorLookup,
     cellErrorAt,
     formatPreviewCell,
+    pqPreviewErrorText,
     previewStatusText,
     shouldAutoPreview,
   } from '../../lib/powerQuery'
@@ -13,9 +15,12 @@
   let {
     code,
     docId = null,
+    tableId = null,
   }: {
     code: string
     docId?: string | null
+    /** Table this query loads: loaded rows preview when the source cannot run. */
+    tableId?: number | null
   } = $props()
 
   let selectedStep = $state<number | null>(null)
@@ -39,6 +44,7 @@
         text: queryText,
         stepIndex,
         maxRows: 100,
+        tableId,
       },
       { latest: 'm-preview' },
     )
@@ -47,7 +53,7 @@
       preview = res.value
       previewError = null
     } else if (res.kind !== 'cancelled') {
-      previewError = res.error
+      previewError = sanitizeMessage(res.error)
     }
   }
 
@@ -98,7 +104,9 @@
   {:else}
     <div class="workspace">
       <div class="preview-pane">
-        {#if loading && !preview}
+        {#if code.trim() === ''}
+          <p class="status-msg">This partition has no M query text. Its loaded rows are in Table view.</p>
+        {:else if loading && !preview}
           <p class="status-msg" role="status">Evaluating M step…</p>
         {:else if previewError}
           <div class="error-banner" role="alert">
@@ -112,6 +120,13 @@
               <span class="muted">Updating…</span>
             {/if}
           </div>
+          {#if preview.error}
+            {@const err = pqPreviewErrorText(preview.error, preview.loadedRows)}
+            <div class="error-banner" role="alert">
+              <strong>{err.title}</strong>
+              <p>{err.detail}</p>
+            </div>
+          {/if}
 
           {#if preview.resultKind === 'table'}
             {@const cols = preview.columns ?? []}
@@ -178,7 +193,7 @@
               <span class="muted">Scalar result</span>
               <code class="scalar-val">{formatPreviewCell(preview.scalar)}</code>
             </div>
-          {:else}
+          {:else if !preview.error}
             <div class="scalar-card">
               <span class="muted">{preview.resultKind}</span>
               <code class="scalar-val">{preview.summary ?? ''}</code>
@@ -193,7 +208,7 @@
           <span class="step-count">{steps.length}</span>
         </div>
         {#if steps.length === 0}
-          <p class="steps-empty">No steps parsed yet.</p>
+          <p class="steps-empty">{loading ? 'Reading steps…' : 'No steps in this query.'}</p>
         {:else}
           <ul class="steps-list">
             {#each steps as step}

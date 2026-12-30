@@ -181,7 +181,7 @@ pub(crate) fn unknown_name(name: &str) -> MError {
     if name.starts_with("Python.") || name.starts_with("R.") {
         return MError::unsupported(
             name,
-            "DashCraft never executes Python or R scripts. Use \"Load CSV manually…\" to provide this table's data.",
+            "PowerBIN never executes Python or R scripts. Use \"Load CSV manually…\" to provide this table's data.",
         );
     }
     if DATA_ACCESS_PREFIXES.iter().any(|p| name.starts_with(p)) {

@@ -41,7 +41,7 @@ test('Power Query Transform offers PBIX import tables, not only Enter data', () 
   const dialog = src('../src/components/PowerQueryDialog.svelte')
   assert.match(dialog, /isTransformableTable/)
   // Applying to a source-query table says the query is replaced.
-  assert.match(dialog, /replaces this table's source query with the transformed rows/)
+  assert.match(dialog, /replaces this table's source query with the \{table\.rows\.length\} transformed rows/)
   // A failed load shows the picked table, not the previous one.
   assert.match(dialog, /cannot be transformed here: its loaded rows cannot be materialised/)
 })

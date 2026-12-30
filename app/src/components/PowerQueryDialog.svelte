@@ -4,6 +4,7 @@
   import QueriesView from './views/QueriesView.svelte'
   import type { ModelTreeDto } from '../lib/bindings'
   import { enterDataParams, isEnterDataTable, isTransformableTable, TYPE_OPTIONS, typeLabel } from '../lib/enterData'
+  import { sanitizeMessage } from '../lib/errors'
   import { modal } from '../lib/modal'
   import { ops, type EnterDataTypeParam } from '../lib/ops'
   import {
@@ -49,6 +50,7 @@
       tableId: number,
       content: ReturnType<typeof enterDataParams>,
       steps: string[],
+      replacesSourceQuery: boolean,
     ) => Promise<string | null>
     onclose: () => void
   } = $props()
@@ -104,14 +106,16 @@
         tableId = id
         table = null
         steps = []
+        savedSteps = []
         history = []
-        error = result.error
+        error = sanitizeMessage(result.error)
         return
       }
       if (!result.value.enterData) {
         tableId = id
         table = null
         steps = []
+        savedSteps = []
         history = []
         error = `'${result.value.name}' cannot be transformed here: its loaded rows cannot be materialised (binary columns, too many rows, data not loaded, or "View as" filtering is on). Its query stays read-only in the Queries tab.`
         return
@@ -131,7 +135,7 @@
       if (seq === loadSeq) {
         tableId = id
         table = null
-        error = e instanceof Error ? e.message : String(e)
+        error = sanitizeMessage(e instanceof Error ? e.message : String(e))
       }
     } finally {
       if (seq === loadSeq) loading = false
@@ -200,15 +204,15 @@
         columns: table.columns.map((c) => ({ name: c.name, type: c.type })),
         rows: table.rows.map((r) => r.map((v) => v ?? '')),
       }
-      const failed = await onapply(tableId, enterDataParams(grid), [...steps])
-      if (failed) error = failed
+      const failed = await onapply(tableId, enterDataParams(grid), [...steps], replacesSourceQuery)
+      if (failed) error = sanitizeMessage(failed)
       else {
         savedSteps = appendPqSteps(scope, currentName, [...steps])
         steps = []
         onclose()
       }
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e)
+      error = sanitizeMessage(e instanceof Error ? e.message : String(e))
     } finally {
       applying = false
     }
@@ -315,7 +319,7 @@
     {/if}
 
     {#if replacesSourceQuery && table}
-      <p class="notice" role="status">Close &amp; Apply replaces this table's source query with the transformed rows below. Refresh will no longer re-read the original source; Undo brings the query back.</p>
+      <p class="notice" role="status">Close &amp; Apply replaces this table's source query with the {table.rows.length} transformed rows below. Refresh will no longer re-read the original source; Undo (Ctrl+Z) after applying brings the source query back.</p>
     {/if}
 
     {#if loading}

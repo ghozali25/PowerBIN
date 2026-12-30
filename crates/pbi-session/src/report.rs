@@ -15,7 +15,7 @@ pub const LOAD_MANUALLY_HINT: &str = pbi_m::merror::LOAD_MANUALLY_HINT;
 /// Hint shown when a DAX calculation uses something DashCraft does not
 /// implement.
 pub(crate) const DAX_UNSUPPORTED_HINT: &str =
-    "This DAX feature is not implemented in DashCraft yet.";
+    "This DAX feature is not implemented in PowerBIN yet.";
 
 /// How a table's data was produced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

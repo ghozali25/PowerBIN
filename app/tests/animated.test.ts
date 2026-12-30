@@ -738,9 +738,11 @@ test('hover Ring/Gauge/Gantt/Sparkline/KPI geometry and rows', () => {
   assert.equal(hoverIndexAt('ring', ring, 0.5, 0.14, { width: 420, height: 320, title: 'Ring' }), 0)
   assert.equal(hoverIndexAt('ring', ring, 0.5, 0.97, { width: 420, height: 320, title: 'Ring' }), null, 'legend band')
   // Ring island: concentric rings, radius picks the ring (first = innermost).
-  assert.equal(hoverIndexAt('ring', ring, 0.555, 0.5, { width: 600, height: 300, island: true }), 0, 'inner ring first category')
-  assert.equal(hoverIndexAt('ring', ring, 0.587, 0.5, { width: 600, height: 300, island: true }), 1, 'outer ring second category')
-  assert.equal(hoverIndexAt('ring', ring, 0.365, 0.5, { width: 600, height: 300, island: true }), null, 'ring centre hole')
+  // Drawn centre x=167 (square 300 + legend 260 centred in 600):
+  // inner ring band centre 281px, outer 300px, hole at the centre.
+  assert.equal(hoverIndexAt('ring', ring, 0.468, 0.5, { width: 600, height: 300, island: true }), 0, 'inner ring first category')
+  assert.equal(hoverIndexAt('ring', ring, 0.5, 0.5, { width: 600, height: 300, island: true }), 1, 'outer ring second category')
+  assert.equal(hoverIndexAt('ring', ring, 0.278, 0.5, { width: 600, height: 300, island: true }), null, 'ring centre hole')
   assert.equal(hoverIndexAt('ring', ring, 0.95, 0.5, { width: 600, height: 300, island: true }), null, 'side legend is no datum')
 
   // Gauge hover only over the gauge, rows carry the scale.
@@ -1243,7 +1245,7 @@ test('audit24 1: table data-bar proportional + translucent, value once, year not
   const matrix = renderAnimated('matrix',
     chartData('Category,Subcategory,Total Sales\nCamping,Camp Kitchen,25600\nHiking,Footwear,67100\n'),
     { width: 736, height: 240, title: 'T' })
-  const heats = [...matrix.matchAll(/<rect x="[\d.]+" y="[\d.]+" width="[\d.]+" height="[\d.]+" rx="3" fill="[^"]+" opacity="([\d.]+)"/g)]
+  const heats = [...matrix.matchAll(/<rect[^>]* rx="3" fill="[^"]+" opacity="([\d.]+)"/g)]
     .map((m) => Number(m[1]))
   assert.ok(heats.length && heats.every((o) => o <= 0.56), `heat opacity capped ${heats}`)
 })

@@ -341,11 +341,18 @@
   /** Morph datum geometry from the previous render (slicer/filter change),
    * bklit-style, instead of replaying the entrance from zero. */
   let morphTimer: ReturnType<typeof setTimeout> | null = null
-  function playMorph(root: HTMLElement, prev: { x: number; y: number; w: number; h: number }[]) {
+  function playMorph(root: HTMLElement, prev: { x: number; y: number; w: number; h: number }[], suppressEntrance = false) {
     const els = [...root.querySelectorAll<SVGGraphicsElement>('svg .datum')]
-    if (reduced() || !prev.length || !els.length) return false
     // The fresh SVG's CSS draw-in (grow/fade/pop) would mask the morph
-    // and replay from zero on every slicer change.
+    // and replay the diagonal cascade from zero on every slicer
+    // change — suppress it on a filter update even when no datum
+    // actually moves (matrix/table rows have no morph geometry).
+    if (suppressEntrance) {
+      root.classList.add('morphing')
+      if (morphTimer) clearTimeout(morphTimer)
+      morphTimer = setTimeout(() => root.classList.remove('morphing'), 720)
+    }
+    if (reduced() || !prev.length || !els.length) return false
     root.classList.add('morphing')
     if (morphTimer) clearTimeout(morphTimer)
     morphTimer = setTimeout(() => root.classList.remove('morphing'), 720)
@@ -409,6 +416,14 @@
     // Fade/pop end at the element's own opacity attribute: animating
     // to 1 flashed translucent table row bars / heat datums saturated.
     const ownOpacity = (el: SVGElement) => el.getAttribute('opacity') ?? '1'
+    // WAAPI delay mirrors the inline CSS animation-delay (matrix
+    // diagonal, pie slices): DOM-index delays ended before the CSS
+    // animation, which then reapplied its from-state (opacity 0 /
+    // scale .6, fill both) and re-popped late slices/cells.
+    const inlineDelay = (el: SVGElement, fallback: number) => {
+      const raw = parseFloat(el.style.animationDelay)
+      return Number.isFinite(raw) ? Math.min(raw, 560) : fallback
+    }
     root.querySelectorAll<SVGElement>('.pop').forEach((el, i) => {
       el.style.transformBox = 'fill-box'
       el.style.transformOrigin = 'center'
@@ -417,13 +432,13 @@
           { transform: 'scale(.6)', opacity: '0' },
           { transform: 'scale(1)', opacity: ownOpacity(el) },
         ],
-        { duration: 600, delay: Math.min(i * 70, 560), easing: ease, fill: 'backwards' },
+        { duration: 600, delay: inlineDelay(el, Math.min(i * 70, 560)), easing: ease, fill: 'backwards' },
       )
     })
     root.querySelectorAll<SVGElement>('.fade').forEach((el, i) => {
       el.animate([{ opacity: '0' }, { opacity: ownOpacity(el) }], {
         duration: 800,
-        delay: Math.min(i * 50, 500),
+        delay: inlineDelay(el, Math.min(i * 50, 500)),
         easing: ease,
         fill: 'backwards',
       })
@@ -505,7 +520,11 @@
       // their own opacity: dimming siblings to .28 made them MORE
       // opaque than the active row and revealed the matrix rect.
       const ownOpacity = Number(el.getAttribute('opacity') ?? 1)
-      el.style.opacity = ownOpacity <= 0.2 || !active.length || mine ? '' : '0.28'
+      // Matrix/table hit-rect is opacity 0: the active row showed no
+      // highlight at all. Paint it as a translucent row band.
+      el.style.opacity = mine && ownOpacity === 0 && (chart === 'matrix' || chart === 'table')
+        ? '0.12'
+        : ownOpacity <= 0.2 || !active.length || mine ? '' : '0.28'
       // Base = the baked-in design filter with any hover layers from a
       // previous pass stripped (baseDatumFilter): reading the live
       // inline filter as the base stacked one brightness + shadow
@@ -566,8 +585,11 @@
     const hp = hoverPoint
     if (!host || reactMode) return
     const mine = ++countToken
-    const animateText = (el: Element, target: number, fmt: string | null, dur = 450) => {
-      const finalText = countUpText(target, target, fmt)
+    const animateText = (el: Element, target: number, fmt: string | null, dur = 450, shownText?: string) => {
+      // Land exactly on the visible cell/label text: countUpText's
+      // compact form replaced an exact matrix value on hover and
+      // jumped back on leave.
+      const finalText = shownText ?? countUpText(target, target, fmt)
       const node = el as HTMLElement
       if (reduced()) {
         node.dataset.shown = String(target)
@@ -577,7 +599,10 @@
       // Count from the value currently shown (entrance: 0 -> total;
       // hover: total -> slice; leave: slice -> total), never restart
       // from 0 on every hover like the old tick did.
-      const from = Number(node.dataset.shown ?? centreShown ?? 0)
+      // centreShown is donut-centre state only; it leaked into the
+      // first matrix/bar label after a chart conversion.
+      const from = Number(node.dataset.shown
+        ?? (el.classList.contains('pie-center') ? centreShown ?? 0 : 0))
       const t0 = performance.now()
       const tick = (t: number) => {
         if (mine !== countToken || !el.isConnected) return
@@ -602,7 +627,7 @@
       const target = Number(el.dataset.value ?? 0)
       el.dataset.text ??= visibleText(el)
       if (hp !== null && Number(el.dataset.index) === hp)
-        animateText(el, target, el.dataset.format || null)
+        animateText(el, target, el.dataset.format || null, 450, el.dataset.text)
       else { delete el.dataset.shown; setSvgText(el, el.dataset.text) }
     })
     const center = host.querySelector<SVGElement>('svg .pie-center')
@@ -630,10 +655,23 @@
         center.style.opacity = '1'
         if (centerLabel) centerLabel.style.opacity = '1'
       }
-      if (centerLabel)
-        setSvgText(centerLabel, hp !== null && points[hp]
-          ? points[hp].label
-          : center.dataset.label ?? '')
+      if (centerLabel) {
+        const text = hp !== null && points[hp] ? points[hp].label : center.dataset.label ?? ''
+        // Fit the hover category to the hole (data-hole from the
+        // renderer): the raw label overflowed over the slices.
+        const hole = Number(centerLabel.dataset.hole ?? 0)
+        centerLabel.dataset.fs ??= String(parseFloat(centerLabel.style.fontSize) || 10)
+        const baseFs = Number(centerLabel.dataset.fs)
+        if (hole > 0 && text) {
+          const fs = Math.max(6.5, Math.min(baseFs, (hole * 2 - 8) / Math.max(1, text.length * 0.58)))
+          centerLabel.style.fontSize = `${fs}px`
+          const maxChars = Math.max(4, Math.floor((hole * 2 - 8) / (fs * 0.58)))
+          setSvgText(centerLabel, text.length > maxChars ? `${text.slice(0, maxChars - 1)}…` : text)
+        } else {
+          centerLabel.style.fontSize = `${baseFs}px`
+          setSvgText(centerLabel, text)
+        }
+      }
     }
     return () => { countToken++ }
   })
@@ -948,7 +986,7 @@
           // Entrance + count-up on first load / style change only;
           // filter updates land on the true value at once.
           if (filterOnly) {
-            if (sameChart) playMorph(host, prevBoxes)
+            if (sameChart) playMorph(host, prevBoxes, true)
           } else if (resizeOnly && sameChart && playMorph(host, prevBoxes)) {
             // morph already playing
           } else {

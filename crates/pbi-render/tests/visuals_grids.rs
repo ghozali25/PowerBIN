@@ -371,15 +371,33 @@ fn list_slicer_draws_checkboxes_select_all_and_item_hits() {
 }
 
 #[test]
-fn inverted_mode_checks_everything_and_strict_single_select_uses_radios() {
+fn inverted_property_alone_checks_nothing_and_strict_single_select_uses_radios() {
     let objects = json!({
         "data": [{"properties": {"mode": lit("'Basic'"), "isInvertedSelectionMode": lit("true")}}],
         "selection": [{"properties": {"singleSelect": lit("false")}}]
     });
     let f = Fixture::new(
-        visual("s", "slicer", objects),
+        visual("s", "slicer", objects.clone()),
         Rect::new(0.0, 0.0, 200.0, 200.0),
         slicer_view(&["A", "B"], all_selected()),
+    );
+    // The persisted inverted property with no filter is
+    // "All" with nothing checked, as the published viewer draws it —
+    // checking every row made the editor's 2021 click exclude 2021
+    // while the viewer's selected only that year.
+    let g = render_visual(&f.ctx()).unwrap();
+    let boxes = groups_with_class(&g, "pbi-checkbox");
+    assert!(boxes.len() == 2 && boxes.iter().all(|b| b.children.len() == 1));
+
+    // An explicit inverted ("select all") selection still checks all.
+    let sel = SlicerData {
+        inverted: true,
+        ..all_selected()
+    };
+    let f = Fixture::new(
+        visual("s", "slicer", objects),
+        Rect::new(0.0, 0.0, 200.0, 200.0),
+        slicer_view(&["A", "B"], sel),
     );
     let g = render_visual(&f.ctx()).unwrap();
     let boxes = groups_with_class(&g, "pbi-checkbox");

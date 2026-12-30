@@ -185,10 +185,10 @@ fn unsupported_message(function: &str, location: Option<&Location>, hint: &str) 
 }
 
 /// Default hint for unsupported features.
-pub const LOAD_MANUALLY_HINT: &str = "DashCraft evaluates only a subset of M offline. Use \"Load CSV manually…\" to provide this table's data.";
+pub const LOAD_MANUALLY_HINT: &str = "PowerBIN evaluates only a subset of M offline. Use \"Load CSV manually…\" to provide this table's data.";
 
 /// Hint for data-access functions that would need files, databases or the network.
-pub const DATA_ACCESS_HINT: &str = "DashCraft never accesses files, databases or the network from M. Map Azure blobs in blob-map.json, or use \"Load CSV manually…\" to provide this table's data.";
+pub const DATA_ACCESS_HINT: &str = "PowerBIN never accesses files, databases or the network from M. Map Azure blobs in blob-map.json, or use \"Load CSV manually…\" to provide this table's data.";
 
 impl MError {
     /// An `Expression.Error` with the given message.

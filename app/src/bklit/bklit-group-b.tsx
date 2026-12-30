@@ -4,7 +4,7 @@
    where upstream has no prop for the effect. */
 import React, { useEffect, useId, useRef, useState } from "react";
 import { compactValue } from "../lib/displayValue";
-import { legendRowLayout, squareLegendLayout } from "../lib/chartLayout";
+import { bottomLegendCols, bottomLegendLayout, legendRowLayout, squareLegendLayout } from "../lib/chartLayout";
 import { PieChart } from "./bklit-src/charts/pie-chart";
 import { PieSlice } from "./bklit-src/charts/pie-slice";
 import { PieCenter } from "./bklit-src/charts/pie-center";
@@ -135,10 +135,13 @@ function Measure({ children }: { children: (w: number, h: number) => React.React
  * BEFORE sizing the chart so rows are never clipped. Narrow card
  * (measured width < 480): legend moves below the chart and wraps, the
  * chart shrinks to the remaining height. */
-type LegendLayout = "side" | "bottom" | "compact" | "dense" | "micro";
-function SquareLegend({ legend, legendCount, onMouseLeave, children }: {
+type LegendLayout = "side" | "bottom" | "bottom1" | "compact" | "dense" | "micro";
+function SquareLegend({ legend, legendCount, legendLabels, onMouseLeave, children }: {
   legend?: React.ReactNode | ((layout: LegendLayout) => React.ReactNode);
   legendCount?: number;
+  /** Category names: long ones take a one-column bottom legend and a
+   * wider side column instead of truncating beside value + share. */
+  legendLabels?: string[];
   /** Leaving chart + legend as one unit clears the shared hover. */
   onMouseLeave?: () => void;
   children: (size: number) => React.ReactNode;
@@ -152,20 +155,17 @@ function SquareLegend({ legend, legendCount, onMouseLeave, children }: {
            "Categ…" beside its value + share on a 338px card. The
            two-column bottom rows keep label + value + share whole. */
         if (legend && w < 380) {
-          /* Bottom legend is a real two-column grid (SideLegend), so
-             its height is rows of two: dense 16px rows once there are
-             more than 6 entries. The old flex-wrap flow put one entry
-             per row and the capped band showed 5 of 10 categories. */
-          const rows = Math.ceil((legendCount ?? 6) / 2);
-          const legendH = Math.min(Math.round(h * 0.46), 132, rows * ((legendCount ?? 6) > 6 ? 16 : 24) + 4);
-          // No 80px floor: square + gap + legend must fit the card
-          // height, or justify-center crops the donut top/bottom.
-          const size = Math.max(40, Math.min(w, h - legendH - 6));
+          /* Bottom legend grid (SideLegend): two columns, or one when
+             category names are long ("Bever… / Snack…" beside value
+             + share on the viewer card). bottomLegendLayout is the
+             same geometry hoverIndexAt hit-tests against. */
+          const cols = legendLabels ? bottomLegendCols(legendLabels) : 2;
+          const { size, legendHeight: legendH } = bottomLegendLayout(w, h, legendCount ?? 6, cols);
           return (
             <div onMouseLeave={onMouseLeave} style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 6, width: "100%", height: "100%" }}>
               <div style={{ width: size, height: size, flexShrink: 0 }}>{children(size)}</div>
               <div style={{ width: "100%", maxHeight: legendH, overflowY: "auto", flexShrink: 0 }}>
-                {typeof legend === "function" ? legend("bottom") : legend}
+                {typeof legend === "function" ? legend(cols === 1 ? "bottom1" : "bottom") : legend}
               </div>
             </div>
           );
@@ -177,7 +177,9 @@ function SquareLegend({ legend, legendCount, onMouseLeave, children }: {
          * keep the category name whole beside value + share instead of
          * truncating it to two letters; the square shrinks, the centre
          * hole floor keeps the total readable. */
-        const { size, legendWidth: legendW } = squareLegendLayout(w, h, Boolean(legend), (legendCount ?? 0) >= 6 ? 172 : 136);
+        const longest = Math.max(0, ...(legendLabels ?? []).map((l) => l.length));
+        const reserve = Math.min(260, Math.max((legendCount ?? 0) >= 6 ? 172 : 136, longest * 6.2 + 128));
+        const { size, legendWidth: legendW } = squareLegendLayout(w, h, Boolean(legend), reserve);
         return (
           <div onMouseLeave={onMouseLeave} style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6, width: "100%", height: "100%" }}>
             <div style={{ width: size, height: size, flexShrink: 0 }}>{children(size)}</div>
@@ -207,7 +209,7 @@ function SideLegend({ items, progress, hoveredIndex, onHoverChange, format, layo
   format?: (value: number) => string;
   layout?: LegendLayout;
 }) {
-  const bottom = layout === "bottom";
+  const bottom = layout === "bottom" || layout === "bottom1";
   const micro = layout === "micro";
   /* Bottom band with many entries densifies like the side column,
      or its two-column rows overflow the reserved band. */
@@ -215,7 +217,7 @@ function SideLegend({ items, progress, hoveredIndex, onHoverChange, format, layo
   const compactRow = bottom || layout === "compact" || dense || micro;
   return (
     <Legend items={items as any} hoveredIndex={hoveredIndex} onHoverChange={onHoverChange}
-      className={bottom ? "!grid !grid-cols-2 gap-x-2 !gap-y-0" : micro ? "!gap-0" : "!gap-0.5"}>
+      className={layout === "bottom1" ? "!grid !grid-cols-1 !gap-y-0" : bottom ? "!grid !grid-cols-2 gap-x-2 !gap-y-0" : micro ? "!gap-0" : "!gap-0.5"}>
       <LegendItem className={`${micro || dense ? "!px-1 !py-0" : "!px-1.5 !py-0.5"}${bottom ? " min-w-0" : ""}`}>
         {/* One compact line per row: marker + label + value + share. */}
         {compactRow ? (
@@ -303,9 +305,12 @@ function Pie({ d, design }: { d: Data; design: string }) {
     return full.length > 9 ? (full.startsWith("$") ? "$" : "") + compact(v) : full;
   };
   const showLegend = Boolean(realRows) || design === "Labels";
+  /* Legend share divides by the engine grand total like the centre
+   * (distinct-count slices sum past it; shares summed past 100%). */
+  const shareTotal = realRows ? d.totals?.[0] ?? total : total;
   const legend = showLegend
     ? (layout: LegendLayout) => (
-        <SideLegend layout={layout} items={data.map((x) => ({ ...x, maxValue: total }))}
+        <SideLegend layout={layout} items={data.map((x) => ({ ...x, maxValue: shareTotal }))}
           hoveredIndex={hover} onHoverChange={setHover} format={fmt} />
       )
     : undefined;
@@ -316,7 +321,7 @@ function Pie({ d, design }: { d: Data; design: string }) {
    * reads its slices from the legend labels beside it. */
   const hole = design === "Donut" ? 0.30 : 0;
   return (
-    <SquareLegend legend={legend} legendCount={data.length} onMouseLeave={() => setHover(null)}>
+    <SquareLegend legend={legend} legendCount={data.length} legendLabels={data.map((x) => x.label)} onMouseLeave={() => setHover(null)}>
       {(size) => (
         <div style={{ position: "relative", width: size, height: size, ...(design === "Glow" ? { filter: "drop-shadow(0 0 14px color-mix(in oklch, var(--chart-1) 55%, transparent))" } : {}) }}>
           <PieChart
@@ -383,7 +388,7 @@ function RingView({ d, design }: { d: Data; design: string }) {
     return full.length > 9 ? (full.startsWith("$") ? "$" : "") + compact(v) : full;
   };
   return (
-    <SquareLegend legendCount={data.length} onMouseLeave={() => setHover(null)} legend={(layout) => (
+    <SquareLegend legendCount={data.length} legendLabels={data.map((x) => x.label)} onMouseLeave={() => setHover(null)} legend={(layout) => (
       <SideLegend layout={layout} progress items={data.map((x) => ({ ...x, maxValue: total }))}
         hoveredIndex={hover} onHoverChange={setHover} format={fmt} />
     )}>
@@ -411,7 +416,7 @@ function RingView({ d, design }: { d: Data; design: string }) {
               ))}
               {/* RingCenter counts the total at rest and the hovered ring's
                   value + label on hover (NumberFlow). */}
-              <RingCenter defaultLabel={d.series?.[0] || "Total"} formatOptions={{ notation: "compact", maximumFractionDigits: 1 } as any} valueClassName="font-bold tabular-nums leading-none text-[clamp(0.7rem,20cqw,1.6rem)]" labelClassName="max-w-full truncate leading-tight text-[clamp(0.55rem,8cqw,0.75rem)]" />
+              <RingCenter defaultLabel={d.series?.[0] || "Total"} totalValue={realRows ? d.totals?.[0] ?? undefined : undefined} formatOptions={{ notation: "compact", maximumFractionDigits: 1 } as any} valueClassName="font-bold tabular-nums leading-none text-[clamp(0.7rem,20cqw,1.6rem)]" labelClassName="max-w-full truncate leading-tight text-[clamp(0.55rem,8cqw,0.75rem)]" />
             </RingChart>
           </div>
         );

@@ -346,6 +346,32 @@ export function squareLegendLayout(
 }
 
 /**
+ * Square + bottom-legend band for a narrow island card. Shared by
+ * SquareLegend (draw) and hoverIndexAt (hit test): the hover centre
+ * sat at height/2 while the drawn donut centre is a legend band
+ * higher, so viewer-card hover picked the wrong slice/centre.
+ */
+/** Bottom legend columns: two columns squeezed long categories to
+ * "Bever… / Snack…" beside value+share on the viewer card; one
+ * column keeps label + value + share whole. */
+export function bottomLegendCols(labels: readonly string[]): 1 | 2 {
+  const longest = Math.max(0, ...labels.map((l) => String(l).length))
+  return longest + 13 > 29 ? 1 : 2
+}
+
+export function bottomLegendLayout(
+  width: number,
+  height: number,
+  count: number,
+  cols = 2,
+): { size: number; legendHeight: number } {
+  const rows = Math.max(1, Math.ceil(count / Math.max(1, cols)))
+  const legendHeight = Math.min(height * 0.46, 132, rows * 16 + 4)
+  const size = Math.max(40, Math.min(width, height - legendHeight - 6))
+  return { size, legendHeight }
+}
+
+/**
  * Bklit bar plot margins for a measured container height. The bottom
  * margin reserves the rotated category labels' drop (58-140px) and
  * the top margin the value labels, but both were fixed: at

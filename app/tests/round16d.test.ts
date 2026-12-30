@@ -147,7 +147,7 @@ test('bklit donut legend takes the spare width and densifies by real row height'
   assert.equal(squareLegendLayout(300, 200, true, 172).legendWidth, 166)
   assert.ok(squareLegendLayout(300, 200, true, 172).size < squareLegendLayout(300, 200, true).size)
   const group = src('../src/bklit/bklit-group-b.tsx')
-  assert.match(group, /squareLegendLayout\(w, h, Boolean\(legend\), \(legendCount \?\? 0\) >= 6 \? 172 : 136\)/)
+  assert.match(group, /squareLegendLayout\(w, h, Boolean\(legend\), reserve\)/)
   assert.match(group, /legendRowLayout\(legendCount \?\? 0, h\)/)
   assert.match(group, /scrollbarGutter: "stable"/)
 })
@@ -158,7 +158,7 @@ test('pie legend lists 10/10 and the centre total survives a short card', () => 
   // the narrow-card band holds rows of two instead of 5 of 10.
   assert.match(group, /layout === "micro"/)
   assert.match(group, /!grid !grid-cols-2/)
-  assert.match(group, /Math\.ceil\(\(legendCount \?\? 6\) \/ 2\)/)
+  assert.match(group, /bottomLegendLayout\(w, h, legendCount \?\? 6, cols\)/)
   // Centre hole floor keeps the total readable when the legend
   // shrinks the square.
   assert.match(group, /Math\.max\(size \* hole, Math\.min\(38, size \* 0\.38\)\)/)
