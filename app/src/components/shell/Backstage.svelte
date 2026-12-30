@@ -34,7 +34,9 @@
     onsave,
     onsaveas,
     canExport = false,
+    docFormat = null,
     onexport,
+    onexportpbix,
     oncompare = null,
     onoptions,
     aiEnabled = false,
@@ -68,7 +70,11 @@
     onsaveas?: (() => void) | null
     /** The open document can be written as PBIP / PBIT (it has a local model). */
     canExport?: boolean
+    /** Format of the open document (`pbix`, `pbip`, …), for Export PBIX. */
+    docFormat?: string | null
     onexport?: (kind: 'pbip' | 'pbit') => void
+    /** File → Export → PBIX (web download of the open PBIX). */
+    onexportpbix?: () => void
     /** File → Compare: with the files on disk or a picked file or folder; `null` without a document. */
     oncompare?: ((against: 'disk' | 'file' | 'folder') => void) | null
     /** Options and settings → Options (the AI page). */
@@ -243,9 +249,13 @@
       {@render recentList(20)}
     {:else if section === 'export'}
       <h1>Export</h1>
-      <p class="muted">Writes new files; the opened file is never changed. The <code>dashcraft</code> command-line tool runs the same commands (<code>convert.pbip</code>, <code>convert.pbit</code>) and also exports data.</p>
-      {#if isWeb}<p class="muted">Export to a file or folder on your device is not available in the web version yet — there is no local save dialog in the browser. Use Save as (the project is written on this server) or the desktop app / CLI to export.</p>{/if}
+      <p class="muted">Writes new files; the opened file is never changed. The PowerBIN command-line tool runs the same commands (<code>convert.pbip</code>, <code>convert.pbit</code>) and also exports data.</p>
+      {#if isWeb}<p class="muted">Export PBIX downloads the open file. PBIP/PBIT export to a folder on your device is not available in the web version yet — use Save as (the project is written on this server) or the desktop app / CLI.</p>{/if}
       <div class="open-actions">
+        <button class="action" disabled={!isWeb || !hasDoc || docFormat !== 'pbix' || readOnlySample} onclick={() => onexportpbix?.()} title={!isWeb ? 'PBIX export downloads from the PowerBIN web server' : docFormat !== 'pbix' ? 'Open a PBIX file first' : readOnlySample ? 'Sample is read-only' : 'Download this dashboard as a PBIX file, unsaved report edits included'}>
+          <Icon name="document" size={24} />
+          <span><strong>Power BI file (PBIX)</strong><span class="muted">The open dashboard as a .pbix download, with its embedded data{docFormat === 'pbix' ? '' : ' — open a PBIX file first'}</span></span>
+        </button>
         <button class="action" disabled={isWeb || !hasBackend || !canExport} onclick={() => onexport?.('pbip')} title={isWeb ? 'Not available in the web version yet: no local folder picker in the browser' : canExport ? 'Choose an empty folder for the project' : 'Open a document with a local model first'}>
           <Icon name="folder" size={24} />
           <span><strong>Power BI project (PBIP)</strong><span class="muted">TMDL model and PBIR reports, into an empty folder</span></span>
@@ -261,7 +271,7 @@
       </div>
     {:else if section === 'compare'}
       <h1>Compare</h1>
-      <p class="muted">Lists what differs between this document, unsaved edits included, and another version of it, object by object: tables, columns, measures, relationships, roles, pages and visuals, with the TMDL or JSON of each change. Nothing is changed. The <code>dashcraft</code> command-line tool runs the same command (<code>doc.diff</code>).</p>
+      <p class="muted">Lists what differs between this document, unsaved edits included, and another version of it, object by object: tables, columns, measures, relationships, roles, pages and visuals, with the TMDL or JSON of each change. Nothing is changed. The PowerBIN command-line tool runs the same command (<code>doc.diff</code>).</p>
       <div class="open-actions">
         <button class="action" disabled={!hasBackend || !oncompare} onclick={() => oncompare?.('disk')} title={oncompare ? 'Compare with the saved files' : 'Open a document first'}>
           <Icon name="document" size={24} />
@@ -310,11 +320,11 @@
             <p class="publish-lead">Publishing saves this document on this server and gives it its own shareable URL.</p>
             <label class="field">
               <span>Dashboard title</span>
-              <input class="publish-input" type="text" value={formTitle} oninput={titleInput} placeholder="My dashboard" autocomplete="off" disabled={publishing} />
+              <input class="publish-input" type="text" value={formTitle} oninput={titleInput} placeholder="My dashboard" autocomplete="off" maxlength="120" disabled={publishing} />
             </label>
             <label class="field">
               <span>URL slug</span>
-              <input class="publish-input" type="text" value={formSlug} oninput={slugInput} placeholder="my-dashboard" autocomplete="off" spellcheck="false" disabled={publishing} aria-invalid={slugProblem(formSlug) !== null} />
+              <input class="publish-input" type="text" value={formSlug} oninput={slugInput} placeholder="my-dashboard" autocomplete="off" spellcheck="false" maxlength="64" disabled={publishing} aria-invalid={slugProblem(formSlug) !== null} />
             </label>
             <p class="publish-problem" role="alert">{formProblem ?? ''}</p>
             <div class="publish-buttons">
