@@ -28,9 +28,9 @@
    * - Hit-testing uses the SVG's `data-hit` groups: slicer items select (Ctrl+click toggles),
    *   slicer dropdown boxes open their popup (drawn in an overlay layer above the page, not
    *   clipped to it), data points cross-filter the other visuals, action buttons report
-   *   their action (`onaction`). In the editor the first click on a visual only selects it
-   *   (no cross-filter, no auto-save of one); a second click on the selected visual's data
-   *   cross-filters, and re-clicking the point, Esc or the Filters pane clears it. Right-click on a data
+   *   their action (`onaction`). A data point click cross-filters on the first click, in
+   *   the editor as in view mode (and selects the visual); re-clicking the point, Esc or
+   *   clicking empty canvas clears it. Right-click on a data
    *   point opens its "Drill through" menu (`canvas.drillthroughTargets`, `canvas.drillthrough`).
    * - A visual with drill levels (an axis or matrix rows with several fields) shows drill buttons
    *   in its header while hovered or selected and drill items in its right-click menu
@@ -571,14 +571,16 @@
    * sits under the animated layer, so its geometry never matched
    * e.g. a Rose petal or a sorted bar). */
   function animatedPointClick(visualName: string, index: number, mods: { ctrl: boolean; shift: boolean }, label?: string) {
-    // Editor gate, judged on the selection before this click: the
-    // first click on an unselected visual only selects it.
+    // Editor gate (data points interact on the first click).
     if (editorClickAction(canEdit, selectedName, { id: '', visual: visualName, kind: 'dataPoint' }) === 'select-only') {
       selectVisual(visualName)
       return Promise.resolve()
     }
     return enqueueCanvas(async () => {
-      if (!rendered || readOnly) return
+      // Cross-filter is interaction, not an edit: it works on the
+      // read-only sample too (the fidelity click path already allowed
+      // it; the animated layer consumed the click and dropped it).
+      if (!rendered) return
       dropdownIntent = new Set()
       selectVisual(visualName)
       if (drillMode.includes(visualName) && visualInfo.get(visualName)?.drill?.canDrillDown) {
@@ -628,7 +630,7 @@
       return Promise.resolve()
     }
     return enqueueCanvas(async () => {
-      if (!rendered || readOnly) return
+      if (!rendered) return
       selectVisual(visualName)
       const before = animatedSelected
       const result = await run(() => backend.canvasClick(report.id, page.id, `${visualName}|legend|${series}`, mods))
@@ -690,9 +692,17 @@
       pageEl?.querySelector<HTMLElement>(`.focus-target[data-visual-name="${CSS.escape(focusName)}"]`)?.focus({ preventScroll: true })
     }
     if (action === 'select-only') {
-      // Select/deselect only: no backend click, so no cross-filter
-      // change and no auto-save. An open slicer dropdown still
-      // closes when the click lands outside that slicer.
+      // Clicking empty canvas (no visual under the pointer) clears an
+      // active cross-filter, as in view mode; a visual background
+      // click only selects. An open slicer dropdown still closes when
+      // the click lands outside that slicer.
+      if (!hit && !fallbackVisual && rendered.selections.some((x) => x.kind === 'crossFilter')) {
+        animatedSelected = {}
+        animatedSelectedLabels = {}
+        const { id: reportId } = report
+        const { id: pageId } = page
+        void enqueueCanvas(async () => accept(await run(() => backend.clearSelections(reportId, pageId, null))))
+      }
       const openDropdown = rendered.interactions.find((i) => i.dropdownOpen)?.visual
       if ((dropdownIntent.size > 0 || openDropdown) && hit?.visual !== openDropdown) {
         dropdownIntent = new Set()

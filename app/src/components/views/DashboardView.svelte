@@ -25,7 +25,6 @@
     title,
     generation,
     oninteract,
-    onselections,
     zoomMode = 'actual',
     zoomPercent = 100,
     onzoom,
@@ -39,8 +38,6 @@
     title: string
     generation: number
     oninteract?: () => void
-    /** Rendered slicer/selection state, for the Filters pane cards. */
-    onselections?: (selections: RenderedPage['selections']) => void
     zoomMode?: ZoomMode
     zoomPercent?: number
     onzoom?: (percent: number) => void
@@ -100,7 +97,7 @@
   const clickableEarly = (v: VisualDto) =>
     ['clusteredColumnChart', 'columnChart', 'clusteredBarChart', 'barChart', 'stackedBarChart', 'stackedColumnChart',
      'pieChart', 'donutChart', 'treemap', 'funnel', 'lineChart', 'areaChart', 'stackedAreaChart',
-     'lineClusteredColumnComboChart', 'lineStackedColumnComboChart', 'waterfallChart', 'scatterChart', 'ribbonChart',
+     'lineClusteredColumnComboChart', 'lineStackedColumnComboChart', 'waterfallChart', 'scatterChart', 'ribbonChart', 'pivotTable', 'tableEx', 'matrix', 'table',
     ].includes(v.visualType)
   const isCardLike = (v: VisualDto) => ['kpi', 'scorecard', 'cardVisual', 'card'].includes(v.visualType)
   const isHeaderText = (v: VisualDto) => isText(v) && v.position.y < 20 && v.position.width > 300
@@ -237,7 +234,13 @@
       void backend.visualDataCsv(reportId, pageId, v.name, gen, `${visualFieldsKey(v.fields)}|`).then((r) => {
         if (mine !== hydrateSeq) return
         if (!r.ok) { pointFetched.delete(key); return }
-        pointOptions = { ...pointOptions, [v.name]: slicerOptionsFromRows(parseCsv(r.value).slice(1)) }
+        // Pie/donut/funnel hit indices follow the backend's
+        // value-descending category order, not the CSV row order.
+        const rows = parseCsv(r.value).slice(1)
+        const ordered = ['pieChart', 'donutChart', 'funnel'].includes(v.visualType)
+          ? rows.slice().sort((a, b) => (Number(b[1]) || 0) - (Number(a[1]) || 0))
+          : rows
+        pointOptions = { ...pointOptions, [v.name]: slicerOptionsFromRows(ordered) }
       })
     }
     for (const v of visuals.filter(isSlicer)) {
@@ -258,7 +261,6 @@
       if (mine !== hydrateSeq) return
       hydrating = false
       if (!r.ok) { slicerError = r.error; return }
-      onselections?.(r.value.selections)
       // Inverted selections hydrate as excluded values + flag, never as
       // checked values. Locally changed slicers keep their state until
       // a hydrate confirms it: a hydrate reading the pre-apply applied
@@ -289,7 +291,7 @@
           const hydrated = applied
             ? { low: rangeBoxText(isDate, it.range.low), high: rangeBoxText(isDate, it.range.high) }
             : { low: '', high: '' }
-          if (busySlicer !== it.visual && shouldAdoptHydratedDraft(!!dirtyDraft[it.visual], rangeDraft[it.visual], hydrated)) {
+          if (busySlicer !== it.visual && shouldAdoptHydratedDraft(!!dirtyDraft[it.visual], rangeDraft[it.visual], hydrated, { isDate, min: it.range.min, max: it.range.max })) {
             nextRange[it.visual] = hydrated
             if (dirtyDraft[it.visual]) dirtyDraft = { ...dirtyDraft, [it.visual]: false }
           }
@@ -613,7 +615,7 @@
   const clickable = (v: VisualDto) =>
     ['clusteredColumnChart', 'columnChart', 'clusteredBarChart', 'barChart', 'stackedBarChart', 'stackedColumnChart',
      'pieChart', 'donutChart', 'treemap', 'funnel', 'lineChart', 'areaChart', 'stackedAreaChart',
-     'lineClusteredColumnComboChart', 'lineStackedColumnComboChart', 'waterfallChart', 'scatterChart', 'ribbonChart',
+     'lineClusteredColumnComboChart', 'lineStackedColumnComboChart', 'waterfallChart', 'scatterChart', 'ribbonChart', 'pivotTable', 'tableEx', 'matrix', 'table',
     ].includes(v.visualType)
 </script>
 
@@ -621,9 +623,10 @@
   onclick={(e) => {
     if (openDropdown && !(e.target as HTMLElement).closest('[data-slicer-dropdown]')) openDropdown = null
   }}
-  onkeydown={(e) => { if (e.key === 'Escape') openDropdown = null }}
+  onkeydown={(e) => { if (e.key === 'Escape') { if (openDropdown) openDropdown = null; else if (hasCross) void clearCross() } }}
 />
-<div class="dashboard" bind:this={dashboardEl} bind:clientWidth={surfaceW} bind:clientHeight={surfaceH} aria-busy={hydrating || busySlicer !== null}>
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -- empty-area click clears the cross-filter; Esc and the Clear button are the keyboard paths -->
+<div class="dashboard" onclick={(e) => { if (hasCross && (e.target as HTMLElement).closest('.board') && !(e.target as HTMLElement).closest('.card')) void clearCross() }} bind:this={dashboardEl} bind:clientWidth={surfaceW} bind:clientHeight={surfaceH} aria-busy={hydrating || busySlicer !== null}>
   <header bind:clientHeight={headerH}>
     <h1>{title}</h1>
     <span class="page-name">{page.displayName}</span>
@@ -856,7 +859,7 @@
                  visuals whose editor default is Fidelity and pages
                  with no stored style pick (FMCG Test2). Tying this
                  to !defaultFidelity left those cards blank. Stored
-                 chart/design/theme picks still apply. -->
+                 chart/design/theme picks still apply. The width/height guess mirrors the card chrome (scaled padding, title, border): the old fixed 24/48px subtraction rendered the first frame taller than the body at zoom >100% (matrix bottom clipped by the card) and shorter at fit. -->
             <AnimatedVisual
               reportId={report.id}
               pageId={page.id}
@@ -865,8 +868,8 @@
               visualName={v.name}
               visualType={v.visualType}
               title={isCardLike(v) ? v.title : null}
-              width={stacked ? Math.max(280, Math.min(536, surfaceW - 68)) : Math.max(v.position.width * scale - 24, 80)}
-              height={stacked ? stackedHeight(v) : Math.max(v.position.height * scale - (isCardLike(v) ? 20 : 48) * Math.min(1, Math.max(scale, 0.5)), 40)}
+              width={stacked ? Math.max(280, Math.min(536, surfaceW - 68)) : Math.max(v.position.width * scale - 24 * scale - 2, 80)}
+              height={stacked ? stackedHeight(v) : Math.max(v.position.height * scale - 20 * scale - 2 - (v.title && !isCardLike(v) ? textFont * 1.2 + 6 * scale : 0), 40)}
               {generation}
               fields={v.fields.map((f) => (f.formatString?.includes('%') || /%|percent/i.test(f.displayName ?? '') ? { ...f, formatString: f.formatString?.includes('%') ? f.formatString : '0.0%' } : f))}
               forceAnimated
