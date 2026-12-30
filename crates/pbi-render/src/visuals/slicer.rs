@@ -35,9 +35,12 @@
 //! # Selection state
 //!
 //! From the DataView's [`SlicerData`]: with nothing filtered the dropdown
-//! shows "All"; list rows are all checked when the slicer is in inverted
-//! ("select all") mode (`isInvertedSelectionMode` or an inverted
-//! selection) and unchecked otherwise. Range bounds come from the
+//! shows "All" and list rows are unchecked — the published viewer's
+//! reading, so editor and viewer agree on a file saved with
+//! `isInvertedSelectionMode` and no filter (clicking a year
+//! checked only that year in the viewer but unchecked it in the editor).
+//! Rows are all checked only for an explicit inverted ("select all")
+//! selection the reader made. Range bounds come from the
 //! selection's condition in the [`crate::query::InteractionState`]
 //! (`Between` or `>=`/`<=` comparisons), else the data's min and max.
 //!
@@ -610,10 +613,6 @@ impl Slicer {
         // Power BI: singleSelect is Ctrl multi-select; strictSingleSelect
         // is the radio mode. Select all shows in Ctrl mode.
         let single_select = o.bool("selection", "strictSingleSelect").unwrap_or(false);
-        let inverted_mode = o
-            .bool("data", "isInvertedSelectionMode")
-            .or_else(|| o.bool("general", "isInvertedSelectionMode"))
-            .unwrap_or(false);
         // Without query data (still loading, or the query failed) the saved
         // selection is the summary: a restored slicer must not flash or stick
         // on "All" while its filter is applied.
@@ -648,7 +647,9 @@ impl Slicer {
                 },
             }
         });
-        let all_checked = slicer.all_selected && (inverted_mode || slicer.inverted);
+        // The persisted `isInvertedSelectionMode` property alone is not
+        // a selection: it must not check every row (see module docs).
+        let all_checked = slicer.all_selected && slicer.inverted;
         let items: Vec<Item> = (0..categorical.map_or(0, |c| c.len()))
             .map(|i| Item {
                 index: i,
