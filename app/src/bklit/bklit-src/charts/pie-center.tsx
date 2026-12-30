@@ -53,6 +53,8 @@ export interface PieCenterProps {
    * legend shares keep the grouped sum they are drawn from.
    */
   totalValue?: number;
+  /** Measure format for the centre value (see ChartStatFlow). */
+  formatValue?: (value: number) => string;
 }
 
 /**
@@ -76,6 +78,7 @@ export function PieCenter({
   suffix: suffixProp,
   valueDisplay = "value",
   totalValue: totalOverride,
+  formatValue,
 }: PieCenterProps) {
   const { data, totalValue, innerRadius, geometryScrubbing } = usePieStable();
   const { hoveredIndex } = usePieHover();
@@ -136,6 +139,7 @@ export function PieCenter({
       style={{ width: centerSize, height: centerSize }}
     >
       <ChartStatFlow
+        formatValue={formatValue}
         formatOptions={formatOptions}
         label={displayLabel}
         labelClassName={labelClassName}
