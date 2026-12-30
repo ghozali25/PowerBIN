@@ -205,28 +205,22 @@ export function shouldReopenDropdown(
 }
 
 /**
- * Editor click gate: on the authoring canvas a click first selects
- * the visual — it must not cross-filter (and, on a published
- * dashboard, auto-save that cross-filter) just because the author
- * clicked a bar to edit its chart. A second click on the already
- * selected visual's data point or legend is the intentional
- * cross-filter; re-clicking the point, Esc and the Filters pane
- * clear it. Title/background and empty-canvas clicks only select or
- * deselect in the editor, never clear a cross-filter. Slicer items,
- * action buttons and navigators are controls and act on the first
- * click. On a reader surface (`canEdit` false: sample, view) every
- * click interacts, as before.
+ * Editor click gate: a data point or legend click cross-filters on the
+ * first click, in the editor as in view mode (the click also selects
+ * the visual); re-clicking the point, Esc or clicking empty canvas
+ * clears it. Title/background clicks only select, empty-canvas clicks
+ * only deselect (the canvas clears an active cross-filter itself).
+ * Slicer items, action buttons and navigators are controls and act on
+ * the first click.
  */
 export function editorClickAction(
   canEdit: boolean,
   selectedName: string | null,
   hit: Hit | null,
 ): 'select-only' | 'interact' {
+  void selectedName
   if (!canEdit) return 'interact'
   if (!hit) return 'select-only'
   if (hit.kind === 'visual') return 'select-only'
-  if (hit.kind === 'dataPoint' || hit.kind === 'legend') {
-    return selectedName === hit.visual ? 'interact' : 'select-only'
-  }
   return 'interact'
 }

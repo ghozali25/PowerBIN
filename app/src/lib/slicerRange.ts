@@ -350,9 +350,39 @@ export function shouldAdoptHydratedDraft(
   dirty: boolean,
   draft: { low: string; high: string } | undefined,
   hydrated: { low: string; high: string },
+  range?: { isDate: boolean; min: number | null; max: number | null },
 ): boolean {
   if (!dirty) return true
-  return !!draft && draft.low === hydrated.low && draft.high === hydrated.high
+  if (!draft) return false
+  // Semantic, not textual, confirmation. Exact string equality
+  // never confirmed a one-sided Apply (the empty end hydrates as
+  // the data min/max, not ""), a typed "100.0" (hydrates "100") or
+  // a date serial, so the dirty flag stuck forever and every later
+  // hydrate — an external Clear, Reset to default, another page's
+  // saved range — was refused: the boxes kept showing the stale
+  // range while the engine filtered by something else.
+  const endMatches = (draftText: string, hydratedText: string, dataEnd: number | null | undefined) => {
+    const d = draftText.trim()
+    const h = hydratedText.trim()
+    if (d === h) return true
+    const parse = (t: string): number | null => {
+      if (t === '') return null
+      if (range?.isDate) {
+        const iso = parseDate(t) ?? normalizeRangeText(true, t)
+        return parseDate(iso) ? isoToOaDate(iso) : null
+      }
+      const n = Number(t.replace(/[,\s]/g, ''))
+      return Number.isFinite(n) ? n : null
+    }
+    const dv = parse(d)
+    const hv = parse(h)
+    if (dv !== null && hv !== null) return Math.abs(dv - hv) < 1e-9
+    // An empty draft end is confirmed by the unset bound: empty,
+    // or the data end the engine reports for an unset side.
+    if (d === '') return h === '' || (hv !== null && dataEnd != null && Math.abs(hv - dataEnd) < 1e-9)
+    return false
+  }
+  return endMatches(draft.low, hydrated.low, range?.min) && endMatches(draft.high, hydrated.high, range?.max)
 }
 
 /** The count a relative slicer shows before anything is set. One

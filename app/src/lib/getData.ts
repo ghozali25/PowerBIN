@@ -15,14 +15,14 @@ export function spreadsheetDownloadUrl(raw: string): string {
   }
   const host = url.hostname.toLowerCase()
   if (host === 'docs.google.com') {
-    const published = /^\/spreadsheets\/d\/e\/([\w-]+)/.exec(url.pathname)
+    const published = /^\/spreadsheets\/(?:u\/\d+\/)?d\/e\/([\w-]+)/.exec(url.pathname)
     if (published) {
-      const gid = /[#?&]gid=(\d+)/.exec(text)?.[1]
+      const gid = sheetGid(url)
       return `https://docs.google.com/spreadsheets/d/e/${published[1]}/pub?output=csv${gid ? `&gid=${gid}` : ''}`
     }
-    const sheet = /^\/spreadsheets\/d\/([\w-]+)/.exec(url.pathname)
+    const sheet = /^\/spreadsheets\/(?:u\/\d+\/)?d\/([\w-]+)/.exec(url.pathname)
     if (sheet) {
-      const gid = /[#?&]gid=(\d+)/.exec(text)?.[1]
+      const gid = sheetGid(url)
       return `https://docs.google.com/spreadsheets/d/${sheet[1]}/export?format=csv${gid ? `&gid=${gid}` : ''}`
     }
     return text
@@ -30,6 +30,11 @@ export function spreadsheetDownloadUrl(raw: string): string {
   if (host === 'drive.google.com') {
     const drive = /^\/file\/d\/([\w-]+)/.exec(url.pathname)
     if (drive) return `https://docs.google.com/spreadsheets/d/${drive[1]}/export?format=csv`
+    // The other common Drive share shapes: /open?id=… and /uc?id=…&export=download.
+    const id = url.searchParams.get('id')
+    if (id && /^[\w-]+$/.test(id) && /^\/(open|uc)$/.test(url.pathname)) {
+      return `https://docs.google.com/spreadsheets/d/${id}/export?format=csv`
+    }
     return text
   }
   if (
@@ -48,6 +53,12 @@ export function spreadsheetDownloadUrl(raw: string): string {
   return text
 }
 
+/** The sheet gid of a Sheets link: the fragment is the sheet actually
+ * open, so it wins over a stale `?gid=` left in the query. */
+function sheetGid(url: URL): string | null {
+  return /[#&]gid=(\d+)/.exec(url.hash)?.[1] ?? url.searchParams.get('gid')?.match(/^\d+$/)?.[0] ?? null
+}
+
 /**
  * Whether a pasted link is one Get data can import: a Google Sheets /
  * Drive file / Excel online share link, or a direct https link to a
@@ -64,17 +75,57 @@ export function isSpreadsheetUrl(raw: string): boolean {
   }
   if (url.protocol !== 'https:') return false
   const host = url.hostname.toLowerCase()
-  if (host === 'docs.google.com') return /^\/spreadsheets\/d\/(e\/)?[\w-]+/.test(url.pathname)
-  if (host === 'drive.google.com') return /^\/file\/d\/[\w-]+/.test(url.pathname)
+  if (host === 'docs.google.com') return /^\/spreadsheets\/(?:u\/\d+\/)?d\/(e\/)?[\w-]+/.test(url.pathname)
+  if (host === 'drive.google.com') {
+    if (/^\/file\/d\/[\w-]+/.test(url.pathname)) return true
+    const id = url.searchParams.get('id')
+    return /^\/(open|uc)$/.test(url.pathname) && !!id && /^[\w-]+$/.test(id)
+  }
   if (
     host === 'onedrive.live.com' ||
     host === 'view.officeapps.live.com' ||
     host === 'sharepoint.com' ||
     host.endsWith('.sharepoint.com')
   ) {
+    // A folder share (`/:f:/…`) or a Word/PowerPoint file is not a
+    // spreadsheet: accepting it only failed later as an HTML download.
+    if (/\/:f:\//.test(url.pathname)) return false
+    const ext = /\.([a-z0-9]+)$/i.exec(url.pathname)?.[1]?.toLowerCase()
+    if (ext && !['xlsx', 'xls', 'csv', 'tsv'].includes(ext)) return false
     return true
   }
   return /\.(csv|tsv|xlsx)$/i.test(url.pathname)
+}
+
+/**
+ * Whether the desktop app can import this link by fetching it as CSV
+ * text. A workbook link (Excel online, direct .xlsx) downloads binary:
+ * reading it as text and importing that as CSV corrupted the table, so
+ * the dialog refuses it on desktop with the remedy instead.
+ */
+export function isCsvDownloadUrl(raw: string): boolean {
+  let url: URL
+  try {
+    url = new URL(spreadsheetDownloadUrl(raw))
+  } catch {
+    return false
+  }
+  if (url.hostname.toLowerCase() === 'docs.google.com') return true
+  return /\.(csv|tsv)$/i.test(url.pathname)
+}
+
+/** Table name a link suggests: the file stem of a direct file link
+ * (`…/sales-2026.csv` → `sales 2026`), else `Spreadsheet`. */
+export function tableNameFromUrl(raw: string): string {
+  try {
+    const url = new URL(raw.trim())
+    const file = decodeURIComponent(url.pathname.split('/').filter(Boolean).pop() ?? '')
+    const stem = file.replace(/\.(csv|tsv|xlsx)$/i, '').replace(/[_-]+/g, ' ').trim()
+    if (stem && /\.(csv|tsv|xlsx)$/i.test(file)) return stem
+  } catch {
+    // Not a URL: the generic name below.
+  }
+  return 'Spreadsheet'
 }
 
 /**

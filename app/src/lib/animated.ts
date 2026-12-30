@@ -1057,7 +1057,10 @@ const heatInk = (opacity: number): string => {
  * (approx. 0.58em average glyph width for system-ui). Full text belongs
  * in a <title> next to the truncated label. */
 const fitText = (s: string, maxWidth: number, fontSize = 10, tracking = 0): string => {
-  const maxChars = Math.max(2, Math.floor(maxWidth / (fontSize * 0.58 + tracking)))
+  // Epsilon: a font size derived from the column width lands
+  // exactly on the character boundary, and float error floored it
+  // one character short ("1.0M" -> "1.…").
+  const maxChars = Math.max(2, Math.floor(maxWidth / (fontSize * 0.58 + tracking) + 1e-6))
   return s.length > maxChars ? `${s.slice(0, Math.max(1, maxChars - 1))}…` : s
 }
 /** KPI/card label: shrink the font (11 → 8px) before truncating, so a
@@ -2268,6 +2271,22 @@ function calendarLayout(labels: string[], w: number, h: number, top: number) {
   }
 }
 
+/** Donut/pie share text. Slices draw by magnitude, so the share is the
+ * signed value over the drawn magnitude total — a negative slice read
+ * "+20.0%" and a signed/negative engine grand total divided shares to
+ * 2000%. The grand total is the denominator only when it is positive
+ * and no slice is negative (distinct-count: grouped slices sum past
+ * it, each share of the total is still the true reading). A nonzero
+ * share under 0.05% reads "<0.1%", never "0.0%". */
+export function donutShareText(value: number, vals: readonly number[], grandTotal?: number | null): string {
+  const magTotal = vals.reduce((a, v) => a + Math.abs(v), 0)
+  if (magTotal <= 0) return ''
+  const denom = grandTotal != null && grandTotal > 0 && !vals.some((v) => v < 0) ? grandTotal : magTotal
+  const pct = (value / denom) * 100
+  if (pct !== 0 && Math.abs(pct) < 0.05) return `${pct < 0 ? '-' : ''}<0.1%`
+  return `${pct.toFixed(1)}%`
+}
+
 function renderBody(id: string, d: ChartData, w: number, h: number, top: number, variant: string | null, expectSeries = false, preserveOrder = false, totals?: Array<{ name: string; value: number | null }>): string {
   const labels = d.labels
   // Text-only visuals (slicer values, narrative, text table): render the
@@ -2618,10 +2637,19 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       const { sideLegend, R, cx, cy } = donutGeometry(w, h, top, legendRows)
       const inner = DESIGN === 'Pie' ? 0 : DESIGN === 'Donut' ? R * 0.64
         : id === 'pie' ? 0 : R * (DESIGN === 'Thin' ? 0.8 : DESIGN === 'Thick' ? 0.44 : 0.64)
-      const weights = magTotal > 0 ? mag : vals.map(() => 1)
+      // All zero/blank: equal coloured slices fabricated shares that
+      // do not exist. One grey ring/pie, centre 0, legend values only.
+      const weights = mag
       const wTotal = weights.reduce((x, y) => x + y, 0)
-      let s = vals.map((v, i) => {
-        const sweep = (weights[i] / wTotal) * Math.PI * 2
+      const patternDefs = DESIGN === 'Pattern'
+        ? `<defs>${vals.map((_, i) => `<pattern id="${GRAD}pie-pat-${i}" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(${i * 30})"><rect width="7" height="7" fill="${colorFor(i)}" opacity=".28"/><rect width="3.5" height="7" fill="${colorFor(i)}"/></pattern>`).join('')}</defs>`
+        : ''
+      let s = patternDefs + (wTotal <= 0
+        ? `<path class="fade" d="${inner === 0
+            ? `M${cx - R},${cy} A${R},${R} 0 1 1 ${cx + R},${cy} A${R},${R} 0 1 1 ${cx - R},${cy} Z`
+            : `M${cx - R},${cy} A${R},${R} 0 1 1 ${cx + R},${cy} A${R},${R} 0 1 1 ${cx - R},${cy} Z M${cx - inner},${cy} A${inner},${inner} 0 1 0 ${cx + inner},${cy} A${inner},${inner} 0 1 0 ${cx - inner},${cy} Z`}" fill="#d4d4d8" fill-rule="evenodd"><title>${esc(d.series[0]?.name ?? 'Total')}: ${fmtSeries(d.series[0]?.name, 0)}</title></path>`
+        : '') + vals.map((v, i) => {
+        const sweep = wTotal > 0 ? (weights[i] / wTotal) * Math.PI * 2 : 0
         const a1 = a0 + sweep
         const large = sweep > Math.PI ? 1 : 0
         const x0 = cx + R * Math.cos(a0), y0 = cy + R * Math.sin(a0)
@@ -2646,7 +2674,19 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
           const sq = `M${cx},${cy - half} H${cx + half} V${cy + half} H${cx - half} V${cy - half} Z`
           return `<path class="pop datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" style="animation-delay:${Math.min(i * 70, 560)}ms" d="${sq}" pathLength="100" fill="none" stroke="${colorFor(i)}" stroke-width="${Math.max(4, R - inner)}" stroke-dasharray="${sharePct} ${100 - sharePct}" stroke-dashoffset="${-cum}"><title>${esc(labels[i] ?? '')}: ${fmtSeries(d.series[0]?.name, v)}</title></path>`
         }
-        return `<path class="pop datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" data-mid="${(a0 - sweep / 2).toFixed(4)}" style="animation-delay:${Math.min(i * 70, 560)}ms${DESIGN === 'Glow' ? ';filter:drop-shadow(0 0 6px rgba(17,141,255,.65))' : ''}" d="${dPath}" fill="${colorFor(i)}" fill-rule="evenodd" stroke="#fff" stroke-width="2"><title>${esc(labels[i] ?? '')}: ${fmtSeries(d.series[0]?.name, v)}</title></path>${glyph}${spark}`
+        if (sweep <= 0) return ''
+        const mid = a0 - sweep / 2
+        // Exploded/Pattern/Labels were plain solid pie in the SVG
+        // fallback (only the bklit island separated/hatched slices):
+        // offset along the slice mid-angle, hatch fill, and a slice
+        // label on slices wide enough to carry one.
+        const explode = DESIGN === 'Exploded' ? ` transform="translate(${(Math.cos(mid) * 7).toFixed(1)} ${(Math.sin(mid) * 7).toFixed(1)})"` : ''
+        const fill = DESIGN === 'Pattern' ? `url(#${GRAD}pie-pat-${i})` : colorFor(i)
+        const shareTxt = donutShareText(v, vals, d.totals?.[0])
+        const sliceLabel = DESIGN === 'Labels' && sweep > 0.35
+          ? `<text x="${(cx + (inner ? (R + inner) / 2 : R * 0.62) * Math.cos(mid)).toFixed(1)}" y="${(cy + (inner ? (R + inner) / 2 : R * 0.62) * Math.sin(mid) + 3.5).toFixed(1)}" text-anchor="middle" fill="#fff" font-size="10" font-weight="700" style="paint-order:stroke;stroke:rgba(0,0,0,.35);stroke-width:2.5px"><title>${esc(labels[i] ?? '')}: ${fmtSeries(d.series[0]?.name, v)}${shareTxt ? ` · ${shareTxt}` : ''}</title>${esc(shareTxt)}</text>`
+          : ''
+        return `<path class="pop datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" data-mid="${mid.toFixed(4)}"${explode} style="animation-delay:${Math.min(i * 70, 560)}ms${DESIGN === 'Glow' ? ';filter:drop-shadow(0 0 6px rgba(17,141,255,.65))' : ''}" d="${dPath}" fill="${fill}" fill-rule="evenodd" stroke="#fff" stroke-width="2"><title>${esc(labels[i] ?? '')}: ${fmtSeries(d.series[0]?.name, v)}${shareTxt ? ` · ${shareTxt}` : ''}</title></path>${glyph}${spark}${sliceLabel}`
       }).join('')
       // Counting centre (catalog behaviour): total at rest, hovered slice
       // value + category while hovering — AnimatedVisual animates the
@@ -2679,9 +2719,9 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
           labels.length * 11 <= legendAvail ? 11 : labels.length * 8.5 <= legendAvail ? 8.5 : labels.length * 7 <= legendAvail ? 7 : 6)
         const shown = legendFit.shown
         const legendRh = Math.min(16, legendFit.rowHeight)
-        const shareTotal = Math.abs(d.totals?.[0] ?? magTotal)
         const sideTexts = labels.slice(0, shown).map((lab, i) => {
-          const pct = shareTotal > 0 ? ` · ${((Math.abs(vals[i]) / shareTotal) * 100).toFixed(1)}%` : ''
+          const share = donutShareText(vals[i], vals, d.totals?.[0])
+          const pct = share ? ` · ${share}` : ''
           return `${String(lab)} ${fmtSeries(d.series[0]?.name, vals[i])}${pct}`
         })
         const sideAvail = Math.max(10, w - lx - 20)
@@ -3430,8 +3470,14 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
         ...rows.slice(0, 40).map((r) => Math.min(
           textWidth(String(r[c] ?? ''), 10) + 18, numericCol[c] ? 60 : 160)),
         numericCol[c] ? 44 : 88))
-      const colW = columnWidths(needs, Math.max(40, w - 28))
-      const colX = colW.map((_, c) => 14 + colW.slice(0, c).reduce((a, b) => a + b, 0))
+      // Side padding scales with the card: fixed 14px margins ate
+      // 13% of a fit-shrunken viewer matrix (215px body) while the
+      // editor scales the whole visual uniformly, so viewer columns
+      // were narrower than the editor's at the same effective size
+      // and compact cells spilled over their neighbours.
+      const padX = Math.max(6, Math.min(14, w * 0.04))
+      const colW = columnWidths(needs, Math.max(40, w - 2 * padX))
+      const colX = colW.map((_, c) => padX + colW.slice(0, c).reduce((a, b) => a + b, 0))
       // Table grand-total row (Desktop parity): the backend totals
       // are the measure evaluated with grouping dropped, so an
       // average/distinct-count totals as the KPI reads, never as a
@@ -3469,17 +3515,20 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
         numericCol[c] && !/^(year|id|code|rank)$/i.test(headers[c].trim())
         && !Number.isNaN(num(cell)) && String(cell).trim() !== ''
         && formatSeriesValue(headers[c], num(cell), FORMATS[headers[c]], null, true).length
-          * Math.min(10, Math.max(5, rh - 1)) * 0.58 > colW[c] - 10))
-      const cellX = (c: number) => (numericCol[c] ? colX[c] + colW[c] - 8 : colX[c] + 2)
+          * Math.min(10, Math.max(5, rh - 1)) * 0.58 > colW[c] - 4))
+      const cellX = (c: number) => (numericCol[c] ? colX[c] + colW[c] - 3 : colX[c] + 1)
       const anchor = (c: number) => (numericCol[c] ? ' text-anchor="end"' : '')
-      let s = `<rect x="8" y="${top + 2}" width="${w - 16}" height="${headerH}" rx="5" fill="${PAL[0]}" opacity=".16"/>`
+      let s = `<rect x="${padX - 4}" y="${top + 2}" width="${w - 2 * padX + 8}" height="${headerH}" rx="5" fill="${PAL[0]}" opacity=".16"/>`
         + headers.map((hd, c) => {
           // Shrink the header font before truncating the name; the
           // font never exceeds the (compressed) header band and the
           // baseline centres in it — the old floor + fixed baseline
-          // pushed glyphs above the band into the title.
-          const fs = Math.max(5, Math.min(12, headerH - 2, (colW[c] - 10) / Math.max(1, hd.length * 0.62)))
-          return `<text x="${cellX(c)}" y="${tableTextBaseline(top + 2, headerH, fs).toFixed(1)}"${anchor(c)} class="v" style="font-size:${fs.toFixed(1)}px"><title>${esc(hd)}</title>${esc(fitText(hd, colW[c] - 10, fs))}</text>`
+          // pushed glyphs above the band into the title. The floor
+          // is 3.2px, not 5: at fit-to-page the editor shows the
+          // same header at ~4px effective, and a 5px floor ellipsised
+          // every short viewer header ("Egypt" -> "E..").
+          const fs = Math.max(3.2, Math.min(12, headerH - 2, (colW[c] - 4) / Math.max(1, hd.length * 0.62)))
+          return `<text x="${cellX(c)}" y="${tableTextBaseline(top + 2, headerH, fs).toFixed(1)}"${anchor(c)} class="v" style="font-size:${fs.toFixed(1)}px"><title>${esc(hd)}</title>${esc(fitText(hd, colW[c] - 4, fs))}</text>`
         }).join('')
       s += rows.slice(0, shown).map((row, i) => {
         const rowTop = rowStart + i * rh
@@ -3492,7 +3541,7 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
         // Proportional, translucent data-bar behind the row — not a
         // full-width saturated band under dark text.
         const barFrac = firstNum >= 0 ? Math.min(1, Math.abs(num(row[firstNum])) / colMax[firstNum]) : 0
-        const rowDatum = `<rect class="fade datum" data-index="${i}" data-pos="${i}" data-src-index="${rowSrc[i] ?? i}" data-value="${firstNum >= 0 ? num(row[firstNum]) : 0}" style="animation-delay:${Math.min(i * 30, 500)}ms" x="8" y="${y - rh + 5}" width="${id === 'matrix' ? Math.max(10, w - 16) : Math.max(3, (w - 16) * barFrac)}" height="${Math.max(2, rh - 3)}" rx="4" fill="${PAL[i % 10]}" opacity="${id === 'matrix' ? 0 : 0.16}"><title>${esc(String(row[0] ?? ''))}</title></rect>`
+        const rowDatum = `<rect class="fade datum" data-index="${i}" data-pos="${i}" data-src-index="${rowSrc[i] ?? i}" data-value="${firstNum >= 0 ? num(row[firstNum]) : 0}" style="animation-delay:${Math.min(i * 30, 500)}ms" x="${padX - 4}" y="${y - rh + 5}" width="${id === 'matrix' ? Math.max(10, w - 2 * padX + 8) : Math.max(3, (w - 2 * padX + 8) * barFrac)}" height="${Math.max(2, rh - 3)}" rx="4" fill="${PAL[i % 10]}" opacity="${id === 'matrix' ? 0 : 0.16}"><title>${esc(String(row[0] ?? ''))}</title></rect>`
         return rowDatum + row.slice(0, cols).map((cell, c) => {
           const yearLike = /^(year|id|code|rank)$/i.test(headers[c].trim())
           const heatCell = id === 'matrix' && numericCol[c] && !yearLike && !Number.isNaN(num(cell))
@@ -3516,18 +3565,30 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
               ? ` style="fill:${heatInk(0)};font-weight:600"`
               : ` style="fill:${heatInk(0)};opacity:.82"`
           const counts = c === firstNum
-          // Font fits the compressed row; baseline centres in it
-          // (the fixed rowBottom-4 baseline put first-row glyphs
-          // above the row, overlapping the header band).
-          const cellFs = Math.max(5, Math.min(10, rh - 1, (colW[c] - 10) / Math.max(1, String(shownCell).length * 0.58)))
           // A numeric cell that would ellipsise reads compact
           // (1,754,423 -> 1.75M, full value in <title>), never
           // "1,754,4…"; year cells stay whole at the shrunk font.
-          const fitted = fitText(String(shownCell), colW[c] - 10, cellFs)
-          const displayCell = (fitted.includes('…') || (cellFs < 8 && Math.abs(num(cell)) >= 1000))
+          const provisionalFs = Math.max(5, Math.min(10, rh - 1, (colW[c] - 4) / Math.max(1, String(shownCell).length * 0.58)))
+          const fitted = fitText(String(shownCell), colW[c] - 4, provisionalFs)
+          let compactCell = (fitted.includes('…') || (provisionalFs < 8 && Math.abs(num(cell)) >= 1000))
             && numericCol[c] && !yearLike && !Number.isNaN(num(cell))
             ? `${String(shownCell).match(/^[^\d\-.,\s]+/)?.[0] ?? ''}${compact(num(cell))}`
             : fitted
+          // Still too wide for the column at a readable size: drop
+          // the compact decimal (866.7K -> 867K) before shrinking
+          // under 4px or ellipsising the value away ("866.…").
+          if (compactCell.length * 4.5 * 0.58 > colW[c] - 4) {
+            compactCell = compactCell.replace(/(-?\d+)\.(\d)([KMB])$/,
+              (_m, whole: string, frac: string, unit: string) =>
+                `${Number(whole) + (Number(frac) >= 5 ? Math.sign(Number(whole) || 1) : 0)}${unit}`)
+          }
+          // Font fits the compressed row AND the displayed text:
+          // the old 5px floor left a compact "866.7K" wider than a
+          // fit-shrunken column, so neighbouring cells overlapped
+          // into one unreadable cascade. Shrink to the column
+          // (3.2px floor, like the header) before ellipsising.
+          const cellFs = Math.max(2.8, Math.min(10, rh - 1, (colW[c] - 4) / Math.max(1, compactCell.length * 0.58)))
+          const displayCell = fitText(compactCell, colW[c] - 4, cellFs)
           const titleCell = (c > 0 || numericCol[c]) && !yearLike && !Number.isNaN(num(cell)) && String(cell).trim() !== '' && d.rows?.length
             ? formatSeriesValue(headers[c], num(cell), FORMATS[headers[c]], null, true) : shownCell
           return `${heat}<text x="${cellX(c)}" y="${tableTextBaseline(rowTop, rh, cellFs).toFixed(1)}"${anchor(c)} class="${counts ? 'bar-label' : 'l'}"${counts ? ` data-index="${i}" data-pos="${i}" data-src-index="${rowSrc[i] ?? i}" data-value="${num(cell)}" data-format="${esc(fmtStringFor(headers[c], num(cell)))}"` : ''}${cellStyle.replace('style="', `style="font-size:${cellFs.toFixed(1)}px;`)}><title>${esc(String(titleCell))}</title>${esc(displayCell)}</text>`
@@ -3535,8 +3596,8 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
       }).join('')
       if (hasTotalRow && shown > rows.length) {
         const rowTop = rowStart + rows.length * rh
-        const cellFs = Math.max(5, Math.min(10, rh - 1))
-        s += `<rect x="8" y="${rowTop + 1}" width="${w - 16}" height="${Math.max(2, rh - 3)}" rx="4" fill="${PAL[0]}" opacity=".14"/>`
+        const baseFs = Math.max(5, Math.min(10, rh - 1))
+        s += `<rect x="${padX - 4}" y="${rowTop + 1}" width="${w - 2 * padX + 8}" height="${Math.max(2, rh - 3)}" rx="4" fill="${PAL[0]}" opacity=".14"/>`
           + headers.map((hd, c) => {
             const v = alignedTotals[c]
             const text = c === totalLabelCol
@@ -3545,14 +3606,21 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
                 ? formatSeriesValue(hd, v, FORMATS[hd], null, true)
                 : ''
             if (!text) return ''
-            const fitted = fitText(text, colW[c] - 10, cellFs)
+            const fitted = fitText(text, colW[c] - 4, baseFs)
             const display = fitted.includes('…') && v !== null && numericCol[c]
               ? `${text.match(/^[^\d\-.,\s]+/)?.[0] ?? ''}${compact(v)}`
               : fitted
-            return `<text x="${cellX(c)}" y="${tableTextBaseline(rowTop, rh, cellFs).toFixed(1)}"${anchor(c)} class="v" style="font-size:${cellFs.toFixed(1)}px;font-weight:700;fill:${heatInk(0)}"><title>${esc(text)}</title>${esc(display)}</text>`
+            // Same column shrink as body cells: the fixed 5px floor
+            // let a compact total spill over its neighbours.
+            const cellFs = Math.max(2.8, Math.min(baseFs, (colW[c] - 4) / Math.max(1, display.length * 0.58)))
+            return `<text x="${cellX(c)}" y="${tableTextBaseline(rowTop, rh, cellFs).toFixed(1)}"${anchor(c)} class="v" style="font-size:${cellFs.toFixed(1)}px;font-weight:700;fill:${heatInk(0)}"><title>${esc(text)}</title>${esc(fitText(display, colW[c] - 4, cellFs))}</text>`
           }).join('')
       }
-      return s + (rows.length > shown ? `<rect x="0" y="${h - 18}" width="${w}" height="18" fill="${BG}"/><rect x="${w - 7}" y="${rowStart}" width="4" height="${Math.max(12, (h - rowStart - 22) * shown / rows.length)}" rx="2" fill="${PAL[0]}" opacity=".45"/><text x="${w - 16}" y="${h - 6}" text-anchor="end" class="l">+${rows.length - shown} more rows</text>` : '')
+      // Footer font scales with the card: fixed 10px covered the
+      // last row of a fit-shrunken matrix and its fake scrollbar
+      // sat over the last column's values.
+      const footFs = Math.max(7, Math.min(10, h * 0.07))
+      return s + (rows.length > shown ? `<rect x="0" y="${h - footFs - 6}" width="${w}" height="${footFs + 6}" fill="${BG}"/><rect x="${w - 4}" y="${rowStart}" width="3" height="${Math.max(10, (h - rowStart - footFs - 10) * shown / rows.length)}" rx="1.5" fill="${PAL[0]}" opacity=".45"/><text x="${w - padX}" y="${h - 4}" text-anchor="end" class="l" style="font-size:${footFs.toFixed(1)}px">+${rows.length - shown} more rows</text>` : '')
     }
     case 'treemap': {
       // Squarified tiles (largest first): the old two-row strips
@@ -4097,8 +4165,14 @@ export function legendLayout(labels: readonly string[], w: number, h = Infinity,
   // Rows the band can actually show at this height (legend() caps the
   // shown entries the same way): reserving more pushed the centre of
   // a short card above its top edge.
-  const maxRows = Math.max(1, Math.min(4, Math.floor((h - 70) / 15)))
-  return { perRow, rows: Math.max(1, Math.min(Math.ceil(shown / perRow), maxRows)), fontSize }
+  // All-categories (donut) band densifies to 11px rows past 4 rows
+  // (legend() draws it that way); reserving only 4 rows let the
+  // opaque band crop the donut bottom.
+  const wantedRows = Math.ceil(shown / perRow)
+  const maxRows = cap > 6 && wantedRows > 4 && Math.floor((h - 70) / 11) >= 5
+    ? Math.floor((h - 70) / 11)
+    : Math.max(1, Math.min(4, Math.floor((h - 70) / 15)))
+  return { perRow, rows: Math.max(1, Math.min(wantedRows, maxRows)), fontSize }
 }
 
 function legend(labels: string[], vals: number[], w: number, h: number, seriesName?: string, share: boolean | 'max' = false, colors?: string[], opts?: { shownCount?: number; perRow?: number; indices?: number[]; shareTotal?: number }): string {
@@ -4107,19 +4181,26 @@ function legend(labels: string[], vals: number[], w: number, h: number, seriesNa
   // Short cards: fewer legend rows (the rest is "+N more"), never a band
   // that starts above the plot or off the card.
   const maxRows = Math.max(1, Math.floor((h - 70) / 15))
-  const shownCount = Math.min(labels.length, opts?.shownCount ?? 6, perRow * Math.min(maxRows, 4))
+  // All-categories legend (donut): the 4-row cap hid 18 of 30
+  // categories behind "+18 more" on a tall card with room below the
+  // donut. Rows compress to 11px and use the band the card affords;
+  // other charts keep the 15px / 4-row band.
+  const dense = (opts?.shownCount ?? 6) > 6 && labels.length > perRow * 4 && Math.floor((h - 70) / 11) >= 5
+  const rowH = dense ? 11 : 15
+  const shownCount = Math.min(labels.length, opts?.shownCount ?? 6,
+    perRow * (dense ? Math.max(4, Math.floor((h - 70) / rowH)) : Math.min(maxRows, 4)))
   const items = labels.slice(0, shownCount)
   // Share denominator is the engine grand total when known (donut
   // distinct-count slices sum past it; legend shares summed past
   // 100% beside a centre counting the grand total).
-  const magTotal = Math.abs(opts?.shareTotal ?? vals.reduce((a, v) => a + Math.abs(v), 0))
   const magMax = Math.max(...vals.map(Math.abs), 1e-9)
   const rows = Math.ceil(items.length / perRow)
-  const bandY = Math.max(24, h - 8 - rows * 15)
+  const bandY = Math.max(24, h - 8 - rows * rowH)
   const hidden = labels.length - items.length
   const texts = items.map((lab, i) => {
+    const shareTxt = share && share !== 'max' ? donutShareText(vals[i], vals, opts?.shareTotal) : ''
     const pct = share === 'max' ? ` · ${((Math.abs(vals[i]) / magMax) * 100).toFixed(0)}% of max`
-      : share && magTotal > 0 ? ` · ${((Math.abs(vals[i]) / magTotal) * 100).toFixed(1)}%` : ''
+      : shareTxt ? ` · ${shareTxt}` : ''
     return `${String(lab)} ${fmtSeries(seriesName, vals[i])}${pct}`
   })
   // Shrink the font before truncating: a cut value ("Burlington
@@ -4129,15 +4210,15 @@ function legend(labels: string[], vals: number[], w: number, h: number, seriesNa
   const longest = Math.max(...texts.map((t) => t.length), 1)
   const fs = Math.max(8, Math.min(layout.fontSize, (cw - 20) / (longest * 0.58)))
   // Opaque band so legend text never sits on top of the chart itself.
-  return `<rect x="6" y="${bandY - 3}" width="${w - 12}" height="${rows * 15 + 8}" rx="6" fill="${BG}" opacity=".92"/>`
+  return `<rect x="6" y="${bandY - 3}" width="${w - 12}" height="${rows * rowH + 8}" rx="6" fill="${BG}" opacity=".92"/>`
     + items.map((_lab, i) => {
-      const x = 12 + (i % perRow) * cw, y = bandY + Math.floor(i / perRow) * 15
+      const x = 12 + (i % perRow) * cw, y = bandY + Math.floor(i / perRow) * rowH
       const text = texts[i]
       // Category whole beats value/share: drop the suffix (still in
       // <title>) before ellipsising the name itself.
       const shownText = text.length * fs * 0.58 <= cw - 20 ? text
         : String(_lab).length * fs * 0.58 <= cw - 20 ? String(_lab) : text
-      return `<g data-legend-index="${opts?.indices?.[i] ?? i}" data-legend-label="${esc(String(_lab))}" style="cursor:pointer"><rect x="${x - 2}" y="${y - 2}" width="${cw - 2}" height="14" fill="transparent"/><rect x="${x}" y="${y}" width="9" height="9" rx="2" fill="${colors?.[i] ?? colorFor(i)}"/><text x="${x + 13}" y="${y + 8}" class="l" style="font-size:${fs.toFixed(1)}px"><title>${esc(text)}</title>${esc(fitText(shownText, cw - 20, fs))}</text></g>`
+      return `<g data-legend-index="${opts?.indices?.[i] ?? i}" data-legend-label="${esc(String(_lab))}" style="cursor:pointer"><rect x="${x - 2}" y="${y - 2}" width="${cw - 2}" height="${rowH - 1}" fill="transparent"/><rect x="${x}" y="${y}" width="9" height="9" rx="2" fill="${colors?.[i] ?? colorFor(i)}"/><text x="${x + 13}" y="${y + (dense ? 7 : 8)}" class="l" style="font-size:${(dense ? Math.min(fs, 9) : fs).toFixed(1)}px"><title>${esc(text)}</title>${esc(fitText(shownText, cw - 20, fs))}</text></g>`
     }).join('')
     // "+N more" is its own untruncated note, not a suffix fitText eats.
     + (hidden > 0 ? `<rect x="${w - 62}" y="${bandY - 16}" width="56" height="13" rx="4" fill="${BG}" opacity=".92"/><text x="${w - 10}" y="${bandY - 6}" text-anchor="end" class="l">+${hidden} more</text>` : '')
@@ -5034,7 +5115,7 @@ export function hoverPoints(
   const magTotal = data.series.length
     ? data.series[0].values.reduce((a, v) => a + Math.abs(v), 0) : 0
   const shareOf = (i: number) => (magTotal > 0 && data.series.length
-    ? Math.abs(data.series[0].values[i] ?? 0) / magTotal : null)
+    ? (data.series[0].values[i] ?? 0) / magTotal : null)
 
   const pointFor = (i: number, pos: number): HoverPoint => {
     const share = SHARE_CHARTS.includes(chart) || chart === 'rose' || chart === 'pictogram' ? shareOf(i) : null
@@ -5086,7 +5167,7 @@ export function hoverPoints(
         })
       }
     }
-    if (share !== null) rows.push({ name: chart === 'funnel' ? 'Share of total' : 'Share', value: `${(share * 100).toFixed(1)}%`, color: pal[pos % pal.length] })
+    if (share !== null) rows.push({ name: chart === 'funnel' ? 'Share of total' : 'Share', value: donutShareText(data.series[0]?.values[i] ?? 0, data.series[0]?.values ?? []), color: pal[pos % pal.length] })
     if (chart === 'funnel' && data.series.length) {
       const firstIdx = order[0]
       const firstVal = Math.abs(data.series[0].values[firstIdx] ?? 0) || 1
@@ -5096,7 +5177,11 @@ export function hoverPoints(
       const mx = Math.max(...data.series[0].values.map(Math.abs), 1e-9)
       rows.push({ name: 'Of max', value: `${((Math.abs(data.series[0].values[i] ?? 0) / mx) * 100).toFixed(0)}%`, color: pal[pos % pal.length] })
     }
-    return make(labelOf(i), rows, i, share, pos)
+    // Pie/donut/funnel: the backend query sorts categories by value
+    // descending, so the canvas hit index is the drawn position, not
+    // the summarized-CSV row (clicking Retail selected Outlet).
+    const hitIndex = shareSort && !timeLike && ['pie', 'ring', 'funnel'].includes(chart) ? pos : i
+    return make(labelOf(i), rows, hitIndex, share, pos)
   }
 
   // Datum centres for the SVG-only charts: hover picks the mark under

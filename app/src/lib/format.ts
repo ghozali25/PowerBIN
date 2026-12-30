@@ -65,6 +65,21 @@ export function formatTimestamp(iso: string | null | undefined): string | null {
 }
 
 /**
+ * A DAX query grid cell. The backend already formatted the text
+ * (`formatted: true`), so it is shown as sent: re-running the generic
+ * cell formatter rounded unformatted values to 2 decimals in the grid
+ * (0.1234 read as 0.12, 0.000123 as 0.00) while Copy kept the real
+ * value. Only a plain number whose column format string the backend
+ * did not apply (a model column resolved in the frontend) is formatted
+ * here.
+ */
+export function daxCellDisplay(text: string, formatString?: string | null, numeric = true): string {
+  if (!numeric || !formatString?.trim()) return text
+  if (!/^-?\d+(\.\d+)?([eE][+-]?\d+)?$/.test(text.trim())) return text
+  return formatCellValue(text, formatString, numeric)
+}
+
+/**
  * A DAX/table cell for display: never a raw float (`894300.5`,
  * `0.15300000000000002`). Uses the column format string's common shapes
  * (currency, percent, decimals, thousands); unknown formats get grouped
