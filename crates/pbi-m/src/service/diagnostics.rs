@@ -36,7 +36,7 @@ const MAX_SUGGESTIONS: usize = 50;
 pub enum Severity {
     /// The query fails in Power BI Desktop.
     Error,
-    /// The query is valid M, but DashCraft cannot evaluate it.
+    /// The query is valid M, but PowerBIN cannot evaluate it.
     Warning,
 }
 
@@ -134,7 +134,7 @@ fn names(found: &FreeNames<'_>, env: &Environment) -> Vec<Diagnostic> {
                     severity: Severity::Warning,
                     code: DiagnosticCode::ExtensionName,
                     message: format!(
-                        "'{text}' is not in the standard library (a custom connector?): DashCraft cannot evaluate it."
+                        "'{text}' is not in the standard library (a custom connector?): PowerBIN cannot evaluate it."
                     ),
                     span: name.span,
                     suggestion: None,
@@ -165,9 +165,9 @@ fn names(found: &FreeNames<'_>, env: &Environment) -> Vec<Diagnostic> {
 pub(crate) fn unsupported_message(name: &str) -> String {
     match crate::stdlib::unknown_name(name) {
         MError::Unsupported { hint, .. } if !hint.is_empty() => {
-            format!("DashCraft does not evaluate '{name}'. {hint}")
+            format!("PowerBIN does not evaluate '{name}'. {hint}")
         }
-        _ => format!("DashCraft does not evaluate '{name}'."),
+        _ => format!("PowerBIN does not evaluate '{name}'."),
     }
 }
 
@@ -405,7 +405,7 @@ mod tests {
         );
         assert!(
             d[0].message
-                .starts_with("DashCraft does not evaluate 'Web.Contents'.")
+                .starts_with("PowerBIN does not evaluate 'Web.Contents'.")
         );
     }
 
