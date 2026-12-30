@@ -597,3 +597,196 @@ fn numeric_column_bound_to_values_sums_not_counts() {
         .unwrap();
     assert_eq!(cat.field, col("Sales", "Region"));
 }
+
+/// Round 23a: table → matrix puts plain columns in Rows (the role
+/// `Values` exists on both, but a matrix reads it as measures), the
+/// measure stays in Values, and matrix → table orders dimensions
+/// before the measure even when Values was bound first.
+#[test]
+fn table_matrix_conversion_moves_columns_to_rows_and_orders_table() {
+    let mut doc = fixture_doc();
+    doc.reports[0].pages[0].visuals[0].visual_type = "tableEx".into();
+    let visual = doc.reports[0].pages[0].visuals[0].id;
+    let mut history = History::new();
+    // Measure bound first on purpose.
+    for field in [
+        measure("Sales", "Revenue"),
+        col("Sales", "Region"),
+        col("Sales", "Category"),
+    ] {
+        history
+            .execute(
+                &mut doc,
+                AddVisualField {
+                    visual,
+                    role: "Values".into(),
+                    field,
+                    index: None,
+                },
+            )
+            .unwrap();
+    }
+    history
+        .execute(
+            &mut doc,
+            ChangeVisualType {
+                visual,
+                visual_type: "pivotTable".into(),
+            },
+        )
+        .unwrap();
+    let v = &doc.reports[0].pages[0].visuals[0];
+    assert_eq!(
+        v.projections_for("Rows")
+            .map(|p| p.field.property().unwrap())
+            .collect::<Vec<_>>(),
+        vec!["Region", "Category"]
+    );
+    assert_eq!(
+        v.projections_for("Values")
+            .map(|p| p.field.property().unwrap())
+            .collect::<Vec<_>>(),
+        vec!["Revenue"]
+    );
+    history
+        .execute(
+            &mut doc,
+            ChangeVisualType {
+                visual,
+                visual_type: "tableEx".into(),
+            },
+        )
+        .unwrap();
+    let v = &doc.reports[0].pages[0].visuals[0];
+    assert_eq!(
+        v.projections
+            .iter()
+            .map(|p| p.field.property().unwrap())
+            .collect::<Vec<_>>(),
+        vec!["Region", "Category", "Revenue"],
+        "table columns read dimensions first, measure last"
+    );
+}
+
+/// Round 23a: converting to a slicer keeps the first column and drops
+/// measures/aggregations instead of leaving a measure in the slicer's
+/// columns-only Field well; an aggregation unwraps to its column.
+#[test]
+fn conversion_to_slicer_keeps_first_column_drops_measure() {
+    let mut doc = fixture_doc();
+    doc.reports[0].pages[0].visuals[0].visual_type = "tableEx".into();
+    let visual = doc.reports[0].pages[0].visuals[0].id;
+    let mut history = History::new();
+    for field in [measure("Sales", "Revenue"), col("Sales", "Region")] {
+        history
+            .execute(
+                &mut doc,
+                AddVisualField {
+                    visual,
+                    role: "Values".into(),
+                    field,
+                    index: None,
+                },
+            )
+            .unwrap();
+    }
+    history
+        .execute(
+            &mut doc,
+            ChangeVisualType {
+                visual,
+                visual_type: "slicer".into(),
+            },
+        )
+        .unwrap();
+    let v = &doc.reports[0].pages[0].visuals[0];
+    assert_eq!(v.projections.len(), 1);
+    assert_eq!(v.projections[0].field, col("Sales", "Region"));
+    assert_eq!(v.projections[0].role, "Values");
+
+    // Chart Y aggregation → slicer unwraps to the base column when it
+    // is the only field.
+    let mut doc = fixture_doc();
+    let visual = doc.reports[0].pages[0].visuals[0].id;
+    let mut history = History::new();
+    history
+        .execute(
+            &mut doc,
+            AddVisualField {
+                visual,
+                role: "Y".into(),
+                field: col("Sales", "Amount"),
+                index: None,
+            },
+        )
+        .unwrap();
+    history
+        .execute(
+            &mut doc,
+            ChangeVisualType {
+                visual,
+                visual_type: "slicer".into(),
+            },
+        )
+        .unwrap();
+    let v = &doc.reports[0].pages[0].visuals[0];
+    assert_eq!(v.projections.len(), 1);
+    assert_eq!(v.projections[0].field, col("Sales", "Amount"));
+    assert_eq!(v.projections[0].query_ref, "Sales.Amount");
+}
+
+/// Round 23a: moving a field across matrix wells summarizes into
+/// Values and unwraps back into Rows.
+#[test]
+fn move_across_matrix_wells_summarizes_and_unwraps() {
+    let mut doc = fixture_doc();
+    doc.reports[0].pages[0].visuals[0].visual_type = "pivotTable".into();
+    let visual = doc.reports[0].pages[0].visuals[0].id;
+    let mut history = History::new();
+    history
+        .execute(
+            &mut doc,
+            AddVisualField {
+                visual,
+                role: "Rows".into(),
+                field: col("Sales", "Amount"),
+                index: None,
+            },
+        )
+        .unwrap();
+    history
+        .execute(
+            &mut doc,
+            MoveVisualField {
+                visual,
+                role: "Rows".into(),
+                index: 0,
+                to_role: Some("Values".into()),
+                to_index: None,
+            },
+        )
+        .unwrap();
+    let p = &doc.reports[0].pages[0].visuals[0].projections[0];
+    assert_eq!(p.role, "Values");
+    assert_eq!(
+        p.field,
+        FieldExpr::aggregation(col("Sales", "Amount"), AggregationFunction::Sum)
+    );
+    assert_eq!(p.query_ref, "Sum(Sales.Amount)");
+    history
+        .execute(
+            &mut doc,
+            MoveVisualField {
+                visual,
+                role: "Values".into(),
+                index: 0,
+                to_role: Some("Rows".into()),
+                to_index: None,
+            },
+        )
+        .unwrap();
+    let p = &doc.reports[0].pages[0].visuals[0].projections[0];
+    assert_eq!(p.role, "Rows");
+    assert_eq!(p.field, col("Sales", "Amount"));
+    assert_eq!(p.query_ref, "Sales.Amount");
+}
