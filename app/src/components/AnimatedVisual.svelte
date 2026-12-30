@@ -307,7 +307,10 @@
   $effect(() => {
     const el = host
     if (!el || typeof IntersectionObserver === 'undefined') return
-    let armed = true
+    // Armed only by an observed exit: starting armed replayed the
+    // entrance a second time when a cached/fast render finished
+    // before the observer's first (visible) callback.
+    let armed = false
     const io = new IntersectionObserver((entries) => {
       for (const en of entries) {
         if (en.isIntersecting && en.intersectionRatio >= 0.15) {
@@ -340,22 +343,19 @@
 
   /** Morph datum geometry from the previous render (slicer/filter change),
    * bklit-style, instead of replaying the entrance from zero. */
-  let morphTimer: ReturnType<typeof setTimeout> | null = null
   function playMorph(root: HTMLElement, prev: { x: number; y: number; w: number; h: number }[], suppressEntrance = false) {
     const els = [...root.querySelectorAll<SVGGraphicsElement>('svg .datum')]
     // The fresh SVG's CSS draw-in (grow/fade/pop) would mask the morph
     // and replay the diagonal cascade from zero on every slicer
     // change — suppress it on a filter update even when no datum
     // actually moves (matrix/table rows have no morph geometry).
-    if (suppressEntrance) {
-      root.classList.add('morphing')
-      if (morphTimer) clearTimeout(morphTimer)
-      morphTimer = setTimeout(() => root.classList.remove('morphing'), 720)
-    }
+    // The class stays until the next entrance draw removes it
+    // (drawSvg): removing it on a timer restarted the CSS
+    // animations from zero, so matrix heat cells faded out and
+    // cascaded again ~720ms after every filter change.
+    if (suppressEntrance) root.classList.add('morphing')
     if (reduced() || !prev.length || !els.length) return false
     root.classList.add('morphing')
-    if (morphTimer) clearTimeout(morphTimer)
-    morphTimer = setTimeout(() => root.classList.remove('morphing'), 720)
     let moved = false
     els.forEach((el, i) => {
       let b: DOMRect
@@ -740,6 +740,32 @@
     clearVisualProblems(problemsKey)
   })
 
+  // Component reuse across pages/visuals (same card id): per-visual
+  // animated state must not carry over — the donut centre counted
+  // from the previous visual's total, a brush range and hover
+  // points of the old chart stayed live over the new one.
+  let identityKey = ''
+  $effect(() => {
+    const key = `${reportId}|${pageId}|${visualName}`
+    if (identityKey && key !== identityKey) {
+      centreShown = null
+      brushRange = null
+      brushDrag = null
+      points = []
+      pointsChart = ''
+      pointsDesign = null
+      lastData = null
+      lastCatalog = null
+      dataCache = null
+      lastRenderedChart = ''
+      lastFetchKey = ''
+      lastStyleKey = ''
+      clearHover()
+      host?.classList.remove('morphing')
+    }
+    identityKey = key
+  })
+
   // Fallback diagnostics for the Problems panel: a visual drawn as
   // something other than what was picked (non-geo list, SVG map,
   // empty card, truncated labels) must say so there, not silently.
@@ -980,6 +1006,9 @@
         unmountIsland()
         clearFx()
         if (!resizeOnly && !filterOnly) svgSeq = replayToken
+        // A real entrance draw lifts the morph suppression before
+        // the new SVG lands; filter/resize draws keep it (above).
+        if (!filterOnly && !resizeOnly) host?.classList.remove('morphing')
         svg = svgStr
         requestAnimationFrame(() => {
           if (mine !== seq || !host) return
@@ -987,8 +1016,11 @@
           // filter updates land on the true value at once.
           if (filterOnly) {
             if (sameChart) playMorph(host, prevBoxes, true)
-          } else if (resizeOnly && sameChart && playMorph(host, prevBoxes)) {
-            // morph already playing
+          } else if (resizeOnly && sameChart) {
+            // Resize morphs geometry; when nothing moved it must
+            // still not fall through to entrance + count-up (every
+            // visual drag replayed bars growing and KPI counting).
+            playMorph(host, prevBoxes, true)
           } else {
             playEntrance(host, !!design?.includes('Horizontal'))
             playCountUp(host, mine)
@@ -1102,6 +1134,7 @@
             // Unhide BEFORE rendering: Measure/ResizeObserver islands
             // (Radar, Pie, Radial) measured a hidden 0x0 host and the
             // entrance finished before the chart ever had a size.
+            if (!filterOnly && !resizeOnly) host?.classList.remove('morphing')
             reactMode = true
             svg = null
             clearFx()

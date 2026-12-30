@@ -165,6 +165,7 @@
       return
     }
     notice = null
+    error = null
     history = [...history, table]
     table = next
     steps = [...steps, label]
@@ -188,6 +189,8 @@
   function undoStep() {
     const previous = history.at(-1)
     if (!previous) return
+    error = null
+    notice = null
     history = history.slice(0, -1)
     steps = steps.slice(0, -1)
     table = previous
@@ -419,6 +422,7 @@
           <table>
             <thead>
               <tr>
+                <th class="row-num" aria-label="Row number">#</th>
                 {#each table.columns as c, i (c.name)}
                   <th class:selected={i === column}>
                     <button onclick={() => { column = i; renameTo = c.name }}>{c.name}<span>{typeLabel(c.type)}</span></button>
@@ -429,8 +433,9 @@
             <tbody>
               {#each table.rows.slice(0, 100) as row, r (r)}
                 <tr>
+                  <td class="row-num">{r + 1}</td>
                   {#each table.columns as c, i (c.name)}
-                    <td class:selected={i === column}>{row[i] ?? ''}</td>
+                    <td class:selected={i === column} class:blank={row[i] === null || row[i] === ''} title={row[i] ?? ''}>{row[i] ?? ''}</td>
                   {/each}
                 </tr>
               {/each}
@@ -447,22 +452,49 @@
           {:else}
             <ol>
               {#each savedSteps as step, i (`saved-${i}`)}
-                <li>{step}</li>
+                <li class="saved" title="Applied in an earlier Close & Apply">{step}</li>
               {/each}
               {#each steps as step, i (i)}
                 <li>{step}</li>
               {/each}
             </ol>
           {/if}
-          <button class="apply wide" disabled={!canEdit || applying || !dirty} onclick={closeApply}>
-            {applying ? 'Applying…' : 'Close & Apply'}
-          </button>
-          {#if !canEdit}
-            <p class="muted">This document is read-only.</p>
-          {/if}
         </aside>
       </div>
     {/if}
+  {/if}
+
+  {#if mode === 'transform'}
+    <!-- Status footer, always visible: rows/showing/steps and Close &
+         Apply used to live in the toolbar, inside the grid scroll and
+         at the bottom of the scrolling steps rail, so on a short
+         viewport the apply button and the row count were below the
+         fold. -->
+    <footer>
+      {#if table}
+        <span class="foot-status" title={currentName}>
+          {currentName} · {table.rows.length} {table.rows.length === 1 ? 'row' : 'rows'} × {table.columns.length} {table.columns.length === 1 ? 'column' : 'columns'}{table.rows.length > 100 ? ` · showing first 100 rows` : ''}
+        </span>
+        <span class="foot-steps">
+          {savedSteps.length + steps.length} {savedSteps.length + steps.length === 1 ? 'step' : 'steps'}{savedSteps.length ? ` (${savedSteps.length} saved)` : ''}{dirty ? ' · unapplied changes' : ''}
+        </span>
+      {:else if loading}
+        <span class="foot-status">Loading table…</span>
+      {:else if editableTables.length === 0}
+        <span class="foot-status">No table to transform</span>
+      {:else}
+        <span class="foot-status">No table loaded</span>
+      {/if}
+      <span class="spacer"></span>
+      {#if !canEdit && table}
+        <span class="foot-steps">Read-only document</span>
+      {/if}
+      <button disabled={!dirty || applying} onclick={undoStep}>Undo step</button>
+      <button disabled={!dirty || applying} onclick={() => tableId !== null && void loadTable(tableId)}>Discard</button>
+      <button class="apply" disabled={!canEdit || applying || !dirty || !table} onclick={closeApply}>
+        {applying ? 'Applying…' : 'Close & Apply'}
+      </button>
+    </footer>
   {/if}
 </div>
 
@@ -536,6 +568,39 @@
   .empty {
     padding: 24px;
   }
+  header,
+  .toolbar,
+  footer {
+    flex: none;
+  }
+  footer {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 14px;
+    border-top: 1px solid var(--color-border);
+    background: var(--color-chrome);
+    border-radius: 0 0 6px 6px;
+    font-size: 12px;
+  }
+  footer button {
+    padding: 4px 10px;
+    border: 1px solid var(--color-border-strong);
+    border-radius: 2px;
+    background: var(--color-pane);
+    cursor: pointer;
+  }
+  .foot-status {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--color-text-muted);
+  }
+  .foot-steps {
+    white-space: nowrap;
+    color: var(--color-text-muted);
+  }
   .toolbar {
     display: flex;
     align-items: center;
@@ -557,6 +622,11 @@
     flex: 1;
   }
   .tools {
+    /* Short viewport: the tool rows scroll instead of crushing the
+       preview and pushing the footer off the dialog. */
+    max-height: 38%;
+    overflow-y: auto;
+    flex: none;
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
     gap: 10px;
@@ -655,6 +725,30 @@
   }
   th {
     background: var(--color-chrome);
+    position: sticky;
+    top: -10px;
+    z-index: 1;
+  }
+  td {
+    max-width: 320px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .row-num {
+    width: 36px;
+    text-align: right;
+    color: var(--color-text-muted);
+    background: var(--color-chrome);
+    font-variant-numeric: tabular-nums;
+  }
+  td.blank {
+    background: repeating-linear-gradient(45deg, transparent, transparent 6px, rgb(127 127 127 / 0.06) 6px, rgb(127 127 127 / 0.06) 12px);
+  }
+  .steps li.saved {
+    color: var(--color-text-muted);
+  }
+  .steps li {
+    overflow-wrap: anywhere;
   }
   th button {
     display: flex;
