@@ -1,7 +1,6 @@
 "use client";
 
-import NumberFlow from "@number-flow/react";
-import { type ReactNode, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { cn } from "@/lib/utils";
 import { compactStatDisplay } from "../../../lib/displayValue";
 
@@ -30,16 +29,20 @@ function formatStatValue(
   value: number,
   formatOptions: ChartStatFlowFormat,
   prefix?: string,
-  suffix?: string
+  suffix?: string,
+  target?: number
 ): string {
   // Compact centres use the shared Power BI display unit (K/M/bn/T,
   // one decimal), never Intl compact ("2.5B", bare "1M") beside an
   // axis/legend reading "2.5bn" / "1.0M" for the same value.
   if (formatOptions.notation === "compact") {
     const d = compactStatDisplay(value);
+    // Counting toward an integer total/slice stays whole below 1K
+    // (640, not 612.37) like the SVG centre count.
+    const decimals = d.suffix === "" && Number.isInteger(target ?? value) ? 0 : d.decimals;
     const formatted = new Intl.NumberFormat("en-US", {
-      minimumFractionDigits: d.decimals,
-      maximumFractionDigits: d.decimals,
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: decimals,
     }).format(d.value);
     return `${prefix ?? ""}${formatted}${d.suffix}${suffix ?? ""}`;
   }
@@ -112,38 +115,40 @@ export function ChartStatFlow({
   labelClassName = "text-xs",
   icon,
 }: ChartStatFlowProps) {
-  const numberFlowReady = useNumberFlowElementReady();
-  /* Counter counts up from 0 on entry/replay (donut, ring, radial,
-     sunburst and gauge centres, counting headers), then NumberFlow
-     counts between values on hover/filter. Starting at the final
-     value made every centre appear static on load. */
+  /* Raw-value count, formatted per frame. NumberFlow digit-roll
+     garbled the centre mid-transition (digits overlapping the hole)
+     and, with the unit derived from the final value, the first hover
+     frame rendered the raw grand total in plain units
+     (2,842,573 -> 640) overflowing the hole. Counting the raw value
+     keeps every frame in its own display unit: 2.8M -> 640. */
   const [countedValue, setCountedValue] = useState(0);
+  const shownRef = useRef(0);
   useEffect(() => {
-    const id = requestAnimationFrame(() => setCountedValue(value));
-    return () => cancelAnimationFrame(id);
+    const from = shownRef.current;
+    if (from === value) return;
+    if (typeof matchMedia !== "undefined"
+      && matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      shownRef.current = value;
+      setCountedValue(value);
+      return;
+    }
+    let raf = 0;
+    const start = performance.now();
+    const tick = (now: number) => {
+      const t = Math.min(1, (now - start) / 650);
+      const eased = 1 - (1 - t) ** 3;
+      const current = from + (value - from) * eased;
+      shownRef.current = current;
+      setCountedValue(current);
+      if (t < 1) raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
   }, [value]);
   const staticValue = useMemo(
-    () => formatStatValue(countedValue, formatOptions, prefix, suffix),
-    [countedValue, formatOptions, prefix, suffix]
+    () => formatStatValue(countedValue, formatOptions, prefix, suffix, value),
+    [countedValue, formatOptions, prefix, suffix, value]
   );
-  // NumberFlow cannot render "bn": animate the scaled value with the
-  // unit as suffix, derived from the final value so the unit stays
-  // put while counting (0.0bn -> 2.5bn, never 999.9M -> 1.0bn flip).
-  const compactDisplay =
-    formatOptions.notation === "compact" ? compactStatDisplay(value) : null;
-  const flowValue = compactDisplay
-    ? countedValue / (value !== 0 ? value / compactDisplay.value : 1)
-    : countedValue;
-  const flowFormat: ChartStatFlowFormat = compactDisplay
-    ? {
-        notation: "standard",
-        minimumFractionDigits: compactDisplay.decimals,
-        maximumFractionDigits: compactDisplay.decimals,
-      }
-    : formatOptions;
-  const flowSuffix = compactDisplay
-    ? `${compactDisplay.suffix}${suffix ?? ""}`
-    : suffix;
 
   return (
     <>
@@ -153,18 +158,7 @@ export function ChartStatFlow({
         </div>
       ) : null}
       <span className={cn("text-foreground tabular-nums", valueClassName)}>
-        {numberFlowReady ? (
-          <NumberFlow
-            format={flowFormat}
-            isolate
-            prefix={prefix}
-            suffix={flowSuffix}
-            value={flowValue}
-            willChange
-          />
-        ) : (
-          staticValue
-        )}
+        {staticValue}
       </span>
       <span className={cn("mt-0.5 text-chart-label", labelClassName)}>
         {label}

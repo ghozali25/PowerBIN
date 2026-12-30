@@ -17,6 +17,8 @@ import { useRingHover, useRingStable } from "./ring-context";
 export interface RingCenterProps {
   /** Label shown below the value. Default: "Total" when not hovering */
   defaultLabel?: string;
+  /** Engine grand total at rest (distinct-count rings sum past it). */
+  totalValue?: number;
   /** Format options for NumberFlow. Default: standard notation */
   formatOptions?: ChartStatFlowFormat;
   /** Custom render function for complete control over center content */
@@ -50,6 +52,7 @@ export interface RingCenterProps {
  */
 export function RingCenter({
   defaultLabel = "Total",
+  totalValue: grandTotal,
   formatOptions = defaultChartStatFlowFormat,
   children,
   className = "",
@@ -62,7 +65,7 @@ export function RingCenter({
   const { hoveredIndex } = useRingHover();
 
   const hoveredData = hoveredIndex === null ? null : data[hoveredIndex];
-  const displayValue = hoveredData ? hoveredData.value : totalValue;
+  const displayValue = hoveredData ? hoveredData.value : grandTotal ?? totalValue;
   const displayLabel = hoveredData ? hoveredData.label : defaultLabel;
 
   // Calculate center area size based on scaled baseInnerRadius
