@@ -47,7 +47,7 @@
   import * as ai from './lib/ai'
   import * as backend from './lib/backend'
   import { AutosaveGate, ReadingStateTracker, TrailingRunner, documentIdentity, documentTitle, flushSaveRequest, lastIdentityForBoot, newDraftSessionToken, saveStateLabel, draftSlotForDocument, parseDraftRegistry, readingStateSignature, restorePathForBoot, reusableDraftDir, selectionSignature, slotForShow, upsertDraftSlot, type DraftSlot } from './lib/autosave'
-  import { clearPqSteps, migratePqSteps } from './lib/powerQuery'
+  import { appendPqSteps, clearPqSteps, migratePqSteps, removePqSteps } from './lib/powerQuery'
   import { editModeUrl, isEditModeSearch, publishedSlugFor, type PublishedLink } from './lib/publish'
   import { dashboardSlug, exportServerFile, isWeb, newDraftDir, publishDashboard, renameDashboard, setEditMode } from './lib/web'
   import { swalInfo, swalPrompt, swalToast } from './lib/swal'
@@ -2528,11 +2528,17 @@
     return null
   }
 
+  /** Close & Apply batches this session, for keeping the stored
+   * Applied Steps in step with Undo/Redo of the apply itself. */
+  const pqApplied: { scope: string; table: string; steps: string[] }[] = []
+  const pqUndone: { scope: string; table: string; steps: string[] }[] = []
+
   /** Power Query Close & Apply: replace an imported table's rows/columns as one undo step. */
   async function applyPowerQuery(
     tableId: number,
     content: ReturnType<typeof enterData.enterDataParams>,
     steps: string[] = [],
+    replacesSourceQuery = false,
   ): Promise<string | null> {
     if (!doc || !canEdit) return 'This document cannot be edited: it has no local model.'
     const docId = doc.summary.docId
@@ -2542,8 +2548,12 @@
     // One undo step for the whole Close & Apply, labelled as what the
     // user did (the backend step alone reads "Change table 'X'").
     const label = `Power Query changes to '${result.value.name}'`
+    pqApplied.push({ scope: scopeOf(doc.summary), table: result.value.name, steps: [...steps] })
+    pqUndone.length = 0
     status = {
-      message: steps.length > 0 ? `Applied ${label} (${steps.join('; ')})` : `Applied ${label}`,
+      message:
+        (steps.length > 0 ? `Applied ${label} (${steps.join('; ')})` : `Applied ${label}`) +
+        (replacesSourceQuery ? '. The source query was replaced by these rows; Undo (Ctrl+Z) brings it back.' : ''),
       isError: false,
     }
     selected = result.value.tableId
@@ -3284,6 +3294,24 @@
     const label = step?.label ?? (direction === 'undo' ? h?.undoLabel : h?.redoLabel) ?? 'the last edit'
     const result = direction === 'undo' ? await backend.undo() : await backend.redo()
     if (result.ok) {
+      // Undo/Redo of a Close & Apply also rolls its stored Applied
+      // Steps back/forward; otherwise the dialog kept listing steps
+      // whose rows were undone.
+      if (label.startsWith("Power Query changes to '")) {
+        if (direction === 'undo') {
+          const batch = pqApplied.pop()
+          if (batch) {
+            removePqSteps(batch.scope, batch.table, batch.steps)
+            pqUndone.push(batch)
+          }
+        } else {
+          const batch = pqUndone.pop()
+          if (batch) {
+            appendPqSteps(batch.scope, batch.table, batch.steps)
+            pqApplied.push(batch)
+          }
+        }
+      }
       if (step) {
         if (direction === 'undo') undoTimeline.commitUndo()
         else undoTimeline.commitRedo()
