@@ -143,8 +143,8 @@ Flags: **M** mutates an open document (ordered per document) · **L** long-runni
 | [`model.settings.update`](#modelsettingsupdate) | Sets model settings as one undo step: discourage implicit measures, compatibility level (raise only), culture, locale for import and auto date/time; others are kept. | M A |
 | [`model.table.delete`](#modeltabledelete) | Deletes a table with its columns, measures, relationships and role row filters as one undoable edit and lists what referred to it (DAX, report fields); dryRun only lists them. | M A |
 | [`model.enterData`](#modelenterdata) | Creates a static import table from typed-in rows as one undoable edit, with the M query of Power BI Desktop's Create Table dialog (compressed rows, Changed Type), and loads it. | M A |
-| [`model.enterData.update`](#modelenterdataupdate) | Replaces the columns and rows of an Enter data table (or a regular import table materialised from its loaded rows, whose source query the static rows then replace) as one undoable edit; kept columns keep their identity, lineage tags, measures and relationships, and the table is loaded again. | M A |
-| [`model.enterData.get`](#modelenterdataget) | Returns the columns, types and rows of an Enter data table as stored, or of a regular import table materialised from its loaded rows (Power Query on a PBIX table), or says that the table cannot be materialised. | A |
+| [`model.enterData.update`](#modelenterdataupdate) | Replaces an Enter data or materialised import table's columns and rows as one undoable edit, keeping kept columns' identity and relationships, then reloads it. | M A |
+| [`model.enterData.get`](#modelenterdataget) | Returns an Enter data table's columns, types and rows, or a materialised import table's loaded rows, or says it cannot be materialised. | A |
 | [`model.group.create`](#modelgroupcreate) | Adds a group column: named lists of values (with an optional Other group) or bins by size or count of a number or date column; one undoable edit. | M A |
 | [`model.group.update`](#modelgroupupdate) | Redefines a group or bin column (its groups, Other group, bin size or count) and optionally renames it, as one undoable edit. | M A |
 | [`model.group.get`](#modelgroupget) | Returns a group or bin column's definition, or a column's distinct values, range and suggested bin size for a new group. | A |
@@ -1236,7 +1236,7 @@ Examples:
 
 ### `model.enterData.get`
 
-**Read an Enter data table.** Returns the columns, types and rows of an Enter data table as stored, or of a regular import table materialised from its loaded rows (Power Query on a PBIX table), or says that the table cannot be materialised.
+**Read an Enter data table.** Returns an Enter data table's columns, types and rows, or a materialised import table's loaded rows, or says it cannot be materialised.
 
 _agent-safe; since 0.6.0._
 
@@ -4634,7 +4634,7 @@ Examples:
 
 ### `model.enterData.update`
 
-**Edit an Enter data table.** Replaces the columns and rows of an Enter data table (or a regular import table materialised from its loaded rows, whose source query the static rows then replace) as one undoable edit; kept columns keep their identity, lineage tags, measures and relationships, and the table is loaded again.
+**Edit an Enter data table.** Replaces an Enter data or materialised import table's columns and rows as one undoable edit, keeping kept columns' identity and relationships, then reloads it.
 
 _mutates the document, agent-safe; since 0.6.0._
 
