@@ -8673,9 +8673,9 @@ export interface OpsCommands {
   'model.table.delete': { params: DeleteTableParams; output: ObjectDeleteOut }
   /** Creates a static import table from typed-in rows as one undoable edit, with the M query of Power BI Desktop's Create Table dialog (compressed rows, Changed Type), and loads it. */
   'model.enterData': { params: EnterDataParams; output: EnterDataOut }
-  /** Replaces the columns and rows of an Enter data table (or a regular import table materialised from its loaded rows, whose source query the static rows then replace) as one undoable edit; kept columns keep their identity, lineage tags, measures and relationships, and the table is loaded again. */
+  /** Replaces an Enter data or materialised import table's columns and rows as one undoable edit, keeping kept columns' identity and relationships, then reloads it. */
   'model.enterData.update': { params: UpdateEnterDataParams; output: EnterDataOut }
-  /** Returns the columns, types and rows of an Enter data table as stored, or of a regular import table materialised from its loaded rows (Power Query on a PBIX table), or says that the table cannot be materialised. */
+  /** Returns an Enter data table's columns, types and rows, or a materialised import table's loaded rows, or says it cannot be materialised. */
   'model.enterData.get': { params: GetEnterDataParams; output: EnterDataGetOut }
   /** Adds a group column: named lists of values (with an optional Other group) or bins by size or count of a number or date column; one undoable edit. */
   'model.group.create': { params: CreateGroupParams; output: GroupOut }
@@ -9304,9 +9304,9 @@ export function makeOps<O = undefined>(run: OpsRunner<O>) {
     modelTableDelete: (params: DeleteTableParams, options?: O) => run('model.table.delete', params, options),
     /** Creates a static import table from typed-in rows as one undoable edit, with the M query of Power BI Desktop's Create Table dialog (compressed rows, Changed Type), and loads it. */
     modelEnterData: (params: EnterDataParams, options?: O) => run('model.enterData', params, options),
-    /** Replaces the columns and rows of an Enter data table (or a regular import table materialised from its loaded rows, whose source query the static rows then replace) as one undoable edit; kept columns keep their identity, lineage tags, measures and relationships, and the table is loaded again. */
+    /** Replaces an Enter data or materialised import table's columns and rows as one undoable edit, keeping kept columns' identity and relationships, then reloads it. */
     modelEnterDataUpdate: (params: UpdateEnterDataParams, options?: O) => run('model.enterData.update', params, options),
-    /** Returns the columns, types and rows of an Enter data table as stored, or of a regular import table materialised from its loaded rows (Power Query on a PBIX table), or says that the table cannot be materialised. */
+    /** Returns an Enter data table's columns, types and rows, or a materialised import table's loaded rows, or says it cannot be materialised. */
     modelEnterDataGet: (params: GetEnterDataParams, options?: O) => run('model.enterData.get', params, options),
     /** Adds a group column: named lists of values (with an optional Other group) or bins by size or count of a number or date column; one undoable edit. */
     modelGroupCreate: (params: CreateGroupParams, options?: O) => run('model.group.create', params, options),
