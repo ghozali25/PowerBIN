@@ -325,25 +325,104 @@ export function isValueField(field: {
 
 /** Default well for a Data-pane checkbox bind (Power BI): a value field
  * (measure or summarizing numeric column) to the first measure well
- * (Values), a category column to the first empty column well. A visual
- * with no measure well (a slicer) takes the value field in its field
- * well instead of refusing it. */
+ * (Values), a category column to the first empty column well. A slicer
+ * takes a summarizing numeric column in its Field well, but a measure
+ * has no slicer well at all (`null`: the caller says so instead of
+ * sending a bind the backend must reject). A matrix's third category
+ * joins Rows as a hierarchy level, never the Values measure well. */
 export function defaultWellForField(
   specs: WellMetadata[],
   fields: Array<{ role: string }>,
   isValue: boolean,
+  opts: { visualType?: string; isMeasure?: boolean } = {},
 ): string | null {
   if (!specs.length) return null
   const counts = new Map<string, number>()
   for (const f of fields) counts.set(f.role, (counts.get(f.role) ?? 0) + 1)
   if (isValue) {
-    return specs.find((w) => w.acceptsMeasures)?.role
-      ?? specs.find((w) => (counts.get(w.role) ?? 0) === 0)?.role
-      ?? specs[0].role
+    const measureWell = specs.find((w) => w.acceptsMeasures)?.role
+    if (measureWell) return measureWell
+    if (opts.isMeasure) return null
+    return specs.find((w) => (counts.get(w.role) ?? 0) === 0)?.role ?? specs[0].role
   }
-  return specs.find((w) => !w.acceptsMeasures && (counts.get(w.role) ?? 0) === 0)?.role
-    ?? specs.find((w) => w.acceptsMeasures)?.role
-    ?? specs[0].role
+  const emptyCategory = specs.find((w) => !w.acceptsMeasures && (counts.get(w.role) ?? 0) === 0)?.role
+  if (emptyCategory) return emptyCategory
+  if (opts.visualType === 'pivotTable' || opts.visualType === 'matrix') return 'Rows'
+  return specs.find((w) => w.acceptsMeasures)?.role ?? specs[0].role
+}
+
+/**
+ * Bound fields as the wells of `visualType` will hold them after a
+ * type conversion, mirroring the backend remap (`change_visual_type`)
+ * for the pane's pending render: drawing the old fields under the new
+ * specs showed stray Category/Y well rows under a Table, a table's
+ * columns in a Matrix's Values well, and a measure in a Slicer's
+ * Field well until the edit landed. Measures with no value well
+ * (slicer) and fields past a well's capacity drop, as the backend
+ * drops them.
+ */
+export function remapFieldsForVisualType<F extends { role: string; kind?: string }>(
+  fields: F[],
+  visualType: string,
+): F[] {
+  const specs = fallbackWellSpecs(visualType)
+  if (!specs.length) return []
+  const valueRoles = ['Y', 'Values', 'Data', 'Indicator', 'Size', 'X']
+  const categoryRoles = ['Category', 'Group', 'Rows', 'Series', 'TrendLine', 'Details', 'Columns']
+  const remapped = (isValue: boolean): string | null => {
+    for (const roles of isValue ? [valueRoles, categoryRoles] : [categoryRoles, valueRoles])
+      for (const role of roles) {
+        const spec = specs.find((w) => w.role === role)
+        if (spec && (!isValue || spec.acceptsMeasures)) return spec.role
+      }
+    return specs[0]?.role ?? null
+  }
+  const counts = new Map<string, number>()
+  const out: F[] = []
+  for (const f of fields) {
+    const isMeasure = f.kind === 'measure'
+    const isValue = isMeasure || f.kind === 'aggregation'
+    const spec = specs.find((w) => w.role === f.role)
+    const mismatch = !spec
+      || (!spec.acceptsMeasures && isMeasure)
+      || ((visualType === 'pivotTable' || visualType === 'matrix')
+        && f.role === 'Values' && !isValue)
+    const role = mismatch ? remapped(isValue) : f.role
+    if (!role) continue
+    const target = specs.find((w) => w.role === role)
+    if (!target || (!target.acceptsMeasures && isMeasure)) continue
+    const n = counts.get(role) ?? 0
+    if (n >= target.maxFields) continue
+    counts.set(role, n + 1)
+    out.push(role === f.role ? f : { ...f, role })
+  }
+  return out.sort(
+    (a, b) => specs.findIndex((w) => w.role === a.role) - specs.findIndex((w) => w.role === b.role),
+  )
+}
+
+/** What the well's bind button does for the Data-pane selection:
+ * bind, replace a single-field well's occupant (slicer Field, card),
+ * or nothing — already bound there, well full, or a measure into a
+ * columns-only well. The button used to stay enabled in every state,
+ * so a duplicate table column bound twice and a full matrix well
+ * only failed after the backend round-trip. */
+export function wellBindState(
+  well: WellMetadata & { items: Array<{ dto: { table?: string | null; field?: string | null } }> },
+  selected: { label: string; ref: string; isMeasure: boolean } | null,
+): 'bind' | 'replace' | 'duplicate' | 'full' | 'measure-blocked' | 'no-selection' {
+  if (!selected) return 'no-selection'
+  if (selected.isMeasure && !well.acceptsMeasures) return 'measure-blocked'
+  const m = /^'?(?:[^']|'')+'?\[([^\]]+)\]$/.exec(selected.ref.trim())
+  const table = m ? selected.ref.slice(0, selected.ref.lastIndexOf('[')).replace(/^'|'$/g, '').replace(/''/g, "'") : null
+  const field = m?.[1] ?? selected.label
+  const duplicate = well.items.some(
+    (i) => i.dto.field?.toLowerCase() === field.toLowerCase()
+      && (!table || !i.dto.table || i.dto.table.toLowerCase() === table.toLowerCase()),
+  )
+  if (duplicate) return 'duplicate'
+  if (well.items.length >= well.maxFields) return well.maxFields <= 1 ? 'replace' : 'full'
+  return 'bind'
 }
 
 /** Identity of a visual's bound fields, for data-fetch dedup: a bind,

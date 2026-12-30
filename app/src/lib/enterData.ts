@@ -369,3 +369,18 @@ export function isEnterDataTable(table: Pick<TableDto, 'kind' | 'partitions'>): 
   const m = p.expression ?? ''
   return p.sourceType === 'm' && p.mode === 'import' && /Table\.FromRows\s*\(\s*Json\.Document\s*\(\s*Binary\.Decompress\s*\(\s*Binary\.FromText\s*\(/.test(m)
 }
+
+/**
+ * Whether Power Query Transform can offer `table`: an Enter-data table,
+ * or any regular table loaded by one M import partition (a PBIX table).
+ * The backend materialises the loaded rows for the latter and Close &
+ * Apply replaces its source query with the transformed rows; hidden
+ * tables (local date tables) and calculated/remote tables stay out.
+ * `model.enterData.get` has the final say (binary columns, row cap,
+ * "View as" filtering).
+ */
+export function isTransformableTable(table: Pick<TableDto, 'kind' | 'partitions' | 'hidden'>): boolean {
+  if (table.hidden || table.kind !== 'regular' || table.partitions.length !== 1) return false
+  const [partition] = table.partitions
+  return partition.sourceType === 'm' && partition.mode === 'import'
+}
