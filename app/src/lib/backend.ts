@@ -10,7 +10,7 @@
 // up in the model tree, canvas pages addressed by report and page ids).
 // Degrades gracefully when the UI runs in a plain browser (`npm run dev`) without the backend.
 
-import { getCurrentWebview } from '@tauri-apps/api/webview'
+import { getCurrentWebview, type DragDropEvent } from '@tauri-apps/api/webview'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { open, save as saveDialog } from '@tauri-apps/plugin-dialog'
 import {
@@ -1341,7 +1341,7 @@ export interface DragDropHandlers {
  */
 export async function onFileDrop(handlers: DragDropHandlers): Promise<() => void> {
   if (!hasBackend || isWeb) return () => {}
-  return getCurrentWebview().onDragDropEvent((event) => {
+  return getCurrentWebview().onDragDropEvent((event: { payload: DragDropEvent }) => {
     switch (event.payload.type) {
       case 'enter':
       case 'over':
