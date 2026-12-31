@@ -2216,3 +2216,39 @@ fn renamed_model_folders_are_rebound_on_save() {
     assert!(errors(&project.document).is_empty());
     assert!(!has_diag(&project.document, codes::MODEL_NOT_FOUND));
 }
+
+#[test]
+fn generated_pbip_lists_every_report_in_artifacts() {
+    // A document that did not come from a PBIP (here: the example with
+    // its source marked PBIX) gets a generated .pbip; it must list all
+    // three reports in order, not only the first.
+    let mut opened = open(&example(""));
+    opened.document.source.format = pbi_model::SourceFormat::Pbix;
+    let dir = tmp_dir();
+    let out = dir.path().join("generated");
+    save_as_pbip(&opened, &out, &SaveOptions::default()).unwrap();
+    let written = files_under(&out);
+    let (_, bytes) = written
+        .iter()
+        .find(|(p, _)| p.ends_with(".pbip"))
+        .expect("generated .pbip");
+    let pbip: Value = serde_json::from_slice(bytes).unwrap();
+    let paths: Vec<&str> = pbip["artifacts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["report"]["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(paths, [OVERVIEW, ONLINE, STORES]);
+    // And it reopens with the reports in that order.
+    let again = open(&out);
+    let names: Vec<&str> = again
+        .document
+        .reports
+        .iter()
+        .map(|r| r.name.as_str())
+        .collect();
+    assert!(names[0].contains("Overview"), "{names:?}");
+    assert!(names[1].contains("Online"), "{names:?}");
+    assert!(names[2].contains("Stores"), "{names:?}");
+}
