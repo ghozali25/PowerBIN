@@ -249,10 +249,12 @@ pub(crate) fn pbip_output(doc: &OpenedDocument) -> Result<PbipOutput, CoreError>
     let pbip = match original_pbip {
         Some(bytes) => bytes,
         None => {
+            // Every report, in order: listing only the first lost the
+            // order of the rest on reopen (they came back sorted by
+            // folder name instead of the document's report order).
             let artifacts: Vec<Value> = report_folders
-                .first()
+                .iter()
                 .map(|f| json!({ "report": { "path": f } }))
-                .into_iter()
                 .collect();
             pretty(&json!({
                 "version": "1.0",
