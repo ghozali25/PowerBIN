@@ -58,6 +58,10 @@ export interface Data {
   /** Grand total per series from the engine (grouping dropped);
    * null/absent = grouped-row sum. */
   totals?: (number | null)[];
+  /** Ratio/average/distinct measure: slices must not sum into a centre total. */
+  nonAdditive?: boolean;
+  /** Ratio/average measure: no share-of-total in the legend. */
+  shareOmitted?: boolean;
   /** True when rows/series are the visual's real data (editor/view). */
   realData?: true;
   /** Selected category indices: outline follows the datum shape. */
@@ -322,9 +326,10 @@ function Pie({ d, design }: { d: Data; design: string }) {
    * (distinct-count). A negative/tiny grand total divided shares to
    * thousands of percent. */
   const grand = realRows ? d.totals?.[0] : null;
-  const shareTotal = grand != null && grand > 0 && !rows.some((r) => r[1] < 0)
-    ? grand
-    : magTotal;
+  const shareTotal = d.shareOmitted ? 0
+    : grand != null && grand > 0 && !rows.some((r) => r[1] < 0)
+      ? grand
+      : magTotal;
   const legend = showLegend
     ? (layout: LegendLayout) => (
         <SideLegend layout={layout}
@@ -341,7 +346,9 @@ function Pie({ d, design }: { d: Data; design: string }) {
   /* Centre: signed total at rest (engine grand total when known),
    * signed slice on hover — geometry values are magnitudes, so the
    * raw value is mapped back here. */
-  const centreRest = realRows ? grand ?? signedTotal : signedTotal;
+  // Non-additive with no engine total: no centre total exists to
+  // count (summing YoY slices read +25% for a +12.5% measure).
+  const centreRest = realRows ? grand ?? (d.nonAdditive ? Number.NaN : signedTotal) : signedTotal;
   const centreValue = hover !== null && data[hover] ? data[hover].rawValue : centreRest;
   const centreLabel = hover !== null && data[hover] ? data[hover].label : d.series?.[0] || "Total";
   // A single slice / tiny slices: padAngle notched the full ring and
@@ -396,12 +403,16 @@ function Pie({ d, design }: { d: Data; design: string }) {
           )}
           {hole > 0 ? (
             <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", pointerEvents: "none" }}>
-              <div style={{ display: "flex", flexDirection: "column", alignItems: "center", textAlign: "center", maxWidth: Math.max(40, size * hole * 2 - 12) }}>
-                <ChartStatFlow value={centreValue} label={centreLabel}
+              {/* containerType: the centre cqw font sizes need a real
+                  container, else cqw resolves against the viewport and
+                  the total/label overlap the ring on a small card. */}
+              <div style={{ display: "flex", flexDirection: "column", alignItems: "center", textAlign: "center", width: Math.max(40, size * hole * 2 - 12), containerType: "inline-size" }}>
+                {Number.isFinite(centreValue) ? <ChartStatFlow value={centreValue} label={centreLabel}
                   formatValue={d.formatValue ? fmt : undefined}
                   formatOptions={{ notation: "compact", maximumFractionDigits: 1 } as any}
                   valueClassName="font-bold tabular-nums leading-none text-[clamp(0.7rem,20cqw,1.6rem)]"
                   labelClassName="max-w-full truncate leading-tight text-[clamp(0.55rem,8cqw,0.75rem)]" />
+                : <><span className="font-bold tabular-nums leading-none text-[clamp(0.7rem,20cqw,1.6rem)]">—</span><span className="max-w-full truncate leading-tight text-[clamp(0.55rem,8cqw,0.75rem)]">{centreLabel}</span></>}
               </div>
             </div>
           ) : null}
@@ -416,14 +427,20 @@ function RingView({ d, design }: { d: Data; design: string }) {
   const [hover, setHover] = useState<number | null>(null);
   /* Real data: a ring per category (stroke shrinks to fit, see below);
    * catalog keeps the top-4 composition. */
+  // Negative/zero categories keep their ring + legend row (a YoY
+  // ring dropped every declining category); geometry uses the
+  // magnitude like the pie/SVG, legend and centre keep the sign.
   const realRows: [string, number, number?][] | null = d.realData && d.rows?.length
-    ? d.rows.map((r) => [r.label, r.values[0] ?? 0, r.sourceIndex] as [string, number, number?]).filter((r) => r[1] > 0)
+    ? d.rows.map((r) => [r.label, r.values[0] ?? 0, r.sourceIndex] as [string, number, number?])
     : null;
-  const rows = realRows ? [...realRows].sort((a, b) => b[1] - a[1]) : topN(d.cats, 4);
-  const max = Math.max(...rows.map((r) => r[1]), 1);
-  const total = rows.reduce((a, r) => a + r[1], 0) || 1;
+  const rows = realRows ? [...realRows].sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])) : topN(d.cats, 4);
+  const max = Math.max(...rows.map((r) => Math.abs(r[1])), 1);
+  const magTotal = rows.reduce((a, r) => a + Math.abs(r[1]), 0);
+  const grand = realRows ? d.totals?.[0] : null;
+  const shareTotal = d.shareOmitted ? 0
+    : grand != null && grand > 0 && !rows.some((r) => r[1] < 0) ? grand : magTotal;
   const data = rows.map(([label, value, sourceIndex], i) => ({
-    label: label.trim() || "(Blank)", value, maxValue: max, sourceIndex, color: label === "Other" && !realRows ? "#94a3b8" : colCycle(i),
+    label: label.trim() || "(Blank)", value: Math.abs(value), rawValue: value, maxValue: max, sourceIndex, color: label === "Other" && !realRows ? "#94a3b8" : colCycle(i),
   }));
   const wanted = design === "Thin" ? 6 : design === "Thick" ? 22 : 14;
   const fmt = (v: number) => {
@@ -432,7 +449,7 @@ function RingView({ d, design }: { d: Data; design: string }) {
   };
   return (
     <SquareLegend legendCount={data.length} legendLabels={data.map((x) => x.label)} onMouseLeave={() => setHover(null)} legend={(layout) => (
-      <SideLegend layout={layout} progress items={data.map((x) => ({ ...x, maxValue: total }))}
+      <SideLegend layout={layout} progress items={data.map((x) => ({ ...x, value: x.rawValue, maxValue: shareTotal }))}
         hoveredIndex={hover} onHoverChange={setHover} format={fmt} />
     )}>
       {(size) => {
@@ -459,7 +476,7 @@ function RingView({ d, design }: { d: Data; design: string }) {
               ))}
               {/* RingCenter counts the total at rest and the hovered ring's
                   value + label on hover (NumberFlow). */}
-              <RingCenter defaultLabel={d.series?.[0] || "Total"} totalValue={realRows ? d.totals?.[0] ?? undefined : undefined} formatOptions={{ notation: "compact", maximumFractionDigits: 1 } as any} valueClassName="font-bold tabular-nums leading-none text-[clamp(0.7rem,20cqw,1.6rem)]" labelClassName="max-w-full truncate leading-tight text-[clamp(0.55rem,8cqw,0.75rem)]" />
+              <RingCenter defaultLabel={d.series?.[0] || "Total"} totalValue={realRows ? grand ?? (d.nonAdditive ? Number.NaN : rows.reduce((a, r) => a + r[1], 0)) : undefined} formatValue={d.formatValue ? fmt : undefined} formatOptions={{ notation: "compact", maximumFractionDigits: 1 } as any} valueClassName="font-bold tabular-nums leading-none text-[clamp(0.7rem,20cqw,1.6rem)]" labelClassName="max-w-full truncate leading-tight text-[clamp(0.55rem,8cqw,0.75rem)]" />
             </RingChart>
           </div>
         );
