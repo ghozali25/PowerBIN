@@ -85,17 +85,16 @@ pub fn data_table_visual(visual: &Visual) -> Visual {
     // hit region at index 2 was Hiking: the click cross-filtered the
     // wrong category, the viewer called it a failure and cleared it.
     // Carry the visual's own default order into the table.
-    if table.sort.is_empty() && super::plan::sorts_by_value_by_default(&visual.visual_type) {
-        if let Some(value) = visual
+    if table.sort.is_empty() && super::plan::sorts_by_value_by_default(&visual.visual_type)
+        && let Some(value) = visual
             .projections
             .iter()
             .find(|p| value_role(&p.role) && p.active != Some(false))
-        {
-            table.sort = vec![SortItem {
-                field: value.field.clone(),
-                direction: SortDirection::Descending,
-            }];
-        }
+    {
+        table.sort = vec![SortItem {
+            field: value.field.clone(),
+            direction: SortDirection::Descending,
+        }];
     }
     table
 }
