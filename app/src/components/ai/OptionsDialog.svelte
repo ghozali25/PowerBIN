@@ -50,7 +50,7 @@ ull without one. */
     <nav class="pages" aria-label="Options pages">
       <h3>Global</h3>
       {#each GLOBAL as name (name)}
-        <button class="page-item" disabled title={NOT_AVAILABLE}>{name}</button>
+        <button class="page-item" disabled title={NOT_AVAILABLE} aria-label={`${name} — ${NOT_AVAILABLE}`}>{name}</button>
       {/each}
       <button
         class="page-item"
@@ -92,7 +92,7 @@ ull without one. */
         onclick={() => (page = 'model')}>Model</button
       >
       {#each CURRENT as name (name)}
-        <button class="page-item" disabled title={NOT_AVAILABLE}>{name}</button>
+        <button class="page-item" disabled title={NOT_AVAILABLE} aria-label={`${name} — ${NOT_AVAILABLE}`}>{name}</button>
       {/each}
     </nav>
     <div class="page">
@@ -119,7 +119,7 @@ ull without one. */
 <style>
   .options {
     display: flex;
-    height: min(620px, calc(100vh - 220px));
+    height: min(620px, calc(100dvh - 180px));
     margin: 0 -16px -12px;
     border-top: 1px solid var(--color-border);
   }
@@ -156,7 +156,7 @@ ull without one. */
   }
 
   .page-item:disabled {
-    color: var(--color-text-disabled);
+    color: var(--color-text-muted);
     cursor: default;
   }
 
@@ -171,5 +171,19 @@ ull without one. */
     min-width: 0;
     padding: 12px 20px 20px;
     overflow: auto;
+  }
+
+  /* Phones: the 190px page column left the settings page a sliver. */
+  @media (max-width: 640px) {
+    .options {
+      flex-direction: column;
+    }
+
+    .pages {
+      width: auto;
+      max-height: 168px;
+      border-right: none;
+      border-bottom: 1px solid var(--color-border);
+    }
   }
 </style>
