@@ -47,7 +47,7 @@ test('backend all-checked comes from the selection, not the persisted property',
 test('published dropdown offers the editor Select all row and All footer', () => {
   assert.ok(dashboard.includes('v.slicerSelectAll && slicerChoices(v).length > 0'))
   assert.ok(dashboard.includes('toggleSelectAll(v)'))
-  assert.ok(dashboard.includes("backend.setSlicer(report.id, page.id, v.name, [], true)"))
+  assert.ok(dashboard.includes("backend.setSlicer(rid, pid, v.name, [], true)"))
   assert.ok(dashboard.includes("slicerCount(v) === 0 ? 'All'"))
   const dto = src('../../crates/pbi-views/src/dto.rs')
   const mapping = src('../../crates/pbi-views/src/mapping.rs')

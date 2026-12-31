@@ -124,16 +124,16 @@ test('headerShown hides a header turned off in reading view only', () => {
 })
 test('fallbackWellSpecs mirrors backend wells for same-render display', () => {
   assert.deepEqual(fallbackWellSpecs('donutChart').map((w) => [w.role, w.displayName]),
-    [['Category', 'Legend'], ['Y', 'Values']])
+    [['Category', 'Legend'], ['Y', 'Values'], ['Tooltips', 'Tooltips']])
   assert.deepEqual(fallbackWellSpecs('clusteredColumnChart').map((w) => w.role),
-    ['Category', 'Series', 'Y'])
+    ['Category', 'Series', 'Y', 'Tooltips'])
   assert.deepEqual(fallbackWellSpecs('textbox'), [])
   assert.equal(fallbackWellSpecs('card')[0].displayName, 'Fields')
 })
 
 test('stacked wells, checkbox default well, Delete precedence', () => {
-  assert.deepEqual(fallbackWellSpecs('stackedBarChart').map((w) => w.role), ['Category', 'Series', 'Y'])
-  assert.deepEqual(fallbackWellSpecs('stackedColumnChart').map((w) => w.role), ['Category', 'Series', 'Y'])
+  assert.deepEqual(fallbackWellSpecs('stackedBarChart').map((w) => w.role), ['Category', 'Series', 'Y', 'Tooltips'])
+  assert.deepEqual(fallbackWellSpecs('stackedColumnChart').map((w) => w.role), ['Category', 'Series', 'Y', 'Tooltips'])
   const specs = fallbackWellSpecs('donutChart')
   assert.equal(defaultWellForField(specs, [], false), 'Category')
   assert.equal(defaultWellForField(specs, [{ role: 'Category' }], false), 'Y')

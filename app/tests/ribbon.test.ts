@@ -42,7 +42,7 @@ function ctx(view: RibbonContext['view']): RibbonContext {
     tableMode: 'grid',
     column: null,
     ai: { ready: true, reason: null },
-    formatCatalog: null,
+    formatCatalog: { currencies: [{ tag: 'en-US', label: '$ English (United States)' }], dateTimeFormats: [] } as never,
     security: { roles: 1, perspectives: 1, cultures: 1, active: false, label: '' },
     fieldParameter: null,
     act: new Proxy({}, { get: () => noop }) as RibbonContext['act'],

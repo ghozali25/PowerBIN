@@ -84,7 +84,7 @@ test('hydrate never reverts a local multi-select to the old single value', () =>
 test('dashboard applies a staged pending selection and seeds inverted', () => {
   const d = dashboard()
   assert.match(d, /i\.visual === v\.name && i\.pending/)
-  assert.match(d, /backend\.applySlicers\(report\.id, page\.id, v\.name\)/)
+  assert.match(d, /backend\.applySlicers\(reportId, pageId, v\.name\)/)
   assert.match(d, /slicerStatesFromSelections\(r\.value\.selections\)/)
   assert.match(d, /mergeSlicerStates\(localStates,/)
   assert.match(d, /slicerSelectionInverted/)
