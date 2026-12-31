@@ -7,6 +7,49 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 
 ## 2026-12-31
 
+### Round 27 slice A: matrix heat/data-bar stretch, pivot totals
+- **What**: `tableRows`/`tableGeometry` cap row height at 24px;
+  `tableColumnLayout` caps column stretch (numeric 132px, text
+  220px) and bands end at content width; pivot matrix draws Total
+  column + Total row (guarded for non-additive measures), flat
+  matrix gains the backend total row, footer counts a dropped
+  total row; hover/crosshair geometry counts the total row.
+- **Why**: live matrix heat/data-bar cells filled the whole row as
+  huge squares (122px at 3 rows x 420px) and totals were missing
+  in editor and view.
+- **Numbers**: 9 new tests in round27a, round26b header count
+  11 -> 12 (Total); before/after screenshots in
+  `~/workspace/powerbin-r27-a-shots/`.
+### Round 27 slice B: Power Query / Get data / Enter data
+- **What**: PQ steps scoped by document identity (display-path scope
+  leaked steps between drafts/uploads); rename/delete/create/import
+  step bookkeeping; Transform opens the selected table, Queries its
+  M partition; Enter-data TSV paste on the window (dialog-focus paste
+  was lost), ragged-paste rectangle, promote-headers type reset;
+  Undo enabled during auto-save + history re-read on step; backend
+  type detection aligned with the dialog, percentage materialisation
+  spelling, Excel error cells named instead of blanked.
+- **Why**: slice B of the round-27 audit; other slices untouched.
+- **Numbers**: 5 new tests in round27b plus Rust infer cases;
+  harness screenshots in `~/workspace/powerbin-r27-b-shots/`.
+### Round 27 slice F: Ctrl multi-select cross-filter + audit
+- **What**: cross-filter verdict judged by label expectation
+  (`crossLabelWantedAfterClick`/`expectLabel`) in viewer + editor,
+  unchanged-click multi-select merge, engine-seeded highlight,
+  comma-category exact highlight; home list token search/pager
+  focus/rename limit; menu/page-tab/ribbon-tab keyboard + focus;
+  title search tokens; small-page visual placement; diagram
+  self/cycle layout; relationship same-table refusal; DAX Unicode
+  format/find/completion/TSV guard; drill-mode page leak; tooltip
+  viewport clamp.
+- **Why**: slice F of the round-27 audit; matrix/PQ/KPI/persistence/
+  Format files avoided. Backend `next_points` was already correct —
+  the bug was the frontend verdict clearing a correct removal.
+- **Numbers**: 11 new tests in round27f; app suite 827/828 with the
+  markdown timing test failing under parallel cargo load (8/8 on
+  rerun alone); live Acme Ctrl add/remove/clear + home/mobile
+  screenshots in `~/workspace/powerbin-r27-f-shots/`.
+
 ### Round 26 slice D: home/list, Designs/Visuals, settings, mobile/PC
 - **What**: landing mobile nav row, phone dashboard table (actions on
   screen, Copy URL in menu), actions-menu keyboard/focus/close-before-

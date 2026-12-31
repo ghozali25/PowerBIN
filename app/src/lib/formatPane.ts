@@ -108,12 +108,22 @@ export interface FormatSection {
  * A property id repeated by the catalog is shown once.
  */
 export function formatSections(properties: FormatPropertyOut[], tab: 'visual' | 'general', search = ''): FormatSection[] {
-  const q = search.trim().toLowerCase()
+  // Every word must match somewhere in the property: section, label,
+  // object/property id, or an enum option label. Searching the value
+  // the user wants ("dropdown", "between") found nothing when only
+  // the label ("Style") was searched, and "slicer header" matched
+  // every Slicer settings row through the section word alone.
+  const terms = search.trim().toLowerCase().split(/\s+/).filter(Boolean)
   const out: FormatSection[] = []
   const seen = new Set<string>()
   for (const p of properties) {
     if (p.tab !== tab) continue
-    if (q && !p.section.toLowerCase().includes(q) && !p.label.toLowerCase().includes(q) && !p.id.toLowerCase().includes(q)) continue
+    if (terms.length) {
+      const hay = [p.section, p.label, p.id, p.object, p.property, ...(p.options ?? []).map((o) => o.label)]
+        .join(' ')
+        .toLowerCase()
+      if (!terms.every((t) => hay.includes(t))) continue
+    }
     if (seen.has(p.id)) continue
     seen.add(p.id)
     let s = out.find((x) => x.title === p.section)

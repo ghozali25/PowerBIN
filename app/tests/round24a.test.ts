@@ -93,7 +93,7 @@ test('centre count is a raw-value count, no NumberFlow unit flip', () => {
   assert.ok(flow.includes('shownRef'))
   const groupB = src('../src/bklit/bklit-group-b.tsx')
   assert.ok(groupB.includes('maxValue: shareTotal'))
-  assert.ok(groupB.includes('totalValue={realRows ? d.totals?.[0]'))
+  assert.ok(groupB.includes('totalValue={realRows ? grand ??'))
   assert.ok(groupB.includes('bottomLegendLayout(w, h'))
   const ring = src('../src/bklit/bklit-src/charts/ring-center.tsx')
   assert.ok(ring.includes('grandTotal ?? totalValue'))

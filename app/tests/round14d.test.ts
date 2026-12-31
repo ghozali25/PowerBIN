@@ -45,7 +45,7 @@ test('stale hold is capped near 2s, early retries sooner', () => {
   const visual = readFileSync(new URL('../src/components/AnimatedVisual.svelte', import.meta.url), 'utf8')
   assert.ok(!visual.includes('400 + attempt * 300'), 'old 8-attempt backoff gone')
   assert.ok(!visual.includes('500 + attempt * 500'), 'old error/empty backoff gone')
-  assert.equal(visual.match(/visualDataRetryDelay\(attempt\)/g)?.length, 3,
+  assert.equal(visual.match(/retryDelay\(attempt\)/g)?.length, 3,
     'not-ready, error and empty retries share the capped schedule')
 })
 

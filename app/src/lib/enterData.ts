@@ -189,10 +189,13 @@ export function promoteHeaders(grid: EnterDataGrid): EnterDataGrid {
   const [first, ...rest] = grid.rows
   if (!first) return grid
   const columns: GridColumn[] = []
-  for (const [i, c] of grid.columns.entries()) {
+  for (const [i] of grid.columns.entries()) {
     const name = (first[i] ?? '').trim()
     const taken = columns.some((o) => o.name.toLowerCase() === name.toLowerCase())
-    columns.push({ ...c, name: name === '' || taken ? nextColumnName([...columns, ...grid.columns.slice(i + 1)], i + 1) : name })
+    // The header row leaves the data: a type chosen for the column
+    // including that row (whole number over a text header) must not
+    // fail the Load of the rows below it; detection runs again.
+    columns.push({ name: name === '' || taken ? nextColumnName([...columns, ...grid.columns.slice(i + 1)], i + 1) : name, type: null })
   }
   return { columns, rows: rest.length > 0 ? rest : [columns.map(() => '')] }
 }
@@ -268,7 +271,12 @@ export function paste(grid: EnterDataGrid, row: number, column: number, cells: s
   while (next.columns.length < column + width) next = addColumn(next)
   while (next.rows.length < row + cells.length) next = addRow(next)
   const rows = next.rows.map((r) => [...r])
-  cells.forEach((values, r) => values.forEach((v, c) => (rows[row + r][column + c] = v)))
+  // The pasted rectangle replaces what was there: a ragged row (a
+  // text-editor TSV line without trailing tabs) used to leave the
+  // old values standing in the columns it did not reach.
+  cells.forEach((values, r) => {
+    for (let c = 0; c < width; c++) rows[row + r][column + c] = values[c] ?? ''
+  })
   return { ...next, rows }
 }
 

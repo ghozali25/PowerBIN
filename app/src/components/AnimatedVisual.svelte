@@ -15,6 +15,7 @@
     crossTab,
     matrixDiagonalHeader,
     matrixPivot,
+    tableHasTotalRow,
     chartData,
     countUpText,
     datumHoverFilter,
@@ -39,8 +40,11 @@
     isCountryLabel,
     utilityOverlaySvg,
     visualDataReady,
-    visualDataRetryDelay,
-  tooltipPlacement,
+    visualDataRetryDelayAt,
+    orderValueSeries,
+    isNonAdditiveSeries,
+    isShareOmittedSeries,
+    tooltipPlacement,
     type ChartData,
     type HoverPoint,
   } from '../lib/animated'
@@ -254,6 +258,7 @@
       diagonalBand: (pointsChart || chartId) === 'matrix' && lastData
         ? matrixDiagonalHeader(lastData, renderW, renderH, title ? 30 : 10)?.bandHeight
         : undefined,
+      extraRows: lastData && tableHasTotalRow(pointsChart || chartId, lastData, dataCache?.totals) ? 1 : 0,
     })
   })
 
@@ -644,6 +649,13 @@
       else { delete el.dataset.shown; setSvgText(el, el.dataset.text) }
     })
     const center = host.querySelector<SVGElement>('svg .pie-center')
+    // No centre total (non-additive measure, engine total missing):
+    // the centre reads — and must not count toward an invented sum.
+    if (center && center.dataset.value === '' && hoverPoint === null) {
+      setSvgText(center, '—')
+      centreShown = null
+      return
+    }
     const centerLabel = host.querySelector<SVGElement>('svg .pie-center-label')
     if (center) {
       const total = Number(center.dataset.value ?? 0)
@@ -691,6 +703,10 @@
 
   function updateHover(e: PointerEvent) {
     if (!host) return
+    // Progressive refresh: the drawn values are the previous filter
+    // context. A hover tooltip naming them as current is stale
+    // data; the Updating badge + dimming carry the state instead.
+    if ((loading || islandPending) && (svg || reactMode)) { clearHover(); return }
     const r0 = host.getBoundingClientRect()
     if (r0.width && r0.height) fxPointer = { x: e.clientX - r0.left, y: e.clientY - r0.top }
     if (!points.length) return
@@ -912,15 +928,19 @@
     lastReplayToken = replayToken
     let timer: ReturnType<typeof setTimeout> | null = null
     let geoWatch: ReturnType<typeof setTimeout>[] = []
+    let islandWatch: ReturnType<typeof setTimeout> | null = null
+    const fetchStarted = performance.now()
+    const retryDelay = (attempt: number) =>
+      visualDataRetryDelayAt(attempt, performance.now() - fetchStarted)
     const dataKey = `${reportId}|${pageId}|${visualName}|${generation}|${fieldsKey}|${sortChanged ? 'sorted' : ''}`
     const process = (attempt: number, r: Awaited<ReturnType<typeof backend.visualData>>) => {
       if (mine !== seq) return
       // Labels without the bound measure are not ready: hold the skeleton
       // (or the previous true chart) and refetch, never draw Count=1.
       if (r.ok && r.value.csv.trim()) {
-        const probe = splitTooltipSeries(chartData(r.value.csv), fields, chart, explicitPick)
+        const probe = orderValueSeries(splitTooltipSeries(chartData(r.value.csv), fields, chart, explicitPick), fields, chart)
         if ((probe.labels.length || probe.series.length) && !visualDataReady(chart, fields, probe)) {
-          const retryIn = visualDataRetryDelay(attempt)
+          const retryIn = retryDelay(attempt)
           if (retryIn !== null) { timer = setTimeout(() => { if (mine === seq) start(attempt + 1) }, retryIn); return }
           // Retries exhausted: never leave the previous chart type
           // stuck on screen under the new pick (Globe tile over a
@@ -946,7 +966,7 @@
         // raced it) keeps the previous true chart while it retries;
         // only a failure that persists swaps to fidelity (editor) or
         // the failure card with Retry (dashboard), never stale forever.
-        const retryIn = visualDataRetryDelay(attempt)
+        const retryIn = retryDelay(attempt)
         if ((svg || reactMode) && retryIn !== null) {
           loading = true
           timer = setTimeout(() => { if (mine === seq) start(attempt + 1) }, retryIn)
@@ -961,7 +981,7 @@
       }
       // Tooltips-well fields ride along for hover rows only; they
       // must never draw as a series (Margin bars beside Revenue).
-      const data: ChartData | null = r.value.csv.trim() ? splitTooltipSeries(chartData(r.value.csv), fields, chart, explicitPick) : null
+      const data: ChartData | null = r.value.csv.trim() ? orderValueSeries(splitTooltipSeries(chartData(r.value.csv), fields, chart, explicitPick), fields, chart) : null
       // Engine grand totals ride the SVG path too (donut centre, map
       // header/share): only the island payload carried them, so the
       // fallback counted the grouped distinct-count sum.
@@ -974,7 +994,7 @@
         // Header-only can be transient (fetch raced the refresh) or a
         // true empty result (clear/filter to nothing): keep the old
         // chart through a few retries, then swap to the empty state.
-        const retryIn = visualDataRetryDelay(attempt)
+        const retryIn = retryDelay(attempt)
         if ((svg || reactMode) && retryIn !== null) {
           loading = true
           timer = setTimeout(() => { if (mine === seq) start(attempt + 1) }, retryIn)
@@ -1004,6 +1024,11 @@
       } catch {
         unmountIsland()
         clearFx()
+        // The failure card replaces the chart: its a11y points must
+        // not keep naming the previous visual's values.
+        points = []
+        pointsChart = ''
+        clearHover()
         svg = forceAnimated
           ? renderAnimated('card', { labels: [title ?? 'No data'], series: [], headers: [title ?? 'No data'], rows: [[title ?? 'No data']] }, { width, height, title: null, effect: null, gaugeVariant: null, design, theme })
           : null
@@ -1061,6 +1086,14 @@
       const overlayEffect = effect === 'fx-glow'
       if (!svgForced && !fxChart && (!effect || overlayEffect) && bklitFits(chart, data)) {
         islandPending = true
+        // Progressive: the SVG is already computed. If the island
+        // bundle import/render takes over 800ms (cold cache, slow
+        // device), draw the SVG now and let the island swap in when
+        // ready — the skeleton sat past 10s on a cold donut while
+        // its data had long landed.
+        islandWatch = setTimeout(() => {
+          if (mine === seq && islandPending && !reactMode) drawSvg()
+        }, 800)
         void (async () => {
           try {
             await import('../bklit/bklit.css')
@@ -1175,6 +1208,10 @@
                 return formatSeriesValue(name, v, fmtMap[name], title)
               },
               legendSeries,
+              // Ratio/average measure: island centre/share must not
+              // sum slices into a total (YoY donut centre +25%).
+              nonAdditive: isNonAdditiveSeries(seriesNames[0], fmtMap[seriesNames[0] ?? '']),
+              shareOmitted: isShareOmittedSeries(seriesNames[0], fmtMap[seriesNames[0] ?? '']),
               // Grand totals aligned with `series`: the geo header
               // counts the KPI reading, not the grouped-row sum.
               totals: alignTotals(seriesNames, r.value.totals),
@@ -1184,6 +1221,7 @@
             const catalogOpts = { title, theme, palette: pal, background: themeDef2.bg }
             lastCatalog = { chart, data: payload, design: design ?? 'Default', replayToken, opts: catalogOpts, labels, sourceIndices: cellFirst ?? order }
             if (api?.renderCatalog(reactHost, chart, payload, design ?? 'Default', replayToken, catalogOpts)) {
+              if (islandWatch) { clearTimeout(islandWatch); islandWatch = null }
               islandPending = false
               if (overlayEffect && fxCanvas)
                 stopFx = startEffect(fxCanvas, 'fx-glow', data, { width, height, title, pal, pointer: () => fxPointer })
@@ -1232,6 +1270,7 @@
     else start()
     return () => {
       if (timer) clearTimeout(timer)
+      if (islandWatch) clearTimeout(islandWatch)
       geoWatch.forEach(clearTimeout)
       geoWatch = []
       // Supersede: invalidate in-flight work and stop the effect loop.
@@ -1265,6 +1304,10 @@
     onpointerleave={clearHover}
     onclick={(e) => {
       if (Date.now() - brushedAt < 250) return
+      // Stale datum click: cross-filtering by the previous context's
+      // index filters the wrong category. Let the click bubble to
+      // the editor canvas (select) instead of consuming it here.
+      if ((loading || islandPending) && (svg || reactMode)) return
       // Island chrome (Globe/Map toggle, zoom, facing panel rows)
       // handles its own click; it must not also cross-filter.
       const legendEl = (e.target as Element).closest('[data-legend-index]')
@@ -1336,7 +1379,8 @@
         aria-valuemin="0"
         aria-valuemax={Math.max(0, lastData.labels.length - 1)}
         aria-valuenow={brushInfo?.end ?? 0}
-        tabindex="0"
+        aria-disabled={loading || islandPending}
+        tabindex={loading || islandPending ? -1 : 0}
         onpointerdown={(e) => {
           e.stopPropagation()
           ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
@@ -1368,7 +1412,7 @@
       ></div>
       {#if brushInfo}
         <div class="brush-summary" role="status">
-          <span>Brush {brushInfo.label} · {brushInfo.totals.map((t) => `${t.name} ${formatSeriesValue(t.name, t.value, formats[t.name], title)}`).join(' · ')}</span>
+          <span>{loading || islandPending ? 'Updating · ' : ''}Brush {brushInfo.label} · {brushInfo.totals.map((t) => `${t.name} ${t.value === null ? '—' : formatSeriesValue(t.name, t.value, formats[t.name], title)}`).join(' · ')}</span>
           <button type="button" aria-label="Clear brush" onclick={(e) => { e.stopPropagation(); brushRange = null }}>×</button>
         </div>
       {/if}
@@ -1396,11 +1440,13 @@
           <button
             type="button"
             class="point-hit"
-            disabled={pt.index === null}
-            aria-label={pt.index === null || !onpointclick ? `${pt.label}: ${pt.detail}` : `Filter by ${pt.label}: ${pt.detail}`}
+            tabindex={loading || islandPending ? -1 : 0}
+            aria-disabled={pt.index === null || loading || islandPending}
+            aria-label={`${loading || islandPending ? 'Updating, previous value: ' : ''}${pt.index === null || !onpointclick ? `${pt.label}: ${pt.detail}` : `Filter by ${pt.label}: ${pt.detail}`}`}
             aria-pressed={onpointclick && pt.index !== null ? selectedSet.has(pt.index) : undefined}
-            onclick={(e) => { e.stopPropagation(); if (pt.index !== null) onpointclick?.(pt.index, { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey }, pt.label) }}
+            onclick={(e) => { e.stopPropagation(); if (pt.index !== null && !loading && !islandPending) onpointclick?.(pt.index, { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey }, pt.label) }}
             onfocus={() => {
+              if (loading || islandPending) return
               hoverPoint = i
               if (host) {
                 const r = host.getBoundingClientRect()

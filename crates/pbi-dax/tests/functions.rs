@@ -1919,6 +1919,20 @@ fn time_intelligence_and_relationship_modifiers() {
         ("COUNTROWS(DATESYTD('Date'[Date]))", i(366)),
         ("CALCULATE([Amt], SAMEPERIODLASTYEAR('Date'[Date]))", i(60)),
     ]);
+    // Year-total context (matrix/KPI total row): YoY re-evaluates the
+    // whole prior year (60), never a sum of monthly YoY percents.
+    f.check_in(
+        &[
+            ("[Amt]", i(300)),
+            ("COUNTROWS(SAMEPERIODLASTYEAR('Date'[Date]))", i(365)),
+            ("CALCULATE([Amt], SAMEPERIODLASTYEAR('Date'[Date]))", i(60)),
+            (
+                "DIVIDE([Amt] - CALCULATE([Amt], SAMEPERIODLASTYEAR('Date'[Date])), CALCULATE([Amt], SAMEPERIODLASTYEAR('Date'[Date])))",
+                d(4.0),
+            ),
+        ],
+        &FilterContext::new().with(ColumnFilter::equals("Date", "Year", 2024)),
+    );
     // In a row context the dates come from context transition.
     f.check(&[(
         "MINX(VALUES('Date'[Year]), TOTALYTD([Amt], 'Date'[Date]))",

@@ -1046,6 +1046,7 @@ export function visualData(reportId: number, pageId: number, visual: string, gen
       (r) => ({ csv: r.csv ?? '', totals: r.totals ?? [] })),
   )
   const promise = (async () => {
+    const started = performance.now()
     let result = await fetchOnce()
     // Initial load races itself on the lane (mount, refresh-generation
     // refetch, slicer hydration): a cancelled loser that is still the
@@ -1061,7 +1062,12 @@ export function visualData(reportId: number, pageId: number, visual: string, gen
     // Sales visuals on "No data" with no later generation to refetch.
     // One delayed retry: by then the refresh has landed. A genuinely
     // empty visual just pays the delay once.
-    if (result.ok && result.value.csv.split(/\r?\n/).filter((l) => l.trim()).length <= 1) {
+    // Only a fast header-only answer is the refresh race: a fetch
+    // that already queued seconds on the serial ops queue has seen
+    // the refresh land (or the visual is genuinely empty), and the
+    // extra 1.2s + requeue pushed skeletons past 10s.
+    if (result.ok && performance.now() - started < 2000
+      && result.value.csv.split(/\r?\n/).filter((l) => l.trim()).length <= 1) {
       await new Promise((r) => setTimeout(r, 1200))
       return fetchOnce()
     }

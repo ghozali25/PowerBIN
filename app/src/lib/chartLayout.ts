@@ -223,10 +223,16 @@ export function tableRows(
   availHeight: number,
   footerHeight = 16,
   minRowHeight = 12,
+  maxRowHeight = Infinity,
 ): { shown: number; rowHeight: number } {
   if (count <= 0) return { shown: 0, rowHeight: 0 }
   const avail = Math.max(minRowHeight, availHeight)
-  if (count * minRowHeight <= avail) return { shown: count, rowHeight: avail / count }
+  // Rows never stretch past maxRowHeight to fill a tall card: a
+  // 3-row matrix in a 420px card drew 122px heat squares and a
+  // full-row data bar. Extra height stays empty below the rows,
+  // like the fidelity grid.
+  if (count * minRowHeight <= avail)
+    return { shown: count, rowHeight: Math.min(maxRowHeight, avail / count) }
   const shown = Math.max(1, Math.min(count, Math.floor((avail - footerHeight) / minRowHeight)))
   return { shown, rowHeight: Math.max(Math.min(8, minRowHeight), (avail - footerHeight) / shown) }
 }
@@ -255,7 +261,7 @@ export function tableGeometry(
   // the micro tier.
   if (diagonalBand && diagonalBand > 0) {
     const rowStart = top + 2 + diagonalBand + 4
-    const fit = tableRows(count, height - rowStart - 2, 16, 6)
+    const fit = tableRows(count, height - rowStart - 2, 16, 6, 24)
     return { headerHeight: diagonalBand, rowStart, ...fit }
   }
   // Tiers roomy -> compact -> dense -> micro. The dashboard card
@@ -274,7 +280,7 @@ export function tableGeometry(
   let best: { headerHeight: number; rowStart: number; shown: number; rowHeight: number } | null = null
   let bestOverflow = Infinity
   for (const tier of tiers) {
-    const fit = tableRows(count, height - tier.rowStart - tier.bottom, 16, tier.minRow)
+    const fit = tableRows(count, height - tier.rowStart - tier.bottom, 16, tier.minRow, 24)
     const geo = { headerHeight: tier.headerHeight, rowStart: tier.rowStart, ...fit }
     if (fit.shown >= count) return geo
     // Equal shown: prefer the tier whose rows + footer actually fit

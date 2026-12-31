@@ -14,7 +14,7 @@
   import { visualKind } from '../../lib/visuals'
   import { animatedOwnsTooltip, getStyle } from '../../lib/animated'
   import { acceptRender, applyMoveDelta, applyResizeDelta, CanvasLoadGate, canvasLayers, chromeScale, chromeVisible, firstPaintPlaceholders, headerShown, keyboardEdit, nextPointSelection, pageStamp, nudgeDeltaForKey, shownRender, snapRect, SNAP_STEP, syncPointSelection, type CanvasLoadKey, type ResizeHandle, type VisualRect } from '../../lib/canvasEdit'
-  import { crossFilterFromSelections, crossWantedAfterClick, pointClickVerdict } from '../../lib/dashboard'
+  import { crossFilterFromSelections, crossLabelWantedAfterClick, crossWantedAfterClick, pointClickVerdict } from '../../lib/dashboard'
   import { DEFAULT_RELATIVE_DURATION, effectiveIsDate, handleX, normalizeRangeText, parseRangeInput, periodFor, rangeBound, rangeText, relativePeriods, snap, step, valueAt } from '../../lib/slicerRange'
   import type { RangeBound, RangeOut, RelativeAnchorArg, RelativeOut, RelativePeriodArg } from '../../lib/ops'
 
@@ -448,6 +448,11 @@
         // bars on the new page until its first render landed.
         animatedSelected = {}
         animatedSelectedLabels = {}
+        // Drill mode is per page: a same-named visual on the new page
+        // inherited it and drilled on click instead of cross-filtering.
+        drillMode = []
+        hoverVisual = null
+        hoverId = null
         rendered = null
         tip = null
         searchEdit = null
@@ -638,6 +643,7 @@
         pageReturned: result.page != null,
         wantCross: crossWantedAfterClick(engineCrossBefore, visualName, label, additive),
         sel, visual: visualName, label,
+        expectLabel: crossLabelWantedAfterClick(engineCrossBefore, visualName, label, additive),
       })
       if (verdict === 'mismatch') {
         // The backend selection is the truth: keep the local
@@ -676,6 +682,7 @@
         pageReturned: result.page != null,
         wantCross: crossWantedAfterClick(engineCrossBefore, visualName, label, mods.ctrl || mods.shift),
         sel, visual: visualName, label,
+        expectLabel: crossLabelWantedAfterClick(engineCrossBefore, visualName, label, mods.ctrl || mods.shift),
       })
       if (verdict === 'mismatch' && !(mods.ctrl || mods.shift)) {
         animatedSelected = syncPointSelection(before, result.page?.selections ?? [], animatedSelectedLabels)
@@ -1176,8 +1183,8 @@
 
   const tipWidth = $derived(tip?.page ? tip.page.width + 2 : 300)
   const tipHeight = $derived(tip?.page ? tip.page.height + 2 : 160)
-  const tipLeft = $derived(tip ? (tip.x + tipWidth > window.innerWidth ? Math.max(4, tip.x - tipWidth) : tip.x + 14) : 0)
-  const tipTop = $derived(tip ? (tip.y + tipHeight > window.innerHeight ? Math.max(4, tip.y - tipHeight) : tip.y + 16) : 0)
+  const tipLeft = $derived(tip ? Math.max(4, Math.min(tip.x + tipWidth > window.innerWidth ? tip.x - tipWidth : tip.x + 14, window.innerWidth - Math.min(tipWidth, window.innerWidth - 8) - 4)) : 0)
+  const tipTop = $derived(tip ? Math.max(4, Math.min(tip.y + tipHeight > window.innerHeight ? tip.y - tipHeight : tip.y + 16, window.innerHeight - Math.min(tipHeight, window.innerHeight - 8) - 4)) : 0)
 
   $effect(() => {
     const p = tip?.page
@@ -2368,7 +2375,9 @@
 
   /* A report-page tooltip: the page at its own size. */
   .tooltip.page-tip {
-    max-width: none;
+    max-width: calc(100vw - 8px);
+    max-height: calc(100vh - 8px);
+    overflow: hidden;
     padding: 0;
   }
 

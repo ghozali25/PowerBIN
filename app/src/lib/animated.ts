@@ -202,10 +202,36 @@ export function linearTrend(values: number[]): { slope: number; intercept: numbe
   return { slope, intercept, at: (i) => intercept + slope * i }
 }
 
-/** Brush selection over datum indices: labels spanned and series totals. */
+/** A percent-shaped series (YoY %, margin, rate, a % format string):
+ * its grouped values are ratios, so summing them — donut centre,
+ * brush total, share denominator — invents a total that is not the
+ * measure's total (YoY slices +10/+20/-5 read a +25% centre). */
+export function isPercentSeries(name: string | undefined, fmt?: string | null): boolean {
+  return !!fmt?.includes('%') || /%|yoy|growth|margin|\brate\b|\bratio\b/i.test(name ?? '')
+}
+
+/** A series whose grouped values must not be summed into a total:
+ * percents, averages, medians and distinct counts total only by
+ * re-evaluating the measure with grouping dropped (the engine grand
+ * total). Without that total the honest reading is none, not a sum. */
+export function isNonAdditiveSeries(name: string | undefined, fmt?: string | null): boolean {
+  return isPercentSeries(name, fmt)
+    || /^\s*(average|avg|median|distinct count)\b/i.test(name ?? '')
+}
+
+/** A share-of-total is meaningless for a ratio/average series (an
+ * average margin of +20% beside a +15% total read a 133% share).
+ * Distinct counts keep their share of the engine total. */
+export function isShareOmittedSeries(name: string | undefined, fmt?: string | null): boolean {
+  return isPercentSeries(name, fmt) || /^\s*(average|avg|median)\b/i.test(name ?? '')
+}
+
+/** Brush selection over datum indices: labels spanned and series totals.
+ * A non-additive series has no brush total (null, read as —): summing
+ * YoY % over the brushed months is not the brushed period's YoY. */
 export function brushSummary(
   data: ChartData, start: number, end: number,
-): { start: number; end: number; label: string; totals: { name: string; value: number }[] } {
+): { start: number; end: number; label: string; totals: { name: string; value: number | null }[] } {
   const n = data.labels.length
   const a = Math.max(0, Math.min(n - 1, Math.min(start, end)))
   const b = Math.max(0, Math.min(n - 1, Math.max(start, end)))
@@ -214,7 +240,9 @@ export function brushSummary(
     label: a === b ? String(data.labels[a] ?? '') : `${data.labels[a]} – ${data.labels[b]}`,
     totals: data.series.map((sr) => ({
       name: sr.name,
-      value: sr.values.slice(a, b + 1).reduce((s, v) => s + (Number.isFinite(v) ? v : 0), 0),
+      value: isNonAdditiveSeries(sr.name)
+        ? null
+        : sr.values.slice(a, b + 1).reduce((s, v) => s + (Number.isFinite(v) ? v : 0), 0),
     })),
   }
 }
@@ -861,7 +889,10 @@ export function chartData(csv: string): ChartData {
     numericCols[0] &&
     header.length > 1 &&
     (/year|date|month|day|week|quarter|\bid\b|code|rank/i.test(header[0]) ||
-      body.every((r) => /^\d{4}$/.test((r[0] ?? '').trim())) ||
+      // Several rows of 4-digit values are a year axis; one row is a
+      // card of measures whose first value happens to be 1000-9999 —
+      // eating it as a year label dropped the first KPI measure.
+      (body.length > 1 && body.every((r) => /^\d{4}$/.test((r[0] ?? '').trim()))) ||
       !numericCols.slice(1).some(Boolean))
   const labelCol = firstNumericLabel ? 0 : numericCols.findIndex((n) => !n)
   const labels = body.map((r, i) => (labelCol >= 0 ? (r[labelCol] ?? '').trim() || '(Blank)' : String(i + 1)))
@@ -944,6 +975,55 @@ export function splitTooltipSeries(data: ChartData, fields: VisualFieldLike[], c
 }
 
 /**
+ * Put gauge/KPI value wells in the order the renderer reads them.
+ * The summarized CSV follows projection order, so a gauge bound
+ * Value + Target only arrived as [value, target] and the target was
+ * drawn (and read aloud) as the gauge minimum, with an invented
+ * maximum; a KPI with Trend + Goal read the trend as its target.
+ * Roles name the wells: gauge [Y, MinValue, MaxValue, TargetValue],
+ * KPI/card [Indicator, Goal, …rest]. Missing gauge bounds get the
+ * fidelity defaults (min 0 / 2·value, max 2·value / 0) as unnamed
+ * series, so hover names them Minimum/Maximum, never a measure name.
+ */
+export function orderValueSeries(data: ChartData, fields: VisualFieldLike[], chart: string): ChartData {
+  if (!['gauge', 'kpi', 'card'].includes(chart) || data.series.length < 2) return data
+  const norm = (x: string | null | undefined) =>
+    (x ?? '').trim().toLowerCase()
+      .replace(/^(?:sum|average|avg|count|distinct count|min|minimum|max|maximum|first|last|median|standard deviation|variance) of /, '')
+  const roleOf = (name: string): string => {
+    const key = norm(name)
+    const f = fields.find((x) => x.role && [norm(x.displayName), norm(x.field)].includes(key))
+    return f?.role ?? ''
+  }
+  const byRole = (...roles: string[]) =>
+    data.series.find((sr) => roles.includes(roleOf(sr.name)))
+  if (chart === 'gauge') {
+    const value = byRole('Y', 'Values', 'Value') ?? data.series[0]
+    const min = byRole('MinValue')
+    const max = byRole('MaxValue')
+    const target = byRole('TargetValue', 'Goal')
+    if (!min && !max && !target) return data
+    const v = value.values[0] ?? 0
+    const rest = data.series.filter((sr) => ![value, min, max, target].includes(sr))
+    return {
+      ...data,
+      series: [
+        value,
+        min ?? { name: '', values: [v < 0 ? 2 * v : 0] },
+        max ?? { name: '', values: [v > 0 ? 2 * v : 0] },
+        ...(target ? [target] : []),
+        ...rest,
+      ],
+    }
+  }
+  const value = byRole('Indicator', 'Y', 'Values', 'Value') ?? data.series[0]
+  const goal = byRole('Goal', 'TargetValue')
+  if (!goal || goal === value) return data
+  const rest = data.series.filter((sr) => sr !== value && sr !== goal)
+  return { ...data, series: [value, goal, ...rest] }
+}
+
+/**
  * Engine grand totals aligned with the drawn series names. The CSV
  * header carries the aggregation label (`Count of Invoice Number`)
  * while a totals entry may name the field itself (`Invoice Number`)
@@ -966,13 +1046,18 @@ export function alignTotals(
   // the map/donut counted the distinct total for the plain count.
   const used = new Set<number>()
   const out: (number | null)[] = seriesNames.map(() => null)
+  // Matched is tracked apart from the value: an exact total that is
+  // blank (a YoY total with no prior period) is still that series'
+  // total — the old null check then consumed the next same-named
+  // entry and handed this series another field's total.
+  const matched = seriesNames.map(() => false)
   const take = (i: number, match: (t: { name: string }) => boolean) => {
     const j = totals.findIndex((t, k) => !used.has(k) && match(t))
-    if (j >= 0) { used.add(j); out[i] = totals[j].value }
+    if (j >= 0) { used.add(j); matched[i] = true; out[i] = totals[j].value }
   }
   seriesNames.forEach((name, i) => take(i, (t) => t.name === name))
   seriesNames.forEach((name, i) => {
-    if (out[i] === null) take(i, (t) => norm(t.name) === norm(name))
+    if (!matched[i]) take(i, (t) => norm(t.name) === norm(name))
   })
   return out
 }
@@ -1008,6 +1093,15 @@ export function visualDataReady(chart: string, fields: VisualFieldLike[], data: 
 export function visualDataRetryDelay(attempt: number): number | null {
   const delays = [150, 300, 600, 1000]
   return attempt >= 0 && attempt < delays.length ? delays[attempt] : null
+}
+
+/** Retry delay bounded by elapsed time: each retry also queues on
+ * the serial ops queue, so four retries of a slow fetch held the
+ * skeleton (or the stale chart) past 10s. Past the budget the caller
+ * swaps to fidelity / the failure card instead of queueing again. */
+export function visualDataRetryDelayAt(attempt: number, elapsedMs: number): number | null {
+  if (elapsedMs > 6000) return null
+  return visualDataRetryDelay(attempt)
 }
 
 // ---------------------------------------------------------------------------
@@ -1650,8 +1744,8 @@ export function utilityOverlayGroup(
       `<rect x="${wx.toFixed(1)}" y="${sy}" width="${ww.toFixed(1)}" height="${sh}" rx="5" fill="none" stroke="${pal[0]}" stroke-width="2"/>` +
       `<rect x="${(wx - 3).toFixed(1)}" y="${sy + 4}" width="6" height="${sh - 8}" rx="3" fill="${pal[0]}"/>` +
       `<rect x="${(wx + ww - 3).toFixed(1)}" y="${sy + 4}" width="6" height="${sh - 8}" rx="3" fill="${pal[0]}"/>` +
-      (geo ? `<rect x="${L - 6}" y="${sy - 17}" width="${Math.min(pw + 12, 30 + (`Brush ${sum.label} · ${sum.totals.map((t) => `${t.name} ${compact(t.value)}`).join(' · ')}`).length * 6.2)}" height="15" rx="4" fill="${opts.dark ? '#18181b' : '#ffffff'}" opacity=".92"/>` : '') +
-      txt(L, sy - 5, `Brush ${sum.label} · ${sum.totals.map((t) => `${t.name} ${compact(t.value)}`).join(' · ')}`, 'start', ink, 700) + `</g>`)
+      (geo ? `<rect x="${L - 6}" y="${sy - 17}" width="${Math.min(pw + 12, 30 + (`Brush ${sum.label} · ${sum.totals.map((t) => `${t.name} ${t.value === null ? '—' : compact(t.value)}`).join(' · ')}`).length * 6.2)}" height="15" rx="4" fill="${opts.dark ? '#18181b' : '#ffffff'}" opacity=".92"/>` : '') +
+      txt(L, sy - 5, `Brush ${sum.label} · ${sum.totals.map((t) => `${t.name} ${t.value === null ? '—' : compact(t.value)}`).join(' · ')}`, 'start', ink, 700) + `</g>`)
   }
   return `<g class="utility-overlay" pointer-events="none">${parts.join('')}</g>`
 }
@@ -1715,6 +1809,11 @@ export function renderAnimated(
       rows: data.rows?.length === data.labels.length ? order.map((i) => data.rows![i]) : data.rows,
     }
   }
+  // Engine totals ride opts or data.totals depending on the caller;
+  // align once here so the donut centre, legend share and hover
+  // share all divide by the same grand total.
+  if (!data.totals && opts.totals?.length)
+    data = { ...data, totals: alignTotals(data.series.map((sr) => sr.name), opts.totals) }
   const vals = data.series[0]?.values ?? []
   const labels = data.labels
   // KPI/card show the title as their own label, not a separate heading.
@@ -2045,6 +2144,17 @@ export function matrixPivot(d: ChartData): CrossTab | null {
   }
 }
 
+/** Pivot subtotals sum the cells: right for additive measures,
+ * wrong for a percent/rate/average/distinct-count measure (the
+ * fidelity matrix evaluates the measure in subtotal context; the
+ * summarized rows here cannot). Those matrices draw no totals
+ * rather than a fabricated sum. */
+export function matrixPivotTotals(d: ChartData): boolean {
+  const pivot = matrixPivot(d)
+  return pivot !== null
+    && !/%|percent|margin|rate|ratio|average|\bavg\b|median|distinct/i.test(pivot.valueName)
+}
+
 /** Table/matrix column layout shared by the drawn SVG, its hover
  * points and the crosshair slot: columns ask for the width their
  * header/cells need (capped, so one long header cannot starve short
@@ -2056,16 +2166,21 @@ export function tableColumnLayout(
   rows: readonly (readonly string[])[],
   numericCol: readonly boolean[],
   w: number,
-): { padX: number; colW: number[]; colX: number[] } {
+): { padX: number; colW: number[]; colX: number[]; contentWidth: number } {
   const needs = headers.map((hd, c) => Math.max(
     Math.min(textWidth(hd, 12) + 18, numericCol[c] ? 92 : 180),
     ...rows.slice(0, 40).map((r) => Math.min(
       textWidth(String(r[c] ?? ''), 10) + 18, numericCol[c] ? 60 : 160)),
     numericCol[c] ? 44 : 88))
   const padX = Math.max(6, Math.min(14, w * 0.04))
+  // Columns auto-size to content, never stretch to fill a wide card:
+  // spare distribution turned a 2-column matrix on a 900px card into
+  // 324px heat cells. Leftover width stays empty on the right, like
+  // the fidelity grid; overflow still shrinks proportionally.
   const colW = columnWidths(needs, Math.max(40, w - 2 * padX))
+    .map((cw, c) => Math.min(cw, numericCol[c] ? 132 : 220))
   const colX = colW.map((_, c) => padX + colW.slice(0, c).reduce((a, b) => a + b, 0))
-  return { padX, colW, colX }
+  return { padX, colW, colX, contentWidth: colW.reduce((a, b) => a + b, 0) }
 }
 
 /** Numeric-column flags for a drawn table/matrix (shared render/hover). */
@@ -2083,15 +2198,18 @@ export function tableNumericCols(
  * headers from the same columns the SVG drew. */
 function matrixDrawnShape(d: ChartData): { headers: string[]; rows: string[][] } | null {
   const pivot = matrixPivot(d)
+  const totals = pivot !== null && matrixPivotTotals(d)
   const rawHeaders = pivot
-    ? [pivot.rowName, ...pivot.cols]
+    ? [pivot.rowName, ...pivot.cols, ...(totals ? ['Total'] : [])]
     : d.headers?.length ? d.headers : null
   if (!rawHeaders) return null
   const rawRows = pivot
-    ? pivot.rows.map((r) => [r, ...pivot.cols.map((c) => {
+    ? [...pivot.rows.map((r) => [r, ...pivot.cols.map((c) => {
         const v = pivot.cells.get(cellKey(r, c))
         return v === undefined ? '' : String(v)
-      })])
+      }), ...(totals ? [String(pivot.rowTotals.get(r) ?? 0)] : [])]),
+      ...(totals ? [['Total', ...pivot.cols.map((c) => String(pivot.colTotals.get(c) ?? 0)),
+        String(pivot.total)]] : [])]
     : d.rows?.length ? d.rows : null
   if (!rawRows) return null
   const keep = rawHeaders.map((_, c) => pivot !== null || c === 0 || !rawHeaders.some((_, p) =>
@@ -2119,6 +2237,26 @@ export function matrixDiagonalHeader(
   const numericCol = tableNumericCols(shape.headers, shape.rows)
   const { colW, colX } = tableColumnLayout(shape.headers, shape.rows, numericCol, w)
   return diagonalHeaderLayout(shape.headers, colW, colX, h, top, shape.rows.length)
+}
+
+/** Whether the drawn table/matrix reserves a grand-total row below
+ * the body rows (pivot matrix always; flat table/matrix when backend
+ * totals align). The crosshair slot geometry must count it or its
+ * row height drifts from the drawn rows when they compress. */
+export function tableHasTotalRow(
+  chart: string,
+  d: ChartData,
+  totals?: Array<{ name: string; value: number | null }> | null,
+): boolean {
+  if (chart === 'matrix' && matrixPivotTotals(d)) return true
+  if ((chart !== 'table' && chart !== 'matrix') || !totals?.length
+    || !d.headers?.length || !d.rows?.length || d.rows.length <= 1) return false
+  const aligned = alignTotals(d.headers, totals)
+  const numericCol = tableNumericCols(d.headers, d.rows)
+  return d.headers.some((hd, c) => !numericCol[c] && aligned[c] === null
+      && !/^(year|id|code|rank)$/i.test(hd.trim()))
+    && aligned.some((v, c) => v !== null && numericCol[c]
+      && !/^(year|id|code|rank)$/i.test(d.headers![c].trim()))
 }
 
 /** Scatter geometry shared by render + hover: pure x/y from the first two
@@ -2758,7 +2896,8 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         // label on slices wide enough to carry one.
         const explode = DESIGN === 'Exploded' ? ` transform="translate(${(Math.cos(mid) * 7).toFixed(1)} ${(Math.sin(mid) * 7).toFixed(1)})"` : ''
         const fill = DESIGN === 'Pattern' ? `url(#${GRAD}pie-pat-${i})` : colorFor(i)
-        const shareTxt = donutShareText(v, vals, d.totals?.[0])
+        const shareTxt = isShareOmittedSeries(d.series[0]?.name, FORMATS[d.series[0]?.name ?? ''])
+          ? '' : donutShareText(v, vals, d.totals?.[0])
         const sliceLabel = DESIGN === 'Labels' && sweep > 0.35
           ? `<text x="${(cx + (inner ? (R + inner) / 2 : R * 0.62) * Math.cos(mid)).toFixed(1)}" y="${(cy + (inner ? (R + inner) / 2 : R * 0.62) * Math.sin(mid) + 3.5).toFixed(1)}" text-anchor="middle" fill="#fff" font-size="10" font-weight="700" style="paint-order:stroke;stroke:rgba(0,0,0,.35);stroke-width:2.5px"><title>${esc(labels[i] ?? '')}: ${fmtSeries(d.series[0]?.name, v)}${shareTxt ? ` · ${shareTxt}` : ''}</title>${esc(shareTxt)}</text>`
           : ''
@@ -2772,8 +2911,12 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         // Centre counts the engine grand total when known: grouped
         // distinct counts sum past it (826 slices, 640 invoices) and
         // the centre disagreed with the KPI/map header beside it.
-        const centreTotal = d.totals?.[0] ?? total
-        const centerText = fmtSeries(d.series[0]?.name, centreTotal)
+        // A non-additive measure with no engine total has no centre
+        // total to count: summing YoY % slices read +25% for a
+        // +12.5% measure. The centre reads — until a total lands.
+        const centreTotal = d.totals?.[0]
+          ?? (isNonAdditiveSeries(d.series[0]?.name, FORMATS[d.series[0]?.name ?? '']) ? null : total)
+        const centerText = centreTotal === null ? '—' : fmtSeries(d.series[0]?.name, centreTotal)
         const hole = inner || R * 0.62
         // Font sized for the widest centre reading (total, any slice,
         // and the 999.9K frame before 1.0M), not just the total:
@@ -2782,7 +2925,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
           ...vals.map((v) => fmtSeries(d.series[0]?.name, v).length), 6)
         const centerFs = Math.max(7, Math.min(17, (hole * 2 - 8) / Math.max(1, widest * 0.62)))
         const label = d.series[0]?.name ?? 'Total'
-        s += `<text class="pie-center" data-value="${centreTotal}" data-format="${esc(fmtStringFor(d.series[0]?.name, centreTotal))}" data-label="${esc(label)}" x="${cx}" y="${cy + centerFs * 0.36 - 6}" text-anchor="middle" font-size="${centerFs.toFixed(1)}" ${inner ? '' : 'opacity="0" style="paint-order:stroke;stroke:#fff;stroke-width:4px"'}>${inner ? `<title>${esc(centerText)}</title>${esc(centerText)}` : ''}</text>`
+        s += `<text class="pie-center" data-value="${centreTotal ?? ''}" data-format="${esc(fmtStringFor(d.series[0]?.name, centreTotal ?? 0))}" data-label="${esc(label)}" x="${cx}" y="${cy + centerFs * 0.36 - 6}" text-anchor="middle" font-size="${centerFs.toFixed(1)}" ${inner ? '' : 'opacity="0" style="paint-order:stroke;stroke:#fff;stroke-width:4px"'}>${inner ? `<title>${esc(centerText)}</title>${esc(centerText)}` : ''}</text>`
           + `<text class="pie-center-label" data-hole="${hole.toFixed(1)}" x="${cx}" y="${cy + centerFs * 0.36 + 9}" text-anchor="middle" font-size="${Math.max(7, Math.min(10, (hole * 1.8) / Math.max(1, label.length * 0.58))).toFixed(1)}" ${inner ? '' : 'opacity="0" style="paint-order:stroke;stroke:#fff;stroke-width:3px"'}>${inner ? esc(fitText(label, hole * 1.85, Math.max(7, Math.min(10, (hole * 1.8) / Math.max(1, label.length * 0.58))))) : ''}</text>`
       }
       if (sideLegend) {
@@ -2796,7 +2939,8 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         const shown = legendFit.shown
         const legendRh = Math.min(16, legendFit.rowHeight)
         const sideTexts = labels.slice(0, shown).map((lab, i) => {
-          const share = donutShareText(vals[i], vals, d.totals?.[0])
+          const share = isShareOmittedSeries(d.series[0]?.name, FORMATS[d.series[0]?.name ?? ''])
+            ? '' : donutShareText(vals[i], vals, d.totals?.[0])
           const pct = share ? ` · ${share}` : ''
           return `${String(lab)} ${fmtSeries(d.series[0]?.name, vals[i])}${pct}`
         })
@@ -2839,10 +2983,14 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
           const sweep = (weights[i] / wTotal) * Math.PI * 2
           const path = arc(R * 0.42, R, a0, a0 + sweep)
           a0 += sweep
-          return `<path class="pop datum" data-index="${pos}" data-pos="${pos}" data-src-index="${src(i)}" data-value="${vals[i]}" style="animation-delay:${pos * 60}ms" d="${path}" fill="url(#${GRAD}${pos % 10})" stroke="#fff" stroke-width="2"><title>${esc(String(labels[i] ?? ''))}: ${fmtSeries(d.series[0]?.name, vals[i])} · ${((weights[i] / wTotal) * 100).toFixed(1)}%</title></path>`
+          const share = isShareOmittedSeries(d.series[0]?.name, FORMATS[d.series[0]?.name ?? ''])
+            ? '' : ` · ${((weights[i] / wTotal) * 100).toFixed(1)}%`
+          return `<path class="pop datum" data-index="${pos}" data-pos="${pos}" data-src-index="${src(i)}" data-value="${vals[i]}" style="animation-delay:${pos * 60}ms" d="${path}" fill="url(#${GRAD}${pos % 10})" stroke="#fff" stroke-width="2"><title>${esc(String(labels[i] ?? ''))}: ${fmtSeries(d.series[0]?.name, vals[i])}${share}</title></path>`
         }).join('')
+        const centreTotal = d.totals?.[0]
+          ?? (isNonAdditiveSeries(d.series[0]?.name, FORMATS[d.series[0]?.name ?? '']) ? null : total)
         return s
-          + `<text x="${cx}" y="${cy - 2}" text-anchor="middle" class="pie-center" data-value="${total}" data-format="${esc(fmtStringFor(d.series[0]?.name, total))}" data-label="${esc(d.series[0]?.name ?? 'Total')}" font-size="15">${fmtSeries(d.series[0]?.name, total)}</text><text x="${cx}" y="${cy + 14}" text-anchor="middle" class="pie-center-label">${esc(fitText(d.series[0]?.name ?? 'Total', R * 0.72, 10))}</text>`
+          + `<text x="${cx}" y="${cy - 2}" text-anchor="middle" class="pie-center" data-value="${centreTotal ?? ''}" data-format="${esc(fmtStringFor(d.series[0]?.name, centreTotal ?? 0))}" data-label="${esc(d.series[0]?.name ?? 'Total')}" font-size="15">${centreTotal === null ? '—' : fmtSeries(d.series[0]?.name, centreTotal)}</text><text x="${cx}" y="${cy + 14}" text-anchor="middle" class="pie-center-label">${esc(fitText(d.series[0]?.name ?? 'Total', R * 0.72, 10))}</text>`
           + legend(order.map((i) => labels[i]), order.map((i) => vals[i]), w, h, d.series[0]?.name, true, undefined, { indices: order.map((i) => src(i)) })
       }
       const weights = new Map([...ct.cells].map(([k, v]) => [k, Math.abs(v)]))
@@ -3403,7 +3551,12 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       }
       const v = vals[vals.length - 1] ?? vals[0]
       const prev = vals.length > 1 ? vals[vals.length - 2] : null
-      const delta = prev ? ((v - prev) / Math.abs(prev)) * 100 : null
+      // A percent measure moves in percentage points: YoY +20% vs
+      // +10% previous is +10.0 pp, not a relative +100% delta.
+      const pctSeries = isPercentSeries(d.series[0]?.name, FORMATS[d.series[0]?.name ?? ''])
+      const delta = prev === null || prev === undefined ? null
+        : pctSeries ? (v - prev) * 100
+        : prev ? ((v - prev) / Math.abs(prev)) * 100 : null
       const target = vals2.length ? vals2[vals2.length - 1] : max
       const pct = vals2.length && target ? (v / target) * 100 : null
       const ch = Math.max(10, h - top - 12)
@@ -3448,7 +3601,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       return `${cardBg(8, top + 4, w - 16, ch, 0, v)}
 ${labelSvg}
 <text x="24" y="${valueY}" class="countup" font-family="${kt.font ?? 'system-ui'}" font-weight="800" fill="${kt.ink}" font-size="${valueFs}" data-value="${v}" data-format="${esc(fmtStringFor(d.series[0]?.name, v))}"><title>${esc(fmtSeries(d.series[0]?.name, v))}</title>${esc(fitText(fmtSeries(d.series[0]?.name, v), w - 48, valueFs))}</text>
-${delta !== null && deltaY < h - 6 ? `<text x="24" y="${deltaY}" font-size="13" font-weight="700" fill="${delta >= 0 ? '#16a34a' : '#e5484d'}">${delta >= 0 ? '▲' : '▼'} ${Math.abs(delta).toFixed(1)}%</text>${w > 150 ? `<text x="92" y="${deltaY}" font-size="12" fill="${kt.ink}" opacity=".75">vs previous (${fmtSeries(d.series[0]?.name, prev ?? 0)})</text>` : ''}` : ''}
+${delta !== null && deltaY < h - 6 ? `<text x="24" y="${deltaY}" font-size="13" font-weight="700" fill="${delta >= 0 ? '#16a34a' : '#e5484d'}">${delta >= 0 ? '▲' : '▼'} ${Math.abs(delta).toFixed(1)}${pctSeries ? ' pp' : '%'}</text>${w > 150 ? `<text x="92" y="${deltaY}" font-size="12" fill="${kt.ink}" opacity=".75">vs previous (${fmtSeries(d.series[0]?.name, prev ?? 0)})</text>` : ''}` : ''}
 ${targetRow}
 ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : delta !== null ? deltaY : valueY) + 10)}`
     }
@@ -3475,7 +3628,7 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
       // Rows compress toward 12px before any measure drops behind
       // "+N more" (the 18px cap clipped the last KPI row of a card
       // whose rows fit whole at ~14px).
-      const fit = tableRows(cells.length, h - top - 20)
+      const fit = tableRows(cells.length, h - top - 20, 16, 12, 32)
       const shown = fit.shown
       const rh = fit.rowHeight
       return cells.slice(0, shown).map(([lab, val, raw, srName], i) => `<rect class="fade datum" data-index="${i}" data-pos="${i}" data-src-index="${i}" data-value="${raw ?? 0}" style="animation-delay:${i * 40}ms" x="10" y="${top + 8 + i * rh}" width="${Math.max(10, w - 20)}" height="${Math.max(2, rh - 2)}" rx="5" fill="${PAL[i % 10]}" opacity=".08"><title>${esc(String(lab))}: ${esc(String(val))}</title></rect><text x="18" y="${top + 8 + i * rh + rh / 2}" class="l"><title>${esc(String(lab))}</title>${esc(fitText(String(lab), w * 0.58, 10))}</text><text x="${w - 18}" y="${top + 8 + i * rh + rh / 2}" text-anchor="end" class="${raw !== null ? 'bar-label' : 'v'}"${raw !== null ? ` data-index="${i}" data-value="${raw}" data-format="${esc(fmtStringFor(srName, raw))}"` : ''}>${esc(fitText(String(val), w * 0.34, 12))}</text><line x1="14" y1="${top + 8 + (i + 1) * rh}" x2="${w - 14}" y2="${top + 8 + (i + 1) * rh}" stroke="rgba(100,116,139,.2)"/>`).join('')
@@ -3490,14 +3643,19 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
       const pivot = id === 'matrix' ? matrixPivot(d) : null
       // Drop a numeric column identical to an earlier one (a sparkline
       // value exported as its scalar total duplicates the measure).
+      // Pivot totals (Desktop parity): a Total column (row totals)
+      // and a Total row (column totals + grand total) — the pivot
+      // computed them but the drawn matrix dropped both, so editor
+      // and view showed no totals at all.
+      const pivotTotals = pivot !== null && matrixPivotTotals(d)
       const rawHeaders = pivot
-        ? [pivot.rowName, ...pivot.cols]
+        ? [pivot.rowName, ...pivot.cols, ...(pivotTotals ? ['Total'] : [])]
         : d.headers?.length ? d.headers : ['Category', ...d.series.map((sr) => sr.name)]
       const rawRows = pivot
         ? pivot.rows.map((r) => [r, ...pivot.cols.map((c) => {
             const v = pivot.cells.get(cellKey(r, c))
             return v === undefined ? '' : String(v)
-          })])
+          }), ...(pivotTotals ? [String(pivot.rowTotals.get(r) ?? 0)] : [])])
         : d.rows?.length ? d.rows : labels.map((l, i) => [l, ...d.series.map((sr) => formatWithString(sr.values[i] ?? 0, null, true))])
       // Pivot columns are axis members: two months with identical
       // values are still two months (deduping dropped Feb whole).
@@ -3516,6 +3674,11 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
       let rowSrc = pivot
         ? pivot.rows.map((r) => pivot.cellRows.get(cellKey(r, pivot.cols[0]))?.first ?? -1)
         : rows.map((_, i) => src(i))
+      // Pivot value columns are axis members (2024, Jan): the measure
+      // behind them is pivot.valueName, so cells format as that
+      // measure (+10.0% YoY), not by the year/month header — the
+      // drawn matrix read raw 0.1 while its a11y label read +10.0%.
+      const valueNameOf = (c: number) => (pivot && c > 0 ? pivot.valueName : headers[c])
       // Chronological months: summarized rows arrive alphabetically
       // (Apr, Aug, Dec, Feb…); sort by year then month when present.
       const monthCol = headers.findIndex((hd, c) => /month/i.test(hd) || (rows.length > 0 && rows.filter((r) => monthIndex(r[c] ?? '') >= 0).length * 2 >= rows.length))
@@ -3532,28 +3695,31 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
       // Text columns (Category, Subcategory, Month…) are left-aligned and
       // wider; only numeric columns right-align into the heat cells.
       const numericCol = tableNumericCols(headers, rows)
-      const { padX, colW, colX } = tableColumnLayout(headers, rows, numericCol, w)
+      const { padX, colW, colX, contentWidth } = tableColumnLayout(headers, rows, numericCol, w)
+      const totalCol = pivotTotals ? headers.length - 1 : -1
       // Table grand-total row (Desktop parity): the backend totals
       // are the measure evaluated with grouping dropped, so an
       // average/distinct-count totals as the KPI reads, never as a
       // row sum invented here. Only a flat table with every row on
       // screen and a text column to carry the label; a truncated
       // table keeps its "+N more" footer instead.
-      const alignedTotals = id === 'table' && totals?.length && rows.length > 1
-        ? alignTotals(headers, totals)
-        : headers.map(() => null)
-      const totalLabelCol = headers.findIndex((hd, c) =>
+      const alignedTotals = pivotTotals && pivot
+        ? [null, ...pivot.cols.map((c) => pivot.colTotals.get(c) ?? 0), pivot.total]
+        : totals?.length && rows.length > 1
+          ? alignTotals(headers, totals)
+          : headers.map(() => null)
+      const totalLabelCol = pivotTotals ? 0 : headers.findIndex((hd, c) =>
         !numericCol[c] && alignedTotals[c] === null && !/^(year|id|code|rank)$/i.test(hd.trim()))
-      const hasTotalRow = totalLabelCol >= 0
+      const hasTotalRow = pivotTotals || (totalLabelCol >= 0
         && alignedTotals.some((v, c) => v !== null && numericCol[c]
-          && !/^(year|id|code|rank)$/i.test(headers[c].trim()))
+          && !/^(year|id|code|rank)$/i.test(headers[c].trim())))
       // Shared with hoverPoints (tableGeometry): rows compress to
       // 10.5px and the header band compresses before any row drops
       // behind the footer — dropped rows are unreachable in an SVG.
       // A narrow matrix rotates its headers diagonal (small, whole)
       // in a taller band instead of truncating them at 3.2px.
       const diagonal = id === 'matrix'
-        ? diagonalHeaderLayout(headers, colW, colX, h, top, rows.length)
+        ? diagonalHeaderLayout(headers, colW, colX, h, top, rows.length + (hasTotalRow ? 1 : 0))
         : null
       const geo = tableGeometry(rows.length + (hasTotalRow ? 1 : 0), h, top, diagonal?.bandHeight)
       const headerH = geo.headerHeight
@@ -3566,7 +3732,7 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
       // global vmax): per-column maxima made every month column
       // own a darkest cell, stair-stepping along the diagonal in
       // the viewer even with chronological axes.
-      const heatMax = Math.max(...colMax.slice(1), 1e-9)
+      const heatMax = Math.max(...colMax.slice(1, totalCol >= 0 ? totalCol : undefined), 1e-9)
       // One display unit across the matrix: exact cells beside
       // compact ones (800,000 next to 560.0K) read as different
       // magnitudes. If any numeric cell cannot fit exact, every
@@ -3574,11 +3740,11 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
       const matrixCompact = id === 'matrix' && rows.some((row) => row.some((cell, c) =>
         numericCol[c] && !/^(year|id|code|rank)$/i.test(headers[c].trim())
         && !Number.isNaN(num(cell)) && String(cell).trim() !== ''
-        && formatSeriesValue(headers[c], num(cell), FORMATS[headers[c]], null, true).length
+        && formatSeriesValue(valueNameOf(c), num(cell), FORMATS[valueNameOf(c)], null, true).length
           * Math.min(10, Math.max(5, rh - 1)) * 0.58 > colW[c] - 4))
       const cellX = (c: number) => (numericCol[c] ? colX[c] + colW[c] - 3 : colX[c] + 1)
       const anchor = (c: number) => (numericCol[c] ? ' text-anchor="end"' : '')
-      let s = `<rect x="${padX - 4}" y="${top + 2}" width="${w - 2 * padX + 8}" height="${headerH}" rx="5" fill="${PAL[0]}" opacity=".16"/>`
+      let s = `<rect x="${padX - 4}" y="${top + 2}" width="${contentWidth + 8}" height="${headerH}" rx="5" fill="${PAL[0]}" opacity=".16"/>`
         + headers.map((hd, c) => {
           if (diagonal) {
             // Diagonal header: anchored at the column's right edge
@@ -3607,31 +3773,33 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
           const fs = Math.max(3.2, Math.min(12, headerH - 2, (colW[c] - 4) / Math.max(1, hd.length * 0.62)))
           return `<text x="${cellX(c)}" y="${tableTextBaseline(top + 2, headerH, fs).toFixed(1)}"${anchor(c)} class="v" style="font-size:${fs.toFixed(1)}px"><title>${esc(hd)}</title>${esc(fitText(hd, colW[c] - 4, fs))}</text>`
         }).join('')
-      s += rows.slice(0, shown).map((row, i) => {
+      s += rows.slice(0, Math.min(shown, rows.length)).map((row, i) => {
         const rowTop = rowStart + i * rh
         const y = rowTop + rh - 4
         // First measure column (never a Year/Id dimension): its value
         // drives the row data-bar and the hover count-up. Counting a
         // year up rewrote the cell as "20242024".
         const firstNum = row.findIndex((cell, c) =>
-          numericCol[c] && !/^(year|id|code|rank)$/i.test(headers[c].trim()) && !Number.isNaN(num(cell)))
+          c !== totalCol && numericCol[c] && !/^(year|id|code|rank)$/i.test(headers[c].trim()) && !Number.isNaN(num(cell)))
         // Proportional, translucent data-bar behind the row — not a
         // full-width saturated band under dark text.
         const barFrac = firstNum >= 0 ? Math.min(1, Math.abs(num(row[firstNum])) / colMax[firstNum]) : 0
-        const rowDatum = `<rect class="fade datum" data-index="${i}" data-pos="${i}" data-src-index="${rowSrc[i] ?? i}" data-value="${firstNum >= 0 ? num(row[firstNum]) : 0}" style="animation-delay:${Math.min(i * 30, 500)}ms" x="${padX - 4}" y="${y - rh + 5}" width="${id === 'matrix' ? Math.max(10, w - 2 * padX + 8) : Math.max(3, (w - 2 * padX + 8) * barFrac)}" height="${Math.max(2, rh - 3)}" rx="4" fill="${PAL[i % 10]}" opacity="${id === 'matrix' ? 0 : 0.16}"><title>${esc(String(row[0] ?? ''))}</title></rect>`
+        const rowDatum = `<rect class="fade datum" data-index="${i}" data-pos="${i}" data-src-index="${rowSrc[i] ?? i}" data-value="${firstNum >= 0 ? num(row[firstNum]) : 0}" style="animation-delay:${Math.min(i * 30, 500)}ms" x="${padX - 4}" y="${y - rh + 5}" width="${id === 'matrix' ? Math.max(10, contentWidth + 8) : Math.max(3, (contentWidth + 8) * barFrac)}" height="${Math.max(2, rh - 3)}" rx="4" fill="${PAL[i % 10]}" opacity="${id === 'matrix' ? 0 : 0.16}"><title>${esc(String(row[0] ?? ''))}</title></rect>`
         return rowDatum + row.slice(0, cols).map((cell, c) => {
           const yearLike = /^(year|id|code|rank)$/i.test(headers[c].trim())
-          const heatCell = id === 'matrix' && numericCol[c] && !yearLike && !Number.isNaN(num(cell))
+          const heatCell = id === 'matrix' && c !== totalCol && numericCol[c] && !yearLike && !Number.isNaN(num(cell))
           const heatOpacity = 0.1 + 0.45 * (Math.abs(num(cell)) / heatMax)
           // Diagonal cascade: heat cells fade in along (row+col),
           // capped so a 10x10 matrix finishes with the card instead
           // of trailing past a second; the cell text rides with it.
           const heat = heatCell
-            ? `<rect class="fade" style="animation-delay:${Math.min((i + c) * 30, 500)}ms" x="${colX[c]}" y="${y - rh + 5}" width="${Math.max(1, colW[c] - 3)}" height="${Math.max(1, rh - 3)}" rx="3" fill="${num(cell) < 0 ? '#e5484d' : PAL[0]}" opacity="${heatOpacity}"/>` : ''
+            ? `<rect class="fade" style="animation-delay:${Math.min((i + c) * 30, 500)}ms" x="${colX[c]}" y="${y - rh + 5}" width="${Math.max(1, colW[c] - 3)}" height="${Math.max(1, rh - 3)}" rx="3" fill="${num(cell) < 0 ? '#e5484d' : PAL[0]}" opacity="${heatOpacity}"/>`
+            : c === totalCol
+              ? `<rect x="${colX[c]}" y="${y - rh + 5}" width="${Math.max(1, colW[c] - 3)}" height="${Math.max(1, rh - 3)}" rx="3" fill="${PAL[0]}" opacity=".14"/>` : ''
           // Any numeric-looking cell is formatted (a mixed column used to
           // leak the raw CSV float, e.g. 25598.64999999999, verbatim).
           const shownCell = (c > 0 || numericCol[c]) && !yearLike && !Number.isNaN(num(cell)) && String(cell).trim() !== '' && d.rows?.length
-            ? formatSeriesValue(headers[c], num(cell), FORMATS[headers[c]], null, !matrixCompact) : cell
+            ? formatSeriesValue(valueNameOf(c), num(cell), FORMATS[valueNameOf(c)], null, !matrixCompact) : cell
           // Inline style, not a fill attribute: the .l class fill wins over
           // presentation attributes and left grey-blue text on blue cells.
           // Numeric cells get full ink; text cells a softer ink — both
@@ -3667,26 +3835,30 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
           const cellFs = Math.max(2.8, Math.min(10, rh - 1, (colW[c] - 4) / Math.max(1, compactCell.length * 0.58)))
           const displayCell = fitText(compactCell, colW[c] - 4, cellFs)
           const titleCell = (c > 0 || numericCol[c]) && !yearLike && !Number.isNaN(num(cell)) && String(cell).trim() !== '' && d.rows?.length
-            ? formatSeriesValue(headers[c], num(cell), FORMATS[headers[c]], null, true) : shownCell
-          return `${heat}<text x="${cellX(c)}" y="${tableTextBaseline(rowTop, rh, cellFs).toFixed(1)}"${anchor(c)} class="${counts ? 'bar-label' : 'l'}"${counts ? ` data-index="${i}" data-pos="${i}" data-src-index="${rowSrc[i] ?? i}" data-value="${num(cell)}" data-format="${esc(fmtStringFor(headers[c], num(cell)))}"` : ''}${cellStyle.replace('style="', `style="font-size:${cellFs.toFixed(1)}px;`)}><title>${esc(String(titleCell))}</title>${esc(displayCell)}</text>`
+            ? formatSeriesValue(valueNameOf(c), num(cell), FORMATS[valueNameOf(c)], null, true) : shownCell
+          return `${heat}<text x="${cellX(c)}" y="${tableTextBaseline(rowTop, rh, cellFs).toFixed(1)}"${anchor(c)} class="${counts ? 'bar-label' : 'l'}"${counts ? ` data-index="${i}" data-pos="${i}" data-src-index="${rowSrc[i] ?? i}" data-value="${num(cell)}" data-format="${esc(fmtStringFor(valueNameOf(c), num(cell)))}"` : ''}${cellStyle.replace('style="', `style="font-size:${cellFs.toFixed(1)}px;`)}><title>${esc(String(titleCell))}</title>${esc(displayCell)}</text>`
         }).join('')
       }).join('')
       if (hasTotalRow && shown > rows.length) {
         const rowTop = rowStart + rows.length * rh
         const baseFs = Math.max(5, Math.min(10, rh - 1))
-        s += `<rect x="${padX - 4}" y="${rowTop + 1}" width="${w - 2 * padX + 8}" height="${Math.max(2, rh - 3)}" rx="4" fill="${PAL[0]}" opacity=".14"/>`
+        s += `<rect x="${padX - 4}" y="${rowTop + 1}" width="${contentWidth + 8}" height="${Math.max(2, rh - 3)}" rx="4" fill="${PAL[0]}" opacity=".14"/>`
           + headers.map((hd, c) => {
             const v = alignedTotals[c]
             const text = c === totalLabelCol
               ? 'Total'
               : v !== null && numericCol[c] && !/^(year|id|code|rank)$/i.test(hd.trim())
-                ? formatSeriesValue(hd, v, FORMATS[hd], null, true)
+                ? formatSeriesValue(valueNameOf(c), v, FORMATS[valueNameOf(c)], null, true)
                 : ''
             if (!text) return ''
+            // One display unit with the body (matrixCompact): exact
+            // totals beside compact cells read as another magnitude
+            // and crowded their neighbours. The label shrinks to
+            // its column instead of ellipsising ("Tot…").
             const fitted = fitText(text, colW[c] - 4, baseFs)
-            const display = fitted.includes('…') && v !== null && numericCol[c]
+            const display = (matrixCompact || fitted.includes('…')) && v !== null && numericCol[c]
               ? `${text.match(/^[^\d\-.,\s]+/)?.[0] ?? ''}${compact(v)}`
-              : fitted
+              : text
             // Same column shrink as body cells: the fixed 5px floor
             // let a compact total spill over its neighbours.
             const cellFs = Math.max(2.8, Math.min(baseFs, (colW[c] - 4) / Math.max(1, display.length * 0.58)))
@@ -3697,7 +3869,9 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
       // last row of a fit-shrunken matrix and its fake scrollbar
       // sat over the last column's values.
       const footFs = Math.max(7, Math.min(10, h * 0.07))
-      return s + (rows.length > shown ? `<rect x="0" y="${h - footFs - 6}" width="${w}" height="${footFs + 6}" fill="${BG}"/><rect x="${w - 4}" y="${rowStart}" width="3" height="${Math.max(10, (h - rowStart - footFs - 10) * shown / rows.length)}" rx="1.5" fill="${PAL[0]}" opacity=".45"/><text x="${w - padX}" y="${h - 4}" text-anchor="end" class="l" style="font-size:${footFs.toFixed(1)}px">+${rows.length - shown} more rows</text>` : '')
+      const hiddenRows = rows.length - Math.min(shown, rows.length)
+        + (hasTotalRow && shown <= rows.length ? 1 : 0)
+      return s + (hiddenRows > 0 ? `<rect x="0" y="${h - footFs - 6}" width="${w}" height="${footFs + 6}" fill="${BG}"/><rect x="${w - 4}" y="${rowStart}" width="3" height="${Math.max(10, (h - rowStart - footFs - 10) * shown / (rows.length + (hasTotalRow ? 1 : 0)))}" rx="1.5" fill="${PAL[0]}" opacity=".45"/><text x="${w - padX}" y="${h - 4}" text-anchor="end" class="l" style="font-size:${footFs.toFixed(1)}px">+${hiddenRows} more rows</text>` : '')
     }
     case 'treemap': {
       // Squarified tiles (largest first): the old two-row strips
@@ -4275,7 +4449,8 @@ function legend(labels: string[], vals: number[], w: number, h: number, seriesNa
   const bandY = Math.max(24, h - 8 - rows * rowH)
   const hidden = labels.length - items.length
   const texts = items.map((lab, i) => {
-    const shareTxt = share && share !== 'max' ? donutShareText(vals[i], vals, opts?.shareTotal) : ''
+    const shareTxt = share && share !== 'max' && !isShareOmittedSeries(seriesName, FORMATS[seriesName ?? ''])
+      ? donutShareText(vals[i], vals, opts?.shareTotal) : ''
     const pct = share === 'max' ? ` · ${((Math.abs(vals[i]) / magMax) * 100).toFixed(0)}% of max`
       : shareTxt ? ` · ${shareTxt}` : ''
     return `${String(lab)} ${fmtSeries(seriesName, vals[i])}${pct}`
@@ -4653,6 +4828,8 @@ export function plotSlotGeometry(
     island?: boolean; seriesCount?: number; labelLengths?: number[]
     /** Diagonal matrix header band (matrixDiagonalHeader), when drawn. */
     diagonalBand?: number
+    /** Geometry rows below the body rows (a drawn grand-total row). */
+    extraRows?: number
   },
 ): PlotSlot | null {
   const { width: w, height: h } = opts
@@ -4704,7 +4881,7 @@ export function plotSlotGeometry(
       // the card evenly put the crosshair a header band above the
       // row it marked. A diagonal matrix header band shifts the
       // rows down by the same amount the SVG drew.
-      const geo = tableGeometry(count, h, top, chart === 'matrix' ? opts.diagonalBand : undefined)
+      const geo = tableGeometry(count + (opts.extraRows ?? 0), h, top, chart === 'matrix' ? opts.diagonalBand : undefined)
       return { left: 12, top: geo.rowStart + geo.rowHeight * pos, width: Math.max(1, w - 24), height: geo.rowHeight }
     }
     const plotTop = opts.title ? 38 : 18
@@ -4756,7 +4933,7 @@ export function hoverPoints(
     if (chart === 'multirow') {
       const wide = data.series.length > 1 && data.series.length <= 6 && width > height * 2.2
       // Same row fit as the drawn multi-row card (tableRows).
-      const fit = tableRows(data.series.length, height - top - 20)
+      const fit = tableRows(data.series.length, height - top - 20, 16, 12, 32)
       const shown = wide ? data.series.length : fit.shown
       const rh = fit.rowHeight
       const cw = (width - 20) / Math.max(shown, 1)
@@ -4790,9 +4967,13 @@ export function hoverPoints(
     const v = sr.values[sr.values.length - 1] ?? 0
     const prev = sr.values.length > 1 ? sr.values[sr.values.length - 2] : null
     const rows: HoverRow[] = [{ name: sr.name, value: fmtHover(sr.name, v, formats, opts.title), color: pal[0] }]
-    if (prev) rows.push({
+    if (prev !== null && prev !== undefined) rows.push({
       name: 'Change',
-      value: `${v - prev > 0 ? '+' : ''}${fmtHover(sr.name, v - prev, formats, opts.title)} (${(((v - prev) / Math.abs(prev)) * 100).toFixed(1)}%)`,
+      // Percent series: percentage points, and fmtHover already
+      // signs a percent value (the old prefix read "++10.0%").
+      value: isPercentSeries(sr.name, formats[sr.name])
+        ? `${fmtHover(sr.name, v - prev, formats, opts.title).replace(/%$/, ' pp')}`
+        : `${v - prev > 0 ? '+' : ''}${fmtHover(sr.name, v - prev, formats, opts.title)}${prev ? ` (${(((v - prev) / Math.abs(prev)) * 100).toFixed(1)}%)` : ''}`,
       color: v - prev >= 0 ? '#22a06b' : '#e5484d',
     })
     const target = data.series[1]
@@ -4810,18 +4991,44 @@ export function hoverPoints(
     // column (year) value of that row.
     const pivot = matrixPivot(data)
     if (pivot) {
-      const geo = tableGeometry(pivot.rows.length, height, top,
+      const pivotTotals = matrixPivotTotals(data)
+      const geo = tableGeometry(pivot.rows.length + (pivotTotals ? 1 : 0), height, top,
         matrixDiagonalHeader(data, width, height, top)?.bandHeight)
-      return pivot.rows.slice(0, geo.shown).map((row, pos) => ({
-        ...make(row, pivot.cols.map((c, ci) => ({
-          name: c,
+      // The point index is the drawn row (the editor matrix's row
+      // category), not the first summarized cell row: a Year x Month
+      // matrix read row 2025 as index 2 (its Jan cell), so the a11y
+      // button highlighted/cross-filtered a month cell while naming
+      // the year. The detail names the row dimension and each column
+      // dimension member, so Year rows and Month columns cannot swap.
+      const points = pivot.rows.slice(0, Math.min(geo.shown, pivot.rows.length)).map((row, pos) => ({
+        ...make(row, [...pivot.cols.map((c, ci) => ({
+          name: `${pivot.colName} ${c}`,
           value: pivot.cells.has(cellKey(row, c))
             ? fmtHover(pivot.valueName, pivot.cells.get(cellKey(row, c)) ?? 0, formats, opts.title)
             : '—',
           color: pal[ci % pal.length],
-        })), pivot.cellRows.get(cellKey(row, pivot.cols[0]))?.first ?? null, null, pos),
+        })), ...(pivotTotals ? [{
+          name: 'Total',
+          value: fmtHover(pivot.valueName, pivot.rowTotals.get(row) ?? 0, formats, opts.title),
+          color: pal[pivot.cols.length % pal.length],
+        }] : [])], pos, null, pos),
         at: { x: 0.5, y: (geo.rowStart - 4 + pos * geo.rowHeight + (geo.rowHeight - 3) / 2 + 5) / height },
       }))
+      // Grand total point: the engine total of the value measure
+      // (grouping dropped), never the pivot cell sum — a YoY matrix
+      // totalled by summing its percents read wrong beside the KPI.
+      const grand = opts.totals?.length
+        ? alignTotals([pivot.valueName], opts.totals)[0] : null
+      if (grand !== null && grand !== undefined)
+        points.push({
+          ...make('Total', [{
+            name: pivot.valueName,
+            value: fmtHover(pivot.valueName, grand, formats, opts.title),
+            color: pal[0],
+          }], null, null, points.length),
+          at: { x: 0.5, y: Math.min(0.98, (geo.rowStart + geo.shown * geo.rowHeight) / height) },
+        })
+      return points
     }
   }
   if ((chart === 'table' || chart === 'matrix') && data.rows?.length && data.headers?.length) {
@@ -4844,7 +5051,7 @@ export function hoverPoints(
     // Same geometry as the drawn table/matrix (tableGeometry): hover
     // points exist for exactly the drawn rows, last row included.
     // A drawn grand-total row reserves one geometry row (renderBody).
-    const aligned = chart === 'table' && opts.totals?.length && order.length > 1
+    const aligned = opts.totals?.length && order.length > 1
       ? alignTotals(headers, opts.totals)
       : headers.map(() => null)
     const numericCol = headers.map((_, c) => data.rows!.length > 0
@@ -4860,7 +5067,7 @@ export function hoverPoints(
     const fit = geo
     const shown = fit.shown
     const rh = fit.rowHeight
-    return order.slice(0, shown).map((ri, pos) => {
+    const points = order.slice(0, shown).map((ri, pos) => {
       const row = data.rows![ri]
       const rows = headers.slice(1).map((hd, c) => {
         const cell = row[c + 1] ?? ''
@@ -4876,6 +5083,21 @@ export function hoverPoints(
         at: { x: 0.5, y: (rowStart - 4 + pos * rh + (rh - 3) / 2 + 5) / height },
       }
     })
+    // The drawn grand-total row gets its own a11y point (engine
+    // totals per measure): keyboard/screen-reader users could read
+    // every row except the total the card prints last.
+    if (hasTotalRow && shown > order.length)
+      points.push({
+        ...make('Total', headers.map((hd, c) => ({ hd, v: aligned[c] }))
+          .filter(({ hd, v }) => v !== null && !/^(year|id|code|rank)$/i.test(hd.trim()))
+          .map(({ hd, v }, ci) => ({
+            name: hd,
+            value: fmtHover(hd, v ?? 0, formats, opts.title),
+            color: pal[ci % pal.length],
+          })), null, null, points.length),
+        at: { x: 0.5, y: (rowStart - 4 + order.length * rh + (rh - 3) / 2 + 5) / height },
+      })
+    return points
   }
 
   if (!data.labels.length) return []
@@ -4950,7 +5172,7 @@ export function hoverPoints(
       return {
         ...make(`${f.from} → ${f.to}`, [
           { name: valueName, value: fmtHover(valueName, f.value, formats, opts.title), color: pal[leftNodes.indexOf(f.from) % pal.length] },
-          { name: 'Share', value: `${(share * 100).toFixed(1)}%`, color: pal[leftNodes.indexOf(f.from) % pal.length] },
+          ...(isShareOmittedSeries(valueName, formats[valueName]) ? [] : [{ name: 'Share', value: `${(share * 100).toFixed(1)}%`, color: pal[leftNodes.indexOf(f.from) % pal.length] }]),
         ], f.index, share, pos),
         at: { x: 0.5, y: ((ly + ry) / 2) / height, y0: ly / height, y1: ry / height },
       }
@@ -4969,7 +5191,7 @@ export function hoverPoints(
         return {
           ...make(labelOf(i), [
             { name: data.series[0].name, value: fmtHover(data.series[0].name, data.series[0].values[i] ?? 0, formats, opts.title), color: pal[pos % pal.length] },
-            { name: 'Share', value: `${(share * 100).toFixed(1)}%`, color: pal[pos % pal.length] },
+            ...(isShareOmittedSeries(data.series[0].name, formats[data.series[0].name]) ? [] : [{ name: 'Share', value: `${(share * 100).toFixed(1)}%`, color: pal[pos % pal.length] }]),
           ], i, share, pos),
           level: 0,
         }
@@ -4984,7 +5206,7 @@ export function hoverPoints(
         pushPoint({
           ...make(r, [
             { name: ct.valueName, value: fmtHover(ct.valueName, ct.rowTotals.get(r) ?? 0, formats, opts.title), color: pal[ri % pal.length] },
-            { name: 'Share', value: `${(rowShare * 100).toFixed(1)}%`, color: pal[ri % pal.length] },
+            ...(isShareOmittedSeries(ct.valueName, formats[ct.valueName]) ? [] : [{ name: 'Share', value: `${(rowShare * 100).toFixed(1)}%`, color: pal[ri % pal.length] }]),
           ], null, rowShare),
           level: 1,
         })
@@ -4998,7 +5220,7 @@ export function hoverPoints(
           pushPoint({
             ...make(`${r} · ${c}`, [
               { name: ct.valueName, value: fmtHover(ct.valueName, v, formats, opts.title), color: pal[ri % pal.length] },
-              { name: 'Share', value: `${(share * 100).toFixed(1)}%`, color: pal[ri % pal.length] },
+              ...(isShareOmittedSeries(ct.valueName, formats[ct.valueName]) ? [] : [{ name: 'Share', value: `${(share * 100).toFixed(1)}%`, color: pal[ri % pal.length] }]),
             ], seen && seen.count === 1 ? seen.first : null, share),
             level: 0,
           })
@@ -5121,7 +5343,7 @@ export function hoverPoints(
       return {
         ...make(labelOf(i), [
           { name: pd.series[0].name, value: data.series.length ? fmtHover(pd.series[0].name, pd.series[0].values[i] ?? 0, formats, opts.title) : labelOf(i), color: col },
-          ...(share !== null ? [{ name: 'Share', value: `${(share * 100).toFixed(1)}%`, color: col }] : []),
+          ...(share !== null && !isShareOmittedSeries(pd.series[0].name, formats[pd.series[0].name]) ? [{ name: 'Share', value: `${(share * 100).toFixed(1)}%`, color: col }] : []),
         ], i, share, pos),
         cells: owner.map((o, cell) => (o === pos ? cell : -1)).filter((cell) => cell >= 0),
       }
@@ -5162,7 +5384,7 @@ export function hoverPoints(
         points.push({
           ...make(`${a} → ${b}`, [
             { name: ct.valueName, value: fmtHover(ct.valueName, v, formats, opts.title), color: pal[ai % pal.length] },
-            { name: 'Share', value: `${(share * 100).toFixed(1)}%`, color: pal[ai % pal.length] },
+            ...(isShareOmittedSeries(ct.valueName, formats[ct.valueName]) ? [] : [{ name: 'Share', value: `${(share * 100).toFixed(1)}%`, color: pal[ai % pal.length] }]),
           ], seen && seen.count === 1 ? seen.first : null, share, points.length),
           at: { x: mx / width, y: my / height },
         })
@@ -5196,8 +5418,17 @@ export function hoverPoints(
   const cap = caps[chart]
   const magTotal = data.series.length
     ? data.series[0].values.reduce((a, v) => a + Math.abs(v), 0) : 0
-  const shareOf = (i: number) => (magTotal > 0 && data.series.length
-    ? (data.series[0].values[i] ?? 0) / magTotal : null)
+  // Share denominator matches the drawn legend: the engine grand
+  // total when it is the share base (distinct count), never for a
+  // ratio/average series whose share is omitted entirely. The a11y
+  // label read 75% beside a legend reading 30% of the grand total.
+  const shareOmitted = isShareOmittedSeries(data.series[0]?.name, formats[data.series[0]?.name ?? ''])
+  const grandTotal = opts.totals?.length && data.series.length
+    ? alignTotals([data.series[0].name], opts.totals)[0] : null
+  const shareDenom = grandTotal !== null && grandTotal !== undefined && grandTotal > 0
+    && !data.series[0]?.values.some((v) => v < 0) ? grandTotal : magTotal
+  const shareOf = (i: number) => (!shareOmitted && shareDenom > 0 && data.series.length
+    ? (data.series[0].values[i] ?? 0) / shareDenom : null)
 
   const pointFor = (i: number, pos: number): HoverPoint => {
     const share = SHARE_CHARTS.includes(chart) || chart === 'rose' || chart === 'pictogram' ? shareOf(i) : null
@@ -5244,12 +5475,12 @@ export function hoverPoints(
         const change = (closeSr.values[i] ?? 0) - prev
         rows.push({
           name: 'Change',
-          value: `${change > 0 ? '+' : ''}${fmtHover(closeSr.name, change, formats, opts.title)}`,
+          value: `${change > 0 && !isPercentSeries(closeSr.name, formats[closeSr.name]) ? '+' : ''}${fmtHover(closeSr.name, change, formats, opts.title)}`,
           color: change >= 0 ? '#22a06b' : '#e5484d',
         })
       }
     }
-    if (share !== null) rows.push({ name: chart === 'funnel' ? 'Share of total' : 'Share', value: donutShareText(data.series[0]?.values[i] ?? 0, data.series[0]?.values ?? []), color: pal[pos % pal.length] })
+    if (share !== null) rows.push({ name: chart === 'funnel' ? 'Share of total' : 'Share', value: donutShareText(data.series[0]?.values[i] ?? 0, data.series[0]?.values ?? [], grandTotal), color: pal[pos % pal.length] })
     if (chart === 'funnel' && data.series.length) {
       const firstIdx = order[0]
       const firstVal = Math.abs(data.series[0].values[firstIdx] ?? 0) || 1

@@ -364,6 +364,19 @@ export function slicerControlScale(boardScale: number, stacked = false): number 
  * at the card's bottom edge. Tall cards keep the board scale exactly;
  * short cards shrink controls to fit instead of clipping them.
  */
+/**
+ * Card height (px) for a dropdown slicer on the board. The visual's
+ * rectangle is often a tall list rect the user switched to Dropdown:
+ * keeping its full height drew a huge empty card under the trigger.
+ * The card hugs head + trigger (62px of controls at the card scale,
+ * plus card padding); a genuinely short rect keeps its height.
+ */
+export function slicerCardHeight(rectHeightPx: number, neededPx: number, controlScale: number): number {
+  if (!(rectHeightPx > 0) || !(neededPx > 0)) return rectHeightPx
+  const hug = neededPx * Math.max(0.1, controlScale) + 4
+  return Math.min(rectHeightPx, Math.max(hug, 40))
+}
+
 export function slicerFitScale(
   boardScale: number,
   stacked: boolean,
@@ -575,8 +588,18 @@ export function selectionValuesInclude(values: readonly string[], label: string)
   return false
 }
 
-/** Indices of `options` the cross-filter values select (highlight restore). */
+/** Indices of `options` the cross-filter values select (highlight restore).
+ * An option that is itself a selected value wins over component
+ * matches: a category literally named "North, West" highlighted the
+ * North and West bars instead of its own. Component matching (joined
+ * multi-field values) only applies when no option matches a value
+ * whole. */
 export function crossFilterIndices(values: readonly string[], options: readonly string[]): number[] {
+  const norm = (s: string) => canonicalDateLabel(s.trim()).toLowerCase()
+  const sameWhole = (a: string, b: string) =>
+    norm(a) === norm(b) || (selectionValuesInclude([a], b) && selectionValuesInclude([b], a))
+  const exact = options.flatMap((opt, i) => (values.some((v) => sameWhole(v, opt)) ? [i] : []))
+  if (exact.length) return exact
   return options.flatMap((opt, i) => (selectionValuesInclude(values, opt) ? [i] : []))
 }
 
@@ -603,6 +626,45 @@ export function crossWantedAfterClick(
   return !(already && engine.values.length === 1)
 }
 
+/**
+ * Whether the clicked label itself should be in the cross-filter
+ * after the click. Ctrl/Cmd/Shift-clicking one of several selected
+ * categories removes only that one: the cross-filter stays (the
+ * others remain) but the clicked label must be GONE. Judging that
+ * click by "label included" called a correct removal a mismatch —
+ * the viewer then cleared the whole selection and showed "could not
+ * be applied", so multi-select could add but never remove.
+ */
+export function crossLabelWantedAfterClick(
+  engine: CrossFilterState | null,
+  visual: string,
+  label: string | undefined,
+  additive: boolean,
+): boolean {
+  if (!additive || !engine || engine.visual !== visual || label === undefined) return true
+  return !selectionValuesInclude(engine.values, label)
+}
+
+/**
+ * The cross-filter to show when the engine reports "nothing changed"
+ * for a click: the selection already was what the click asked for.
+ * An additive click keeps the values already selected plus the
+ * clicked one — collapsing to the clicked label alone dropped the
+ * rest of a multi-select from Clear/highlight state.
+ */
+export function crossAfterUnchanged(
+  before: CrossFilterState | null,
+  visual: string,
+  label: string | undefined,
+  additive: boolean,
+  wantCross: boolean,
+): CrossFilterState | null {
+  if (!wantCross) return null
+  const kept = additive && before?.visual === visual ? before.values : []
+  const values = label && !selectionValuesInclude(kept, label) ? [...kept, label] : [...kept]
+  return { visual, values: values.length ? values : (before?.visual === visual ? before.values : []) }
+}
+
 export type PointClickVerdict = 'ok' | 'unchanged' | 'mismatch'
 
 /**
@@ -618,12 +680,16 @@ export function pointClickVerdict(opts: {
   sel: CrossFilterState | null
   visual: string
   label?: string
+  /** The clicked label should be selected afterwards (false only for
+   * an additive click that removes it from a multi-select). */
+  expectLabel?: boolean
 }): PointClickVerdict {
   if (!opts.pageReturned) return 'unchanged'
   const sel = opts.sel && opts.sel.visual === opts.visual ? opts.sel : null
   if (!!sel !== opts.wantCross) return 'mismatch'
-  if (opts.wantCross && opts.label && sel && sel.values.length && !selectionValuesInclude(sel.values, opts.label)) {
-    return 'mismatch'
+  if (opts.wantCross && opts.label && sel && sel.values.length) {
+    const included = selectionValuesInclude(sel.values, opts.label)
+    if (included !== (opts.expectLabel ?? true)) return 'mismatch'
   }
   return 'ok'
 }

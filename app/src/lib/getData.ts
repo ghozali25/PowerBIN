@@ -153,6 +153,6 @@ export function previewRows(
   entry: { kind: string; rowCountHint?: number | null },
   useHeaders: boolean,
 ): number | null {
-  if (entry.rowCountHint == null) return null
+  if (entry.rowCountHint == null || entry.rowCountHint < 0) return null
   return entry.kind === 'table' || useHeaders ? entry.rowCountHint : entry.rowCountHint + 1
 }

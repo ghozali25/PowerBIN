@@ -47,13 +47,17 @@ export function reportZoomScale(opts: {
   const { mode, percent, viewportWidth, viewportHeight, pageWidth, pageHeight, mobile } = opts
   if (pageWidth <= 0 || pageHeight <= 0) return 1
   const pad = 24
-  const w = Math.max(50, (mobile ? Math.min(viewportWidth, 420 + 2 * pad) : viewportWidth) - 2 * pad)
-  const h = Math.max(50, viewportHeight - 2 * pad)
+  // Reserve the 12px scrollbar on both axes in fit modes: a page that
+  // exactly fits the measured viewport grows a scrollbar on the other
+  // axis, which then covers/clips the bottom visual row.
+  const bar = 12
+  const w = Math.max(50, (mobile ? Math.min(viewportWidth, 420 + 2 * pad) : viewportWidth) - 2 * pad - bar)
+  const h = Math.max(50, viewportHeight - 2 * pad - bar)
   switch (mode) {
     case 'fitPage':
       return Math.max(0.1, Math.min(w / pageWidth, h / pageHeight))
     case 'fitWidth':
-      return Math.max(0.1, (w - 12) / pageWidth)
+      return Math.max(0.1, w / pageWidth)
     case 'actual':
       return 1
     case 'custom':

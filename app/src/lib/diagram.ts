@@ -89,9 +89,27 @@ export function oneSideColumns(
 export function autoLayout(tables: CardTable[], relationships: Link[], left = 0): Map<string, { x: number; y: number }> {
   const names = new Set(tables.map((t) => lower(t.name)))
   const rank = new Map<string, number>(tables.map((t) => [lower(t.name), 0]))
-  const edges = relationships
-    .map((r) => (r.cardinality === 'oneToMany' ? [lower(r.toTable), lower(r.fromTable)] : [lower(r.fromTable), lower(r.toTable)]))
-    .filter(([a, b]) => names.has(a) && names.has(b))
+  // Self-relationships and cycle-closing edges carry no layering
+  // information: keeping them inflated ranks to the table count and
+  // pushed the cards (and every loose table after them) far right.
+  const edges: Array<[string, string]> = []
+  const reaches = (from: string, target: string): boolean => {
+    const seen = new Set<string>()
+    const stack = [from]
+    while (stack.length) {
+      const at = stack.pop() as string
+      if (at === target) return true
+      if (seen.has(at)) continue
+      seen.add(at)
+      for (const [a, b] of edges) if (a === at) stack.push(b)
+    }
+    return false
+  }
+  for (const r of relationships) {
+    const [a, b] = r.cardinality === 'oneToMany' ? [lower(r.toTable), lower(r.fromTable)] : [lower(r.fromTable), lower(r.toTable)]
+    if (!names.has(a) || !names.has(b) || a === b || reaches(b, a)) continue
+    edges.push([a, b])
+  }
   for (let i = 0; i < tables.length; i++) {
     let changed = false
     for (const [from, to] of edges) {

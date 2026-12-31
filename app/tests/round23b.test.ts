@@ -87,7 +87,7 @@ test('donut centre and map list count the grand total, not grouped sum', () => {
     `map share of grand total: ${map}`)
   // Island donut: PieCenter rest value is the payload grand total.
   const groupB = src('../src/bklit/bklit-group-b.tsx')
-  assert.ok(groupB.includes('totalValue={realRows ? d.totals?.[0] ?? undefined : undefined}'))
+  assert.ok(groupB.includes('totalValue={realRows ? grand ??'))
   const visual = src('../src/components/AnimatedVisual.svelte')
   assert.ok(visual.includes('data.totals = alignTotals(data.series.map((sr) => sr.name), r.value.totals)'),
     'SVG fallback carries grand totals too')

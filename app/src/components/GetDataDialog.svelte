@@ -239,7 +239,7 @@
       <label class="label" for="getdata-url">Link</label>
       <input id="getdata-url" bind:value={url} placeholder="https://docs.google.com/spreadsheets/d/… or Excel online share link" oninput={() => (error = null)} onkeydown={(e) => e.key === 'Enter' && void importUrl()} />
       <label class="label" for="getdata-url-name">Table name</label>
-      <input id="getdata-url-name" bind:value={urlTableName} placeholder="Spreadsheet" onkeydown={(e) => e.key === 'Enter' && void importUrl()} />
+      <input id="getdata-url-name" bind:value={urlTableName} placeholder={url.trim() ? tableNameFromUrl(url) : 'Spreadsheet'} onkeydown={(e) => e.key === 'Enter' && void importUrl()} />
       <span class="label">Header</span>
       <label class="check"><input type="checkbox" bind:checked={useHeaders} /> First row holds column names</label>
     </div>
