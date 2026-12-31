@@ -22,7 +22,13 @@
   const PAGE_SIZE = 5;
   const renderDashboards = () => {
     const q = (searchEl.value || '').trim().toLowerCase();
-    const list = dashboards.filter((d) => !q || `${d.title || ''} ${d.slug || ''} ${d.source || ''} /d/${d.slug || ''}`.toLowerCase().includes(q));
+    // Every word must match somewhere: "sales 2026" finds
+    // "2026 Sales overview" (exact-phrase matching found nothing).
+    const words = q.split(/\s+/).filter(Boolean);
+    const list = dashboards.filter((d) => {
+      const hay = `${d.title || ''} ${d.slug || ''} ${d.source || ''} /d/${d.slug || ''}`.toLowerCase();
+      return words.every((w) => hay.includes(w));
+    });
     if (dashSort) {
       const { key, dir } = dashSort;
       list.sort((a, b) => dir * String(a[key] || '').localeCompare(String(b[key] || ''), undefined, { sensitivity: 'base' }));
@@ -84,6 +90,9 @@
         : b.dataset.page === 'prev' ? dashPage - 1
         : Number(b.dataset.page);
       renderDashboards();
+      // The pager re-renders: keep keyboard focus on the page control
+      // instead of dropping it on <body>.
+      pagerEl.querySelector(`[data-page="${dashPage}"]`)?.focus();
     }));
     rowsEl.querySelectorAll('[data-menu]').forEach((b) => b.addEventListener('click', () => {
       const menu = b.nextElementSibling, open = menu.hidden;
@@ -125,7 +134,7 @@
     }));
     rowsEl.querySelectorAll('[data-rename]').forEach((b) => b.addEventListener('click', async () => {
       closeDashMenus();
-      const r0 = await Swal.fire({ ...swalBase, title: 'Rename dashboard', input: 'text', inputLabel: 'Dashboard title', inputValue: b.dataset.title, showCancelButton: true, inputValidator: (v) => v.trim() ? null : 'Title is required' });
+      const r0 = await Swal.fire({ ...swalBase, title: 'Rename dashboard', input: 'text', inputLabel: 'Dashboard title', inputValue: b.dataset.title, showCancelButton: true, inputValidator: (v) => !v.trim() ? 'Title is required' : [...v.trim()].length > 120 ? 'Use at most 120 characters' : null });
       const title = r0.isConfirmed ? String(r0.value).trim() : null;
       if (!title || title === b.dataset.title) return;
       let body = null, statusCode = 0;
