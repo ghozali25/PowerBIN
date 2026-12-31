@@ -812,6 +812,59 @@ fn matrices_have_subtotals_at_every_level() {
 }
 
 #[test]
+fn matrix_and_table_totals_switches_off_drop_their_totals() {
+    // Fidelity audit (r28-b): Row/Column subtotals and the table
+    // Totals switch each drop exactly their own total; the Animated
+    // renderer reads the same switches via TotalsVisibility.
+    let env = env();
+    let bool_lit = |v: bool| json!({"expr": {"Literal": {"Value": v.to_string()}}});
+    let mut page = page();
+    let matrix = page
+        .visuals
+        .iter_mut()
+        .find(|v| v.name == "matrix")
+        .unwrap();
+    matrix.objects = json!({"subTotals": [{"properties": {
+        "rowSubtotals": bool_lit(false),
+        "columnSubtotals": bool_lit(false),
+    }}]});
+    let table = page.visuals.iter_mut().find(|v| v.name == "table").unwrap();
+    table.objects = json!({"total": [{"properties": {"totals": bool_lit(false)}}]});
+    let report = report(page);
+    let dv = query(&env, &report, "matrix", &InteractionState::new());
+    let m = dv.matrix.as_ref().unwrap();
+    assert!(!m.row_subtotals && !m.column_subtotals);
+    assert!(
+        m.columns.iter().all(|c| !c.is_total),
+        "no grand-total column"
+    );
+    let dv = query(&env, &report, "table", &InteractionState::new());
+    assert!(dv.table.unwrap().totals.is_none(), "no table total row");
+    // Summarized data carries the switches for the Animated renderer.
+    let page = &report.pages[0];
+    for (name, want) in [
+        ("matrix", (false, false, true)),
+        ("table", (true, true, false)),
+    ] {
+        let out = env
+            .summarized_data(
+                &report,
+                page,
+                page.visual(name).unwrap(),
+                &InteractionState::new(),
+                &QueryLimits::default(),
+            )
+            .unwrap();
+        let vis = out.totals_visibility;
+        assert_eq!(
+            (vis.row_subtotals, vis.column_subtotals, vis.table_totals),
+            want,
+            "{name} totals visibility"
+        );
+    }
+}
+
+#[test]
 fn matrix_levels_follow_the_sort_by_column() {
     let env = env();
     let mut page = page();
