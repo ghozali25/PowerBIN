@@ -187,8 +187,14 @@
   }
 </script>
 
+<!-- The paste handler sits on the window, not the grid div: the
+     dialog opens with focus on the dialog element itself (outside
+     .content), and the header/footer buttons are outside it too, so
+     a TSV paste there never bubbled through .content and was lost.
+     The dialog is modal, so no other surface can receive the paste. -->
+<svelte:window onpaste={onpaste} />
 <Modal {title} width={820} {onclose}>
-  <div class="content" bind:this={body} onpaste={onpaste}>
+  <div class="content" bind:this={body}>
     <div class="scroller">
       <table aria-label="Table data">
         <thead>

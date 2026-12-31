@@ -41,6 +41,7 @@
     docId = null,
     scope = null,
     initial,
+    initialTable = null,
     canEdit = false,
     onapply,
     onclose,
@@ -51,6 +52,8 @@
     scope?: string | null
     /** Object to show first (a parameter for Edit parameters). */
     initial: number | null
+    /** Table to transform first (the selected table); else the first. */
+    initialTable?: number | null
     canEdit?: boolean
     onapply?: (
       tableId: number,
@@ -151,9 +154,20 @@
 
   $effect(() => {
     if (mode === 'transform' && tableId === null && editableTables.length > 0) {
-      void loadTable(editableTables[0].id)
+      const first = editableTables.find((t) => t.id === initialTable) ?? editableTables[0]
+      void loadTable(first.id)
     }
   })
+
+  /** Queries tab: show the transformed table's M partition, not the
+   * first query in the model (its partition has no DoubleAmount). */
+  function showQueries() {
+    if (selected === null && tableId !== null) {
+      const partition = editableTables.find((t) => t.id === tableId)?.partitions[0]
+      if (partition) selected = partition.id
+    }
+    mode = 'queries'
+  }
 
   function applyStep(label: string, next: PqTable, unchangedNotice?: string) {
     if (!table) return
@@ -254,7 +268,7 @@
     <h2>Power Query Editor</h2>
     <div class="modes" role="tablist" aria-label="Power Query mode">
       <button role="tab" aria-selected={mode === 'transform'} class:active={mode === 'transform'} onclick={() => (mode = 'transform')}>Transform</button>
-      <button role="tab" aria-selected={mode === 'queries'} class:active={mode === 'queries'} onclick={() => (mode = 'queries')}>Queries</button>
+      <button role="tab" aria-selected={mode === 'queries'} class:active={mode === 'queries'} onclick={showQueries}>Queries</button>
     </div>
     <span class="note">
       {mode === 'transform'
@@ -439,7 +453,11 @@
             <button
               onclick={() => {
                 if (!table) return
-                const problem = pqAddColumnProblem(table, newColumnName, newColumnExpr)
+                const owner = tree.tables.find((t) => t.id === tableId)
+                const taken = owner
+                  ? [...owner.columns.map((c) => c.name), ...owner.measures.map((m) => m.name)]
+                  : []
+                const problem = pqAddColumnProblem(table, newColumnName, newColumnExpr, taken)
                 if (problem) {
                   // Keep the typed name/expression so it can be fixed;
                   // nothing is added, so Close & Apply cannot persist a
