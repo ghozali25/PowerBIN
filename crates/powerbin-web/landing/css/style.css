@@ -485,7 +485,7 @@ section{position:relative}
 .foot-grid ul{list-style:none;display:grid;gap:10px;font-size:14px;color:var(--fg-50)}
 .foot-grid a{transition:color .2s}.foot-grid a:hover{color:var(--fg)}
 .status{display:inline-flex;align-items:center;gap:8px;margin-top:24px;font-size:13px;color:var(--fg-60);padding:6px 12px;border-radius:999px;border:1px solid var(--line)}
-.legal{display:flex;justify-content:space-between;gap:16px;padding:22px 0;border-top:1px solid var(--line);font-size:13px;color:var(--fg-30)}
+.legal{display:flex;justify-content:space-between;gap:16px;padding:22px 0;border-top:1px solid var(--line);font-size:13px;color:var(--fg-50)}
 
 /* SplitText line masks: room for descenders and italic overhang */
 [data-split]>div,.hero h1>div{padding:0 .08em .12em 0;margin:0 -.08em -.12em 0}
@@ -514,7 +514,12 @@ section{position:relative}
 /* ============ Responsive ============ */
 /* Tablet breakpoint: hides desktop nav links, simplifies console sidebar and floating badges */
 @media (max-width:1080px){
-  .nav-links{display:none}
+  /* No hamburger on the landing: keep the primary links reachable as a
+     second, scrollable row (same fix the docs pages already carry). */
+  .nav{flex-wrap:wrap;row-gap:4px}
+  .nav-links{display:flex;order:3;flex:1 1 100%;overflow-x:auto;scrollbar-width:none}
+  .nav-links::-webkit-scrollbar{display:none}
+  .nav-links a{white-space:nowrap;padding:7px 11px}
   .hero-copy{max-width:100%}
   .lat{grid-template-columns:1fr}
   .regions{display:none}
@@ -584,7 +589,7 @@ section{position:relative}
 /* Dashboard management table */
 .dash-manage{border:1px solid var(--line);border-radius:var(--r-lg);background:var(--bg-2);padding:18px}
 .dash-toolbar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
-.dash-toolbar input[type=search]{flex:1;min-width:200px;height:36px;padding:4px 12px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:inherit;font-size:14px;box-shadow:0 1px 2px rgb(0 0 0/.25)}
+.dash-toolbar input[type=search]{flex:1;min-width:200px;height:36px;padding:4px 12px;border-radius:6px;border:1px solid var(--line);background:var(--bg-1);color:inherit;font-size:14px;box-shadow:0 1px 2px rgb(0 0 0/.25)}
 .dash-toolbar input[type=search]:focus-visible{outline:none;box-shadow:0 0 0 3px rgb(249 115 22/.35)}
 .dash-count{color:var(--fg-50);font-size:14px;margin-left:auto}
 /* Reserved height: 1-row and 5-row pages (and the loading row) do not jump the container. */
@@ -665,4 +670,22 @@ a.dash-url{text-decoration:underline;text-underline-offset:3px}
      without the scene it is just a void, so only apply it when ready. */
   .hero{padding-top:120px}
   .gl-ready .hero{padding-top:46svh}
+}
+
+/* Slice D r26: dashboard table on phones. Source file and the full URL
+   pushed Open view and the actions menu off-screen behind a horizontal
+   scroll; Copy URL lives in the actions menu too, so those two columns
+   can leave the phone layout. */
+.dash-menu button:disabled{color:var(--fg-50);cursor:default}
+.dash-menu button:disabled:hover{background:none}
+.dash-empty-clear{margin-left:10px;color:var(--accent-2);text-decoration:underline;text-underline-offset:3px}
+@media (max-width:640px){
+  .dash-manage{padding:14px}
+  .dash-toolbar input[type=search]{flex:1 1 100%}
+  .dash-count{margin-left:0}
+  .dash-table-wrap{min-height:0}
+  .dash-table th:nth-child(2),.dash-table td:nth-child(2),
+  .dash-table th:nth-child(3),.dash-table td:nth-child(3){display:none}
+  .dash-table th,.dash-table td{padding:12px 10px}
+  .dash-actions .dash-act{padding:0 8px}
 }
