@@ -130,7 +130,9 @@
   }
 
   button.unavailable {
-    color: var(--color-text-disabled);
+    /* Readable grey, not the disabled ink: the label plus its reason
+       (title / click message) is the explanation for the dead item. */
+    color: var(--color-text-muted);
     cursor: default;
   }
 

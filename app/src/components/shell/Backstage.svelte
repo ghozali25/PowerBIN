@@ -9,6 +9,7 @@
   import { modal } from '../../lib/modal'
   import { NOT_AVAILABLE } from '../../lib/shell'
   import { publishFormProblem, slugProblem, slugifyTitle } from '../../lib/publish'
+  import { SAMPLE_EXPORT_REASON, WEB_FOLDER_EXPORT_REASON, WEB_SAVE_DIALOG_EXPORT_REASON } from '../../lib/exportOptions'
   import { isWeb } from '../../lib/web'
 
   // File menu (backstage), as in Desktop: a left command column and a content page. Save writes
@@ -144,11 +145,22 @@
   let formTitle = $state(publishTitle)
   let formSlug = $state(slugifyTitle(publishTitle))
   let slugEdited = $state(false)
+  let titleEdited = $state(false)
+  // The title can arrive after this page mounts (document still
+  // opening): follow it until the user types their own, instead of
+  // leaving the faint placeholder as the only title on screen.
+  $effect(() => {
+    if (!titleEdited && publishTitle && publishTitle !== formTitle) {
+      formTitle = publishTitle
+      if (!slugEdited) formSlug = slugifyTitle(publishTitle)
+    }
+  })
   const formProblem = $derived(publishFormProblem(formTitle, formSlug))
   const origin = typeof location !== 'undefined' ? location.origin : ''
   const previewSlug = $derived(formSlug.trim().toLowerCase() || 'my-dashboard')
 
   function titleInput(event: Event) {
+    titleEdited = true
     formTitle = (event.currentTarget as HTMLInputElement).value
     if (!slugEdited) formSlug = slugifyTitle(formTitle)
   }
@@ -254,19 +266,19 @@
       <div class="open-actions">
         <button class="action" disabled={!isWeb || !hasDoc || docFormat !== 'pbix' || readOnlySample} onclick={() => onexportpbix?.()} title={!isWeb ? 'PBIX export downloads from the PowerBIN web server' : docFormat !== 'pbix' ? 'Open a PBIX file first' : readOnlySample ? 'Sample is read-only' : 'Download this dashboard as a PBIX file, unsaved report edits included'}>
           <Icon name="document" size={24} />
-          <span><strong>Power BI file (PBIX)</strong><span class="muted">The open dashboard as a .pbix download, with its embedded data{docFormat === 'pbix' ? '' : ' — open a PBIX file first'}</span></span>
+          <span><strong>Power BI file (PBIX)</strong><span class="muted">The open dashboard as a .pbix download, with its embedded data{readOnlySample ? ` — ${SAMPLE_EXPORT_REASON}` : docFormat !== 'pbix' ? ' — open a PBIX file first' : !isWeb ? ' — PBIX export downloads from the PowerBIN web server' : !hasDoc ? ' — open a document first' : ''}</span></span>
         </button>
         <button class="action" disabled={isWeb || !hasBackend || !canExport} onclick={() => onexport?.('pbip')} title={isWeb ? 'Not available in the web version yet: no local folder picker in the browser' : canExport ? 'Choose an empty folder for the project' : 'Open a document with a local model first'}>
           <Icon name="folder" size={24} />
-          <span><strong>Power BI project (PBIP)</strong><span class="muted">TMDL model and PBIR reports, into an empty folder</span></span>
+          <span><strong>Power BI project (PBIP)</strong><span class="muted">TMDL model and PBIR reports, into an empty folder{readOnlySample ? ` — ${SAMPLE_EXPORT_REASON}` : isWeb ? ` — ${WEB_FOLDER_EXPORT_REASON}` : !canExport ? ' — open a document with a local model first' : ''}</span></span>
         </button>
         <button class="action" disabled={isWeb || !hasBackend || !canExport} onclick={() => onexport?.('pbit')} title={isWeb ? 'Not available in the web version yet: no local save dialog in the browser' : canExport ? 'Save a template of the current report' : 'Open a document with a local model first'}>
           <Icon name="document" size={24} />
-          <span><strong>Power BI template (PBIT)</strong><span class="muted">The model schema and the current report, without data</span></span>
+          <span><strong>Power BI template (PBIT)</strong><span class="muted">The model schema and the current report, without data{readOnlySample ? ` — ${SAMPLE_EXPORT_REASON}` : isWeb ? ` — ${WEB_SAVE_DIALOG_EXPORT_REASON}` : !canExport ? ' — open a document with a local model first' : ''}</span></span>
         </button>
         <button class="action" disabled title={NOT_AVAILABLE}>
           <Icon name="document" size={24} />
-          <span><strong>Export to PDF</strong><span class="muted">{NOT_AVAILABLE}</span></span>
+          <span><strong>Export to PDF</strong><span class="muted">{readOnlySample ? SAMPLE_EXPORT_REASON : NOT_AVAILABLE}</span></span>
         </button>
       </div>
     {:else if section === 'compare'}
@@ -555,6 +567,12 @@
     cursor: default;
   }
 
+  /* The reason a disabled export cannot run stays readable: it is the
+     explanation, not decoration. */
+  .action:disabled .muted {
+    color: var(--color-text-muted);
+  }
+
   .recent {
     max-width: 860px;
     margin: 0;
@@ -673,6 +691,7 @@
     border: 1px solid var(--color-border);
     border-radius: 8px;
     background: #fff;
+    color: var(--color-text);
   }
 
   .publish-lead {
@@ -696,7 +715,23 @@
     border: 1px solid var(--color-border-accessible);
     border-radius: 4px;
     background: #fff;
+    /* Explicit ink: the bklit Tailwind preflight (loaded with the
+       first chart) fades placeholders to 50% currentColor and the UA
+       fades disabled/readonly text, which read as a faint field. */
+    color: var(--color-text);
     font-weight: 400;
+  }
+
+  .publish-input::placeholder {
+    color: var(--color-text-muted);
+    opacity: 1;
+  }
+
+  .publish-input:disabled,
+  .publish-input:read-only {
+    color: var(--color-text);
+    -webkit-text-fill-color: var(--color-text);
+    opacity: 1;
   }
 
   .publish-input[aria-invalid='true'] {
@@ -762,6 +797,7 @@
     border: 1px solid var(--color-border);
     border-radius: 4px;
     background: #fff;
+    color: var(--color-text);
     font-family: var(--font-mono);
     font-size: 13px;
     overflow-wrap: anywhere;
