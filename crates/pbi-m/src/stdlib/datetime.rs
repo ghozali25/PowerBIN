@@ -184,6 +184,72 @@ pub(super) fn register(b: &mut Builder) {
     );
     b.func("Time.ToText", &["time", "?options", "?culture"], to_text);
     b.func("Duration.ToText", &["duration", "?format"], to_text);
+    b.func("Duration.ToRecord", &["duration"], duration_to_record);
+    // Date.IsIn* / DateTime.IsIn*: relative to the local now (the
+    // injected clock, like DateTime.LocalNow). Weeks start Sunday.
+    for (name, unit, offset) in [
+        ("Date.IsInCurrentDay", IsInUnit::Day, 0),
+        ("Date.IsInNextDay", IsInUnit::Day, 1),
+        ("Date.IsInPreviousDay", IsInUnit::Day, -1),
+        ("Date.IsInCurrentWeek", IsInUnit::Week, 0),
+        ("Date.IsInNextWeek", IsInUnit::Week, 1),
+        ("Date.IsInPreviousWeek", IsInUnit::Week, -1),
+        ("Date.IsInCurrentMonth", IsInUnit::Month, 0),
+        ("Date.IsInNextMonth", IsInUnit::Month, 1),
+        ("Date.IsInPreviousMonth", IsInUnit::Month, -1),
+        ("Date.IsInCurrentQuarter", IsInUnit::Quarter, 0),
+        ("Date.IsInNextQuarter", IsInUnit::Quarter, 1),
+        ("Date.IsInPreviousQuarter", IsInUnit::Quarter, -1),
+        ("Date.IsInCurrentYear", IsInUnit::Year, 0),
+        ("Date.IsInNextYear", IsInUnit::Year, 1),
+        ("Date.IsInPreviousYear", IsInUnit::Year, -1),
+    ] {
+        b.func_dyn(name, &["dateTime"], move |it, a| is_in(it, a, unit, offset));
+    }
+    for (name, unit, count_param) in [
+        ("Date.IsInNextNDays", IsInUnit::Day, "days"),
+        ("Date.IsInPreviousNDays", IsInUnit::Day, "days"),
+        ("Date.IsInNextNWeeks", IsInUnit::Week, "weeks"),
+        ("Date.IsInPreviousNWeeks", IsInUnit::Week, "weeks"),
+        ("Date.IsInNextNMonths", IsInUnit::Month, "months"),
+        ("Date.IsInPreviousNMonths", IsInUnit::Month, "months"),
+        ("Date.IsInNextNQuarters", IsInUnit::Quarter, "quarters"),
+        ("Date.IsInPreviousNQuarters", IsInUnit::Quarter, "quarters"),
+        ("Date.IsInNextNYears", IsInUnit::Year, "years"),
+        ("Date.IsInPreviousNYears", IsInUnit::Year, "years"),
+    ] {
+        let next = name.contains("Next");
+        b.func_dyn(name, &["dateTime", count_param], move |it, a| {
+            is_in_n(it, a, unit, next)
+        });
+    }
+    b.func("Date.IsInYearToDate", &["dateTime"], is_in_year_to_date);
+    for (name, unit, offset) in [
+        ("DateTime.IsInCurrentSecond", IsInUnit::Second, 0),
+        ("DateTime.IsInNextSecond", IsInUnit::Second, 1),
+        ("DateTime.IsInPreviousSecond", IsInUnit::Second, -1),
+        ("DateTime.IsInCurrentMinute", IsInUnit::Minute, 0),
+        ("DateTime.IsInNextMinute", IsInUnit::Minute, 1),
+        ("DateTime.IsInPreviousMinute", IsInUnit::Minute, -1),
+        ("DateTime.IsInCurrentHour", IsInUnit::Hour, 0),
+        ("DateTime.IsInNextHour", IsInUnit::Hour, 1),
+        ("DateTime.IsInPreviousHour", IsInUnit::Hour, -1),
+    ] {
+        b.func_dyn(name, &["dateTime"], move |it, a| is_in(it, a, unit, offset));
+    }
+    for (name, unit, count_param) in [
+        ("DateTime.IsInNextNSeconds", IsInUnit::Second, "seconds"),
+        ("DateTime.IsInPreviousNSeconds", IsInUnit::Second, "seconds"),
+        ("DateTime.IsInNextNMinutes", IsInUnit::Minute, "minutes"),
+        ("DateTime.IsInPreviousNMinutes", IsInUnit::Minute, "minutes"),
+        ("DateTime.IsInNextNHours", IsInUnit::Hour, "hours"),
+        ("DateTime.IsInPreviousNHours", IsInUnit::Hour, "hours"),
+    ] {
+        let next = name.contains("Next");
+        b.func_dyn(name, &["dateTime", count_param], move |it, a| {
+            is_in_n(it, a, unit, next)
+        });
+    }
     b.consts(&[
         ("Day.Sunday", 0.0),
         ("Day.Monday", 1.0),
@@ -1140,5 +1206,145 @@ mod tests {
         assert_eq!(format_datetime(d, t, None, "dddd, MMM d"), "Tuesday, Mar 5");
         assert_eq!(format_datetime(d, t, None, "h:mm tt"), "2:07 PM");
         assert_eq!(format_datetime(d, t, None, "'Q'yy"), "Q24");
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum IsInUnit {
+    Second,
+    Minute,
+    Hour,
+    Day,
+    Week,
+    Month,
+    Quarter,
+    Year,
+}
+
+/// The value as a naive date-time (a date is its midnight), or null.
+fn naive_arg(args: &[Value]) -> Result<Option<NaiveDateTime>, MError> {
+    match parts(arg(args, 0))? {
+        None => Ok(None),
+        Some((Some(d), t)) => Ok(Some(NaiveDateTime::new(
+            d,
+            t.unwrap_or(NaiveTime::default()),
+        ))),
+        Some((None, _)) => Err(convert_error(arg(args, 0), "Date")),
+    }
+}
+
+fn local_now_naive(it: &Interp) -> NaiveDateTime {
+    it.now.with_timezone(&it.local_offset).naive_local()
+}
+
+/// Start of the unit containing `dt` (weeks start Sunday, as in
+/// Date.StartOfWeek's default), and the start `offset` units later.
+fn unit_start(dt: NaiveDateTime, unit: IsInUnit) -> NaiveDateTime {
+    let d = dt.date();
+    let midnight = |date: NaiveDate| NaiveDateTime::new(date, NaiveTime::default());
+    match unit {
+        IsInUnit::Second => dt.with_nanosecond(0).unwrap_or(dt),
+        IsInUnit::Minute => dt
+            .with_second(0)
+            .and_then(|t| t.with_nanosecond(0))
+            .unwrap_or(dt),
+        IsInUnit::Hour => dt
+            .with_minute(0)
+            .and_then(|t| t.with_second(0))
+            .and_then(|t| t.with_nanosecond(0))
+            .unwrap_or(dt),
+        IsInUnit::Day => midnight(d),
+        IsInUnit::Week => {
+            midnight(d - TimeDelta::days(i64::from(d.weekday().num_days_from_sunday())))
+        }
+        IsInUnit::Month => midnight(d.with_day(1).unwrap_or(d)),
+        IsInUnit::Quarter => {
+            let month = (d.month() - 1) / 3 * 3 + 1;
+            midnight(NaiveDate::from_ymd_opt(d.year(), month, 1).unwrap_or(d))
+        }
+        IsInUnit::Year => midnight(NaiveDate::from_ymd_opt(d.year(), 1, 1).unwrap_or(d)),
+    }
+}
+
+fn add_units(dt: NaiveDateTime, unit: IsInUnit, n: i64) -> Option<NaiveDateTime> {
+    match unit {
+        IsInUnit::Second => dt.checked_add_signed(TimeDelta::seconds(n)),
+        IsInUnit::Minute => dt.checked_add_signed(TimeDelta::minutes(n)),
+        IsInUnit::Hour => dt.checked_add_signed(TimeDelta::hours(n)),
+        IsInUnit::Day => dt.checked_add_signed(TimeDelta::days(n)),
+        IsInUnit::Week => dt.checked_add_signed(TimeDelta::weeks(n)),
+        IsInUnit::Month => {
+            if n >= 0 {
+                dt.checked_add_months(Months::new(u32::try_from(n).ok()?))
+            } else {
+                dt.checked_sub_months(Months::new(u32::try_from(-n).ok()?))
+            }
+        }
+        IsInUnit::Quarter => add_units(dt, IsInUnit::Month, n.checked_mul(3)?),
+        IsInUnit::Year => add_units(dt, IsInUnit::Month, n.checked_mul(12)?),
+    }
+}
+
+/// In the unit `offset` units from the current one: current/next/
+/// previous day, week, month, quarter, year, hour, minute, second.
+fn is_in(it: &Interp, args: &[Value], unit: IsInUnit, offset: i64) -> Result<Value, MError> {
+    let Some(value) = naive_arg(args)? else {
+        return Ok(Value::Null);
+    };
+    let start = add_units(unit_start(local_now_naive(it), unit), unit, offset);
+    let end = start.and_then(|s| add_units(s, unit, 1));
+    Ok(Value::Logical(match (start, end) {
+        (Some(start), Some(end)) => value >= start && value < end,
+        _ => false,
+    }))
+}
+
+/// In the next/previous `count` units, counting the current one:
+/// IsInNextNDays(d, 7) is today through 6 days from today (the
+/// Date.IsInNextNDays window Desktop filters with).
+fn is_in_n(it: &Interp, args: &[Value], unit: IsInUnit, next: bool) -> Result<Value, MError> {
+    let Some(value) = naive_arg(args)? else {
+        return Ok(Value::Null);
+    };
+    let count = int_arg(args, 1)?.unwrap_or(0);
+    if count <= 0 {
+        return Ok(Value::Logical(false));
+    }
+    let current = unit_start(local_now_naive(it), unit);
+    let (start, end) = if next {
+        (Some(current), add_units(current, unit, count))
+    } else {
+        (
+            add_units(current, unit, -(count - 1)),
+            add_units(current, unit, 1),
+        )
+    };
+    Ok(Value::Logical(match (start, end) {
+        (Some(start), Some(end)) => value >= start && value < end,
+        _ => false,
+    }))
+}
+
+fn is_in_year_to_date(it: &Interp, args: &[Value]) -> Result<Value, MError> {
+    let Some(value) = naive_arg(args)? else {
+        return Ok(Value::Null);
+    };
+    let now = local_now_naive(it);
+    let start = unit_start(now, IsInUnit::Year);
+    Ok(Value::Logical(value >= start && value <= now))
+}
+
+fn duration_to_record(_: &Interp, args: &[Value]) -> Result<Value, MError> {
+    match duration_arg(args)? {
+        None => Ok(Value::Null),
+        Some(d) => record_of(vec![
+            ("Days", Value::Number(d.num_days() as f64)),
+            ("Hours", Value::Number((d.num_hours() % 24) as f64)),
+            ("Minutes", Value::Number((d.num_minutes() % 60) as f64)),
+            (
+                "Seconds",
+                Value::Number((micros(d) % 60_000_000.0) / 1_000_000.0),
+            ),
+        ]),
     }
 }

@@ -70,6 +70,28 @@ pub(super) fn register(b: &mut Builder) {
     b.func("Number.Exp", &["number"], exp);
     b.func("Number.Ln", &["number"], ln);
     b.func("Number.Log10", &["number"], log10);
+    b.func("Number.Log", &["number", "?base"], log);
+    b.func("Number.Sin", &["number"], |_, a| unary(a, f64::sin));
+    b.func("Number.Cos", &["number"], |_, a| unary(a, f64::cos));
+    b.func("Number.Tan", &["number"], |_, a| unary(a, f64::tan));
+    b.func("Number.Asin", &["number"], |_, a| unary(a, f64::asin));
+    b.func("Number.Acos", &["number"], |_, a| unary(a, f64::acos));
+    b.func("Number.Atan", &["number"], |_, a| unary(a, f64::atan));
+    b.func("Number.Atan2", &["y", "x"], |_, a| binary(a, f64::atan2));
+    b.func("Number.Sinh", &["number"], |_, a| unary(a, f64::sinh));
+    b.func("Number.Cosh", &["number"], |_, a| unary(a, f64::cosh));
+    b.func("Number.Tanh", &["number"], |_, a| unary(a, f64::tanh));
+    b.func("Number.Factorial", &["number"], factorial);
+    b.func(
+        "Number.Combinations",
+        &["setSize", "combinationSize"],
+        combinations,
+    );
+    b.func(
+        "Number.Permutations",
+        &["setSize", "permutationSize"],
+        permutations,
+    );
     b.func("Number.IsNaN", &["number"], is_nan);
     b.func("Number.IsEven", &["number"], is_even);
     b.func("Number.IsOdd", &["number"], is_odd);
@@ -483,6 +505,70 @@ fn ln(_: &Interp, args: &[Value]) -> Result<Value, MError> {
 
 fn log10(_: &Interp, args: &[Value]) -> Result<Value, MError> {
     unary(args, f64::log10)
+}
+
+/// `Number.Log(number, base?)`: natural log without a base.
+fn log(_: &Interp, args: &[Value]) -> Result<Value, MError> {
+    // An omitted optional base arrives as null, like every optional
+    // parameter here; null base is the natural log.
+    match (num_arg(args, 0)?, num_arg(args, 1)?) {
+        (Some(n), Some(base)) => Ok(Value::Number(n.log(base))),
+        (Some(n), None) => Ok(Value::Number(n.ln())),
+        (None, _) => Ok(Value::Null),
+    }
+}
+
+/// Gamma(n + 1) by Lanczos, so Factorial/Combinations/Permutations
+/// also answer for the non-integer sizes M accepts.
+fn gamma(z: f64) -> f64 {
+    const C: [f64; 9] = [
+        0.999_999_999_999_809_9,
+        676.520_368_121_885_1,
+        -1_259.139_216_722_402_8,
+        771.323_428_777_653_1,
+        -176.615_029_162_140_6,
+        12.507_343_278_686_905,
+        -0.138_571_095_265_720_12,
+        9.984_369_578_019_572e-6,
+        1.505_632_735_149_311_6e-7,
+    ];
+    if z < 0.5 {
+        return std::f64::consts::PI / ((std::f64::consts::PI * z).sin() * gamma(1.0 - z));
+    }
+    let z = z - 1.0;
+    let mut x = C[0];
+    for (i, c) in C.iter().enumerate().skip(1) {
+        x += c / (z + i as f64);
+    }
+    let t = z + 7.5;
+    (2.0 * std::f64::consts::PI).sqrt() * t.powf(z + 0.5) * (-t).exp() * x
+}
+
+/// Lanczos leaves ~1e-13 relative error; snap a near-integer result
+/// (120.00000000000021) back to the integer M returns.
+fn snap_integer(n: f64) -> f64 {
+    let rounded = n.round();
+    if n.is_finite() && (n - rounded).abs() <= 1e-9 * n.abs().max(1.0) {
+        rounded
+    } else {
+        n
+    }
+}
+
+fn factorial(_: &Interp, args: &[Value]) -> Result<Value, MError> {
+    unary(args, |n| snap_integer(gamma(n + 1.0)))
+}
+
+fn combinations(_: &Interp, args: &[Value]) -> Result<Value, MError> {
+    binary(args, |n, k| {
+        snap_integer(gamma(n + 1.0) / (gamma(k + 1.0) * gamma(n - k + 1.0)))
+    })
+}
+
+fn permutations(_: &Interp, args: &[Value]) -> Result<Value, MError> {
+    binary(args, |n, k| {
+        snap_integer(gamma(n + 1.0) / gamma(n - k + 1.0))
+    })
 }
 
 fn is_nan(_: &Interp, args: &[Value]) -> Result<Value, MError> {
