@@ -103,12 +103,39 @@ fn well_catalog_covers_core_and_non_data_visuals() {
     let chart = wells_for_visual_type("clusteredColumnChart");
     assert_eq!(
         chart.iter().map(|w| w.role).collect::<Vec<_>>(),
-        vec!["Category", "Series", "Y"]
+        vec!["Category", "Series", "Y", "Tooltips"]
     );
     assert!(wells_for_visual_type("textbox").is_empty());
     assert!(wells_for_visual_type("group").is_empty());
     assert_eq!(wells_for_visual_type("card")[0].max_fields, 1);
     assert!(!wells_for_visual_type("slicer")[0].accepts_measures);
+    // Tooltips well (round 26e): chart types take tooltip measures,
+    // waterfall/funnel label the category well "Category".
+    for t in [
+        "donutChart",
+        "waterfallChart",
+        "funnel",
+        "scatterChart",
+        "gauge",
+        "kpi",
+        "map",
+        "treemap",
+    ] {
+        assert!(
+            wells_for_visual_type(t)
+                .iter()
+                .any(|w| w.role == "Tooltips" && w.accepts_measures),
+            "{t}"
+        );
+    }
+    assert_eq!(
+        wells_for_visual_type("waterfallChart")[0].display_name,
+        "Category"
+    );
+    assert_eq!(
+        wells_for_visual_type("scatterChart")[0].display_name,
+        "Details"
+    );
 }
 
 #[test]
