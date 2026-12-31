@@ -21,8 +21,8 @@ use super::context::{VisualFilters, visual_filters};
 use super::filter::{ColumnRef, Pred, coerce_value, compile_pred};
 use super::interaction::InteractionState;
 use super::plan::{
-    PlannedField, RoleKind, Shape, SortKey, ValueExpr, plan_cf_inputs, plan_fields, same_field,
-    shape_of, sort_keys, sorts_by_value_by_default, value_field,
+    PlannedField, RoleKind, Shape, SortKey, ValueExpr, has_hierarchy_category, plan_cf_inputs,
+    plan_fields, same_field, shape_of, sort_keys, sorts_by_value_by_default, value_field,
 };
 use super::{QueryEnv, QueryLimits, VisualQueryError};
 
@@ -1118,7 +1118,10 @@ impl Exec<'_> {
             .collect();
         if cat_keys.is_empty() {
             match values.first() {
-                Some(&v) if sorts_by_value_by_default(&self.visual.visual_type) => {
+                Some(&v)
+                    if sorts_by_value_by_default(&self.visual.visual_type)
+                        && !has_hierarchy_category(self.visual) =>
+                {
                     cat_keys.push(SortKey {
                         field: v,
                         descending: true,

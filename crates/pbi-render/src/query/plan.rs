@@ -630,7 +630,8 @@ pub(crate) fn sort_keys(visual: &Visual, fields: &[PlannedField]) -> (Vec<SortKe
 /// Waterfalls are not: the service shows their categories in ascending
 /// (chronological) order. Line + column combos are not either: like line
 /// charts they keep category (chronological) order, despite "column" in
-/// the type name.
+/// the type name. A hierarchy category is not either (see
+/// [`has_hierarchy_category`]): its levels keep their own order.
 pub(crate) fn sorts_by_value_by_default(visual_type: &str) -> bool {
     let t = visual_type.to_ascii_lowercase();
     if t.contains("combo") {
@@ -643,6 +644,29 @@ pub(crate) fn sorts_by_value_by_default(visual_type: &str) -> bool {
         || t.contains("funnel")
         || t.contains("treemap")
         || t.contains("ribbon")
+}
+
+/// `true` when a shown category projection is a hierarchy level (a user
+/// hierarchy or an auto date/time variation level such as Year). Power
+/// BI orders such an axis by the level itself, ascending (2023 before
+/// 2024, through the level's sort-by column for Month), never by the
+/// value descending the way a plain bar/pie category defaults — so the
+/// chart query and its summarized-data table must both skip the
+/// value-descending default for these visuals.
+pub(crate) fn has_hierarchy_category(visual: &Visual) -> bool {
+    visual.roles().into_iter().any(|role| {
+        matches!(
+            role,
+            "Category" | "Axis" | "Details" | "Group" | "Rows" | "Location" | "Play" | "TrendLine"
+        ) && {
+            let ps: Vec<&Projection> = visual.projections_for(role).collect();
+            let any_active = ps.iter().any(|p| p.active == Some(true));
+            ps.iter().any(|p| {
+                (!any_active || p.active == Some(true))
+                    && matches!(p.field, FieldExpr::HierarchyLevel { .. })
+            })
+        }
+    })
 }
 
 #[cfg(test)]

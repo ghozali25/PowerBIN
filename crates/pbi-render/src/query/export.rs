@@ -84,9 +84,13 @@ pub fn data_table_visual(visual: &Visual) -> Visual {
     // the summarized CSV listed Camping at index 2 while the dataview
     // hit region at index 2 was Hiking: the click cross-filtered the
     // wrong category, the viewer called it a failure and cleared it.
-    // Carry the visual's own default order into the table.
+    // Carry the visual's own default order into the table. A hierarchy
+    // category (auto date/time Year, …) has no value default in the
+    // chart either: it keeps level order, which the table's
+    // category-ascending default already gives.
     if table.sort.is_empty()
         && super::plan::sorts_by_value_by_default(&visual.visual_type)
+        && !super::plan::has_hierarchy_category(visual)
         && let Some(value) = visual
             .projections
             .iter()
@@ -502,6 +506,17 @@ mod tests {
         assert_eq!(data_table_visual(&visual).sort, visual.sort);
         visual.sort.clear();
         visual.visual_type = "lineChart".into();
+        assert!(data_table_visual(&visual).sort.is_empty());
+        // A hierarchy category (auto date/time Year) keeps level order:
+        // no value-descending default is carried into the table, so the
+        // CSV runs 2023, 2024 even when 2024's value is larger.
+        visual.visual_type = "clusteredColumnChart".into();
+        visual.projections[0].field = FieldExpr::HierarchyLevel {
+            entity: "Orders".into(),
+            hierarchy: "Date Hierarchy".into(),
+            level: "Year".into(),
+            variation: None,
+        };
         assert!(data_table_visual(&visual).sort.is_empty());
     }
 
