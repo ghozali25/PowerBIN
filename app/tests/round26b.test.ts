@@ -36,7 +36,7 @@ test('view matrix headers rotate diagonal small instead of truncating at 3.2px',
   for (const [w, h] of [[320, 200], [215, 140]] as const) {
     const svg = renderAnimated('matrix', chartData(sparseCsv()), { width: w, height: h, title: null })
     const headers = headerTexts(svg)
-    assert.equal(headers.length, 11, `${w}x${h} every header diagonal`)
+    assert.equal(headers.length, 12, `${w}x${h} every header diagonal (incl. Total)`)
     // Short members whole, long members keep far more than the old
     // horizontal "United Ar…" at 3.2px.
     for (const name of ['Egypt', 'Iraq', 'Jordan', 'Kuwait', 'Lebanon', 'Oman', 'Qatar'])
@@ -127,7 +127,7 @@ test('stale KPI/donut carry an Updating overlay while refetching', () => {
 test('dashboard board shows Updating and dims stale cards during a mutation', () => {
   const dv = src('../src/components/views/DashboardView.svelte')
   assert.match(dv, /let mutating = \$state\(0\)/)
-  assert.match(dv, /const boardUpdating = \$derived\(mutating > 0 \|\| busySlicer !== null\)/)
+  assert.match(dv, /const boardUpdating = \$derived\(mutating > 0 \|\| busySlicer !== null \|\| hydrating\)/)
   assert.match(dv, /mutating \+= 1/)
   assert.match(dv, /boardUpdating \? 'Updating…'/)
   assert.match(dv, /class:board-updating=\{boardUpdating\}/)
