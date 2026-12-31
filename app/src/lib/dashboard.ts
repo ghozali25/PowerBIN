@@ -504,6 +504,20 @@ export function dropdownSummary(values: readonly string[]): string {
  * zoom keep their percent; the surface scrolls to the board's right and
  * bottom edges (the board is centred only while it fits).
  */
+/**
+ * Whether the board stacks its cards (mobile). Before the surface is
+ * measured (`surfaceW` 0 on the first frame) the viewport width
+ * decides: deriving stacked from the measured width alone drew the
+ * first frame as a desktop board at scale 1 on a phone, mounted every
+ * card at desktop size, then restacked and refetched — the initial
+ * mobile cards were stale desktop cards.
+ */
+export function dashboardStacked(mobile: boolean, surfaceW: number, viewportW: number): boolean {
+  if (mobile) return true
+  const w = surfaceW > 0 ? surfaceW : viewportW
+  return w > 0 && w < 640
+}
+
 export function dashboardBoardScale(opts: {
   mode: 'fitPage' | 'fitWidth' | 'actual' | 'custom'
   percent: number
@@ -598,9 +612,41 @@ export function crossFilterIndices(values: readonly string[], options: readonly 
   const norm = (s: string) => canonicalDateLabel(s.trim()).toLowerCase()
   const sameWhole = (a: string, b: string) =>
     norm(a) === norm(b) || (selectionValuesInclude([a], b) && selectionValuesInclude([b], a))
-  const exact = options.flatMap((opt, i) => (values.some((v) => sameWhole(v, opt)) ? [i] : []))
-  if (exact.length) return exact
-  return options.flatMap((opt, i) => (selectionValuesInclude(values, opt) ? [i] : []))
+  // Per value: a whole match wins for that value, other values
+  // still match by component (a joined point beside a plain one
+  // used to lose its highlight to the plain value's exact match).
+  const picked = new Set<number>()
+  for (const value of values) {
+    const exact = options.flatMap((opt, i) => (sameWhole(value, opt) ? [i] : []))
+    const hits = exact.length
+      ? exact
+      : options.flatMap((opt, i) => (selectionValuesInclude([value], opt) ? [i] : []))
+    for (const i of hits) picked.add(i)
+  }
+  return [...picked].sort((a, b) => a - b)
+}
+
+/**
+ * Engine cross-filter values mapped onto a visual's drawn points:
+ * the data indices + labels to highlight when the local selection
+ * never learned them (cross-filter set in view mode, then Edit:
+ * the page stayed filtered with no datum lit in the editor).
+ * Points without a data index (aggregates) never highlight.
+ */
+export function crossSelectionForPoints(
+  values: readonly string[],
+  points: ReadonlyArray<{ index: number | null; label: string }>,
+): { indices: number[]; labels: string[] } {
+  const positions = crossFilterIndices(values, points.map((p) => p.label))
+  const indices: number[] = []
+  const labels: string[] = []
+  for (const pos of positions) {
+    const pt = points[pos]
+    if (!pt || pt.index === null || indices.includes(pt.index)) continue
+    indices.push(pt.index)
+    labels.push(pt.label)
+  }
+  return { indices, labels }
 }
 
 /**

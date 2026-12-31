@@ -3120,8 +3120,17 @@ export interface DocumentSaveOut {
   overwritten: FileChangeOut[]
   /** The revision saved. */
   revision: number
-  /** Whether the document has edits after the save (always `false`). */
+  /**
+   * Whether the document has edits after the save. A PBIX write-back
+   * that could not hold model edits leaves them unsaved (`true`)
+   * and says so in `warnings`; a PBIP save always writes everything.
+   */
   dirty: boolean
+  /**
+   * What the save did not write (model edits a PBIX cannot hold).
+   * Empty when everything was written.
+   */
+  warnings: string[]
 }
 
 export interface DocumentSaveParams {
@@ -3686,6 +3695,8 @@ export interface ExportVisualDataOut {
   rows: number
   /** Grand totals of the value fields (summarized mode). */
   totals: VisualTotalOut[]
+  /** Totals the visual shows (see [`TotalsVisibilityOut`]). */
+  totalsVisibility: TotalsVisibilityOut
   /** The rows were cut at the row limit (30 000). */
   truncated: boolean
   /** Filters not applied, columns left out. */
@@ -7803,6 +7814,19 @@ export interface TooltipPageOut {
   /** Visuals of the tooltip page that failed, as `visual: message`. */
   errors?: string[]
   durationMs: number
+}
+
+/**
+ * Which totals the visual's Format pane shows (all default on):
+ * matrix row/column subtotals, each also gating its grand-total
+ * row/column, and the table total row. The CSV carries no total
+ * row/column, so a renderer drawing its own totals must not
+ * resurrect one the author switched off.
+ */
+export interface TotalsVisibilityOut {
+  rowSubtotals: boolean
+  columnSubtotals: boolean
+  tableTotals: boolean
 }
 
 /** An object of the model that can be translated. */

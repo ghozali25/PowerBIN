@@ -4,6 +4,7 @@
 import type { ColumnFilter, GridColumn, RefreshReport, TableStatus } from './backend.ts'
 import { daxColumnRef } from './model.ts'
 import type { DiagnosticOut } from './ops.ts'
+import { redactLocalPathsForDisplay } from './errors.ts'
 
 export { openLoadAction, openLoadSource, type OpenLoadSummary } from './openLoad.ts'
 
@@ -77,13 +78,17 @@ export function tableState(t: TableStatus): TableState {
 
 /** Error message or skip reason. */
 export function statusMessage(s: Status): string | null {
-  return s.state === 'ok' ? null : (s.message ?? s.reason ?? null)
+  // Display text (Refresh panel, Table view, status tooltip): a
+  // refresh error must not expose the author's local source path.
+  const message = s.state === 'ok' ? null : (s.message ?? s.reason ?? null)
+  return message == null ? null : redactLocalPathsForDisplay(message)
 }
 
 /** What to do about a failed step. */
 export function statusHint(s: Status): string | null {
   if (s.state !== 'error') return null
-  return s.offline ? OFFLINE_HINT : (s.hint ?? null)
+  const hint = s.offline ? OFFLINE_HINT : (s.hint ?? null)
+  return hint == null ? null : redactLocalPathsForDisplay(hint)
 }
 
 /** The status offers "Load CSV manually…". */

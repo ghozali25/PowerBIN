@@ -661,8 +661,13 @@ export function syncPointSelection(
   if (labels?.length && sel.values?.length) {
     // A multi-field point reports joined values ("Camping, Online"):
     // match by component, or the correct highlight cleared itself.
-    const want = new Set(sel.values.flatMap((v) => v.split(', ').map((part) => part.trim())))
-    if (labels.some((l) => !want.has(l.trim()))) return {}
+    const want = new Set(sel.values.flatMap((v) => v.split(', ').map((part) => part.trim().toLowerCase())))
+    // A shrunk multi-select (fidelity Ctrl-remove, undo) keeps the
+    // datums still selected lit; clearing all of them left the
+    // remaining selection filtered with no highlight. A selection
+    // that moved to a different datum keeps none.
+    const kept = local[source].filter((_, i) => labels[i] !== undefined && want.has(labels[i].trim().toLowerCase()))
+    return kept.length ? { [source]: kept } : {}
   }
   return { [source]: local[source] }
 }

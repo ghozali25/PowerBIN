@@ -148,3 +148,16 @@ export function hasMeasureValues(measures: readonly { formatted?: string | null;
 export function anyDataLoaded(statuses: readonly { loaded: boolean; rows: number }[]): boolean {
   return statuses.some((s) => s.loaded || s.rows > 0)
 }
+
+/**
+ * Whether one table evidently has data: its status says loaded, its
+ * status counts rows, or the grid already shows rows. The Table view
+ * banner checked `loaded` alone and claimed "No data loaded yet" over
+ * a grid full of rows whenever the flag lagged the materialised data.
+ */
+export function tableDataLoaded(
+  status: { loaded: boolean; rows: number } | null,
+  gridRows: number,
+): boolean {
+  return gridRows > 0 || (status != null && (status.loaded || status.rows > 0))
+}
