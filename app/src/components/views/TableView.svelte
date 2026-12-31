@@ -19,6 +19,7 @@
   import * as backend from '../../lib/backend'
   import type { Cell, Sort, TableDto, TableStatus } from '../../lib/backend'
   import { csvFallback, quoteIdent, statusHint, statusMessage } from '../../lib/data'
+  import { tableDataLoaded } from '../../lib/format'
   import { nameTooltip, type SelectedId } from '../../lib/model'
   import * as modeling from '../../lib/modeling'
   import type { EditOperation } from '../../lib/ops'
@@ -198,7 +199,7 @@
       table,
       sort,
       filter: appliedFilter,
-      loaded: status?.loaded ?? info.totalRows > 0,
+      loaded: tableDataLoaded(status, info.totalRows),
       canEdit,
       canRefresh,
       refreshing,
@@ -431,14 +432,14 @@
           <strong>{lastStatus.state === 'error' ? 'Refresh failed' : 'Not refreshed'}:</strong>
           {statusMessage(lastStatus)}
           {#if statusHint(lastStatus)}<span class="hint">{statusHint(lastStatus)}</span>{/if}
-          {#if status?.loaded}<span class="hint">Showing the data loaded earlier.</span>{/if}
+          {#if tableDataLoaded(status, info.totalRows)}<span class="hint">Showing the data loaded earlier.</span>{/if}
         </span>
         {#if csvFallback(lastStatus) && table}
           {@const name = table.name}
           <button class="tool" onclick={() => onloadcsv(name, statusMessage(lastStatus))} disabled={refreshing}><Icon name="csv" size={14} /> Load CSV manually…</button>
         {/if}
       </div>
-    {:else if status && !status.loaded}
+    {:else if status && !tableDataLoaded(status, info.totalRows)}
       <p class="banner">
         <Icon name="info" size={14} />
         <span>No data loaded yet. Use <strong>Refresh</strong> to run the table's queries{status.canLoadCsv ? ', or load a CSV' : ''}.</span>

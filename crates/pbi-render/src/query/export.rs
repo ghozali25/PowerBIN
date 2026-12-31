@@ -115,6 +115,45 @@ pub struct VisualTotal {
     pub value: Option<f64>,
 }
 
+/// Which totals the visual's Format pane shows: matrix row/column
+/// subtotals (`subTotals.rowSubtotals` / `columnSubtotals`, each
+/// also gating its grand-total row/column) and the table total row
+/// (`total.totals`). All default on, as in Power BI. The summarized
+/// rows carry no total row/column, so a renderer drawing its own
+/// totals (the Animated matrix/table) needs these flags or it
+/// resurrects a Total the author switched off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TotalsVisibility {
+    pub row_subtotals: bool,
+    pub column_subtotals: bool,
+    pub table_totals: bool,
+}
+
+impl Default for TotalsVisibility {
+    fn default() -> Self {
+        Self {
+            row_subtotals: true,
+            column_subtotals: true,
+            table_totals: true,
+        }
+    }
+}
+
+impl TotalsVisibility {
+    /// The flags of `visual`'s formatting objects (absent = on).
+    pub fn of(visual: &Visual) -> Self {
+        let on = |object: &str, prop: &str| {
+            pbi_pbir::objects::bool_property(&visual.objects, object, prop) != Some(false)
+        };
+        Self {
+            row_subtotals: on("subTotals", "rowSubtotals"),
+            column_subtotals: on("subTotals", "columnSubtotals"),
+            table_totals: on("total", "totals"),
+        }
+    }
+}
+
 /// A visual's data as rows.
 #[derive(Debug, Clone, PartialEq, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -126,6 +165,8 @@ pub struct VisualTable {
     /// Grand totals of the value fields (empty when the visual has
     /// no grouping to drop, or the totals query failed).
     pub totals: Vec<VisualTotal>,
+    /// Totals the visual shows (see [`TotalsVisibility`]).
+    pub totals_visibility: TotalsVisibility,
     /// Rows were cut at the query limits.
     pub truncated: bool,
     /// Filters not applied, columns dropped.
@@ -170,6 +211,9 @@ impl QueryEnv {
         let dv = self.query_visual(report, page, &table, state, limits)?;
         let mut out = VisualTable {
             truncated: dv.truncated,
+            // Read off the source visual: `data_table_visual` nulls
+            // the objects, so the table query cannot carry them.
+            totals_visibility: TotalsVisibility::of(source),
             ..VisualTable::default()
         };
         // `query_visual` may report the same field-parameter problem again.
@@ -287,6 +331,7 @@ impl QueryEnv {
         })?;
         let mut out = VisualTable {
             warnings: warnings.into_iter().map(|w| w.message).collect(),
+            totals_visibility: TotalsVisibility::of(visual),
             ..VisualTable::default()
         };
         // (header, DAX, format string, related)
@@ -518,6 +563,31 @@ mod tests {
             variation: None,
         };
         assert!(data_table_visual(&visual).sort.is_empty());
+    }
+
+    #[test]
+    fn totals_visibility_reads_format_objects_default_on() {
+        let lit = |v: &str| serde_json::json!({"expr": {"Literal": {"Value": v}}});
+        let mut visual = Visual {
+            visual_type: "pivotTable".into(),
+            ..Visual::default()
+        };
+        assert_eq!(TotalsVisibility::of(&visual), TotalsVisibility::default());
+        visual.objects = serde_json::json!({
+            "subTotals": [{"properties": {
+                "rowSubtotals": lit("false"),
+                "columnSubtotals": lit("true"),
+            }}],
+            "total": [{"properties": {"totals": lit("false")}}],
+        });
+        assert_eq!(
+            TotalsVisibility::of(&visual),
+            TotalsVisibility {
+                row_subtotals: false,
+                column_subtotals: true,
+                table_totals: false,
+            }
+        );
     }
 
     #[test]

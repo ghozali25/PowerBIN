@@ -194,7 +194,8 @@ pub use drillthrough::{
     cross_report_targets, drill_through, drillthrough_page, drillthrough_targets,
 };
 pub use export::{
-    DATA_TABLE_SUFFIX, VisualTable, VisualTotal, data_table_name, data_table_visual, source_name,
+    DATA_TABLE_SUFFIX, TotalsVisibility, VisualTable, VisualTotal, data_table_name,
+    data_table_visual, source_name,
 };
 pub use filter::{
     ColumnRef, FilterBuilder, FilterPlan, coerce_literal, coerce_value, parse_datetime,

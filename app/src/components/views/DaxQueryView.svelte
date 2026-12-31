@@ -41,7 +41,9 @@
   }: {
     tabs: DaxTab[]
     active: number
-    hasData: boolean
+    /** Some table has data; `null` while the first status answer or a
+     * refresh is still in flight (never claim "No data loaded" then). */
+    hasData: boolean | null
     /** Allocates a query tab number. */
     nextId: () => number
   } = $props()
@@ -64,7 +66,7 @@
   /** The shown result/error no longer matches the editor text (or the data). */
   const stale = $derived(
     !!tab && (tab.result != null || tab.error != null) &&
-      (tab.ranText !== tab.text || (tab.ranWithoutData && hasData)),
+      (tab.ranText !== tab.text || (tab.ranWithoutData && hasData === true)),
   )
 
   function update(id: number, patch: Partial<DaxTab>) {
@@ -86,7 +88,7 @@
         ? t.text.slice(editor.selectionStart, editor.selectionEnd)
         : ''
     const query = selection.trim() ? selection : t.text
-    const withoutData = !hasData
+    const withoutData = hasData === false
     update(t.id, { running: true, cancelled: false, error: null })
     const outcome = await backend.runDaxQuery(query)
     if (outcome.ok)
@@ -260,6 +262,7 @@
     {/if}
     <span class="hint">
       {#if tab?.running}<span class="spinner" aria-hidden="true"></span> Running…
+      {:else if hasData === null}Loading data…
       {:else if !hasData}No data loaded: Refresh first, or queries return empty / blank results.
       {:else}Read-only: queries never change the model.{/if}
     </span>

@@ -17,6 +17,18 @@ export interface FormatCoverage {
 /** The key of a visual for [`FormatCoverage.key`]. */
 export const coverageKey = (page: string, visual: string): string => `${page}|${visual}`
 
+/**
+ * A value loaded for one visual, shown only while that visual is the
+ * selected one: the Format pane kept the previous visual's catalog and
+ * read-only cards on screen while the new visual's loaded, so a slicer
+ * briefly wore the matrix's section labels (and its editors could be
+ * clicked against the wrong visual). `null` while loading: the pane
+ * shows its loading hint instead of the stale labels.
+ */
+export function valueForKey<T>(entry: { key: string; value: T } | null, key: string | null): T | null {
+  return entry && key != null && entry.key === key ? entry.value : null
+}
+
 /** What the catalog of a supported visual covers (`null` for a type without a catalog). */
 export function coverageOf(key: string, catalog: FormatCatalogOut): FormatCoverage | null {
   if (!catalog.supported) return null

@@ -6274,8 +6274,14 @@ pub struct DocumentSaveOut {
     pub overwritten: Vec<FileChangeOut>,
     /// The revision saved.
     pub revision: u64,
-    /// Whether the document has edits after the save (always `false`).
+    /// Whether the document has edits after the save. A PBIX write-back
+    /// that could not hold model edits leaves them unsaved (`true`)
+    /// and says so in `warnings`; a PBIP save always writes everything.
     pub dirty: bool,
+    /// What the save did not write (model edits a PBIX cannot hold).
+    /// Empty when everything was written.
+    #[serde(default)]
+    pub warnings: Vec<String>,
 }
 
 impl Command for DocumentSave {
@@ -6350,6 +6356,7 @@ impl Command for DocumentSave {
                 .collect(),
             revision: report.revision,
             dirty,
+            warnings: Vec::new(),
         })
     }
 }

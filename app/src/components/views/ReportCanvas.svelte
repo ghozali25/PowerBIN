@@ -6,7 +6,7 @@
   import * as backend from '../../lib/backend'
   import type { CanvasAction, FilterSpec, PageDto, RenderedPage, ReportDto, TooltipLine, TooltipPage, VisualDto } from '../../lib/backend'
   import type { CanvasInteractionOut } from '../../lib/ops'
-  import { canReopenDropdown, contains, dataPointHitAt, dropdownIntentAfterClick, dropdownsToReopen, editorClickAction, parseHit, sanitizeSvg, scrollableAt, shouldReopenDropdown, wheelPixels, type Hit } from '../../lib/canvas'
+  import { canReopenDropdown, contains, dataPointHitAt, dropdownIntentAfterClick, dropdownToggleHit, dropdownsToReopen, editorClickAction, parseHit, sanitizeSvg, scrollableAt, shouldReopenDropdown, wheelPixels, type Hit } from '../../lib/canvas'
   import { DRILL_COMMANDS, canDrill, drillMenu, drillthroughMenu } from '../../lib/drillthrough'
   import type { DrillActionParam } from '../../lib/ops'
   import type { IconName } from '../../lib/icons'
@@ -701,27 +701,39 @@
     if (Date.now() < suppressClickUntil) return
     if (!rendered || wireframe) return
     const point = toPage(event)
-    const hit = hitOf(event)
+    const rawHit = hitOf(event)
     // The slicer dropdown button/item wins over the search box rect that
     // overlaps its header: the first click opens the dropdown instead
     // of only focusing search.
-    const search = hit?.kind === 'button' || hit?.kind === 'slicerItem'
+    const search = rawHit?.kind === 'button' || rawHit?.kind === 'slicerItem'
       ? undefined
       : rendered.interactions.find((i) => contains(i.search, point.x, point.y))
     if (search && !readOnly) {
       void openSearch(search)
       return
     }
-    if (!hit && inOverlay(event)) {
+    if (!rawHit && inOverlay(event)) {
       if (rendered.interactions.some((i) => i.dropdownOpen)) void closeDropdowns()
       return
     }
     // Donut centre/legend and other animated-only areas carry no
     // fidelity hit target: fall back to the topmost visual rectangle
     // under the pointer so the click still selects the visual.
-    const fallbackVisual = !hit
-      ? [...rendered.visuals].reverse().find((v) => v.rect && !v.hidden && contains(v.rect, point.x, point.y))?.name ?? null
-      : null
+    const containing = !rawHit
+      ? rendered.visuals.filter((v) => v.rect && !v.hidden && contains(v.rect, point.x, point.y))
+      : []
+    const fallbackVisual = containing.length ? containing[containing.length - 1].name : null
+    // A dropdown slicer's header/background (or its rect with no hit
+    // target) is its dropdown trigger: the first click selects AND
+    // opens, a second toggles closed. The fallback form only counts
+    // when no other visual shares the point, so an overlapping chart
+    // area never opens a slicer hiding under it.
+    const rawEffective = rawHit ?? (fallbackVisual ? { id: '', visual: fallbackVisual, kind: 'visual' as const } : null)
+    const toggleHit =
+      rawHit || containing.length === 1
+        ? dropdownToggleHit(rawEffective, rendered.interactions.find((i) => i.visual === rawEffective?.visual)?.slicerMode)
+        : null
+    const hit = toggleHit ?? rawHit
     tip = null
     if (hit?.kind === 'dataPoint' && (event.target as Element).closest('.pbi-expander')) {
       void toggleRow(hit.id)
@@ -733,7 +745,7 @@
     // so the advertised Arrow-key move / Alt+arrow resize / Delete work
     // right after the click (before, focus stayed on <body> and the keys
     // did nothing until the user Tabbed to the visual).
-    const focusName = hit && (hit.kind === 'visual' || hit.kind === 'dataPoint' || hit.kind === 'legend') ? hit.visual : fallbackVisual
+    const focusName = rawHit && (rawHit.kind === 'visual' || rawHit.kind === 'dataPoint' || rawHit.kind === 'legend') ? rawHit.visual : fallbackVisual
     if (canEdit && focusName) {
       pageEl?.querySelector<HTMLElement>(`.focus-target[data-visual-name="${CSS.escape(focusName)}"]`)?.focus({ preventScroll: true })
     }
@@ -1412,6 +1424,21 @@
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault()
       onselectvisual(v.id)
+      // A dropdown slicer toggles like its button (the click path's
+      // header/background rule); other visuals only select.
+      const toggle = dropdownToggleHit(
+        { id: '', visual: v.name, kind: 'visual' },
+        rendered?.interactions.find((i) => i.visual === v.name)?.slicerMode,
+      )
+      if (toggle && rendered) {
+        dropdownIntent = dropdownIntentAfterClick(
+          dropdownIntent,
+          toggle,
+          new Set(rendered.interactions.filter((i) => i.dropdownOpen).map((i) => i.visual)),
+        )
+        reopenFailures.clear()
+        void click(toggle.id, { ctrl: false, shift: false })
+      }
       return
     }
     if (!canEdit || locked) return
@@ -1468,7 +1495,20 @@
   const label = (v: VisualDto) => v.title ?? v.fields[0]?.displayName ?? visualKind(v.visualType).label
 </script>
 
-<svelte:window {onkeydown} onpointerdown={(e) => {
+<svelte:window {onkeydown} onclick={(e) => {
+  // The gray surround outside the page is empty canvas too: the
+  // page's own onclick never fires there, so a cross-filter could
+  // only be cleared by Esc or an empty spot inside the page.
+  if (Date.now() < suppressClickUntil) return
+  const t = e.target as Element | null
+  if (!rendered || !t?.closest?.('.surround') || t.closest('.page')) return
+  if (!rendered.selections.some((x) => x.kind === 'crossFilter')) return
+  animatedSelected = {}
+  animatedSelectedLabels = {}
+  const { id: reportId } = report
+  const { id: pageId } = page
+  void enqueueCanvas(async () => accept(await run(() => backend.clearSelections(reportId, pageId, null))))
+}} onpointerdown={(e) => {
   if (dropdownIntent.size === 0 && !rendered?.interactions.some((i) => i.dropdownOpen)) return
   if (pageEl && e.target instanceof Node && pageEl.contains(e.target)) return
   void closeDropdowns()
@@ -1558,6 +1598,14 @@
               onlegendclick={(series, mods, label) => void animatedLegendClick(info.name, series, mods ?? { ctrl: false, shift: false }, label)}
               {defaultFidelity}
               selectedPoints={animatedSelected[info.name] ?? null}
+              crossValues={crossFilterFromSelections(rendered?.selections ?? [])?.visual === info.name
+                ? crossFilterFromSelections(rendered?.selections ?? [])?.values ?? null
+                : null}
+              onselectionrestore={(indices, labels) => {
+                if (animatedSelected[info.name]?.length) return
+                animatedSelected = { [info.name]: indices }
+                animatedSelectedLabels = { [info.name]: labels }
+              }}
               sortChanged={info.sortChanged ?? false}
             />
             {/key}

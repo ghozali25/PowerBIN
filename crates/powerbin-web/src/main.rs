@@ -534,6 +534,14 @@ fn published_pbix(state: &AppState, slug: &str) -> Option<Dashboard> {
     })
 }
 
+/// What a PBIX write-back could not hold, as the user reads it. The
+/// report edits were written; the model edits were not, and only Save
+/// as project (a PBIP folder, without the imported data) keeps them.
+const MODEL_EDITS_NOT_IN_PBIX: &str = "Report edits were saved into the PBIX file, but model \
+    edits (new tables, measures or Power Query changes) cannot be stored in a PBIX file: its \
+    embedded data model is read-only here. Use Save as project to keep the model edits in a \
+    PBIP project (the imported data is not carried over); reloading this page loses them.";
+
 /// `doc.save` of a PBIX on this server: writes the report edits back
 /// into the `.pbix` itself ([`pbi_core::pbix_bytes`] keeps the embedded
 /// `DataModel` byte for byte and verifies the result reopens),
@@ -541,8 +549,12 @@ fn published_pbix(state: &AppState, slug: &str) -> Option<Dashboard> {
 /// their data. Covers a published dashboard (`slug`, Edit mode) and an
 /// unpublished upload/draft (`None`) whose file lives in the data dir.
 /// `None` when this is not that case (the registry command then runs as
-/// usual). Model edits cannot be written into a PBIX's embedded model,
-/// so they are refused with the file untouched — never silently
+/// usual). Model edits cannot be written into a PBIX's embedded model:
+/// the report edits are still written (persisting as much as the format
+/// holds — refusing the whole save lost an added page together with the
+/// Enter-data table and measure that could not be stored), the document
+/// stays dirty, and the result carries a `warnings` entry naming what
+/// was not written and the remedy (Save as project) — never silently
 /// dropped, and never "saved" by converting to a data-less PBIP.
 /// Refusals are written for the user: no internal command names, server
 /// paths or storage names.
@@ -594,21 +606,17 @@ fn save_pbix_in_place(
         }
     };
     let refuse = |message: &str| Some(op_error_json(&OpError::unsupported(message)));
-    if session.saved_document().model != session.document().model {
-        return refuse(
-            "auto-save cannot write model edits into a PBIX: its embedded data model is \
-             read-only here, so the file was not changed. Undo the model edit to \
-             keep auto-saving report edits, or use Save as project to keep the model edit \
-             (a project does not carry the imported data)",
-        );
-    }
+    // Model edits have nowhere to go in a PBIX (its embedded DataModel
+    // is carried over untouched): write the report edits without them
+    // and report the rest as a warning, below.
+    let model_edits_unwritten = session.saved_document().model != session.document().model;
     if session.document().reports.len() != 1 {
         return refuse(
             "auto-save cannot write a document with more than one report back into a PBIX; \
              the file was not changed",
         );
     }
-    let edited = match session.edited_opened() {
+    let edited = match session.edited_opened_keeping_saved_model() {
         Ok(edited) => edited,
         // The core error names layout internals; the user gets the
         // remedy, not the plumbing.
@@ -648,7 +656,9 @@ fn save_pbix_in_place(
         let _ = std::fs::remove_file(&tmp);
         return refuse("auto-save could not write the file; it was not changed");
     }
-    session.mark_document_saved();
+    if !model_edits_unwritten {
+        session.mark_document_saved();
+    }
     if let Some(slug) = slug {
         {
             let mut list = lock(&state.dashboards);
@@ -664,7 +674,12 @@ fn save_pbix_in_place(
         "deleted": [],
         "overwritten": [],
         "revision": session.document_revision(),
-        "dirty": false,
+        "dirty": model_edits_unwritten,
+        "warnings": if model_edits_unwritten {
+            vec![MODEL_EDITS_NOT_IN_PBIX]
+        } else {
+            Vec::new()
+        },
     })))
 }
 
@@ -1346,12 +1361,12 @@ fn flush_unsaved_pbix_at(state: &AppState, slug: Option<&str>, path: &Path) -> R
             if !session.is_pbix() || !session.is_document_dirty() {
                 return Ok(());
             }
-            if session.saved_document().model != session.document().model {
-                return Err(
-                "export would not include the unsaved model/Power Query edits: a PBIX cannot                  hold them. Use Save as project to keep those edits, or undo them and export again"
-                    .to_owned(),
-            );
-            }
+            // Flush the report edits into the file first (they persist
+            // even when the export itself is then refused): a download
+            // that silently omitted the model edits would look like a
+            // complete copy, so with model edits unwritten the export
+            // is refused with the remedy instead.
+            let model_edits_unwritten = session.saved_document().model != session.document().model;
             return match save_pbix_in_place(
                 state,
                 slug.as_deref(),
@@ -1359,7 +1374,17 @@ fn flush_unsaved_pbix_at(state: &AppState, slug: Option<&str>, path: &Path) -> R
                 &json!({"docId": entry.id()}),
             ) {
                 Some(result) if result.get("status").and_then(Value::as_str) == Some("ok") => {
-                    Ok(())
+                    if model_edits_unwritten {
+                        Err(
+                            "export would not include the unsaved model/Power Query edits: \
+                             a PBIX cannot hold them (the report edits were saved into \
+                             the file). Use Save as project to keep those edits, or undo \
+                             them and export again"
+                                .to_owned(),
+                        )
+                    } else {
+                        Ok(())
+                    }
                 }
                 Some(result) => Err(result
                     .pointer("/error/message")
@@ -1368,6 +1393,38 @@ fn flush_unsaved_pbix_at(state: &AppState, slug: Option<&str>, path: &Path) -> R
                     .to_owned()),
                 None => Err("the unsaved edits could not be written into the PBIX".to_owned()),
             };
+        }
+    }
+    Ok(())
+}
+
+/// Flush unsaved edits of the open PBIP project at `path` into the
+/// project folder before it is zipped for download: the zip used to
+/// carry whatever auto-save last wrote, so an edit inside the debounce
+/// (or after a failed auto-save) was silently missing from the export.
+async fn flush_unsaved_pbip(state: &AppState, path: &Path) -> Result<(), String> {
+    let workspaces: Vec<Arc<Workspace>> = lock(&state.workspaces).values().cloned().collect();
+    let target = path.canonicalize().ok();
+    for workspace in &workspaces {
+        for entry in workspace.documents() {
+            let same_file = entry
+                .path()
+                .canonicalize()
+                .ok()
+                .zip(target.clone())
+                .is_some_and(|(a, b)| a == b);
+            if !same_file {
+                continue;
+            }
+            let session = entry.session();
+            if !session.is_document_dirty() {
+                return Ok(());
+            }
+            return session.save(true).await.map(|_| ()).map_err(|_| {
+                "the unsaved edits could not be written into the project, so the export \
+                 would be missing them; save the document and export again"
+                    .to_owned()
+            });
         }
     }
     Ok(())
@@ -1455,8 +1512,6 @@ async fn export_dashboard(
     State(state): State<Arc<AppState>>,
     UrlPath(slug): UrlPath<String>,
 ) -> Response {
-    // No publish/delete may swap the file mid-read (see `publish_lock`).
-    let _publish_guard = lock(&state.publish_lock);
     let Some(d) = state.dashboard_for(&slug) else {
         return (
             StatusCode::NOT_FOUND,
@@ -1466,6 +1521,32 @@ async fn export_dashboard(
     };
     let slug = d.slug.clone();
     let path = PathBuf::from(&d.path);
+    // The PBIP flush awaits, so it runs before the publish lock is
+    // taken (a std MutexGuard held across the await is not Send); the
+    // dashboard is re-checked under the lock below.
+    if path
+        .extension()
+        .is_some_and(|x| x.eq_ignore_ascii_case("pbip"))
+        && let Err(message) = flush_unsaved_pbip(&state, &path).await
+    {
+        return (
+            StatusCode::CONFLICT,
+            Json(app_error("unsupported", message)),
+        )
+            .into_response();
+    }
+    // No publish/delete may swap the file mid-read (see `publish_lock`).
+    let _publish_guard = lock(&state.publish_lock);
+    let Some(d) = state.dashboard_for(&slug).filter(|now| now.path == d.path) else {
+        return (
+            StatusCode::CONFLICT,
+            Json(app_error(
+                "conflict",
+                "the dashboard changed while its edits were being saved; export again",
+            )),
+        )
+            .into_response();
+    };
     if path
         .extension()
         .is_some_and(|x| x.eq_ignore_ascii_case("pbix"))
@@ -2751,5 +2832,125 @@ mod tests {
         ] {
             assert!(!spreadsheet_host_allowed(no), "{no}");
         }
+    }
+
+    /// A PBIX with a model edit (new measure) and a report edit (added
+    /// page): the write-back persists the page, stays dirty, and warns
+    /// that only Save as project keeps the measure — it used to refuse
+    /// the whole save, so a reload lost the page with the measure.
+    #[test]
+    fn pbix_save_persists_report_edits_and_warns_about_model_edits() {
+        let sample = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../reference/samples/microsoft/Regional Sales Sample.pbix");
+        if !sample.exists() {
+            println!("SKIP: {} missing", sample.display());
+            return;
+        }
+        let dir =
+            std::env::temp_dir().join(format!("powerbin-web-partial-save-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("sample.pbix");
+        std::fs::copy(&sample, &path).unwrap();
+        let state = AppState {
+            config: Config {
+                bind: "127.0.0.1:0".into(),
+                data_dir: dir.clone(),
+                static_dir: dir.clone(),
+                sample_dir: None,
+                max_upload_bytes: 1024 * 1024,
+            },
+            registry: Registry::default_catalog(),
+            policy: PathPolicy::restricted([dir.clone()], [dir.clone()]).unwrap(),
+            blob_map: None,
+            workspaces: Mutex::new(HashMap::new()),
+            requests: Mutex::new(HashMap::new()),
+            dashboards: Mutex::new(Vec::new()),
+            publish_lock: Mutex::new(()),
+            registry_lock: Mutex::new(()),
+        };
+        let workspace = state.workspace_for(None).unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let doc_id = runtime.block_on(async {
+            let ctx = Ctx::new(CallerKind::App);
+            let opened = state
+                .registry
+                .execute(
+                    &workspace,
+                    "doc.open",
+                    json!({"path": path.to_string_lossy(), "autoRefresh": false}),
+                    &ctx,
+                )
+                .await
+                .unwrap();
+            let doc_id = opened["docId"].as_str().unwrap().to_owned();
+            let table = workspace
+                .find(&doc_id)
+                .unwrap()
+                .session()
+                .document()
+                .model
+                .as_ref()
+                .unwrap()
+                .tables[0]
+                .name
+                .clone();
+            state
+                .registry
+                .execute(
+                    &workspace,
+                    "model.measure.create",
+                    json!({"docId": doc_id, "table": table, "name": "YoY Test", "expression": "1"}),
+                    &ctx,
+                )
+                .await
+                .unwrap();
+            state
+                .registry
+                .execute(
+                    &workspace,
+                    "report.page.add",
+                    json!({"docId": doc_id, "displayName": "YoY Page"}),
+                    &ctx,
+                )
+                .await
+                .unwrap();
+            doc_id
+        });
+        let result = save_pbix_in_place(&state, None, &workspace, &json!({"docId": doc_id}))
+            .expect("the PBIX save is intercepted");
+        assert_eq!(result["status"], "ok", "{result}");
+        assert_eq!(result["data"]["dirty"], true, "{result}");
+        let warnings = result["data"]["warnings"].as_array().unwrap();
+        assert_eq!(warnings.len(), 1, "{result}");
+        assert!(
+            warnings[0].as_str().unwrap().contains("Save as project"),
+            "{result}"
+        );
+        // The file on disk has the added page and the original model.
+        let reopened = pbi_core::open_path(&path, &pbi_core::OpenOptions::default()).unwrap();
+        assert!(
+            reopened.document.reports[0]
+                .pages
+                .iter()
+                .any(|p| p.display_name == "YoY Page"),
+            "the added page persisted in the PBIX"
+        );
+        assert!(
+            !reopened
+                .document
+                .model
+                .as_ref()
+                .unwrap()
+                .tables
+                .iter()
+                .flat_map(|t| &t.measures)
+                .any(|m| m.name == "YoY Test"),
+            "the measure is not claimed to be in the PBIX"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

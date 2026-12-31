@@ -1838,3 +1838,209 @@ fn pbix_write_back_keeps_the_embedded_data_model() {
     };
     assert_eq!(fields(converted), fields(&visual));
 }
+
+/// The sample PBIX of the write-back tests, or `None` (skip) when the
+/// reference samples are not present.
+fn sample_pbix() -> Option<PathBuf> {
+    let path = std::env::var_os("DASHCRAFT_REFERENCE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../reference"))
+        .join("samples/microsoft/Regional Sales Sample.pbix");
+    if path.exists() {
+        Some(path)
+    } else {
+        println!("SKIP: {} missing", path.display());
+        None
+    }
+}
+
+/// An added page (with a visual on it) and a deleted page on a
+/// legacy-layout PBIX write back into the `.pbix` and reopen: a page
+/// rename persisted, but a whole new page used to be refused by the
+/// legacy sync, so auto-save failed and a reload lost the page.
+#[test]
+fn added_and_deleted_pages_write_back_into_a_pbix() {
+    let Some(path) = sample_pbix() else { return };
+    let original = std::fs::read(&path).unwrap();
+    let opened = open(&path);
+    let data_model = opened.container.read("DataModel").unwrap();
+    let report = &opened.document.reports[0];
+    assert!(report.pages.len() > 1, "the sample has several pages");
+    let field = report
+        .pages
+        .iter()
+        .flat_map(|p| &p.visuals)
+        .flat_map(|v| &v.projections)
+        .find_map(|p| match &p.field {
+            FieldExpr::Column { .. } => Some(p.field.clone()),
+            _ => None,
+        })
+        .expect("a column projection to chart");
+    let deleted_name = report.pages.last().unwrap().name.clone();
+    let deleted_id = report.pages.last().unwrap().id;
+
+    let mut edited = opened.document.clone();
+    let report_id = edited.reports[0].id;
+    AddPage {
+        report: report_id,
+        page: Page {
+            name: "addedpage01".into(),
+            display_name: "YoY".into(),
+            ..Page::default()
+        },
+        index: None,
+    }
+    .apply(&mut edited)
+    .unwrap();
+    let added_page_id = edited.reports[0]
+        .pages
+        .iter()
+        .find(|p| p.name == "addedpage01")
+        .unwrap()
+        .id;
+    AddVisual {
+        page: added_page_id,
+        visual: Visual {
+            name: "addedvisual01".into(),
+            visual_type: "clusteredColumnChart".into(),
+            position: Position {
+                x: 40.0,
+                y: 50.0,
+                z: 1.0,
+                width: 480.0,
+                height: 320.0,
+                ..Position::default()
+            },
+            ..Visual::default()
+        },
+        index: None,
+    }
+    .apply(&mut edited)
+    .unwrap();
+    let added_visual_id = edited.reports[0]
+        .pages
+        .iter()
+        .find(|p| p.name == "addedpage01")
+        .unwrap()
+        .visual("addedvisual01")
+        .unwrap()
+        .id;
+    AddVisualField {
+        visual: added_visual_id,
+        role: "Category".into(),
+        field,
+        index: None,
+    }
+    .apply(&mut edited)
+    .unwrap();
+    DeletePage { page: deleted_id }.apply(&mut edited).unwrap();
+
+    let synced = edited_document(&opened, &edited).unwrap();
+    let bytes = pbix_bytes(&synced, &original).unwrap();
+    let reopened = open_bytes("sample.pbix", bytes, &OpenOptions::default()).unwrap();
+    assert_eq!(reopened.container.read("DataModel").unwrap(), data_model);
+    let pages = &reopened.document.reports[0].pages;
+    assert_eq!(pages.len(), edited.reports[0].pages.len());
+    assert!(
+        !pages.iter().any(|p| p.name == deleted_name),
+        "the deleted page stays deleted"
+    );
+    let added = pages
+        .iter()
+        .find(|p| p.name == "addedpage01")
+        .expect("the added page reopens from the PBIX");
+    assert_eq!(added.display_name, "YoY");
+    let visual = added
+        .visual("addedvisual01")
+        .expect("the visual on the added page reopens");
+    assert_eq!(visual.visual_type, "clusteredColumnChart");
+    assert_eq!(visual.projections.len(), 1);
+    assert_eq!(visual.position.x, 40.0);
+    assert_eq!(visual.position.width, 480.0);
+}
+
+/// Save as project from a PBIX keeps what the PBIX cannot: an
+/// Enter-data table (rows in its M partition), a new measure and an
+/// added page all reopen from the written PBIP project.
+#[test]
+fn save_as_project_from_a_pbix_keeps_enter_data_measure_and_added_page() {
+    let Some(path) = sample_pbix() else { return };
+    let opened = open(&path);
+    let mut edited = opened.document.clone();
+    let enter_data = pbi_core::enter_data::EnterData {
+        columns: vec![
+            pbi_core::enter_data::EnterDataColumn {
+                name: "Year".into(),
+                data_type: pbi_core::enter_data::EnterDataType::WholeNumber,
+            },
+            pbi_core::enter_data::EnterDataColumn {
+                name: "Target".into(),
+                data_type: pbi_core::enter_data::EnterDataType::WholeNumber,
+            },
+        ],
+        rows: vec![
+            vec![Some("2025".into()), Some("100".into())],
+            vec![Some("2026".into()), Some("120".into())],
+        ],
+    };
+    let table = enter_data
+        .table("Targets Entered", "Targets Entered".into(), || None)
+        .unwrap();
+    let model = edited.model.as_mut().unwrap();
+    model.tables.push(table);
+    let host = model
+        .tables
+        .iter_mut()
+        .find(|t| t.name == "Targets Entered")
+        .unwrap();
+    host.measures.push(pbi_model::Measure {
+        name: "Target YoY".into(),
+        expression: "DIVIDE(SUM('Targets Entered'[Target]), 100)".into(),
+        ..pbi_model::Measure::default()
+    });
+    let report_id = edited.reports[0].id;
+    AddPage {
+        report: report_id,
+        page: Page {
+            name: "addedpage02".into(),
+            display_name: "Targets".into(),
+            ..Page::default()
+        },
+        index: None,
+    }
+    .apply(&mut edited)
+    .unwrap();
+
+    let dir = tempfile::Builder::new()
+        .prefix("pbi-core-save-as-")
+        .tempdir_in(env!("CARGO_TARGET_TMPDIR"))
+        .unwrap();
+    let out = dir.path().join("project");
+    let outcome = save_as_project(&opened, &edited, &out, false, &OpenOptions::default()).unwrap();
+    let reopened = open(&out.join(&outcome.pbip_file));
+    let model = reopened.document.model.as_ref().unwrap();
+    let table = model
+        .table("Targets Entered")
+        .expect("the Enter-data table reopens from the project");
+    assert_eq!(table.columns.len(), 2);
+    assert!(
+        table
+            .partitions
+            .iter()
+            .any(|p| matches!(&p.source, pbi_model::PartitionSource::M { expression } if expression.contains("Table.FromRows"))),
+        "the entered rows stay in the partition M: {:?}",
+        table.partitions
+    );
+    assert!(
+        table.measures.iter().any(|m| m.name == "Target YoY"),
+        "the YoY measure reopens: {:?}",
+        table.measures
+    );
+    assert!(
+        reopened.document.reports[0]
+            .pages
+            .iter()
+            .any(|p| p.name == "addedpage02" && p.display_name == "Targets"),
+        "the added page reopens from the project"
+    );
+}

@@ -50,6 +50,7 @@
   } from '../lib/animated'
   import { FX_IDS, startEffect } from '../lib/fx'
   import { shownAfterFetch, visualFieldsKey } from '../lib/canvasEdit'
+  import { crossSelectionForPoints } from '../lib/dashboard'
   import { geoCoverage } from '../lib/geo'
   import { clearVisualProblems, nextVisualProblemsKey, reportVisualProblems, visualFallbackProblems, type VisualFallback } from '../lib/problems'
 
@@ -91,6 +92,8 @@
     onlegendclick,
     selectedPoint = null,
     selectedPoints = null,
+    crossValues = null,
+    onselectionrestore,
     sortChanged = false,
   }: {
     reportId: number
@@ -115,6 +118,14 @@
     selectedPoint?: number | null
     /** Ctrl/shift multi-select cross-filter points (data indices). */
     selectedPoints?: number[] | null
+    /** Engine cross-filter values when this visual is the source:
+     * highlights the datums even when the local selection never
+     * learned their indices (set in view mode, then Edit). */
+    crossValues?: string[] | null
+    /** Reports the indices/labels restored from `crossValues`, so
+     * the editor's local selection (Ctrl add/remove maths) starts
+     * from the engine's multi-select, not from empty. */
+    onselectionrestore?: (indices: number[], labels: string[]) => void
     /** A user sort override is active: keep the backend row order. */
     sortChanged?: boolean
   } = $props()
@@ -233,14 +244,27 @@
    * every tile click was the conversion lag (the old chart sat
    * dimmed until the queue drained). Only a payload that actually
    * drew is cached, so not-ready/empty retry paths still refetch. */
-  let dataCache: { key: string; csv: string; totals: { name: string; value: number | null }[] } | null = null
+  let dataCache: { key: string; csv: string; totals: { name: string; value: number | null }[]; totalsVisibility: { rowSubtotals: boolean; columnSubtotals: boolean; tableTotals: boolean } } | null = null
   let lastStyleKey = ''
   let lastReplayToken = 0
   let lastRenderedChart = ''
   const formats = $derived(fieldFormats(fields))
   const layout = $derived(hoverLayout(pointsChart || chartId, pointsDesign))
   const islandOwnsTip = $derived(reactMode && bklitHasTooltip(pointsChart))
-  const selectedSet = $derived(new Set(selectedPoints ?? (selectedPoint === null ? [] : [selectedPoint])))
+  const restoredSelection = $derived(
+    crossValues?.length && !selectedPoints?.length && selectedPoint === null
+      ? crossSelectionForPoints(crossValues, points)
+      : { indices: [] as number[], labels: [] as string[] },
+  )
+  const selectedSet = $derived(new Set(
+    selectedPoints?.length ? selectedPoints
+      : selectedPoint !== null ? [selectedPoint]
+        : restoredSelection.indices,
+  ))
+  $effect(() => {
+    if (restoredSelection.indices.length)
+      onselectionrestore?.(restoredSelection.indices, restoredSelection.labels)
+  })
   const selectedPositions = $derived(
     points.map((p, i) => (p.index !== null && selectedSet.has(p.index) ? i : -1)).filter((i) => i >= 0),
   )
@@ -256,9 +280,9 @@
       // Diagonal matrix headers shift the drawn rows down; the
       // crosshair slot must shift with them.
       diagonalBand: (pointsChart || chartId) === 'matrix' && lastData
-        ? matrixDiagonalHeader(lastData, renderW, renderH, title ? 30 : 10)?.bandHeight
+        ? matrixDiagonalHeader(lastData, renderW, renderH, title ? 30 : 10, dataCache?.totalsVisibility)?.bandHeight
         : undefined,
-      extraRows: lastData && tableHasTotalRow(pointsChart || chartId, lastData, dataCache?.totals) ? 1 : 0,
+      extraRows: lastData && tableHasTotalRow(pointsChart || chartId, lastData, dataCache?.totals, dataCache?.totalsVisibility) ? 1 : 0,
     })
   })
 
@@ -1011,8 +1035,8 @@
       }
       const pal = (ANIMATED_THEMES[theme ?? 'Default'] ?? ANIMATED_THEMES.Default).pal
       lastData = data
-      dataCache = { key: dataKey, csv: r.value.csv, totals: r.value.totals }
-      points = hoverPoints(chart, data, { design, height, width, title, formats: fmtMap, palette: pal, preserveOrder: sortChanged, totals: r.value.totals })
+      dataCache = { key: dataKey, csv: r.value.csv, totals: r.value.totals, totalsVisibility: r.value.totalsVisibility }
+      points = hoverPoints(chart, data, { design, height, width, title, formats: fmtMap, palette: pal, preserveOrder: sortChanged, totals: r.value.totals, totalsVisibility: r.value.totalsVisibility })
       clearHover()
       pointsChart = chart
       pointsDesign = design
@@ -1020,7 +1044,7 @@
       const sameChart = lastRenderedChart === chart
       let svgStr: string
       try {
-        svgStr = renderAnimated(chart, data, { width, height, title, effect, gaugeVariant: variant, design, theme, formats: fmtMap, utilities: utils, brushRange: untrack(() => brushRange), expectSeries: !visualDataReady(chart, fields, { labels: data.labels, series: [], headers: data.headers, rows: data.rows }), preserveOrder: sortChanged, legendSeries, totals: r.value.totals })
+        svgStr = renderAnimated(chart, data, { width, height, title, effect, gaugeVariant: variant, design, theme, formats: fmtMap, utilities: utils, brushRange: untrack(() => brushRange), expectSeries: !visualDataReady(chart, fields, { labels: data.labels, series: [], headers: data.headers, rows: data.rows }), preserveOrder: sortChanged, legendSeries, totals: r.value.totals, totalsVisibility: r.value.totalsVisibility })
       } catch {
         unmountIsland()
         clearFx()
@@ -1260,7 +1284,7 @@
       // (attempt > 0) always refetches: the cached payload was not
       // ready for the new chart.
       if (attempt === 0 && dataCache?.key === dataKey) {
-        process(0, { ok: true, value: { csv: dataCache.csv, totals: dataCache.totals } })
+        process(0, { ok: true, value: { csv: dataCache.csv, totals: dataCache.totals, totalsVisibility: dataCache.totalsVisibility } })
         return
       }
       void backend.visualData(reportId, pageId, visualName, generation, `${fieldsKey}|${sortChanged ? 'sorted' : ''}`)

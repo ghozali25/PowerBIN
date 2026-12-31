@@ -269,6 +269,29 @@ pub struct VisualTotalOut {
     pub value: Option<f64>,
 }
 
+/// Which totals the visual's Format pane shows (all default on):
+/// matrix row/column subtotals, each also gating its grand-total
+/// row/column, and the table total row. The CSV carries no total
+/// row/column, so a renderer drawing its own totals must not
+/// resurrect one the author switched off.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TotalsVisibilityOut {
+    pub row_subtotals: bool,
+    pub column_subtotals: bool,
+    pub table_totals: bool,
+}
+
+impl Default for TotalsVisibilityOut {
+    fn default() -> Self {
+        Self {
+            row_subtotals: true,
+            column_subtotals: true,
+            table_totals: true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportVisualDataOut {
@@ -280,6 +303,9 @@ pub struct ExportVisualDataOut {
     /// Grand totals of the value fields (summarized mode).
     #[serde(default)]
     pub totals: Vec<VisualTotalOut>,
+    /// Totals the visual shows (see [`TotalsVisibilityOut`]).
+    #[serde(default)]
+    pub totals_visibility: TotalsVisibilityOut,
     /// The rows were cut at the row limit (30 000).
     pub truncated: bool,
     /// Filters not applied, columns left out.
@@ -348,6 +374,11 @@ impl Command for ExportVisualData {
                     value: t.value,
                 })
                 .collect(),
+            totals_visibility: TotalsVisibilityOut {
+                row_subtotals: table.totals_visibility.row_subtotals,
+                column_subtotals: table.totals_visibility.column_subtotals,
+                table_totals: table.totals_visibility.table_totals,
+            },
             truncated: table.truncated,
             warnings: table.warnings,
             path: None,

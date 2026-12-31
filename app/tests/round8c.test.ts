@@ -40,7 +40,7 @@ test('autosave errors: friendly and actionable, never raw internals', () => {
   assert.doesNotMatch(shown, /doc\.saveAs|Not supported|Internal/)
   assert.match(
     autosaveErrorMessage('auto-save cannot write model edits into a PBIX: its embedded data model is read-only here'),
-    /model edits in a PBIX/,
+    /Model edits can't be stored in a PBIX/,
   )
   assert.match(autosaveErrorMessage('legacy layout: visuals cannot be saved yet'), /Save as project/)
   assert.match(autosaveErrorMessage('the bundled sample is read-only'), /read-only/)

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte'
   import { hasBackend, ops, type MPreviewOut } from '../../lib/ops'
-  import { sanitizeMessage } from '../../lib/errors'
+  import { redactLocalPathsForDisplay, sanitizeMessage } from '../../lib/errors'
   import {
     buildCellErrorLookup,
     cellErrorAt,
@@ -78,9 +78,9 @@
 
 <div class="m-workbench">
   <div class="toolbar">
-    <div class="formula-bar" title={preview?.formula ?? ''}>
+    <div class="formula-bar" title={preview ? redactLocalPathsForDisplay(preview.formula) : ''}>
       <span class="fx">fx</span>
-      <code class="formula-text">{preview ? preview.formula : 'Select a query step to inspect its formula'}</code>
+      <code class="formula-text">{preview ? redactLocalPathsForDisplay(preview.formula) : 'Select a query step to inspect its formula'}</code>
     </div>
     <div class="toolbar-actions">
       <button
@@ -148,9 +148,9 @@
                       {#each cols as col, cIdx}
                         {@const cellErr = cellErrorAt(errorLookup, rIdx, col.name)}
                         {#if cellErr}
-                          <td class="cell-error" title={`${cellErr.reason}: ${cellErr.message}`}>
+                          <td class="cell-error" title={`${cellErr.reason}: ${redactLocalPathsForDisplay(cellErr.message)}`}>
                             <span class="error-pill" aria-hidden="true">Error</span>
-                            <span class="visually-hidden">Error. {cellErr.reason}: {cellErr.message}</span>
+                            <span class="visually-hidden">Error. {cellErr.reason}: {redactLocalPathsForDisplay(cellErr.message)}</span>
                           </td>
                         {:else}
                           {@const val = row[cIdx]}

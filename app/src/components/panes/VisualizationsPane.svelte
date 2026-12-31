@@ -1,7 +1,7 @@
 <script lang="ts">
   import Icon from '../Icon.svelte'
   import FormatPane from './FormatPane.svelte'
-  import { activeCoverage, coverageKey, uncoveredCards, type FormatCoverage } from '../../lib/formatPane'
+  import { activeCoverage, coverageKey, uncoveredCards, valueForKey, type FormatCoverage } from '../../lib/formatPane'
   import * as backend from '../../lib/backend'
   import type { FormatCardDto, PageDto, VisualDto, VisualFormatDto } from '../../lib/bindings'
   import { buildWellRows, fallbackWellSpecs, nextVisualPlacement, remapFieldsForVisualType, rovingGridIndex, wellBindState, wellSpecsFor } from '../../lib/canvasEdit'
@@ -52,8 +52,13 @@
 
   let tab = $state<'build' | 'format'>('build')
   let formatTab = $state<'visual' | 'general'>('visual')
-  let format = $state.raw<VisualFormatDto | null>(null)
-  let formatError = $state<string | null>(null)
+  // Keyed by the visual id it was loaded for: the read-only cards and
+  // layout of the previous visual (a matrix's labels) must not show
+  // for the newly selected one (a slicer) while its format loads.
+  let loadedFormat = $state.raw<{ key: string; value: VisualFormatDto } | null>(null)
+  let loadedFormatError = $state.raw<{ key: string; value: string } | null>(null)
+  const format = $derived(valueForKey(loadedFormat, visual ? String(visual.id) : null))
+  const formatError = $derived(valueForKey(loadedFormatError, visual ? String(visual.id) : null))
   let search = $state('')
   let openCards = $state<Record<string, boolean>>({})
   let seq = 0
@@ -356,16 +361,21 @@
 
   $effect(() => {
     const id = visual?.id ?? null
+    // The visual object itself: an edit/undo replaces it, and the
+    // read-only cards must follow instead of showing pre-edit values
+    // until the visual is reselected.
+    void visual
     const wanted = tab === 'format'
     if (id == null || !wanted) return
     const mine = ++seq
-    formatError = null
     void backend.visualFormat(id).then((r) => {
       if (mine !== seq) return
-      if (r.ok) format = r.value
-      else {
-        format = null
-        formatError = r.error
+      if (r.ok) {
+        loadedFormat = { key: String(id), value: r.value }
+        loadedFormatError = null
+      } else {
+        loadedFormat = null
+        loadedFormatError = { key: String(id), value: r.error }
       }
     })
   })

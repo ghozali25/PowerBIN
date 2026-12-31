@@ -1,7 +1,7 @@
 //! `data.refresh`, `data.tables`, `data.page`, `data.columnStats`,
 //! `data.loadCsv`, `data.addDerivedColumn`, `data.removeDerivedColumn`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use arrow::array::Array;
 use arrow::record_batch::RecordBatch;
@@ -27,6 +27,26 @@ use crate::dto::{DerivedColumnOut, RefreshOut, ResultColumnOut, TableRefreshOut}
 use crate::error::OpError;
 use crate::resolve;
 use crate::workspace::Workspace;
+
+/// File name for progress text and the imported table's description:
+/// never the caller's folder (`C:\\Users\\…\\sales.csv` on the desktop,
+/// a server upload path on the web) and never the upload stamp
+/// (`1735689600000-sales.csv`). The path itself is still what gets
+/// read; only the label is cleaned.
+fn display_file_name(path: &Path) -> String {
+    let name = path
+        .file_name()
+        .map(|f| f.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "file".to_owned());
+    let digits = name.bytes().take_while(u8::is_ascii_digit).count();
+    if digits >= 10 {
+        let rest = name[digits..].trim_start_matches(['-', '_']);
+        if !rest.is_empty() && rest.len() < name.len() - digits {
+            return rest.to_owned();
+        }
+    }
+    name
+}
 
 /// Largest `limit` of `data.page`.
 pub const MAX_PAGE_ROWS: usize = 5000;
@@ -636,7 +656,10 @@ impl Command for DataLoadCsv {
         };
         // Load what can be loaded first, so the CSV completes the data.
         entry.ensure_loaded(ctx).await?;
-        ctx.progress(format!("{table}: loading {}", p.path.display()), None);
+        ctx.progress(
+            format!("{table}: loading {}", display_file_name(&p.path)),
+            None,
+        );
         let report = entry
             .session()
             .load_csv(&table, CsvSource::Path(path), options)
@@ -900,7 +923,7 @@ impl Command for DataImportTable {
                         "csv delimiter/encoding only apply to a csv import",
                     ));
                 }
-                ctx.progress(format!("Importing {}", path.display()), None);
+                ctx.progress(format!("Importing {}", display_file_name(path)), None);
                 read_import_file(
                     checked,
                     &kind,
@@ -964,8 +987,7 @@ impl Command for DataImportTable {
         let source = p
             .path
             .as_ref()
-            .and_then(|path| path.file_name())
-            .map(|f| format!("Imported from {}", f.to_string_lossy()));
+            .map(|path| format!("Imported from {}", display_file_name(path)));
         let command = create_command(session, &name, source, &data)?;
         let result = session.execute_document_command(command).await?;
         let id = result
@@ -1157,5 +1179,17 @@ mod tests {
             split_qualified("Sales[Am]]ount]"),
             Some(("Sales".into(), "Am]ount".into()))
         );
+    }
+    #[test]
+    fn display_file_name_hides_folders_and_upload_stamp() {
+        assert_eq!(
+            display_file_name(Path::new("/srv/uploads/1735689600000-sales.csv")),
+            "sales.csv"
+        );
+        assert_eq!(
+            display_file_name(Path::new("data/2026-report.csv")),
+            "2026-report.csv"
+        );
+        assert_eq!(display_file_name(Path::new("sales.csv")), "sales.csv");
     }
 }

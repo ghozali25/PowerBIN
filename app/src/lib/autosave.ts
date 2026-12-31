@@ -545,9 +545,13 @@ export function saveStateLabel(input: {
   savedAt: string
   dirty: boolean
   pending: boolean
+  /** The last write persisted the report edits but could not hold the
+   * model edits (a PBIX write-back): not a failure, and not saved. */
+  partial?: boolean
 }): string {
   if (input.isSample) return 'Sample · read-only'
   if (input.saving) return 'Saving…'
+  if (input.partial && input.dirty) return 'Report saved · model edits unsaved'
   if (input.saveError) return 'Auto-save failed'
   if (input.dirty) return input.pending ? 'Auto-save pending…' : 'Unsaved changes'
   if (input.savedAt) return `Saved ${input.savedAt}`
@@ -618,4 +622,34 @@ export function withDocumentTitle(
   const keys = Object.keys(next)
   for (const key of keys.slice(0, Math.max(0, keys.length - cap))) delete next[key]
   return next
+}
+
+/**
+ * The warning of a partial save (report edits written, model edits a
+ * PBIX cannot hold left unsaved), or `null` when the save wrote
+ * everything. The save result's `warnings` is the backend's word for
+ * it; older results without the field wrote everything they claimed.
+ */
+export function partialSaveWarning(
+  result: { warnings?: string[] } | null | undefined,
+): string | null {
+  const warning = result?.warnings?.find((w) => w.trim())
+  return warning ? warning.trim() : null
+}
+
+/**
+ * Whether leaving the page now would lose edits no auto-save could
+ * write (a failed or partial save with the document still dirty):
+ * the one case the page-hide beacon cannot rescue, so the browser
+ * must ask before the reload instead of losing the edits silently.
+ * A merely pending auto-save does not warn: the beacon flushes it.
+ */
+export function warnBeforeUnload(input: {
+  isWeb: boolean
+  viewMode: boolean
+  isSample: boolean
+  dirty: boolean
+  saveError: string
+}): boolean {
+  return input.isWeb && !input.viewMode && !input.isSample && input.dirty && !!input.saveError
 }

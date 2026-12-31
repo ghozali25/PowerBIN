@@ -3,7 +3,7 @@
   import { parseCsv } from '../../lib/animated'
   import { DEFAULT_RELATIVE_DURATION, clampThumb, draftThumbValue, effectiveIsDate, normalizeRangeText, parseDate, periodFor, rangeBoxText, rangeEnds, rangeText, relativePeriods, shouldAdoptHydratedDraft, shouldAdoptRelativeDraft, slicerKind, step as rangeStep, thumbPercent } from '../../lib/slicerRange'
   import type { RangeOut } from '../../lib/ops.gen'
-  import { crossAfterUnchanged, crossFilterFromSelections, crossFilterIndices, crossLabelWantedAfterClick, crossWantedAfterClick, dashboardBoardScale, isDropdownMode, pointClickVerdict, mergeSlicerStates, slicerAllChecked, slicerCheckedValues, slicerDropdownSummary, slicerControlScale, slicerCardHeight, slicerFitScale, slicerOptionChecked, slicerOptionLabel, slicerOptionsFromRows, slicerSelectedCount, slicerStateKey, slicerStatesFromSelections, slicerWireValue, svgOnlyForVisual, toggleMultiValue, type CrossFilterState, type SlicerSelectionState } from '../../lib/dashboard'
+  import { crossAfterUnchanged, crossFilterFromSelections, crossFilterIndices, crossLabelWantedAfterClick, crossWantedAfterClick, dashboardBoardScale, dashboardStacked, isDropdownMode, pointClickVerdict, mergeSlicerStates, slicerAllChecked, slicerCheckedValues, slicerDropdownSummary, slicerControlScale, slicerCardHeight, slicerFitScale, slicerOptionChecked, slicerOptionLabel, slicerOptionsFromRows, slicerSelectedCount, slicerStateKey, slicerStatesFromSelections, slicerWireValue, svgOnlyForVisual, toggleMultiValue, type CrossFilterState, type SlicerSelectionState } from '../../lib/dashboard'
   import { visualFieldsKey } from '../../lib/canvasEdit'
   import * as backend from '../../lib/backend'
   import type { PageDto, ReportDto, VisualDto } from '../../lib/bindings'
@@ -64,10 +64,16 @@
   // Fit-to-page / zoom: measure the surface, scale the board to fit both
   // dimensions (never wider than the surface at fit), report the
   // effective percent so the status bar label is the real zoom.
-  let surfaceW = $state(0)
-  let surfaceH = $state(0)
+  // Seeded from the viewport, not 0: the first frame on a phone must
+  // already stack (bind:clientWidth corrects it to the real surface
+  // on mount). Starting at 0 drew a desktop board at scale 1 and
+  // mounted every card at desktop size, then restacked/refetched.
+  let surfaceW = $state(typeof window !== 'undefined' ? window.innerWidth : 0)
+  let surfaceH = $state(typeof window !== 'undefined' ? window.innerHeight : 0)
   let headerH = $state(0)
-  const stacked = $derived(mobile || (surfaceW > 0 && surfaceW < 640))
+  const stacked = $derived(
+    dashboardStacked(mobile, surfaceW, typeof window !== 'undefined' ? window.innerWidth : 0),
+  )
   // Fit measures the real header (it wraps with a long title): the old
   // fixed 118px allowance left the board's bottom card clipped below
   // the fold at fit-to-page whenever the header wrapped.
@@ -780,7 +786,10 @@
     class:board-updating={boardUpdating}
     style={stacked ? `--slicer-scale:${slicerScale};--board-scale:1` : `width:${page.width * scale}px;height:${page.height * scale}px;--slicer-scale:${slicerScale};--board-scale:${scale}`}
   >
-    {#each displayVisuals as v, i (v.id)}
+    <!-- Keyed by page too: visual ids repeat across reports/documents,
+         and a reused card kept the previous page's chart until its
+         refetch landed. -->
+    {#each displayVisuals as v, i (`${report.id}|${page.id}|${v.id}`)}
       <section
         class="card"
         class:slicer-card={isSlicer(v)}
@@ -902,7 +911,16 @@
             {:else}
               <div class="slicer">
                 <div class="slicer-head">
-                  <span class="slicer-title" title={`${v.title ?? v.fields[0]?.displayName ?? 'Filter'}${slicerCount(v) > 0 ? ` (${slicerCount(v)} selected)` : ''}`}>{v.title ?? v.fields[0]?.displayName ?? 'Filter'}{slicerCount(v) > 0 ? ` (${slicerCount(v)} selected)` : ''}</span>
+                  <!-- Dropdown slicer: the title is part of the trigger
+                       (editor header rule), Clear stays its own button. -->
+                  <span
+                    class="slicer-title"
+                    class:dropdown-title={isDropdownMode(v.slicerMode)}
+                    title={`${v.title ?? v.fields[0]?.displayName ?? 'Filter'}${slicerCount(v) > 0 ? ` (${slicerCount(v)} selected)` : ''}`}
+                    onclick={isDropdownMode(v.slicerMode)
+                      ? (e) => { e.stopPropagation(); openDropdown = openDropdown === v.name ? null : v.name }
+                      : undefined}
+                  >{v.title ?? v.fields[0]?.displayName ?? 'Filter'}{slicerCount(v) > 0 ? ` (${slicerCount(v)} selected)` : ''}</span>
                   <button type="button" class="slicer-clear" disabled={slicerCount(v) === 0 && !slicerInverted[v.name]} title="Remove every selection in this slicer" onclick={() => void clearSlicer(v)} aria-label="Clear all"><span class="clear-long">Clear all</span><span class="clear-short">Clear</span></button>
                 </div>
                 {#if isDropdownMode(v.slicerMode)}
@@ -1119,6 +1137,7 @@
   .slicer-option span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .slicer-head { line-height: 1.15; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: none; flex-wrap: nowrap; }
   .slicer-title { flex: 1; min-width: 0; white-space: normal; overflow-wrap: anywhere; font-size: calc(9.5px * var(--slicer-scale, 1)); letter-spacing: 0; }
+  .slicer-title.dropdown-title { cursor: pointer; }
   .slicer-clear { box-sizing: border-box; white-space: nowrap; border: 1px solid var(--input); background: var(--background); color: var(--foreground); border-radius: 6px; padding: calc(2px * var(--slicer-scale, 1)) calc(8px * var(--slicer-scale, 1)); font-size: calc(11px * var(--slicer-scale, 1)); font-weight: 600; cursor: pointer; flex: none; }
   .slicer-clear:disabled { opacity: .55; cursor: default; }
   /* Dropdown slicer (shadcn): trigger, chevron, popover, checkbox rows. */

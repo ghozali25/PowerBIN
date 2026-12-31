@@ -214,13 +214,32 @@ export function shouldReopenDropdown(
 }
 
 /**
+ * A dropdown slicer's background/header click as its dropdown button:
+ * the whole card is the trigger, so the first click in the editor
+ * selects the slicer AND opens the dropdown (before, a header/padding
+ * click resolved to `visual`, only selected, and the dropdown opened
+ * only on a second click aimed at the box). A second background click
+ * toggles it closed, like the button. Other modes and visuals keep
+ * their own hit: list/tile items, range/relative controls and chart
+ * backgrounds are unchanged.
+ */
+export function dropdownToggleHit(hit: Hit | null, slicerMode: string | null | undefined): Hit | null {
+  if (!hit || hit.kind !== 'visual' || slicerMode !== 'dropdown') return null
+  const id = hit.id.endsWith('|visual')
+    ? `${hit.id.slice(0, -'|visual'.length)}|button`
+    : `${hit.visual.replace(/%/g, '%25').replace(/\|/g, '%7C')}|button`
+  return { id, visual: hit.visual, kind: 'button' }
+}
+
+/**
  * Editor click gate: a data point or legend click cross-filters on the
  * first click, in the editor as in view mode (the click also selects
  * the visual); re-clicking the point, Esc or clicking empty canvas
  * clears it. Title/background clicks only select, empty-canvas clicks
  * only deselect (the canvas clears an active cross-filter itself).
  * Slicer items, action buttons and navigators are controls and act on
- * the first click.
+ * the first click; a dropdown slicer's background reaches this gate
+ * already mapped to its button hit (`dropdownToggleHit`).
  */
 export function editorClickAction(
   canEdit: boolean,

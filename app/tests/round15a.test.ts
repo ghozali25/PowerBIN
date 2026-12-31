@@ -162,12 +162,14 @@ test('selection sync: cross-filter moved within the same visual clears the stale
     syncPointSelection(local, [{ kind: 'crossFilter', visual: 'bars', values: ['Mar'] }], labels),
     {},
   )
-  // Multi-select shrank: stale extra index clears.
+  // Multi-select shrank: the stale extra index clears, the datum
+  // still selected stays lit (r28f: clearing both left the
+  // remaining selection filtered with no highlight).
   assert.deepEqual(
     syncPointSelection({ bars: [1, 2] },
       [{ kind: 'crossFilter', visual: 'bars', values: ['Feb'] }],
       { bars: ['Feb', 'Mar'] }),
-    {},
+    { bars: [1] },
   )
   // No labels known (legacy caller): previous behaviour kept.
   assert.deepEqual(
