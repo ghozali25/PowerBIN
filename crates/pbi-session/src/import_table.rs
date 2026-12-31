@@ -119,7 +119,18 @@ fn read_xlsx(
             let cell = match table.cell(r, c) {
                 Some(lazy) => match lazy.resolved() {
                     Ok(value) => value_to_text(&value),
-                    Err(_) => None,
+                    // A formula error cell (#DIV/0!) used to import as
+                    // a silent blank; name it instead of dropping it.
+                    Err(e) => {
+                        return Err(SessionError::Xlsx {
+                            item: Some(chosen.clone()),
+                            reason: format!(
+                                "row {}, column '{}': {e}; fix the error cell or remove it before importing",
+                                r + 1,
+                                columns.get(c).map_or("", String::as_str)
+                            ),
+                        });
+                    }
                 },
                 None => None,
             };
@@ -141,7 +152,7 @@ fn read_xlsx(
 /// two lines (or be the only delimiter present) so one stray `;` in a
 /// comma file's text cell cannot win.
 fn detect_delimiter(text: &str) -> u8 {
-    let candidates = *b",;\t|";
+    let candidates = [b',', b';', b'\t', b'|'];
     // Per candidate: (lines containing it, total occurrences).
     let mut stats = [(0usize, 0usize); 4];
     for line in text.lines().filter(|l| !l.trim().is_empty()).take(10) {
