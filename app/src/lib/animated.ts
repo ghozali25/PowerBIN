@@ -1763,7 +1763,7 @@ export function utilityOverlaySvg(
 export function renderAnimated(
   chartId: string,
   data: ChartData,
-  opts: { width: number; height: number; title?: string | null; effect?: string | null; gaugeVariant?: string | null; design?: string | null; theme?: string | null; formats?: Record<string, string | null>; utilities?: string[] | null; brushRange?: { start: number; end: number } | null; expectSeries?: boolean; preserveOrder?: boolean; legendSeries?: boolean; totals?: Array<{ name: string; value: number | null }> },
+  opts: { width: number; height: number; title?: string | null; effect?: string | null; gaugeVariant?: string | null; design?: string | null; theme?: string | null; formats?: Record<string, string | null>; utilities?: string[] | null; brushRange?: { start: number; end: number } | null; expectSeries?: boolean; preserveOrder?: boolean; legendSeries?: boolean; totals?: Array<{ name: string; value: number | null }>; totalsVisibility?: TotalsVisibility | null },
 ): string {
   const { width: w, height: h } = opts
   const theme = ANIMATED_THEMES[opts.theme ?? 'Default'] ?? ANIMATED_THEMES.Default
@@ -1821,7 +1821,7 @@ export function renderAnimated(
   const title = opts.title && !titleAsLabel ? `<text x="12" y="20" class="t">${esc(fitText(opts.title, w - 24, 13))}</text>` : ''
   const top = opts.title && !titleAsLabel ? 30 : 10
   const grads = PAL.slice(0, 10).map((c, i) => `<linearGradient id="${GRAD}${i}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${c}"/><stop offset="1" stop-color="${c}" stop-opacity=".55"/></linearGradient>`).join('')
-  const body = renderBody(chartId, data, w, h, top, opts.gaugeVariant ?? null, opts.expectSeries ?? false, opts.preserveOrder ?? false, opts.totals)
+  const body = renderBody(chartId, data, w, h, top, opts.gaugeVariant ?? null, opts.expectSeries ?? false, opts.preserveOrder ?? false, opts.totals, opts.totalsVisibility)
   const utility = utilityOverlayGroup(chartId, data, {
     width: w, height: h, title: opts.title, utilities: opts.utilities,
     palette: PAL, ink, dark, brushRange: opts.brushRange, uid: GRAD,
@@ -2155,6 +2155,29 @@ export function matrixPivotTotals(d: ChartData): boolean {
     && !/%|percent|margin|rate|ratio|average|\bavg\b|median|distinct/i.test(pivot.valueName)
 }
 
+/** Format-pane totals switches of the source visual (absent = on,
+ * the Power BI default): matrix Row/Column subtotals — each also
+ * gates its grand-total row/column — and the table Totals row.
+ * The summarized CSV carries no total row/column, so without these
+ * the drawn matrix/table resurrects a Total switched off in the
+ * report (mobile/viewer matrix kept its Total row with Row
+ * subtotals off; the fidelity editor honoured the switch). */
+export interface TotalsVisibility {
+  rowSubtotals?: boolean
+  columnSubtotals?: boolean
+  tableTotals?: boolean
+}
+
+/** Drawn pivot Total row: additive measure and Row subtotals on. */
+const pivotTotalRow = (d: ChartData, vis?: TotalsVisibility | null): boolean =>
+  vis?.rowSubtotals !== false && matrixPivotTotals(d)
+/** Drawn pivot Total column: additive measure and Column subtotals on. */
+const pivotTotalCol = (d: ChartData, vis?: TotalsVisibility | null): boolean =>
+  vis?.columnSubtotals !== false && matrixPivotTotals(d)
+/** Flat table/matrix total row switch for this chart id. */
+const flatTotalOn = (chart: string, vis?: TotalsVisibility | null): boolean =>
+  chart === 'matrix' ? vis?.rowSubtotals !== false : vis?.tableTotals !== false
+
 /** Table/matrix column layout shared by the drawn SVG, its hover
  * points and the crosshair slot: columns ask for the width their
  * header/cells need (capped, so one long header cannot starve short
@@ -2196,20 +2219,21 @@ export function tableNumericCols(
 /** The drawn matrix's headers/rows after pivot + duplicate-column
  * drop, for hover/crosshair geometry: they must decide diagonal
  * headers from the same columns the SVG drew. */
-function matrixDrawnShape(d: ChartData): { headers: string[]; rows: string[][] } | null {
+function matrixDrawnShape(d: ChartData, vis?: TotalsVisibility | null): { headers: string[]; rows: string[][] } | null {
   const pivot = matrixPivot(d)
-  const totals = pivot !== null && matrixPivotTotals(d)
+  const totalCol = pivot !== null && pivotTotalCol(d, vis)
+  const totalRow = pivot !== null && pivotTotalRow(d, vis)
   const rawHeaders = pivot
-    ? [pivot.rowName, ...pivot.cols, ...(totals ? ['Total'] : [])]
+    ? [pivot.rowName, ...pivot.cols, ...(totalCol ? ['Total'] : [])]
     : d.headers?.length ? d.headers : null
   if (!rawHeaders) return null
   const rawRows = pivot
     ? [...pivot.rows.map((r) => [r, ...pivot.cols.map((c) => {
         const v = pivot.cells.get(cellKey(r, c))
         return v === undefined ? '' : String(v)
-      }), ...(totals ? [String(pivot.rowTotals.get(r) ?? 0)] : [])]),
-      ...(totals ? [['Total', ...pivot.cols.map((c) => String(pivot.colTotals.get(c) ?? 0)),
-        String(pivot.total)]] : [])]
+      }), ...(totalCol ? [String(pivot.rowTotals.get(r) ?? 0)] : [])]),
+      ...(totalRow ? [['Total', ...pivot.cols.map((c) => String(pivot.colTotals.get(c) ?? 0)),
+        ...(totalCol ? [String(pivot.total)] : [])]] : [])]
     : d.rows?.length ? d.rows : null
   if (!rawRows) return null
   const keep = rawHeaders.map((_, c) => pivot !== null || c === 0 || !rawHeaders.some((_, p) =>
@@ -2231,8 +2255,9 @@ export function matrixDiagonalHeader(
   w: number,
   h: number,
   top: number,
+  vis?: TotalsVisibility | null,
 ): DiagonalHeader | null {
-  const shape = matrixDrawnShape(d)
+  const shape = matrixDrawnShape(d, vis)
   if (!shape) return null
   const numericCol = tableNumericCols(shape.headers, shape.rows)
   const { colW, colX } = tableColumnLayout(shape.headers, shape.rows, numericCol, w)
@@ -2247,9 +2272,10 @@ export function tableHasTotalRow(
   chart: string,
   d: ChartData,
   totals?: Array<{ name: string; value: number | null }> | null,
+  vis?: TotalsVisibility | null,
 ): boolean {
-  if (chart === 'matrix' && matrixPivotTotals(d)) return true
-  if ((chart !== 'table' && chart !== 'matrix') || !totals?.length
+  if (chart === 'matrix' && matrixPivot(d)) return pivotTotalRow(d, vis)
+  if ((chart !== 'table' && chart !== 'matrix') || !flatTotalOn(chart, vis) || !totals?.length
     || !d.headers?.length || !d.rows?.length || d.rows.length <= 1) return false
   const aligned = alignTotals(d.headers, totals)
   const numericCol = tableNumericCols(d.headers, d.rows)
@@ -2501,7 +2527,7 @@ export function donutShareText(value: number, vals: readonly number[], grandTota
   return `${pct.toFixed(1)}%`
 }
 
-function renderBody(id: string, d: ChartData, w: number, h: number, top: number, variant: string | null, expectSeries = false, preserveOrder = false, totals?: Array<{ name: string; value: number | null }>): string {
+function renderBody(id: string, d: ChartData, w: number, h: number, top: number, variant: string | null, expectSeries = false, preserveOrder = false, totals?: Array<{ name: string; value: number | null }>, vis?: TotalsVisibility | null): string {
   const labels = d.labels
   // Text-only visuals (slicer values, narrative, text table): render the
   // real labels/rows; card/table show the text itself. A magnitude
@@ -3643,19 +3669,23 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
       const pivot = id === 'matrix' ? matrixPivot(d) : null
       // Drop a numeric column identical to an earlier one (a sparkline
       // value exported as its scalar total duplicates the measure).
-      // Pivot totals (Desktop parity): a Total column (row totals)
-      // and a Total row (column totals + grand total) — the pivot
-      // computed them but the drawn matrix dropped both, so editor
-      // and view showed no totals at all.
-      const pivotTotals = pivot !== null && matrixPivotTotals(d)
+      // Pivot totals (Desktop parity): a Total column (row totals,
+      // Column subtotals) and a Total row (column totals + grand
+      // total, Row subtotals) — the pivot computed them but the
+      // drawn matrix dropped both, so editor and view showed no
+      // totals at all. Each honours its own Format switch: Row
+      // subtotals off removes only the bottom row, Column
+      // subtotals off only the right column.
+      const pivotTotalColOn = pivot !== null && pivotTotalCol(d, vis)
+      const pivotTotalRowOn = pivot !== null && pivotTotalRow(d, vis)
       const rawHeaders = pivot
-        ? [pivot.rowName, ...pivot.cols, ...(pivotTotals ? ['Total'] : [])]
+        ? [pivot.rowName, ...pivot.cols, ...(pivotTotalColOn ? ['Total'] : [])]
         : d.headers?.length ? d.headers : ['Category', ...d.series.map((sr) => sr.name)]
       const rawRows = pivot
         ? pivot.rows.map((r) => [r, ...pivot.cols.map((c) => {
             const v = pivot.cells.get(cellKey(r, c))
             return v === undefined ? '' : String(v)
-          }), ...(pivotTotals ? [String(pivot.rowTotals.get(r) ?? 0)] : [])])
+          }), ...(pivotTotalColOn ? [String(pivot.rowTotals.get(r) ?? 0)] : [])])
         : d.rows?.length ? d.rows : labels.map((l, i) => [l, ...d.series.map((sr) => formatWithString(sr.values[i] ?? 0, null, true))])
       // Pivot columns are axis members: two months with identical
       // values are still two months (deduping dropped Feb whole).
@@ -3696,21 +3726,26 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
       // wider; only numeric columns right-align into the heat cells.
       const numericCol = tableNumericCols(headers, rows)
       const { padX, colW, colX, contentWidth } = tableColumnLayout(headers, rows, numericCol, w)
-      const totalCol = pivotTotals ? headers.length - 1 : -1
+      const totalCol = pivotTotalColOn ? headers.length - 1 : -1
       // Table grand-total row (Desktop parity): the backend totals
       // are the measure evaluated with grouping dropped, so an
       // average/distinct-count totals as the KPI reads, never as a
       // row sum invented here. Only a flat table with every row on
       // screen and a text column to carry the label; a truncated
-      // table keeps its "+N more" footer instead.
-      const alignedTotals = pivotTotals && pivot
-        ? [null, ...pivot.cols.map((c) => pivot.colTotals.get(c) ?? 0), pivot.total]
-        : totals?.length && rows.length > 1
+      // table keeps its "+N more" footer instead. A pivot never
+      // falls through to the flat row: Row subtotals off (or a
+      // non-additive measure) means no bottom row at all.
+      const alignedTotals = pivot
+        ? pivotTotalRowOn
+          ? [null, ...pivot.cols.map((c) => pivot.colTotals.get(c) ?? 0),
+            ...(pivotTotalColOn ? [pivot.total] : [])]
+          : headers.map(() => null)
+        : flatTotalOn(id, vis) && totals?.length && rows.length > 1
           ? alignTotals(headers, totals)
           : headers.map(() => null)
-      const totalLabelCol = pivotTotals ? 0 : headers.findIndex((hd, c) =>
+      const totalLabelCol = pivotTotalRowOn ? 0 : headers.findIndex((hd, c) =>
         !numericCol[c] && alignedTotals[c] === null && !/^(year|id|code|rank)$/i.test(hd.trim()))
-      const hasTotalRow = pivotTotals || (totalLabelCol >= 0
+      const hasTotalRow = pivotTotalRowOn || (!pivot && totalLabelCol >= 0
         && alignedTotals.some((v, c) => v !== null && numericCol[c]
           && !/^(year|id|code|rank)$/i.test(headers[c].trim())))
       // Shared with hoverPoints (tableGeometry): rows compress to
@@ -4897,7 +4932,7 @@ const fmtHover = (name: string, v: number, formats: Record<string, string | null
 export function hoverPoints(
   chart: string,
   data: ChartData,
-  opts: { design?: string | null; height?: number; width?: number; title?: string | null; formats?: Record<string, string | null>; palette?: string[]; preserveOrder?: boolean; totals?: Array<{ name: string; value: number | null }> } = {},
+  opts: { design?: string | null; height?: number; width?: number; title?: string | null; formats?: Record<string, string | null>; palette?: string[]; preserveOrder?: boolean; totals?: Array<{ name: string; value: number | null }>; totalsVisibility?: TotalsVisibility | null } = {},
 ): HoverPoint[] {
   const pal = opts.palette ?? ANIMATED_THEMES.Default.pal
   const formats = opts.formats ?? {}
@@ -4991,9 +5026,10 @@ export function hoverPoints(
     // column (year) value of that row.
     const pivot = matrixPivot(data)
     if (pivot) {
-      const pivotTotals = matrixPivotTotals(data)
-      const geo = tableGeometry(pivot.rows.length + (pivotTotals ? 1 : 0), height, top,
-        matrixDiagonalHeader(data, width, height, top)?.bandHeight)
+      const totalRowOn = pivotTotalRow(data, opts.totalsVisibility)
+      const totalColOn = pivotTotalCol(data, opts.totalsVisibility)
+      const geo = tableGeometry(pivot.rows.length + (totalRowOn ? 1 : 0), height, top,
+        matrixDiagonalHeader(data, width, height, top, opts.totalsVisibility)?.bandHeight)
       // The point index is the drawn row (the editor matrix's row
       // category), not the first summarized cell row: a Year x Month
       // matrix read row 2025 as index 2 (its Jan cell), so the a11y
@@ -5007,7 +5043,7 @@ export function hoverPoints(
             ? fmtHover(pivot.valueName, pivot.cells.get(cellKey(row, c)) ?? 0, formats, opts.title)
             : '—',
           color: pal[ci % pal.length],
-        })), ...(pivotTotals ? [{
+        })), ...(totalColOn ? [{
           name: 'Total',
           value: fmtHover(pivot.valueName, pivot.rowTotals.get(row) ?? 0, formats, opts.title),
           color: pal[pivot.cols.length % pal.length],
@@ -5017,7 +5053,8 @@ export function hoverPoints(
       // Grand total point: the engine total of the value measure
       // (grouping dropped), never the pivot cell sum — a YoY matrix
       // totalled by summing its percents read wrong beside the KPI.
-      const grand = opts.totals?.length
+      // Row subtotals off removes it with the drawn Total row.
+      const grand = opts.totalsVisibility?.rowSubtotals !== false && opts.totals?.length
         ? alignTotals([pivot.valueName], opts.totals)[0] : null
       if (grand !== null && grand !== undefined)
         points.push({
@@ -5051,7 +5088,7 @@ export function hoverPoints(
     // Same geometry as the drawn table/matrix (tableGeometry): hover
     // points exist for exactly the drawn rows, last row included.
     // A drawn grand-total row reserves one geometry row (renderBody).
-    const aligned = opts.totals?.length && order.length > 1
+    const aligned = flatTotalOn(chart, opts.totalsVisibility) && opts.totals?.length && order.length > 1
       ? alignTotals(headers, opts.totals)
       : headers.map(() => null)
     const numericCol = headers.map((_, c) => data.rows!.length > 0
@@ -5062,7 +5099,7 @@ export function hoverPoints(
       && aligned.some((v, c) => v !== null && numericCol[c]
         && !/^(year|id|code|rank)$/i.test(headers[c].trim()))
     const geo = tableGeometry(order.length + (hasTotalRow ? 1 : 0), height, top,
-      chart === 'matrix' ? matrixDiagonalHeader(data, width, height, top)?.bandHeight : undefined)
+      chart === 'matrix' ? matrixDiagonalHeader(data, width, height, top, opts.totalsVisibility)?.bandHeight : undefined)
     const rowStart = geo.rowStart
     const fit = geo
     const shown = fit.shown

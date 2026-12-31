@@ -1025,6 +1025,9 @@ export function exportVisualData(reportId: number, pageId: number, visual: strin
 export interface VisualData {
   csv: string
   totals: { name: string; value: number | null }[]
+  /** Format-pane totals switches (all on unless the author turned
+   * one off): matrix row/column subtotals, table total row. */
+  totalsVisibility: { rowSubtotals: boolean; columnSubtotals: boolean; tableTotals: boolean }
 }
 const visualDataInFlight = new Map<string, Promise<Outcome<VisualData>>>()
 const visualDataLanes = new Set<string>()
@@ -1043,7 +1046,12 @@ export function visualData(reportId: number, pageId: number, visual: string, gen
   visualDataLaneLatest.set(lane, key)
   const fetchOnce = () => onPage(reportId, pageId, async (t) =>
     map(await ops.exportVisualData({ ...t, visual, mode: 'summarized' }, { latest: lane }),
-      (r) => ({ csv: r.csv ?? '', totals: r.totals ?? [] })),
+      (r) => ({
+        csv: r.csv ?? '',
+        totals: r.totals ?? [],
+        totalsVisibility: r.totalsVisibility
+          ?? { rowSubtotals: true, columnSubtotals: true, tableTotals: true },
+      })),
   )
   const promise = (async () => {
     const started = performance.now()
