@@ -182,14 +182,24 @@ fn looks_like(t: EnterDataType, v: &str) -> bool {
     match t {
         EnterDataType::WholeNumber => {
             let digits = v.strip_prefix(['+', '-']).unwrap_or(v);
+            // 001 is a code, not the number 1: detecting it as a whole
+            // number stripped the leading zeros on import (the dialog's
+            // detection already refused it; the backend did not).
             !digits.is_empty()
                 && digits.bytes().all(|b| b.is_ascii_digit())
+                && !(digits.len() > 1 && digits.starts_with('0'))
                 && v.parse::<i64>().is_ok()
         }
-        EnterDataType::DecimalNumber => is_decimal(v),
-        EnterDataType::Percentage => v
-            .strip_suffix('%')
-            .is_some_and(|n| is_decimal(n.trim_end())),
+        EnterDataType::DecimalNumber => {
+            let body = v.strip_prefix(['+', '-']).unwrap_or(v).as_bytes();
+            let leading_zero_code =
+                body.first() == Some(&b'0') && body.get(1).is_some_and(u8::is_ascii_digit);
+            is_decimal(v) && v.parse::<f64>().is_ok_and(f64::is_finite) && !leading_zero_code
+        }
+        EnterDataType::Percentage => v.strip_suffix('%').is_some_and(|n| {
+            let n = n.trim_end();
+            is_decimal(n) && n.parse::<f64>().is_ok_and(f64::is_finite)
+        }),
         EnterDataType::TrueFalse => {
             v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("false")
         }
@@ -226,20 +236,41 @@ fn is_date(v: &str) -> bool {
     let [a, b, c] = parts.as_slice() else {
         return false;
     };
-    let in_range =
-        |s: &str, lo: u32, hi: u32| s.parse::<u32>().is_ok_and(|n| (lo..=hi).contains(&n));
+    // A real calendar date: 2026-02-31 detected as a date column and
+    // then failed the whole import's value check.
+    let calendar = |year: &str, month: &str, day: &str| {
+        let (Ok(year), Ok(month), Ok(day)) = (
+            year.parse::<u32>(),
+            month.parse::<u32>(),
+            day.parse::<u32>(),
+        ) else {
+            return false;
+        };
+        if !(1..=12).contains(&month) || day < 1 {
+            return false;
+        }
+        let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+        let days = [
+            31,
+            if leap { 29 } else { 28 },
+            31,
+            30,
+            31,
+            30,
+            31,
+            31,
+            30,
+            31,
+            30,
+            31,
+        ];
+        days.get((month - 1) as usize)
+            .is_some_and(|&max| day <= max)
+    };
     if v.contains('-') {
-        number(a, 4, 4)
-            && number(b, 1, 2)
-            && number(c, 1, 2)
-            && in_range(b, 1, 12)
-            && in_range(c, 1, 31)
+        number(a, 4, 4) && number(b, 1, 2) && number(c, 1, 2) && calendar(a, b, c)
     } else {
-        number(a, 1, 2)
-            && number(b, 1, 2)
-            && number(c, 4, 4)
-            && in_range(a, 1, 12)
-            && in_range(b, 1, 31)
+        number(a, 1, 2) && number(b, 1, 2) && number(c, 4, 4) && calendar(c, a, b)
     }
 }
 
@@ -254,13 +285,35 @@ fn is_time(v: &str) -> bool {
     if !(2..=3).contains(&parts.len()) {
         return false;
     }
+    // A real clock time: 99:99 detected as date/time and then failed
+    // the whole import's value check.
+    let am_pm = upper.ends_with("AM") || upper.ends_with("PM");
     parts.iter().enumerate().all(|(i, p)| {
-        let p = if i == 2 {
-            p.split('.').next().unwrap_or(p)
+        let (p, fraction) = if i == 2 {
+            match p.split_once('.') {
+                Some((sec, frac)) => (sec, Some(frac)),
+                None => (*p, None),
+            }
         } else {
-            p
+            (*p, None)
         };
-        (1..=2).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit())
+        if !(1..=2).contains(&p.len()) || !p.bytes().all(|b| b.is_ascii_digit()) {
+            return false;
+        }
+        if fraction.is_some_and(|f| f.is_empty() || !f.bytes().all(|b| b.is_ascii_digit())) {
+            return false;
+        }
+        let n: u32 = p.parse().unwrap_or(99);
+        match i {
+            0 => {
+                if am_pm {
+                    (1..=12).contains(&n)
+                } else {
+                    n <= 23
+                }
+            }
+            _ => n <= 59,
+        }
     })
 }
 
@@ -869,6 +922,14 @@ mod tests {
             EnterDataType::DateTime
         );
         assert_eq!(infer(&["1", "x"]), EnterDataType::Text);
+        assert_eq!(infer(&["2026-02-31"]), EnterDataType::Text);
+        assert_eq!(infer(&["2/29/2024"]), EnterDataType::Date);
+        assert_eq!(infer(&["2/29/2026"]), EnterDataType::Text);
+        assert_eq!(infer(&["2026-01-01 99:99"]), EnterDataType::Text);
+        assert_eq!(infer(&["001", "002"]), EnterDataType::Text);
+        assert_eq!(infer(&["001.5"]), EnterDataType::Text);
+        assert_eq!(infer(&["0.5", "0"]), EnterDataType::DecimalNumber);
+        assert_eq!(infer(&["1e999"]), EnterDataType::Text);
         assert_eq!(infer(&["", " "]), EnterDataType::Text);
         assert_eq!(EnterDataType::infer([None]), EnterDataType::Text);
     }
