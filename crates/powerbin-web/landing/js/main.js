@@ -43,16 +43,24 @@
         <td>${esc((d.updated || '').slice(0, 10) || '—')}</td>
         <td class="dash-actions">
           <a class="dash-act dash-ghost" href="/d/${esc(d.slug)}">Open view</a>
-          ${sample ? '' : `<span class="dash-menu-wrap">
+          <span class="dash-menu-wrap">
             <button type="button" class="dash-act dash-ghost dash-icon" data-menu aria-haspopup="menu" aria-expanded="false" aria-label="More actions for ${esc(d.title)}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="5" cy="12" r="1" fill="currentColor"/><circle cx="12" cy="12" r="1" fill="currentColor"/><circle cx="19" cy="12" r="1" fill="currentColor"/></svg></button>
             <span class="dash-menu" role="menu" hidden>
-              <button type="button" role="menuitem" data-rename="${esc(d.slug)}" data-title="${esc(d.title)}">Rename</button>
+              <button type="button" role="menuitem" data-copy="${esc(url)}">Copy URL</button>
+              ${sample
+                ? `<button type="button" role="menuitem" disabled title="The bundled sample cannot be renamed">Rename</button>
               <a role="menuitem" href="/d/${esc(d.slug)}?edit=1">Edit</a>
-              <button type="button" role="menuitem" class="dash-del" data-slug="${esc(d.slug)}">Delete</button>
+              <button type="button" role="menuitem" disabled title="The bundled sample cannot be deleted">Delete</button>`
+                : `<button type="button" role="menuitem" data-rename="${esc(d.slug)}" data-title="${esc(d.title)}">Rename</button>
+              <a role="menuitem" href="/d/${esc(d.slug)}?edit=1">Edit</a>
+              <button type="button" role="menuitem" class="dash-del" data-slug="${esc(d.slug)}">Delete</button>`}
             </span>
-          </span>`}
+          </span>
         </td></tr>`;
-    }).join('') : `<tr><td colspan="5">${dashboards.length ? 'No dashboards match the search.' : 'No dashboards yet. Publish one below.'}</td></tr>`;
+    }).join('') : `<tr><td colspan="5">${dashboards.length ? 'No dashboards match the search.<button type="button" class="dash-empty-clear">Clear search</button>' : 'No dashboards yet. Publish one below.'}</td></tr>`;
+    rowsEl.querySelector('.dash-empty-clear')?.addEventListener('click', () => {
+      searchEl.value = ''; dashPage = 1; renderDashboards(); searchEl.focus();
+    });
     // Numbered pager: prev/next plus page numbers, windowed with
     // ellipses when there are many pages (first, last, current ±1).
     const pageNums = [];
@@ -91,10 +99,23 @@
         menu.style.left = `${Math.max(8, Math.min(r.right - 160, innerWidth - 168))}px`;
       }
       b.setAttribute('aria-expanded', String(open));
+      if (open) menu.querySelector('button:not(:disabled), a')?.focus();
+    }));
+    rowsEl.querySelectorAll('.dash-menu').forEach((menu) => menu.addEventListener('keydown', (e) => {
+      const items = [...menu.querySelectorAll('button:not(:disabled), a')];
+      const i = items.indexOf(document.activeElement);
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        items[(i + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus();
+      } else if (e.key === 'Home') { e.preventDefault(); items[0]?.focus(); }
+      else if (e.key === 'End') { e.preventDefault(); items.at(-1)?.focus(); }
+      else if (e.key === 'Tab') closeDashMenus();
     }));
     rowsEl.querySelectorAll('[data-copy]').forEach((b) => b.addEventListener('click', async () => {
+      closeDashMenus();
       try {
         await navigator.clipboard.writeText(b.dataset.copy);
+        if (b.closest('.dash-menu')) { toast('success', 'URL copied'); return; }
         b.textContent = 'Copied';
         const note = b.parentElement.querySelector('.copy-status');
         if (note) note.textContent = 'URL copied to clipboard';
@@ -103,6 +124,7 @@
       catch { Swal.fire({ ...swalBase, title: 'Copy this URL', input: 'text', inputValue: b.dataset.copy }); }
     }));
     rowsEl.querySelectorAll('[data-rename]').forEach((b) => b.addEventListener('click', async () => {
+      closeDashMenus();
       const r0 = await Swal.fire({ ...swalBase, title: 'Rename dashboard', input: 'text', inputLabel: 'Dashboard title', inputValue: b.dataset.title, showCancelButton: true, inputValidator: (v) => v.trim() ? null : 'Title is required' });
       const title = r0.isConfirmed ? String(r0.value).trim() : null;
       if (!title || title === b.dataset.title) return;
@@ -119,6 +141,7 @@
       else Swal.fire({ ...swalBase, icon: 'error', title: 'Rename failed', text: (body.error && body.error.message) || String(statusCode) });
     }));
     rowsEl.querySelectorAll('.dash-del').forEach((btn) => btn.addEventListener('click', async () => {
+      closeDashMenus();
       const conf = await Swal.fire({ ...swalBase, title: 'Delete dashboard?', text: `/d/${btn.dataset.slug} will be deleted. This cannot be undone.`, icon: 'warning', showCancelButton: true, confirmButtonText: 'Delete', confirmButtonColor: '#dc2626' });
       if (!conf.isConfirmed) return;
       btn.disabled = true;
@@ -135,18 +158,24 @@
   };
   const loadDashboards = () => {
     const seq = ++dashLoadSeq;
+    const refreshBtn = $('#dashRefresh');
+    if (refreshBtn) { refreshBtn.disabled = true; refreshBtn.setAttribute('aria-busy', 'true'); }
+    const done = () => { if (refreshBtn && seq === dashLoadSeq) { refreshBtn.disabled = false; refreshBtn.removeAttribute('aria-busy'); } };
     return fetch('/api/dashboards')
       .then((r) => r.json())
       .then((body) => {
+        done();
         if (seq !== dashLoadSeq) return; // a slower earlier load must not overwrite a newer one
         dashboards = (body && body.data) || [];
         renderDashboards();
       })
       .catch(() => {
+        done();
         if (seq !== dashLoadSeq) return;
         dashboards = []; countEl.textContent = '';
         pagerEl.innerHTML = '';
-        rowsEl.innerHTML = '<tr><td colspan="5">Could not load the dashboard list.</td></tr>';
+        rowsEl.innerHTML = '<tr><td colspan="5">Could not load the dashboard list.<button type="button" class="dash-empty-clear" id="dashRetry">Retry</button></td></tr>';
+        rowsEl.querySelector('#dashRetry')?.addEventListener('click', loadDashboards);
       });
   };
   $$('.dash-sort').forEach((b) => b.addEventListener('click', () => {
@@ -174,7 +203,10 @@
     rowsEl.querySelectorAll('[data-menu]').forEach((x) => x.setAttribute('aria-expanded', 'false'));
   };
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') closeDashMenus();
+    if (e.key !== 'Escape') return;
+    const openBtn = rowsEl.querySelector('[data-menu][aria-expanded="true"]');
+    closeDashMenus();
+    if (openBtn && rowsEl.contains(document.activeElement)) openBtn.focus();
   });
   // The menu is positioned once on open; scrolling or resizing left it
   // floating away from its button.
