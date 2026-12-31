@@ -91,12 +91,12 @@ test('App toasts go through the paint gate; data toasts wait for the reload', ()
   // Import: toast after afterEdit(), not before the state/reload.
   const imported = app.slice(app.indexOf('async function spreadsheetImported'))
   assert.ok(
-    imported.indexOf('await afterEdit()') < imported.indexOf("toast('info', `Imported"),
+    imported.indexOf('await settleStatus(`Imported') >= 0 && imported.indexOf('await settleStatus(`Imported') < imported.indexOf("toast('info', `Imported"),
     'import toast after the reload',
   )
   // CSV load and view-as: toast chained after dataChanged().
-  assert.match(app, /void dataChanged\(\)\.then\(\(\) => toast\(kind, text\)\)/)
-  assert.match(app, /void dataChanged\(\)\.then\(\(\) => toast\('info', message\)\)/)
+  assert.match(app, /void settleStatus\(message, \(\) => dataChanged\(\)\)\.then\(\(\) => toast\(kind, text\)\)/)
+  assert.match(app, /void settleStatus\(message, \(\) => dataChanged\(\)\)\.then\(\(\) => toast\('info', message\)\)/)
   // Refresh: the done toast is captured, then fired after dataChanged().
   const refresh = app.slice(app.indexOf('async function startRefresh'))
   assert.ok(
