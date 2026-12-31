@@ -17,6 +17,7 @@
     newDraft,
     pairKey,
     submitChange,
+    relationshipEndLegend,
     relationshipLabel,
     updateChange,
     withSuggestion,
@@ -103,9 +104,10 @@
 
   const TITLES: Record<Mode, string> = { create: 'Create relationship', edit: 'Edit relationship', delete: 'Delete relationship' }
   const ENDS = [
-    { side: 'from', legend: 'Many side (from)', table: 'From table', column: 'From column' },
-    { side: 'to', legend: 'One side (to)', table: 'To table', column: 'To column' },
+    { side: 'from', table: 'From table', column: 'From column' },
+    { side: 'to', table: 'To table', column: 'To column' },
   ] as const
+  const endLegend = (side: 'from' | 'to') => relationshipEndLegend(editor?.draft.cardinality ?? 'manyToOne', side)
 
   function open(mode: Mode) {
     const target = mode === 'create' ? null : chosen
@@ -123,8 +125,13 @@
     if (!canEdit || detecting) return
     detecting = true
     detected = ''
-    detected = await ondetect()
-    detecting = false
+    try {
+      detected = await ondetect()
+    } catch (e) {
+      detected = e instanceof Error ? e.message : String(e)
+    } finally {
+      detecting = false
+    }
   }
 
   function change(e: Editor): RelationshipChange | null | string {
@@ -157,6 +164,9 @@
   }
 
   function close(deleted: boolean) {
+    // A submit in flight cannot be cancelled here; closing would let
+    // its completion close whatever editor opened next.
+    if (editor?.busy) return
     editor = null
     if (direct) {
       onclose()
@@ -200,6 +210,11 @@
     const draft = { ...e.draft }
     const next = e.mode === 'edit' ? (e.target ? updateChange(e.target, draft) : null) : draftProblem(draft) ? null : createChange(draft)
     const seq = ++checks
+    untrack(() => {
+      if (e.validation) e.validation = null
+      if (e.error) e.error = null
+      if (e.confirmed && next && typeof next !== 'string' && e.confirmed !== changeKey(next)) e.confirmed = null
+    })
     if (!next) {
       untrack(() => {
         if (e.validation) e.validation = null
@@ -208,7 +223,11 @@
     }
     const timer = setTimeout(async () => {
       const answer = await validate(next.check)
-      if (seq !== checks || editor !== e || typeof answer === 'string') return
+      if (seq !== checks || editor !== e) return
+      if (typeof answer === 'string') {
+        e.error = answer
+        return
+      }
       const pair = pairKey(e.draft)
       if (e.mode === 'create' && e.suggestedFor !== pair) {
         e.suggestedFor = pair
@@ -247,7 +266,7 @@
           <tr class:selected={current === r.id} class:inactive={!r.active} ondblclick={() => ((current = r.id), open('edit'))}>
             <td><input type="radio" name="relationship" value={r.id} checked={current === r.id} onchange={() => (current = r.id)} aria-label={relationshipLabel(r)} /></td>
             <td><span class="box" class:checked={r.active} role="img" aria-label={r.active ? 'Active' : 'Inactive'}>{#if r.active}<Icon name="check" size={10} />{/if}</span></td>
-            <td><button class="link" onclick={() => onselect(r.id)} title="Show in the Properties pane"><code>{daxColumnRef(r.fromTable, r.fromColumn)}</code></button></td>
+            <td><button class="link" onclick={() => { current = r.id; onselect(r.id) }} title="Show in the Properties pane"><code>{daxColumnRef(r.fromTable, r.fromColumn)}</code></button></td>
             <td><code>{daxColumnRef(r.toTable, r.toColumn)}</code></td>
             <td>{CARDINALITY[r.cardinality].long} ({CARDINALITY[r.cardinality].short})</td>
             <td>{CROSS_FILTER[r.crossFilter]}</td>
@@ -296,7 +315,7 @@
             {@const table = end.side === 'from' ? e.draft.fromTable : e.draft.toTable}
             {@const column = end.side === 'from' ? e.draft.fromColumn : e.draft.toColumn}
             <fieldset disabled={e.mode === 'edit'}>
-              <legend>{end.legend}</legend>
+              <legend>{endLegend(end.side)}</legend>
               <label for={`rel-${end.side}-table`}>{end.table}</label>
               <select id={`rel-${end.side}-table`} value={table} onchange={(ev) => setTable(end.side, ev.currentTarget.value)}>
                 <option value="" disabled>Select a table</option>
@@ -345,7 +364,7 @@
     </form>
     {#snippet footer()}
       <span class="spacer"></span>
-      <button type="submit" form="relationship-editor" class="primary" aria-disabled={e.busy}>{applyLabel}</button>
+      <button type="submit" form="relationship-editor" class="primary" disabled={e.busy} aria-disabled={e.busy}>{applyLabel}</button>
       <button type="button" onclick={() => close(false)}>Cancel</button>
     {/snippet}
   </Modal>

@@ -50,7 +50,7 @@
   }
   const urlInvalid = $derived(url.trim() !== '' && !isSpreadsheetUrl(url))
 
-  const isXlsx = $derived(/\.xlsx$/i.test(path))
+  const isXlsx = $derived(/\.xls[xm]$/i.test(path))
   const selectedItem = $derived(items.find((i) => i.item === item) ?? null)
 
   function nameFrom(file: string, sheet?: string): string {
@@ -64,7 +64,7 @@
     error = null
     try {
       const picked = await backend.pickFile('Excel workbook or CSV', [
-        { name: 'Excel workbook', extensions: ['xlsx'] },
+        { name: 'Excel workbook', extensions: ['xlsx', 'xlsm'] },
         { name: 'CSV / text', extensions: ['csv', 'tsv', 'txt'] },
       ])
       if (!picked) return
@@ -76,7 +76,7 @@
       item = ''
       inspectFailed = false
       if (!nameEdited) tableName = nameFrom(picked)
-      if (/\.xlsx$/i.test(picked)) {
+      if (/\.xls[xm]$/i.test(picked)) {
         busy = true
         inspecting = true
         const result = await ops.dataInspectXlsx({ path: picked })
@@ -139,7 +139,7 @@
     const target = spreadsheetDownloadUrl(url)
     if (busy) return
     if (!isSpreadsheetUrl(url)) {
-      error = 'Paste a Google Sheets, Drive file or Excel online share link (https), or a direct .csv/.xlsx link. A Drive folder link cannot be imported.'
+      error = 'Paste a Google Sheets, Drive file or Excel online share link (https), or a direct .csv/.xlsx/.xlsm link. A Drive folder link cannot be imported.'
       return
     }
     if (!isWeb && !isCsvDownloadUrl(url)) {
@@ -243,7 +243,7 @@
       <span class="label">Header</span>
       <label class="check"><input type="checkbox" bind:checked={useHeaders} /> First row holds column names</label>
     </div>
-    {#if urlInvalid}<p class="error" role="alert">Paste a Google Sheets, Drive file or Excel online share link (https), or a direct .csv/.xlsx link. A folder link cannot be imported.</p>{/if}
+    {#if urlInvalid}<p class="error" role="alert">Paste a Google Sheets, Drive file or Excel online share link (https), or a direct .csv/.xlsx/.xlsm link. A folder link cannot be imported.</p>{/if}
     <p class="muted note">The sheet must be shared as anyone with the link. Google Sheets imports the first sheet (or the sheet in the link); Excel online imports the first sheet. The rows are stored in this document.</p>
   {/if}
 
