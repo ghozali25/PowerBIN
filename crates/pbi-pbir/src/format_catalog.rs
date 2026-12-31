@@ -1438,7 +1438,7 @@ const GRIDS: [PropertyDescriptor; 17] = [
     ),
 ];
 
-const SLICERS: [PropertyDescriptor; 4] = [
+const SLICERS: [PropertyDescriptor; 13] = [
     d(
         "Slicer settings",
         "data",
@@ -1468,6 +1468,104 @@ const SLICERS: [PropertyDescriptor; 4] = [
         "selection",
         "strictSingleSelect",
         "Single select",
+        F::Slicer,
+        K::Bool,
+        B(false),
+        SLICER_TYPES,
+    ),
+    // Header / values / search box: the renderer draws all of these
+    // (visuals/slicer.rs), but the catalog listed only Style and the
+    // selection toggles, so searching "header" in the Format pane
+    // found nothing and the settings were unreachable there.
+    d(
+        "Slicer header",
+        "header",
+        "show",
+        "Show",
+        F::Slicer,
+        K::Bool,
+        B(true),
+        SLICER_TYPES,
+    ),
+    d(
+        "Slicer header",
+        "header",
+        "text",
+        "Text",
+        F::Slicer,
+        K::Text,
+        Auto,
+        SLICER_TYPES,
+    )
+    .requires("show", true),
+    d(
+        "Slicer header",
+        "header",
+        "fontSize",
+        "Font size",
+        F::Slicer,
+        K::FontSize,
+        Auto,
+        SLICER_TYPES,
+    )
+    .requires("show", true),
+    d(
+        "Slicer header",
+        "header",
+        "fontColor",
+        "Color",
+        F::Slicer,
+        K::Color,
+        Auto,
+        SLICER_TYPES,
+    )
+    .requires("show", true),
+    d(
+        "Slicer header",
+        "header",
+        "bold",
+        "Bold",
+        F::Slicer,
+        K::Bool,
+        Auto,
+        SLICER_TYPES,
+    )
+    .requires("show", true),
+    d(
+        "Values",
+        "items",
+        "fontSize",
+        "Font size",
+        F::Slicer,
+        K::FontSize,
+        Auto,
+        SLICER_TYPES,
+    ),
+    d(
+        "Values",
+        "items",
+        "fontColor",
+        "Color",
+        F::Slicer,
+        K::Color,
+        Auto,
+        SLICER_TYPES,
+    ),
+    d(
+        "Values",
+        "items",
+        "bold",
+        "Bold",
+        F::Slicer,
+        K::Bool,
+        Auto,
+        SLICER_TYPES,
+    ),
+    d(
+        "Slicer settings",
+        "general",
+        "selfFilterEnabled",
+        "Search box",
         F::Slicer,
         K::Bool,
         B(false),
@@ -1752,6 +1850,9 @@ mod tests {
         assert!(is_supported("slicer"));
         assert!(find("slicer", "data", "mode").is_some());
         assert!(find("slicer", "selection", "selectAllCheckboxEnabled").is_some());
+        assert!(find("slicer", "header", "show").is_some());
+        assert!(find("slicer", "items", "fontSize").is_some());
+        assert!(find("slicer", "general", "selfFilterEnabled").is_some());
     }
 
     #[test]
