@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte'
   import { ops, type FormatCatalogOut, type FormatPropertyOut, type JsonValue } from '../../lib/ops'
-  import { colorHex, coverageKey, coverageOf, createEditQueue, enumIndex, enumPlaceholder, formatSections, isSatisfied, shownValue, type FormatCoverage } from '../../lib/formatPane'
+  import { colorHex, coverageKey, coverageOf, createEditQueue, enumIndex, enumPlaceholder, formatSections, isSatisfied, shownValue, valueForKey, type FormatCoverage } from '../../lib/formatPane'
 
   // Editable Format pane (M19 slice 1): sections generated from `report.visual.formatCatalog`,
   // one typed editor per property, each change one undoable `report.visual.setProperty` /
@@ -34,8 +34,14 @@
     onstatus?: (message: string, isError?: boolean) => void
   } = $props()
 
-  let catalog = $state.raw<FormatCatalogOut | null>(null)
-  let error = $state<string | null>(null)
+  // Keyed by the visual it was loaded for: selecting another visual
+  // must not keep this catalog's sections (a matrix's labels over a
+  // slicer) on screen while the new one loads. A reload for the same
+  // visual keeps showing it; only the identity gates the display.
+  let loaded = $state.raw<{ key: string; value: FormatCatalogOut } | null>(null)
+  let loadedError = $state.raw<{ key: string; value: string } | null>(null)
+  const catalog = $derived(valueForKey(loaded, coverageKey(pageName, visualName)))
+  const error = $derived(valueForKey(loadedError, coverageKey(pageName, visualName)))
   let busy = $state(false)
   // Editors stay enabled while an edit is in flight (disabling them loses keyboard focus), so
   // later edits queue behind it instead of being dropped.
@@ -57,12 +63,12 @@
     const r = await ops.reportVisualFormatCatalog(target)
     if (mine !== seq) return
     if (r.ok) {
-      catalog = r.value
-      error = null
+      loaded = { key, value: r.value }
+      loadedError = null
       onsupported?.(coverageOf(key, r.value))
     } else {
-      catalog = null
-      error = r.error
+      loaded = null
+      loadedError = { key, value: r.error }
       onsupported?.(null)
     }
   }
@@ -90,9 +96,11 @@
         await load()
         return
       }
-      onstatus?.(`${value === undefined ? 'Reset' : 'Set'} ${p.section} ${p.label}`, false)
       await onedited?.()
       await load()
+      // Status last: it must describe the settled canvas/pane, not
+      // announce the change over the pre-edit screen.
+      onstatus?.(`${value === undefined ? 'Reset' : 'Set'} ${p.section} ${p.label}`, false)
     })
   }
 
