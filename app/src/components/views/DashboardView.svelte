@@ -3,7 +3,7 @@
   import { parseCsv } from '../../lib/animated'
   import { DEFAULT_RELATIVE_DURATION, clampThumb, draftThumbValue, effectiveIsDate, normalizeRangeText, parseDate, periodFor, rangeBoxText, rangeEnds, rangeText, relativePeriods, shouldAdoptHydratedDraft, shouldAdoptRelativeDraft, slicerKind, step as rangeStep, thumbPercent } from '../../lib/slicerRange'
   import type { RangeOut } from '../../lib/ops.gen'
-  import { crossFilterFromSelections, crossFilterIndices, crossWantedAfterClick, dashboardBoardScale, isDropdownMode, pointClickVerdict, mergeSlicerStates, slicerAllChecked, slicerCheckedValues, slicerDropdownSummary, slicerControlScale, slicerFitScale, slicerOptionChecked, slicerOptionLabel, slicerOptionsFromRows, slicerSelectedCount, slicerStateKey, slicerStatesFromSelections, slicerWireValue, svgOnlyForVisual, toggleMultiValue, type CrossFilterState, type SlicerSelectionState } from '../../lib/dashboard'
+  import { crossAfterUnchanged, crossFilterFromSelections, crossFilterIndices, crossLabelWantedAfterClick, crossWantedAfterClick, dashboardBoardScale, isDropdownMode, pointClickVerdict, mergeSlicerStates, slicerAllChecked, slicerCheckedValues, slicerDropdownSummary, slicerControlScale, slicerCardHeight, slicerFitScale, slicerOptionChecked, slicerOptionLabel, slicerOptionsFromRows, slicerSelectedCount, slicerStateKey, slicerStatesFromSelections, slicerWireValue, svgOnlyForVisual, toggleMultiValue, type CrossFilterState, type SlicerSelectionState } from '../../lib/dashboard'
   import { visualFieldsKey } from '../../lib/canvasEdit'
   import * as backend from '../../lib/backend'
   import type { PageDto, ReportDto, VisualDto } from '../../lib/bindings'
@@ -208,7 +208,11 @@
   const slicerOptionsPending = $derived(
     visuals.some((v) => isSlicer(v) && kindOf(v) === 'list' && !optionsLoaded[v.name]),
   )
-  const boardLoading = $derived(hydrating || slicerOptionsPending)
+  // Progressive: cards draw as their data lands; the header reads
+  // Loading only while slicer options are still missing. Selections
+  // hydrating behind a full page render is Updating, not a board
+  // still loading past 10s with every card already drawn.
+  const boardLoading = $derived(slicerOptionsPending)
   /** Serializes engine mutations: two slicers / a cross-filter clicked in
    *  quick succession used to race and clear each other's busy state. */
   let mutationChain: Promise<unknown> = Promise.resolve()
@@ -217,7 +221,7 @@
    * no board-level sign, stale KPI/donut values read as current
    * until the generation refetch lands visual by visual. */
   let mutating = $state(0)
-  const boardUpdating = $derived(mutating > 0 || busySlicer !== null)
+  const boardUpdating = $derived(mutating > 0 || busySlicer !== null || hydrating)
   function enqueue<T>(run: () => Promise<T>): Promise<T> {
     mutating += 1
     const next = mutationChain.then(run, run)
@@ -275,6 +279,12 @@
     // just to hydrate them queued a second full render behind every
     // cross-filter (view felt stuck, propagation waited on it).
     if (gen === ownGeneration) { hydrating = false; return }
+    // Defer the full page render behind the visuals' own data
+    // fetches: canvas.render re-queries every visual on the serial
+    // ops queue, so launching it first held every KPI/donut on its
+    // skeleton while the fidelity page rendered, then each visual
+    // queried again. Selections hydrate a beat later; cards first.
+    const hydrateTimer = setTimeout(() => {
     void backend.renderPage(reportId, pageId).then((r) => {
       if (mine !== hydrateSeq) return
       hydrating = false
@@ -351,6 +361,8 @@
       rangeDraft = nextRange
       relativeDraft = nextRel
     })
+    }, 60)
+    return () => clearTimeout(hydrateTimer)
   })
 
   async function runSlicer(
@@ -625,7 +637,14 @@
     // selection survives with no local index, and re-clicking that
     // datum toggles it off instead of failing to apply.
     const wantCross = crossWantedAfterClick(beforeCross, v.name, clickedLabel, additive)
-    const mine = before[v.name] ?? []
+    // Seed the local highlight from the engine when it has values the
+    // local indices never learned (set in the editor): Ctrl-adding a
+    // second category otherwise un-lit the first.
+    const mine = before[v.name]?.length
+      ? before[v.name]
+      : beforeCross?.visual === v.name
+        ? crossFilterIndices(beforeCross.values, pointOptions[v.name] ?? [])
+        : []
     if (additive) {
       const next = mine.includes(index) ? mine.filter((i) => i !== index) : [...mine, index]
       selected = { ...before, [v.name]: next }
@@ -652,6 +671,7 @@
     const sel = crossFilterFromSelections(r.value.page?.selections ?? [])
     const verdict = pointClickVerdict({
       pageReturned: r.value.page != null, wantCross, sel, visual: v.name, label: clickedLabel,
+      expectLabel: crossLabelWantedAfterClick(beforeCross, v.name, clickedLabel, additive),
     })
     if (verdict === 'mismatch') {
       await enqueue(() => backend.clearSelections(reportId, pageId, v.name))
@@ -665,9 +685,15 @@
     // 'unchanged' (no page returned) means the engine already held
     // exactly this selection: keep the highlight, no error.
     engineCross = verdict === 'unchanged'
-      ? (wantCross ? { visual: v.name, values: clickedLabel ? [clickedLabel] : (beforeCross?.values ?? []) } : null)
+      ? crossAfterUnchanged(beforeCross, v.name, clickedLabel, additive, wantCross)
       : sel
     if (!wantCross) selected = {}
+    else if (sel) {
+      // The engine's values are the truth for the highlight: a
+      // multi-select built across surfaces lights every selected datum.
+      const idx = crossFilterIndices(sel.values, pointOptions[v.name] ?? [])
+      if (idx.length) selected = { [v.name]: idx }
+    }
     slicerError = null
     interact()
   }
@@ -687,6 +713,7 @@
     const sel = crossFilterFromSelections(r.value.page?.selections ?? [])
     const verdict = pointClickVerdict({
       pageReturned: r.value.page != null, wantCross, sel, visual: v.name, label,
+      expectLabel: crossLabelWantedAfterClick(beforeCross, v.name, label, additive),
     })
     if (verdict === 'mismatch' && !additive) {
       await enqueue(() => backend.clearSelections(reportId, pageId, v.name))
@@ -701,7 +728,7 @@
     // engineCross carries it, so Clear cross-filter still shows.
     selected = {}
     engineCross = verdict === 'unchanged'
-      ? (wantCross ? { visual: v.name, values: label ? [label] : (beforeCross?.values ?? []) } : null)
+      ? crossAfterUnchanged(beforeCross, v.name, label, additive, wantCross)
       : sel
     slicerError = null
     interact()
@@ -771,7 +798,7 @@
               ? /* Exact rectangle: growing past it overlapped the
                    neighbouring slicer and covered its Clear all
                    (FMCG). Chips scroll inside the card instead. */
-                `left:${pct(v.position.x, page.width)};top:${pct(v.position.y, page.height)};width:${pct(v.position.width, page.width)};height:${pct(v.position.height, page.height)};animation-delay:${Math.min(i * 70, 560)}ms;--slicer-scale:${cardScale(v)}`
+                `left:${pct(v.position.x, page.width)};top:${pct(v.position.y, page.height)};width:${pct(v.position.width, page.width)};height:${kindOf(v) === 'list' && !isDropdownMode(v.slicerMode) ? pct(v.position.height, page.height) : `${slicerCardHeight(v.position.height * scale, slicerNeeded(v), cardScale(v))}px`};animation-delay:${Math.min(i * 70, 560)}ms;--slicer-scale:${cardScale(v)}`
               : `left:${pct(v.position.x, page.width)};top:${pct(v.position.y, page.height)};width:${pct(v.position.width, page.width)};height:${pct(v.position.height, page.height)};animation-delay:${Math.min(i * 70, 560)}ms`}
       >
         {#if v.title && !isText(v) && !isSlicer(v) && !isCardLike(v)}<h2 style="font-size:{textFont}px">{v.title}</h2>{/if}
@@ -891,7 +918,7 @@
                       aria-label={v.title ?? v.fields[0]?.displayName ?? 'Filter'}
                       onclick={() => (openDropdown = openDropdown === v.name ? null : v.name)}
                     >
-                      <span class="dropdown-value" class:is-all={dropdownLabel(v) === 'All'}>{dropdownLabel(v)}</span>
+                      <span class="dropdown-value" class:is-all={dropdownLabel(v) === 'All'} title={dropdownLabel(v)}>{dropdownLabel(v)}</span>
                       <svg class="dropdown-chevron" class:open={openDropdown === v.name} width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
                     </button>
                     {#if openDropdown === v.name}
@@ -938,7 +965,7 @@
                     {/if}
                   </div>
                 {:else}
-                <div class="slicer-options" role="group" aria-label={v.title ?? v.fields[0]?.displayName ?? 'Filter'}>
+                <div class="slicer-options" class:tile-options={(v.slicerMode ?? '').trim().toLowerCase() === 'tile'} role="group" aria-label={v.title ?? v.fields[0]?.displayName ?? 'Filter'}>
                   {#each slicerChoices(v) as opt (opt)}
                     <label class="slicer-option" class:checked={slicerChecked(v, opt)}>
                       <input
@@ -1091,7 +1118,7 @@
   .slicer-option:has(input:focus-visible) { outline: 2px solid var(--ring); outline-offset: 2px; }
   .slicer-option span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .slicer-head { line-height: 1.15; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: none; flex-wrap: nowrap; }
-  .slicer-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: calc(9.5px * var(--slicer-scale, 1)); letter-spacing: 0; }
+  .slicer-title { flex: 1; min-width: 0; white-space: normal; overflow-wrap: anywhere; font-size: calc(9.5px * var(--slicer-scale, 1)); letter-spacing: 0; }
   .slicer-clear { box-sizing: border-box; white-space: nowrap; border: 1px solid var(--input); background: var(--background); color: var(--foreground); border-radius: 6px; padding: calc(2px * var(--slicer-scale, 1)) calc(8px * var(--slicer-scale, 1)); font-size: calc(11px * var(--slicer-scale, 1)); font-weight: 600; cursor: pointer; flex: none; }
   .slicer-clear:disabled { opacity: .55; cursor: default; }
   /* Dropdown slicer (shadcn): trigger, chevron, popover, checkbox rows. */
@@ -1155,6 +1182,10 @@
   .dropdown-item.checked .dropdown-check { background: var(--primary); border-color: var(--primary); }
   .dropdown-item:has(input:focus-visible) { outline: 2px solid var(--ring); outline-offset: -1px; }
   .dropdown-item span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* Tile style: equal-width tiles in a grid, not filter pills. */
+  .slicer-options.tile-options { display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(72px * var(--slicer-scale, 1)), 1fr)); align-content: start; }
+  .tile-options .slicer-option { justify-content: center; border-radius: 6px; min-height: calc(34px * var(--slicer-scale, 1)); text-align: center; }
+  .tile-options .pill-check { display: none; }
   .slicer-empty { font-size: calc(12px * var(--slicer-scale, 1)); font-weight: 500; text-transform: none; letter-spacing: 0; }
   .slicer select, .range-row input, .range-row select, .relative-controls select, .relative-controls input { box-sizing: border-box; height: calc(32px * var(--slicer-scale, 1)); padding: calc(4px * var(--slicer-scale, 1)) calc(8px * var(--slicer-scale, 1)); border: 1px solid var(--input); border-radius: 6px; background: var(--background); font-size: calc(12.5px * var(--slicer-scale, 1)); color: var(--foreground); min-width: 0; box-shadow: 0 1px 2px rgba(0,0,0,.05); }
   .slicer select:focus-visible, .range-row input:focus-visible, .relative-controls select:focus-visible, .relative-controls input:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }

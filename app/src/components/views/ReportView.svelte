@@ -348,19 +348,19 @@
     z-index: 5;
   }
   .edge-fade.right {
-    top: 0; right: 0; bottom: 0; width: 34px;
+    top: 0; right: 0; bottom: 0; width: 20px;
     background: linear-gradient(90deg, transparent, rgb(23 63 95 / 0.28));
   }
   .edge-fade.left {
-    top: 0; left: 0; bottom: 0; width: 34px;
+    top: 0; left: 0; bottom: 0; width: 20px;
     background: linear-gradient(270deg, transparent, rgb(23 63 95 / 0.28));
   }
   .edge-fade.bottom {
-    left: 0; right: 0; bottom: 0; height: 30px;
+    left: 0; right: 0; bottom: 0; height: 18px;
     background: linear-gradient(180deg, transparent, rgb(23 63 95 / 0.28));
   }
   .edge-fade.top {
-    left: 0; right: 0; top: 0; height: 30px;
+    left: 0; right: 0; top: 0; height: 18px;
     background: linear-gradient(0deg, transparent, rgb(23 63 95 / 0.28));
   }
 
@@ -373,16 +373,20 @@
 
   .pad {
     display: flex;
-    justify-content: center;
+    /* safe: when the page overflows at 100%, centring must never push
+       its left/top edge out of the scrollable area. */
+    justify-content: safe center;
     align-items: flex-start;
     width: max-content;
     min-width: 100%;
     min-height: 100%;
-    padding: 24px;
+    /* Extra bottom room: the last visual row clears the page-tabs
+       strip below the canvas instead of ending flush against it. */
+    padding: 24px 24px 48px;
   }
 
   .surround.fit .pad {
-    align-items: center;
+    align-items: safe center;
   }
 
   .empty {

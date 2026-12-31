@@ -505,16 +505,34 @@
     if (fitMode && w > 0 && h > 0 && (w !== fitSize.w || h !== fitSize.h)) untrack(() => fit())
   })
 
-  // Fit on first show, on layout change and on request — only those. The
-  // key used to include the extent and table count, so collapsing a card,
-  // moving one or adding a table reset the user's zoom and pan.
-  let fittedFor = ''
+  // First show and layout change centre the diagram at the current
+  // zoom (100% for a new document); only the status bar's Fit button
+  // (fitToken) fits. Auto-fitting on first show reset every document
+  // — a blank Untitled with a few tables included — to ~50% instead
+  // of the 100% default, and switching layouts stomped a zoom the
+  // user had picked. The key deliberately excludes the extent and
+  // table count, so collapsing a card, moving one or adding a table
+  // never resets zoom or pan either.
+  let centredFor = ''
+  let fittedToken = 0
   $effect(() => {
-    const key = `${activeName}|${fitToken}`
-    if (vw > 0 && vh > 0 && cards.length > 0 && key !== fittedFor) {
+    const token = fitToken
+    if (vw <= 0 || vh <= 0 || cards.length === 0) return
+    if (token !== fittedToken) {
+      fittedToken = token
+      centredFor = activeName
+      untrack(() => fit())
+    } else if (activeName !== centredFor) {
+      centredFor = activeName
       untrack(() => {
-        fittedFor = key
-        fit()
+        fitMode = false
+        const minX = Math.min(...cards.map((c) => c.x)) - 20
+        const minY = Math.min(...cards.map((c) => c.y)) - 20
+        const rs = zoom / 100
+        pan = {
+          x: (vw - (extent.w - minX) * rs) / 2 - minX * rs,
+          y: (vh - (extent.h - minY) * rs) / 2 - minY * rs,
+        }
       })
     }
   })
