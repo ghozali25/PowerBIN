@@ -122,11 +122,11 @@
         {@const editsFunctions = s.kind === 'functions' && onfunctionschanged != null}
         <li role="treeitem" aria-expanded={expanded} aria-selected="false">
           <div class="row">
-            <button class="section" onclick={() => (open = { ...open, [s.kind]: !expanded })} disabled={s.items.length === 0}>
+            <button class="section" onclick={() => (open = { ...open, [s.kind]: !expanded })} disabled={s.items.length === 0 || !!query} title={query ? 'Clear the search to collapse' : undefined}>
               <Icon name={expanded ? 'chevronDown' : 'chevron'} size={10} />
               <Icon name={ICONS[s.kind] ?? 'data'} size={16} />
               <span class="name">{s.label}</span>
-              <span class="count">{s.items.length}</span>
+              <span class="count">{query && s.shown.length !== s.items.length ? `${s.shown.length}/${s.items.length}` : s.items.length}</span>
             </button>
             {#if editsFunctions}
               <button class="action" onclick={() => (functionDialog = '')} title="New function: a user-defined DAX function" aria-label="New function">
@@ -143,7 +143,7 @@
                 <li role="treeitem" aria-expanded={children.length > 0 ? itemOpen : undefined} aria-selected={item.id != null && selected === item.id}>
                   <div class="row" class:selected={item.id != null && selected === item.id}>
                     {#if children.length > 0}
-                      <button class="twisty" onclick={() => (openItems = { ...openItems, [key]: !itemOpen })} aria-label={itemOpen ? `Collapse ${item.name}` : `Expand ${item.name}`}>
+                      <button class="twisty" disabled={!!query} title={query ? 'Clear the search to collapse' : undefined} onclick={() => (openItems = { ...openItems, [key]: !itemOpen })} aria-label={itemOpen ? `Collapse ${item.name}` : `Expand ${item.name}`}>
                         <Icon name={itemOpen ? 'chevronDown' : 'chevron'} size={10} />
                       </button>
                     {:else}

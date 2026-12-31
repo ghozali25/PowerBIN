@@ -8,7 +8,7 @@
   import { fieldTooltip } from '../../lib/model'
   import { ops, type OpsOutcome, type VisualWellOut } from '../../lib/ops'
   import { NOT_AVAILABLE } from '../../lib/shell'
-  import { GALLERY, galleryEntry, visualKind } from '../../lib/visuals'
+  import { GALLERY, galleryEntry, galleryUnavailableReason, visualKind } from '../../lib/visuals'
   import { chartIconSvg } from '../../lib/chartIcons'
   import { ANIMATED_CHARTS, ANIMATED_EFFECTS, ANIMATED_THEMES, ANIMATED_UTILITIES, FIDELITY, GAUGE_VARIANTS, animatedFor, cleanUtilities, defaultDesignFor, designsFor, getStyle, notifyStyleChange, onStyleChange, resetStyleChart, setStyle, styleChangeAffects, styleForChartChange } from '../../lib/animated'
 
@@ -245,6 +245,11 @@
   }
 
   function clickGalleryType(visualType: string, label: string) {
+    const unavailableReason = galleryUnavailableReason(visualType)
+    if (unavailableReason) {
+      onstatus?.(unavailableReason, true)
+      return
+    }
     if (!canEdit || !docId || !page || busy) return
     pendingType = visualType
     const done = () => { if (pendingType === visualType) pendingType = null }
@@ -429,7 +434,7 @@
             tabindex={i === galleryFocus ? 0 : -1}
             class="tile"
             class:current={!insertMode && entry === g}
-            aria-disabled={busy}
+            aria-disabled={busy || galleryUnavailableReason(g.types[0]) !== null}
             aria-label={g.label}
             aria-pressed={!insertMode && entry === g}
             data-tip={g.label}
@@ -445,7 +450,7 @@
           </span>
         {/if}
       {/each}
-      <span class="tile" aria-hidden={canEdit && page ? true : undefined} role={canEdit && page ? undefined : 'listitem'} data-tip="Get more visuals" aria-label="Get more visuals"><Icon name="more" size={20} /></span>
+      <button type="button" class="tile" data-tip="Get more visuals" aria-label="Get more visuals (not available in PowerBIN)" onclick={() => onstatus?.('The AppSource custom-visual marketplace needs a Microsoft account; PowerBIN cannot install custom visuals. The built-in gallery plus Animated charts below are available.', true)}><Icon name="more" size={20} /></button>
     </div>
     {#if visual && !entry && kind}
       <p class="other"><Icon name={kind.icon} size={16} /> <span>{kind.label}{kind.label !== visual.visualType ? ` (${visual.visualType})` : ' (custom or element)'}</span></p>
@@ -542,9 +547,7 @@
         {/each}
       {/if}
       <h4 class="drill">Drill through</h4>
-      <div class="toggle-row" title={NOT_AVAILABLE}><span>Cross-report</span><span class="toggle">Off</span></div>
-      <div class="toggle-row" title={NOT_AVAILABLE}><span>Keep all filters</span><span class="toggle on">On</span></div>
-      <div class="drop" title={NOT_AVAILABLE}>Add drill-through fields here</div>
+      <p class="hint">Right-click a data point and choose Drill through. Setting up drill-through fields for a page is not available in PowerBIN yet; pages that already have them work.</p>
     </div>
     <div class="animated">
       <h4>Animated charts (PowerBA)</h4>
@@ -735,7 +738,7 @@
             </details>
           {/if}
           {#each shownCards as c (c.name)}
-            <details class="card" open={q !== '' || openCards[c.name]} ontoggle={(e) => (openCards[c.name] = (e.currentTarget as HTMLDetailsElement).open)}>
+            <details class="card" open={q !== '' || openCards[c.name]} ontoggle={(e) => { if (q === '') openCards[c.name] = (e.currentTarget as HTMLDetailsElement).open }}>
               <summary title={c.name}>{c.label}</summary>
               {#each c.entries as e, i (i)}
                 {#if e.selector}<div class="selector" title="Applies to">{e.selector}</div>{/if}
@@ -1180,38 +1183,6 @@
 
   .drill {
     margin-top: 16px;
-  }
-
-  .toggle-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 3px 0;
-    color: var(--color-text-muted);
-    font-size: 12px;
-  }
-
-  .toggle {
-    padding: 0 8px;
-    border: 1px solid var(--color-border-strong);
-    border-radius: 9px;
-    color: var(--color-text-subtle);
-    font-size: 11px;
-  }
-
-  .toggle.on {
-    border-color: var(--color-text-subtle);
-    background: var(--color-text-subtle);
-    color: #fff;
-  }
-
-  .drop {
-    margin-top: 4px;
-    padding: 7px 10px;
-    border: 1px dashed var(--color-border-strong);
-    border-radius: 4px;
-    color: var(--color-text-subtle);
-    font-size: 12px;
   }
 
   .hint {

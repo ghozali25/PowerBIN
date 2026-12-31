@@ -170,18 +170,27 @@
 
   /** The rename field takes the focus with its text selected. */
   function focusRename(input: HTMLInputElement) {
+    renameSettled = false
     input.focus()
     input.select()
   }
 
+  // Enter/Esc settle the rename; the blur that follows unmounting must
+  // not commit it again (Esc used to rename via the blur handler).
+  let renameSettled = false
+  function settleRename(name: string | null) {
+    if (renameSettled) return
+    renameSettled = true
+    onrename?.(name)
+  }
   function renameKeydown(event: KeyboardEvent) {
     if (event.key === 'Enter') {
       event.preventDefault()
-      onrename?.((event.currentTarget as HTMLInputElement).value)
+      settleRename((event.currentTarget as HTMLInputElement).value)
     } else if (event.key === 'Escape') {
       event.preventDefault()
       event.stopPropagation()
-      onrename?.(null)
+      settleRename(null)
     }
   }
 
@@ -305,7 +314,7 @@
               role="presentation"
               oncontextmenu={(e) => openMenu(e, { kind: 'table', table })}
             >
-              <button class="twisty" class:open onclick={() => toggle(table)} aria-label={open ? 'Collapse' : 'Expand'}>
+              <button class="twisty" class:open disabled={searching} title={searching ? 'Clear the search to collapse' : undefined} onclick={() => toggle(table)} aria-label={open ? 'Collapse' : 'Expand'}>
                 <Icon name="chevron" size={12} />
               </button>
               <button class="label" title={nameTooltip(table.name, null, realName('table', null, table.name), table.kind === 'calculatedTable' ? 'Calculated table (DAX)' : table.kind === 'remote' ? 'Remote table (not available offline)' : 'Table', table.description)} onclick={() => onselect(table.id)} ondblclick={() => toggle(table)}>
@@ -342,7 +351,7 @@
       {@const folderOpen = isFolderOpen(table, node.path)}
       <li role="treeitem" aria-expanded={folderOpen} aria-selected="false">
         <div class="row folder-row" role="presentation" style:padding-left={branchIndent(depth)}>
-          <button class="twisty" class:open={folderOpen} onclick={() => toggleFolder(table, node.path)} aria-label={`${folderOpen ? 'Collapse' : 'Expand'} folder ${node.name}`}>
+          <button class="twisty" class:open={folderOpen} disabled={searching} title={searching ? 'Clear the search to collapse' : undefined} onclick={() => toggleFolder(table, node.path)} aria-label={`${folderOpen ? 'Collapse' : 'Expand'} folder ${node.name}`}>
             <Icon name="chevron" size={12} />
           </button>
           <button class="label" title={`Display folder: ${node.path}`} onclick={() => toggleFolder(table, node.path)}>
@@ -363,7 +372,7 @@
 {/snippet}
 
 {#snippet renameField(name: string)}
-  <input class="rename" value={name} aria-label={`Rename ${name}`} spellcheck="false" use:focusRename onkeydown={renameKeydown} onblur={(e) => onrename?.(e.currentTarget.value)} />
+  <input class="rename" value={name} aria-label={`Rename ${name}`} spellcheck="false" use:focusRename onkeydown={renameKeydown} onblur={(e) => settleRename(e.currentTarget.value)} />
 {/snippet}
 
 {#snippet fieldRow(table: TableDto, f: TreeField, depth: number)}

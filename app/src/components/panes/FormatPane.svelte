@@ -77,9 +77,12 @@
 
   function apply(p: FormatPropertyOut, value: JsonValue | undefined, selector?: JsonValue): Promise<void> {
     if (!canEdit) return Promise.resolve()
+    // Capture the visual this edit belongs to: a queued edit that ran
+    // after the selection moved applied to the newly selected visual.
+    const at = { ...target }
     return edits.run(async () => {
       if (!canEdit) return load()
-      const common = { ...target, object: p.object, property: p.property, ...(selector !== undefined ? { selector } : {}) }
+      const common = { ...at, object: p.object, property: p.property, ...(selector !== undefined ? { selector } : {}) }
       const r = value === undefined ? await ops.reportVisualResetProperty(common) : await ops.reportVisualSetProperty({ ...common, value })
       if (!r.ok) {
         onstatus?.(r.error, true)
@@ -97,8 +100,9 @@
     const text = input.value.trim()
     if (text === '') return void apply(p, undefined)
     const n = Number(text)
-    if (!Number.isFinite(n)) {
-      onstatus?.(`${p.label}: not a number`, true)
+    if (!Number.isFinite(n) || (p.min != null && n < p.min) || (p.max != null && n > p.max)) {
+      onstatus?.(!Number.isFinite(n) ? `${p.label}: not a number` : `${p.label}: must be between ${p.min ?? '-∞'} and ${p.max ?? '∞'}`, true)
+      void load()
       return
     }
     void apply(p, n)
@@ -106,10 +110,12 @@
 
   function commitHex(p: FormatPropertyOut, text: string, selector?: JsonValue) {
     const t = text.trim()
-    if (!/^#?([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(t)) {
+    if (t !== '' && !/^#?([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(t)) {
       onstatus?.(`${p.label}: use a #RRGGBB color`, true)
+      void load()
       return
     }
+    if (t === '') return void apply(p, undefined, selector)
     void apply(p, t.startsWith('#') ? t : `#${t}`, selector)
   }
 
@@ -175,7 +181,7 @@
   <p class="hint">Loading…</p>
 {:else if catalog.supported}
   {#each sections as s (s.key)}
-    <details class="card" open={search.trim() !== '' || open[s.key]} ontoggle={(e) => (open[s.key] = (e.currentTarget as HTMLDetailsElement).open)}>
+    <details class="card" open={search.trim() !== '' || open[s.key]} ontoggle={(e) => { if (search.trim() === '') open[s.key] = (e.currentTarget as HTMLDetailsElement).open }}>
       <summary>{s.title}</summary>
       <div class="rows">
         {#each s.properties as p (p.id)}
@@ -247,11 +253,14 @@
                   disabled={!canEdit}
                   onchange={(e) => {
                     const v = (e.currentTarget as HTMLSelectElement).value
-                    const o = v === '' ? undefined : p.options?.[Number(v)]
-                    if (o) void apply(p, o.value)
+                    if (v === '') void apply(p, undefined)
+                    else {
+                      const o = p.options?.[Number(v)]
+                      if (o) void apply(p, o.value)
+                    }
                   }}
                 >
-                  {#if current < 0}<option value="" selected>{enumPlaceholder(value)}</option>{/if}
+                  <option value="" selected={current < 0}>{current < 0 ? enumPlaceholder(value) : 'Auto (default)'}</option>
                   {#each p.options ?? [] as o, i (i)}
                     <option value={String(i)} selected={i === current}>{o.label}</option>
                   {/each}
@@ -265,13 +274,10 @@
                   aria-describedby={p.fontWarning ? fid(p, '-warn') : undefined}
                   onchange={(e) => {
                     const v = (e.currentTarget as HTMLSelectElement).value
-                    if (v) void apply(p, v)
+                    void apply(p, v === '' ? undefined : v)
                   }}
                 >
-                  {#if !family}<option value="" selected>Auto (theme)</option>{/if}
-                  {#if family && !fonts.some((f) => f.toLowerCase() === family.toLowerCase())}
-                    <option value="" selected>{family} (substitute font)</option>
-                  {/if}
+                  <option value="" selected={!family || !fonts.some((f) => f.toLowerCase() === family.toLowerCase())}>{family && !fonts.some((f) => f.toLowerCase() === family.toLowerCase()) ? `${family} (substitute font)` : 'Auto (theme)'}</option>
                   {#each fonts as f (f)}
                     <option value={f} selected={family?.toLowerCase() === f.toLowerCase()}>{f}</option>
                   {/each}
