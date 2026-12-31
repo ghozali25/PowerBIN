@@ -1,8 +1,13 @@
 <script lang="ts">
   import type { CodeLanguage } from '../lib/bindings'
+  import { redactLocalPathsForDisplay } from '../lib/errors'
 
   // Read-only code view: monospace text with line numbers. No editor (Monaco) yet, to keep the
   // bundle small. Line numbers are CSS counters, so copying the text never includes them.
+  // Display hides local filesystem paths in the code (an M partition's
+  // File.Contents("C:\\Users\\…\\sales.csv") reads as "…\\sales.csv") so a
+  // screenshot or shared screen does not expose the author's folders;
+  // Copy, execution and export keep the original text unchanged.
   let {
     text,
     language,
@@ -13,7 +18,9 @@
 
   const LANGUAGE_LABELS: Record<CodeLanguage, string> = { dax: 'DAX', m: 'M', json: 'JSON', text: 'Text' }
 
-  const lines = $derived(text.replace(/\r\n?/g, '\n').split('\n'))
+  const displayText = $derived(redactLocalPathsForDisplay(text))
+  const pathsHidden = $derived(displayText !== text)
+  const lines = $derived(displayText.replace(/\r\n?/g, '\n').split('\n'))
   const gutter = $derived(`${String(lines.length).length + 1}ch`)
   let copied = $state(false)
 
@@ -33,6 +40,7 @@
     <span class="lang">{languageLabel ?? LANGUAGE_LABELS[language]}</span>
     {#if label}<span class="label">{label}</span>{/if}
     <span class="spacer"></span>
+    {#if pathsHidden}<span class="muted" title="Local file paths are hidden on screen; Copy and export keep the original">local paths hidden</span>{/if}
     <span class="muted">{lines.length} {lines.length === 1 ? 'line' : 'lines'}</span>
     <button class="copy" onclick={copy} title="Copy to clipboard">{copied ? 'Copied' : 'Copy'}</button>
   </figcaption>

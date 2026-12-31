@@ -3,7 +3,7 @@
   import Modal from './Modal.svelte'
   import * as backend from '../lib/backend'
   import type { CsvLoad } from '../lib/backend'
-  import { baseName } from '../lib/format'
+  import { cleanFileName } from '../lib/format'
   import { sanitizeMessage } from '../lib/errors'
 
   // "Load CSV manually…": stand-in data for a table whose source cannot be refreshed offline.
@@ -78,7 +78,7 @@
   <div class="form">
     <span class="label">File</span>
     <div class="file">
-      <span class="path mono" title={path}>{path ? baseName(path) : 'No file chosen'}</span>
+      <span class="path mono" title={path ? cleanFileName(path) : ''}>{path ? cleanFileName(path) : 'No file chosen'}</span>
       <button onclick={choose} disabled={!backend.hasBackend}><Icon name="csv" size={14} /> Choose…</button>
     </div>
     <label class="label" for="csv-delimiter">Delimiter</label>

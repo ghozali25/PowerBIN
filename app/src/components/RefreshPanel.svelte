@@ -2,6 +2,7 @@
   import Icon, { type IconName } from './Icon.svelte'
   import { kindLabel, runProgress, type RefreshEntry, type RefreshRun, type StepState } from '../lib/data'
   import { plural } from '../lib/format'
+  import { redactLocalPathsForDisplay } from '../lib/errors'
 
   // Refresh progress (per table, from `refresh-progress` events) and results: errors with their
   // hint and "Load CSV manually…" where the source can be replaced by a CSV.
@@ -72,7 +73,7 @@
     </div>
   {/if}
   {#if run.error}
-    <p class="call-error">{run.error}</p>
+    <p class="call-error">{redactLocalPathsForDisplay(run.error)}</p>
   {/if}
   <ul>
     {#each run.entries as e (e.name)}
@@ -112,7 +113,7 @@
     {#if showDiagnostics}
       <ul class="diagnostics">
         {#each run.diagnostics as d, i (i)}
-          <li><code>{d.code}</code> {d.message}</li>
+          <li><code>{d.code}</code> {redactLocalPathsForDisplay(d.message)}</li>
         {/each}
       </ul>
     {/if}

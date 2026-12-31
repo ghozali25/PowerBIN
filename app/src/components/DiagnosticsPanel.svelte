@@ -2,6 +2,7 @@
   import Icon, { type IconName } from './Icon.svelte'
   import type { DetectionDto, DiagnosticDto, SeverityDto } from '../lib/bindings'
   import { problemsLabel, problemsSummary, type Problem } from '../lib/problems'
+  import { redactLocalPathsForDisplay } from '../lib/errors'
 
   // The diagnostics panel: what reading the file reported, the linter's findings on the document
   // as edited (Problems, re-run after each edit; M10.11) and how the file was detected.
@@ -67,12 +68,12 @@
                 <td>
                   {#if d.objectId != null}
                     {@const objectId = d.objectId}
-                    <button class="link" onclick={() => onselect(objectId)} title="Show the object in Properties">{d.message}</button>
+                    <button class="link" onclick={() => onselect(objectId)} title="Show the object in Properties">{redactLocalPathsForDisplay(d.message)}</button>
                   {:else}
-                    {d.message}
+                    {redactLocalPathsForDisplay(d.message)}
                   {/if}
                 </td>
-                <td class="mono origin" title={d.origin ?? ''}>{d.origin ?? ''}</td>
+                <td class="mono origin" title={d.origin ? redactLocalPathsForDisplay(d.origin) : ''}>{d.origin ? redactLocalPathsForDisplay(d.origin) : ''}</td>
               </tr>
             {/each}
           </tbody>
@@ -97,13 +98,13 @@
                 <td>
                   {#if p.objectId != null}
                     {@const objectId = p.objectId}
-                    <button class="link" onclick={() => onselect(objectId)} title="Show the object in Properties">{p.message}</button>
+                    <button class="link" onclick={() => onselect(objectId)} title="Show the object in Properties">{redactLocalPathsForDisplay(p.message)}</button>
                   {:else}
-                    {p.message}
+                    {redactLocalPathsForDisplay(p.message)}
                   {/if}
-                  {#if p.suggestion}<span class="suggestion muted">{p.suggestion}</span>{/if}
+                  {#if p.suggestion}<span class="suggestion muted">{redactLocalPathsForDisplay(p.suggestion)}</span>{/if}
                 </td>
-                <td class="mono origin" title={p.origin ?? ''}>{p.origin ?? ''}</td>
+                <td class="mono origin" title={p.origin ? redactLocalPathsForDisplay(p.origin) : ''}>{p.origin ? redactLocalPathsForDisplay(p.origin) : ''}</td>
               </tr>
             {/each}
           </tbody>

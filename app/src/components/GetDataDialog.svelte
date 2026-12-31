@@ -209,7 +209,7 @@
     <div class="form">
       <span class="label">File</span>
       <div class="file">
-        <span class="path mono" title={path}>{path ? cleanFileName(path) : 'No file chosen'}</span>
+        <span class="path mono" title={path ? cleanFileName(path) : ''}>{path ? cleanFileName(path) : 'No file chosen'}</span>
         <button onclick={choose} disabled={!backend.hasBackend || busy}><Icon name="excel" size={14} /> Choose…</button>
       </div>
       {#if isXlsx && items.length > 0}
