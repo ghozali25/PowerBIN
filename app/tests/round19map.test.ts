@@ -47,8 +47,9 @@ test('matrix hover names the pivoted row and its year values', () => {
   const points = hoverPoints('matrix', chartData(FMCG_MATRIX),
     { width: 560, height: 200, title: 'Matrix' })
   assert.equal(points.length, 3)
+  // r27a: the drawn Total column is named in the hover detail too.
   assert.deepEqual(points[0].rows.map((r) => r.name),
-    ['2019', '2020', '2021', '2022'])
+    ['Year 2019', 'Year 2020', 'Year 2021', 'Year 2022', 'Total'])
 })
 
 test('choropleth markers show labels, no-data land recedes', () => {
