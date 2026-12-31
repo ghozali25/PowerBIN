@@ -8,7 +8,6 @@
   import * as backend from '../../lib/backend'
   import type { PageDto, ReportDto, VisualDto } from '../../lib/bindings'
   import type { ZoomMode } from '../../lib/shell'
-  import type { RenderedPage } from '../../lib/backend'
 
   // PowerBA-style dashboard surface for published view mode: rounded cards
   // laid out from the page's visual rectangles, bklit Animated charts inside
