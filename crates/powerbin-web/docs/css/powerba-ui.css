@@ -256,3 +256,21 @@ html[data-theme=dark] .catalog-container{background:#0a101e!important;color:#f4f
 html[data-theme=dark] .docs-anchor-nav{background:rgba(11,13,18,.94)!important;border-color:rgb(160 172 196/.12)!important}
 html[data-theme=dark] .docs-anchor-nav a{background:#101828!important;color:#f4f5f7!important;border-color:rgb(160 172 196/.22)!important}
 html[data-theme=dark] .utility-bar{background:#101828!important;border-color:rgb(160 172 196/.12)!important;border-radius:20px!important;color:#f4f5f7}
+
+/* Light design templates on the dark docs page: the blanket dark
+   h1/h2/h3 rule painted their headings white on the white/mint
+   panel (Designs Slicer Panel Light/Mint, date picker White/Cream,
+   KPI Light/Mint/Pastel/Mono/IBCS). Headings inherit the template's
+   own ink; form controls keep a light colour scheme. */
+html[data-theme=dark] .p-light h3,html[data-theme=dark] .p-light h4,
+html[data-theme=dark] .p-mint h3,html[data-theme=dark] .p-mint h4,
+html[data-theme=dark] .dp-white h3,html[data-theme=dark] .dp-cream h3,
+html[data-theme=dark] .k-light h3,html[data-theme=dark] .k-mint h3,
+html[data-theme=dark] .k-pastel h3,html[data-theme=dark] .k-mono h3,
+html[data-theme=dark] .k-ibcs h3,html[data-theme=dark] .k-glass h3{color:inherit!important}
+.slicer-panel h3,.slicer-panel h4{color:inherit}
+.p-light,.p-mint,.dp-white,.dp-cream{color-scheme:light}
+.p-dark,.p-navy{color-scheme:dark}
+html[data-theme=dark] .p-light select,html[data-theme=dark] .p-light input[type=text],
+html[data-theme=dark] .p-mint select,html[data-theme=dark] .p-mint input[type=text]{background:#fff!important;color:#173f5f!important;border-color:#c8d6e2!important}
+html[data-theme=dark] .p-mint select,html[data-theme=dark] .p-mint input[type=text]{color:#065f46!important}
