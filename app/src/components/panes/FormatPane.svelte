@@ -180,13 +180,17 @@
 {:else if !catalog}
   <p class="hint">Loading…</p>
 {:else if catalog.supported}
-  {#each sections as s (s.key)}
-    <details class="card" open={search.trim() !== '' || open[s.key]} ontoggle={(e) => { if (search.trim() === '') open[s.key] = (e.currentTarget as HTMLDetailsElement).open }}>
+  {#each sections as s, si (s.key)}
+    <!-- First section open by default: every section collapsed buried
+         the settings (a slicer's only section read as no settings). -->
+    <details class="card" open={search.trim() !== '' || (open[s.key] ?? si === 0)} ontoggle={(e) => { if (search.trim() === '') open[s.key] = (e.currentTarget as HTMLDetailsElement).open }}>
       <summary>{s.title}</summary>
       <div class="rows">
         {#each s.properties as p (p.id)}
           {@const value = shownValue(p)}
-          {#if isSatisfied(p, catalog?.properties ?? [])}
+          <!-- A search hit shows even when its parent toggle is off:
+               hiding it made the searched setting unfindable. -->
+          {#if search.trim() !== '' || isSatisfied(p, catalog?.properties ?? [])}
             <div class="row" class:planned={p.status === 'planned'}>
               <div class="head">
                 {#if p.kind === 'bool'}

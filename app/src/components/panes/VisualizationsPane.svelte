@@ -385,6 +385,12 @@
   const shownCards = $derived(
     format ? uncoveredCards(cards(formatTab === 'visual' ? format.visual : format.general), catalogCoverage) : [],
   )
+  const shownEffects = $derived(
+    !q || 'effect'.includes(q) ? ANIMATED_EFFECTS : ANIMATED_EFFECTS.filter((e) => e.label.toLowerCase().includes(q)),
+  )
+  const shownUtilities = $derived(
+    !q || 'utility'.includes(q) ? ANIMATED_UTILITIES : ANIMATED_UTILITIES.filter((u) => u.label.toLowerCase().includes(q)),
+  )
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -- delegation only shows/hides the tile tooltip -->
@@ -657,53 +663,6 @@
           <button role="tab" aria-selected={formatTab === 'visual'} class:active={formatTab === 'visual'} onclick={() => (formatTab = 'visual')}>Visual</button>
           <button role="tab" aria-selected={formatTab === 'general'} class:active={formatTab === 'general'} onclick={() => (formatTab = 'general')}>General</button>
         </div>
-        <section class="utility" aria-label="Effect">
-          <div class="utility-head">
-            <h4>Effect</h4>
-            <span class="utility-count">{visualStyle?.effect ? ANIMATED_EFFECTS.find((e) => e.id === visualStyle.effect)?.label : 'None'}</span>
-            <button class="utility-all" disabled={!canEdit || !page || !reportName || !visualStyle?.effect} onclick={() => applyAnimated({ effect: null })}>None</button>
-          </div>
-          <p class="hint">Bklit chart effects on this visual, Fig. 01 to Fig. 07. One at a time; it stacks with Utility layers below.</p>
-          <div class="utility-grid" role="group" aria-label="Chart effects">
-            {#each ANIMATED_EFFECTS as e (e.id)}
-              <button
-                type="button"
-                class="utility-chip"
-                class:on={visualStyle?.mode === 'animated' && visualStyle?.effect === e.id}
-                aria-pressed={visualStyle?.mode === 'animated' && visualStyle?.effect === e.id}
-                aria-disabled={!canEdit || !page || !reportName}
-                data-tip={e.label} aria-label={e.label}
-                onclick={() => applyAnimated({ effect: visualStyle?.effect === e.id ? null : e.id })}
-              >
-                {e.label}
-              </button>
-            {/each}
-          </div>
-        </section>
-        <section class="utility" aria-label="Utility">
-          <div class="utility-head">
-            <h4>Utility</h4>
-            <span class="utility-count">{activeUtilities.length}/{ANIMATED_UTILITIES.length} on</span>
-            <button class="utility-all" disabled={!canEdit || !page || !reportName} onclick={() => applyAnimated({ utilities: ANIMATED_UTILITIES.map((u) => u.id) })}>All</button>
-            <button class="utility-all" disabled={!canEdit || !page || !reportName || activeUtilities.length === 0} onclick={() => applyAnimated({ utilities: [] })}>Clear</button>
-          </div>
-          <p class="hint">Bklit utility layers on this visual. Pick as many as you want; they stack in view and edit.</p>
-          <div class="utility-grid" role="group" aria-label="Utility layers">
-            {#each ANIMATED_UTILITIES as u (u.id)}
-              <button
-                type="button"
-                class="utility-chip"
-                class:on={activeUtilities.includes(u.id)}
-                aria-pressed={activeUtilities.includes(u.id)}
-                aria-disabled={!canEdit || !page || !reportName}
-                data-tip={u.label} aria-label={u.label}
-                onclick={() => toggleUtility(u.id)}
-              >
-                {u.label}
-              </button>
-            {/each}
-          </div>
-        </section>
         {#if docId && page && !visual.isGroup}
           <FormatPane
             {docId}
@@ -727,11 +686,11 @@
         {:else if !format}
           <p class="hint">Loading…</p>
         {:else}
-          {#if formatTab === 'general'}
+          {#if formatTab === 'general' && (!q || 'properties'.includes(q) || format.layout.some((p) => p.label.toLowerCase().includes(q)))}
             <details class="card" open>
               <summary>Properties</summary>
               <dl class="props">
-                {#each format.layout as p (p.label)}
+                {#each format.layout.filter((p) => !q || 'properties'.includes(q) || p.label.toLowerCase().includes(q)) as p (p.label)}
                   <dt>{p.label}</dt><dd>{p.value}</dd>
                 {/each}
               </dl>
@@ -758,6 +717,60 @@
               <p class="hint">{q ? 'No matching settings.' : formatTab === 'visual' ? 'No visual formatting set: the theme defaults apply.' : 'No general formatting set.'}</p>
             {/if}
           {/each}
+        {/if}
+        <!-- Settings first; Effect/Utility below them and filtered
+             by the same search (unfiltered grids above the settings
+             buried them and read as search not filtering). -->
+        {#if shownEffects.length > 0}
+        <section class="utility" aria-label="Effect">
+          <div class="utility-head">
+            <h4>Effect</h4>
+            <span class="utility-count">{visualStyle?.effect ? ANIMATED_EFFECTS.find((e) => e.id === visualStyle.effect)?.label : 'None'}</span>
+            <button class="utility-all" disabled={!canEdit || !page || !reportName || !visualStyle?.effect} onclick={() => applyAnimated({ effect: null })}>None</button>
+          </div>
+          <p class="hint">One at a time. Stacks with Utility.</p>
+          <div class="utility-grid" role="group" aria-label="Chart effects">
+            {#each shownEffects as e (e.id)}
+              <button
+                type="button"
+                class="utility-chip"
+                class:on={visualStyle?.mode === 'animated' && visualStyle?.effect === e.id}
+                aria-pressed={visualStyle?.mode === 'animated' && visualStyle?.effect === e.id}
+                aria-disabled={!canEdit || !page || !reportName}
+                data-tip={e.label} aria-label={e.label}
+                onclick={() => applyAnimated({ effect: visualStyle?.effect === e.id ? null : e.id })}
+              >
+                {e.label}
+              </button>
+            {/each}
+          </div>
+        </section>
+        {/if}
+        {#if shownUtilities.length > 0}
+        <section class="utility" aria-label="Utility">
+          <div class="utility-head">
+            <h4>Utility</h4>
+            <span class="utility-count">{activeUtilities.length}/{ANIMATED_UTILITIES.length} on</span>
+            <button class="utility-all" disabled={!canEdit || !page || !reportName} onclick={() => applyAnimated({ utilities: ANIMATED_UTILITIES.map((u) => u.id) })}>All</button>
+            <button class="utility-all" disabled={!canEdit || !page || !reportName || activeUtilities.length === 0} onclick={() => applyAnimated({ utilities: [] })}>Clear</button>
+          </div>
+          <p class="hint">Pick any number. They stack in view and edit.</p>
+          <div class="utility-grid" role="group" aria-label="Utility layers">
+            {#each shownUtilities as u (u.id)}
+              <button
+                type="button"
+                class="utility-chip"
+                class:on={activeUtilities.includes(u.id)}
+                aria-pressed={activeUtilities.includes(u.id)}
+                aria-disabled={!canEdit || !page || !reportName}
+                data-tip={u.label} aria-label={u.label}
+                onclick={() => toggleUtility(u.id)}
+              >
+                {u.label}
+              </button>
+            {/each}
+          </div>
+        </section>
         {/if}
       {/if}
     </div>

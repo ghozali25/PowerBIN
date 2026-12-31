@@ -60,7 +60,7 @@
     multi?: number[]
     /** Ctrl+click adds or removes a field, Shift+click selects the fields between; without it a click selects one. */
     onselectmany?: (ids: number[]) => void
-    /** The hierarchy or level renamed in place. */
+    /** The table, column, measure, hierarchy or level renamed in place. */
     renaming?: number | null
     /** The new name (Enter or leaving the field), or `null` (Esc). */
     onrename?: (name: string | null) => void
@@ -277,6 +277,10 @@
   }
 </script>
 
+{#snippet renameField(name: string)}
+  <input class="rename" value={name} aria-label={`Rename ${name}`} spellcheck="false" use:focusRename onkeydown={renameKeydown} onblur={(e) => settleRename(e.currentTarget.value)} />
+{/snippet}
+
 <div class="data-pane">
   <div class="search-row">
     <label class="search">
@@ -317,11 +321,18 @@
               <button class="twisty" class:open disabled={searching} title={searching ? 'Clear the search to collapse' : undefined} onclick={() => toggle(table)} aria-label={open ? 'Collapse' : 'Expand'}>
                 <Icon name="chevron" size={12} />
               </button>
-              <button class="label" title={nameTooltip(table.name, null, realName('table', null, table.name), table.kind === 'calculatedTable' ? 'Calculated table (DAX)' : table.kind === 'remote' ? 'Remote table (not available offline)' : 'Table', table.description)} onclick={() => onselect(table.id)} ondblclick={() => toggle(table)}>
-                <Icon name={tableIcon(table)} size={16} />
-                <span class="name">{shown('table', null, table.name)}</span>
-                {#if table.hidden}<Icon name="hidden" size={12} title="Hidden" />{/if}
-              </button>
+              {#if renaming === table.id && onrename}
+                <span class="label">
+                  <Icon name={tableIcon(table)} size={16} />
+                  {@render renameField(table.name)}
+                </span>
+              {:else}
+                <button class="label" title={nameTooltip(table.name, null, realName('table', null, table.name), table.kind === 'calculatedTable' ? 'Calculated table (DAX)' : table.kind === 'remote' ? 'Remote table (not available offline)' : 'Table', table.description)} onclick={() => onselect(table.id)} ondblclick={() => toggle(table)}>
+                  <Icon name={tableIcon(table)} size={16} />
+                  <span class="name">{shown('table', null, table.name)}</span>
+                  {#if table.hidden}<Icon name="hidden" size={12} title="Hidden" />{/if}
+                </button>
+              {/if}
               {#if status}
                 {@const dataState = tableState(status)}
                 <span class="status {dataState}" title={tableTooltip(status)}>
@@ -369,10 +380,6 @@
       {@render fieldRow(table, node.field, depth)}
     {/if}
   {/each}
-{/snippet}
-
-{#snippet renameField(name: string)}
-  <input class="rename" value={name} aria-label={`Rename ${name}`} spellcheck="false" use:focusRename onkeydown={renameKeydown} onblur={(e) => settleRename(e.currentTarget.value)} />
 {/snippet}
 
 {#snippet fieldRow(table: TableDto, f: TreeField, depth: number)}
@@ -440,14 +447,21 @@
         <button class="twisty" class:open={columnOpen} onclick={() => (openVariations[c.id] = !columnOpen)} aria-label={`${columnOpen ? 'Collapse' : 'Expand'} date hierarchy of ${c.name}`}>
           <Icon name="chevron" size={12} />
         </button>
-        <button class="label" title={fieldTooltip(table, f)} onclick={(e) => clickField(e, c.id)} ondblclick={() => (openVariations[c.id] = !columnOpen)}>
-          {#if used}
-            <span class="box" class:checked={isUsed} role="checkbox" aria-checked={isUsed} aria-label={`${isUsed ? 'Remove' : 'Add'} ${f.item.name} ${isUsed ? 'from' : 'to'} selected visual`} tabindex="-1" onclick={(e) => { e.stopPropagation(); ontogglefield?.(table.name, f.item.name, false, isUsed) }}>{#if isUsed}<Icon name="check" size={10} />{/if}</span>
-          {/if}
-          <span class="ficon">{#if icon}<Icon name={icon} size={16} />{/if}</span>
-          <span class="name">{shown('column', table.name, c.name)}</span>
-          {#if c.hidden}<Icon name="hidden" size={12} title="Hidden" />{/if}
-        </button>
+        {#if renaming === c.id && onrename}
+          <span class="label">
+            <span class="ficon">{#if icon}<Icon name={icon} size={16} />{/if}</span>
+            {@render renameField(c.name)}
+          </span>
+        {:else}
+          <button class="label" title={fieldTooltip(table, f)} onclick={(e) => clickField(e, c.id)} ondblclick={() => (openVariations[c.id] = !columnOpen)}>
+            {#if used}
+              <span class="box" class:checked={isUsed} role="checkbox" aria-checked={isUsed} aria-label={`${isUsed ? 'Remove' : 'Add'} ${f.item.name} ${isUsed ? 'from' : 'to'} selected visual`} tabindex="-1" onclick={(e) => { e.stopPropagation(); ontogglefield?.(table.name, f.item.name, false, isUsed) }}>{#if isUsed}<Icon name="check" size={10} />{/if}</span>
+            {/if}
+            <span class="ficon">{#if icon}<Icon name={icon} size={16} />{/if}</span>
+            <span class="name">{shown('column', table.name, c.name)}</span>
+            {#if c.hidden}<Icon name="hidden" size={12} title="Hidden" />{/if}
+          </button>
+        {/if}
       </div>
       {#if columnOpen}
         <ul role="group" class="variation">
@@ -482,7 +496,21 @@
           </li>
         </ul>
       {/if}
-    </li>  {:else}
+    </li>  {:else if renaming === f.item.id && onrename}
+    <li role="treeitem" aria-selected={isSelected(f.item.id)}>
+      <div
+        class="row label leaf"
+        class:selected={isSelected(f.item.id)}
+        class:hidden-item={f.item.hidden}
+        style:padding-left={indent(depth)}
+        role="presentation"
+        oncontextmenu={(e) => openMenu(e, { kind: 'field', table, field: f })}
+      >
+        <span class="ficon">{#if icon}<Icon name={icon} size={16} />{/if}</span>
+        {@render renameField(f.item.name)}
+      </div>
+    </li>
+  {:else}
     <li role="treeitem" aria-selected={isSelected(f.item.id)}>
       <button
         class="row label leaf"
