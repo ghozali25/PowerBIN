@@ -177,10 +177,12 @@ async fn catalog_of_a_visual_type_without_a_document() {
         style["options"],
         json!([
             {"value": "Basic", "label": "List"},
+            {"value": "Tile", "label": "Tile"},
             {"value": "Dropdown", "label": "Dropdown"},
             {"value": "Between", "label": "Between"},
             {"value": "Before", "label": "Before"},
             {"value": "After", "label": "After"},
+            {"value": "Single", "label": "Single value"},
             {"value": "Relative", "label": "Relative date"},
             {"value": "RelativeTime", "label": "Relative time"},
         ])
