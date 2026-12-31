@@ -21,6 +21,9 @@ export interface RingCenterProps {
   totalValue?: number;
   /** Format options for NumberFlow. Default: standard notation */
   formatOptions?: ChartStatFlowFormat;
+  /** Measure format for the centre value (percent/currency): without
+   * it a YoY ring centre read a bare compact decimal. */
+  formatValue?: (value: number) => string;
   /** Custom render function for complete control over center content */
   children?: (props: {
     value: number;
@@ -54,6 +57,7 @@ export function RingCenter({
   defaultLabel = "Total",
   totalValue: grandTotal,
   formatOptions = defaultChartStatFlowFormat,
+  formatValue,
   children,
   className = "",
   valueClassName = chartCenterValueClassName,
@@ -65,7 +69,10 @@ export function RingCenter({
   const { hoveredIndex } = useRingHover();
 
   const hoveredData = hoveredIndex === null ? null : data[hoveredIndex];
-  const displayValue = hoveredData ? hoveredData.value : grandTotal ?? totalValue;
+  // Ring geometry is magnitude; the centre reads the signed value.
+  const displayValue = hoveredData
+    ? (hoveredData as { rawValue?: number }).rawValue ?? hoveredData.value
+    : grandTotal ?? totalValue;
   const displayLabel = hoveredData ? hoveredData.label : defaultLabel;
 
   // Calculate center area size based on scaled baseInnerRadius
@@ -104,15 +111,16 @@ export function RingCenter({
       )}
       style={{ width: centerSize, height: centerSize }}
     >
-      <ChartStatFlow
+      {Number.isFinite(displayValue) ? <ChartStatFlow
         formatOptions={formatOptions}
+        formatValue={formatValue}
         label={displayLabel}
         labelClassName={labelClassName}
         prefix={prefix}
         suffix={suffix}
         value={displayValue}
         valueClassName={valueClassName}
-      />
+      /> : <><span className={valueClassName}>—</span><span className={labelClassName}>{displayLabel}</span></>}
     </div>
   );
 }
