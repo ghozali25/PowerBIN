@@ -4,7 +4,7 @@
 // available in PowerBIN (yet)" tooltip.
 
 import { isWeb } from './web.ts'
-import type { BlobMapDto, ColumnDto, MeasureDto, ReportThemeDto, TableDto } from './bindings'
+import type { BlobMapDto, ColumnDto, MeasureDto, ReportThemeDto, TableDto } from './bindings.ts'
 import { dataTypeLabel } from './data.ts'
 import { groupBlocker } from './groups.ts'
 import { calcGroupBlocker } from './calcGroups.ts'
@@ -333,7 +333,7 @@ function quickMeasure(ctx: RibbonContext) {
     enabled: blocker === null,
     title: ctx.readOnlyReason ?? blocker ?? 'Quick measure: a templated measure from the selected measure or numeric column',
     unavailable: ctx.readOnlyReason ?? blocker ?? undefined,
-    menu: items.map((qm): MenuItem => ({ label: qm.label, title: qm.expression, onclick: () => ctx.act.quickMeasure(qm) })),
+    menu: items.length > 0 ? items.map((qm): MenuItem => ({ label: qm.label, title: qm.expression, onclick: () => ctx.act.quickMeasure(qm) })) : undefined,
   })
 }
 
@@ -348,9 +348,9 @@ function data(ctx: RibbonContext): RibbonGroup {
       unavailable: ctx.readOnlyReason ?? 'Get data needs the PowerBIN backend (desktop app or web server).',
       onclick: ctx.act.getData,
       menu: [
-        { label: 'Excel workbook / CSV file…', icon: 'excel', enabled: ctx.hasBackend && !ctx.readOnlyReason, unavailable: ctx.readOnlyReason ?? undefined, onclick: ctx.act.getData },
-        { label: 'Google Sheets / Excel online link…', icon: 'getData', enabled: ctx.hasBackend && !ctx.readOnlyReason, unavailable: ctx.readOnlyReason ?? undefined, onclick: ctx.act.getDataUrl },
-        { label: 'Power BI file (PBIX, PBIP, PBIT, TMDL)…', icon: 'getData', enabled: ctx.hasBackend && !ctx.readOnlyReason, unavailable: ctx.readOnlyReason ?? undefined, onclick: ctx.act.openPowerBi },
+        { label: 'Excel workbook / CSV file…', icon: 'excel', enabled: ctx.hasBackend && !ctx.readOnlyReason, unavailable: ctx.readOnlyReason ?? 'Get data needs the PowerBIN backend (desktop app or web server).', onclick: ctx.act.getData },
+        { label: 'Google Sheets / Excel online link…', icon: 'getData', enabled: ctx.hasBackend && !ctx.readOnlyReason, unavailable: ctx.readOnlyReason ?? 'Get data needs the PowerBIN backend (desktop app or web server).', onclick: ctx.act.getDataUrl },
+        { label: 'Power BI file (PBIX, PBIP, PBIT, TMDL)…', icon: 'getData', enabled: ctx.hasBackend && !ctx.readOnlyReason, unavailable: ctx.readOnlyReason ?? 'Get data needs the PowerBIN backend (desktop app or web server).', onclick: ctx.act.openPowerBi },
       ],
     }),
     button('excel', 'Excel workbook', 'excel', { enabled: ctx.hasBackend && !ctx.readOnlyReason, title: ctx.readOnlyReason ?? 'Import an Excel workbook (.xlsx) or CSV as a new table', unavailable: ctx.readOnlyReason ?? 'Excel import needs the PowerBIN backend (desktop app or web server).', onclick: ctx.act.getData }),
@@ -371,7 +371,7 @@ function queries(ctx: RibbonContext): RibbonGroup {
     { label: 'Edit parameters', icon: 'parameter', enabled: ctx.hasParameters && !ctx.readOnlyReason, title: ctx.readOnlyReason ?? 'Show the parameters', unavailable: ctx.readOnlyReason ?? undefined, onclick: act.editParameters },
     { separator: true, label: '' },
     { header: true, label: 'Load CSV' },
-    { label: 'New table from CSV / Excel…', icon: 'csv', enabled: ctx.hasBackend && !ctx.refreshing && !ctx.readOnlyReason, unavailable: ctx.readOnlyReason ?? undefined, onclick: act.getData },
+    { label: 'New table from CSV / Excel…', icon: 'csv', enabled: ctx.hasBackend && !ctx.refreshing && !ctx.readOnlyReason, unavailable: ctx.readOnlyReason ?? (ctx.refreshing ? 'A refresh is running; wait for it to finish.' : 'Load CSV needs the PowerBIN backend.'), onclick: act.getData },
     ...(ctx.csvTables.length > 0
       ? ctx.csvTables.map((t): MenuItem => ({ label: `Replace ${t}…`, icon: 'csv', enabled: ctx.hasBackend && !ctx.refreshing && !ctx.readOnlyReason, unavailable: ctx.readOnlyReason ?? (ctx.refreshing ? 'A refresh is running; wait for it to finish.' : 'Load CSV needs the PowerBIN backend.'), onclick: () => act.loadCsv(t) }))
       : []),
@@ -1089,10 +1089,13 @@ function formatControls(ctx: RibbonContext, target: FormatTarget, state: FormatS
   const numbers = state.owner.kind === 'measure' || ['int64', 'double', 'decimal'].includes(state.owner.dataType)
   const currencyReason = dynamic ? DYNAMIC_REASON : numbers ? undefined : 'Currency formats apply to number columns'
   const current = c.kind === 'currency' ? (c.currency ?? 'en-US') : null
+  const currencies = currencyOptions(ctx.formatCatalog, current)
+  const currencyMenuReason = currencyReason ?? (currencies.length === 0 ? 'Currencies are still loading; try again in a moment.' : undefined)
   const currency = small('format-currency', 'Currency', 'currency', {
-    enabled: currencyReason === undefined,
-    title: currencyReason ?? 'Currency format: choose the currency',
-    menu: currencyOptions(ctx.formatCatalog, current).map((o): MenuItem => ({ label: o.label, checked: o.value === current, onclick: () => spec(setCurrency(c, o.value)) })),
+    enabled: currencyMenuReason === undefined,
+    title: currencyMenuReason ?? 'Currency format: choose the currency',
+    unavailable: currencyMenuReason,
+    menu: currencies.length > 0 ? currencies.map((o): MenuItem => ({ label: o.label, checked: o.value === current, onclick: () => spec(setCurrency(c, o.value)) })) : undefined,
   })
   const percentReason = why(percentApplies(c), 'Percentage')
   const percent = small('format-percent', 'Percentage', 'percent', { enabled: percentReason === undefined, pressed: c.kind === 'percentage', title: percentReason ?? 'Percentage format (again: a decimal number)', onclick: () => spec(togglePercent(c)) })
@@ -1121,8 +1124,10 @@ function measureTools(ctx: RibbonContext, m: MeasureDto, t: TableDto): RibbonTab
     label: 'Measure tools',
     contextual: true,
     groups: [
-      group('structure', 'Structure', field('name', 'Name', m.name, { icon: 'tag', width: 170 }), homeTable(ctx, m, t)),
-      group('formatting', 'Formatting', ...formatControls(ctx, { kind: 'measure', measure: m }, state, reason), field('display-folder', 'Display folder', m.displayFolder ?? '', { width: 150 })),
+      group('structure', 'Structure', reason === undefined
+        ? field('name', 'Name', m.name, { icon: 'tag', width: 170, title: 'Name: Enter applies a new name (DAX and report fields follow), Esc restores it', oncommit: (v) => ctx.act.rename(m.id, m.name, v) })
+        : field('name', 'Name', m.name, { icon: 'tag', width: 170, title: reason }), homeTable(ctx, m, t)),
+      group('formatting', 'Formatting', ...formatControls(ctx, { kind: 'measure', measure: m }, state, reason), field('display-folder', 'Display folder', m.displayFolder ?? '', { width: 150, title: reason ?? 'Display folder (edit it in the Properties pane)' })),
       group('calculations', 'Calculations', newMeasure(ctx, t), quickMeasure(ctx)),
       group(
         'dashcraft-kpi',

@@ -432,6 +432,25 @@ export function draftProblem(draft: RelationshipDraft): string | null {
   return null
 }
 
+/** The editor legend of one end for a cardinality: the ends are not
+ * always many (from) and one (to) — 1:*, 1:1 and *:* mislabelled them. */
+export function relationshipEndLegend(cardinality: DraftCardinality, side: 'from' | 'to'): string {
+  const e = ends(cardinality)
+  const kind = side === 'from' ? e.fromCardinality : e.toCardinality
+  return `${kind === 'one' ? 'One' : 'Many'} side (${side})`
+}
+
+/** Which table filters which in a single-direction relationship: the
+ * one side filters the many side (both ways: each other). */
+export function relationshipFilterDirection(
+  r: { fromTable: string; toTable: string; cardinality: string; crossFilter: string },
+): string {
+  if (r.crossFilter === 'both') return `${r.fromTable} and ${r.toTable} filter each other`
+  if (r.cardinality === 'oneToMany') return `${r.fromTable} filters ${r.toTable}`
+  if (r.cardinality === 'manyToOne') return `${r.toTable} filters ${r.fromTable}`
+  return 'Single direction'
+}
+
 function ends(cardinality: DraftCardinality): { fromCardinality: 'one' | 'many'; toCardinality: 'one' | 'many' } {
   return {
     fromCardinality: cardinality === 'oneToOne' || cardinality === 'oneToMany' ? 'one' : 'many',

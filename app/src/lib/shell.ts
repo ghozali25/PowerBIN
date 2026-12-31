@@ -61,6 +61,60 @@ export function reportZoomScale(opts: {
   }
 }
 
+/** Which canvas edges still hide page content behind the surround's
+ * scroll viewport. At Actual size (100%) a 1280px page overflows a
+ * typical editor canvas; with overlay/thin scrollbars the cut edge
+ * read as a clipped page instead of a scrollable one, so the editor
+ * fades every edge that still has content beyond it. */
+export function canvasEdgeState(opts: {
+  scrollLeft: number
+  scrollTop: number
+  clientWidth: number
+  clientHeight: number
+  scrollWidth: number
+  scrollHeight: number
+}): { left: boolean; right: boolean; top: boolean; bottom: boolean } {
+  const eps = 2
+  return {
+    left: opts.scrollLeft > eps,
+    right: opts.scrollLeft + opts.clientWidth < opts.scrollWidth - eps,
+    top: opts.scrollTop > eps,
+    bottom: opts.scrollTop + opts.clientHeight < opts.scrollHeight - eps,
+  }
+}
+
+/** Minimal surround scroll that reveals a page-space rectangle (the
+ * selected visual) at the current zoom, or null when it is already
+ * fully visible. Selecting a visual near the page's right/bottom
+ * edge (pane, tab order) left its outline and resize handles
+ * clipped outside the 100% canvas until a manual scroll. */
+export function revealScroll(opts: {
+  rect: { x: number; y: number; width: number; height: number }
+  zoom: number
+  pad: number
+  scrollLeft: number
+  scrollTop: number
+  clientWidth: number
+  clientHeight: number
+}): { scrollLeft: number; scrollTop: number } | null {
+  const { rect, zoom, pad, clientWidth, clientHeight } = opts
+  const left = pad + rect.x * zoom
+  const top = pad + rect.y * zoom
+  const right = left + rect.width * zoom
+  const bottom = top + rect.height * zoom
+  const margin = 12
+  let { scrollLeft, scrollTop } = opts
+  if (left - margin < scrollLeft) scrollLeft = Math.max(0, left - margin)
+  else if (right + margin > scrollLeft + clientWidth)
+    scrollLeft = Math.max(0, Math.min(left - margin, right + margin - clientWidth))
+  if (top - margin < scrollTop) scrollTop = Math.max(0, top - margin)
+  else if (bottom + margin > scrollTop + clientHeight)
+    scrollTop = Math.max(0, Math.min(top - margin, bottom + margin - clientHeight))
+  return scrollLeft === opts.scrollLeft && scrollTop === opts.scrollTop
+    ? null
+    : { scrollLeft, scrollTop }
+}
+
 const ZOOM_MODES: ZoomMode[] = ['fitPage', 'fitWidth', 'actual', 'custom']
 
 /** The saved zoom choice for a document, or `null` when none was saved

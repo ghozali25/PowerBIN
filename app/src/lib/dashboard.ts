@@ -530,3 +530,100 @@ export function pagePositionLabel<T extends { id: number }>(pages: T[], activeId
   const index = pages.findIndex((p) => p.id === activeId)
   return index < 0 ? null : `Page ${index + 1} of ${pages.length}`
 }
+
+/** The engine's cross-filter on a page, as selections report it. */
+export interface CrossFilterState {
+  visual: string
+  values: string[]
+}
+
+/**
+ * The cross-filter among a rendered page's selections. Only
+ * `kind: 'crossFilter'` counts: the old `kind !== 'slicer'` search
+ * also matched a drillthrough selection, so a click on a
+ * drillthrough page compared itself against the drillthrough values
+ * and reported a cross-filter failure that never happened.
+ */
+export function crossFilterFromSelections(
+  selections: Array<{ kind: string; visual: string; values?: string[] }>,
+): CrossFilterState | null {
+  const sel = selections.find((s) => s.kind === 'crossFilter')
+  return sel ? { visual: sel.visual, values: [...(sel.values ?? [])] } : null
+}
+
+/**
+ * Whether a selection's reported values include `label`. A point over
+ * several fields reports one joined text per point ("Camping,
+ * Online"), dates report ISO while the chart label may be
+ * "3/1/2025", and numbers report raw while the label is grouped —
+ * exact string equality called all of those a mismatch, cleared a
+ * cross-filter that had applied correctly, and showed "could not be
+ * applied" (Acme Camping). Components, canonical dates and numeric
+ * equality are the same value.
+ */
+export function selectionValuesInclude(values: readonly string[], label: string): boolean {
+  const norm = (s: string) => canonicalDateLabel(s.trim()).toLowerCase()
+  const want = norm(label)
+  const wantNum = Number(label.replace(/,/g, ''))
+  for (const value of values) {
+    for (const part of value.split(', ')) {
+      if (norm(part) === want) return true
+      const partNum = Number(part.replace(/,/g, ''))
+      if (label.trim() !== '' && Number.isFinite(wantNum) && Number.isFinite(partNum) && partNum === wantNum) return true
+    }
+  }
+  return false
+}
+
+/** Indices of `options` the cross-filter values select (highlight restore). */
+export function crossFilterIndices(values: readonly string[], options: readonly string[]): number[] {
+  return options.flatMap((opt, i) => (selectionValuesInclude(values, opt) ? [i] : []))
+}
+
+/**
+ * Whether a datum click should leave a cross-filter on `visual`,
+ * judged from the ENGINE's current cross-filter, not the local
+ * highlight. After a view/editor/page switch the engine selection
+ * survives while the local highlight resets: clicking the already
+ * selected datum toggles it OFF in the engine, and judging by the
+ * local state called that toggle-off a failure.
+ */
+export function crossWantedAfterClick(
+  engine: CrossFilterState | null,
+  visual: string,
+  label: string | undefined,
+  additive: boolean,
+): boolean {
+  if (!engine || engine.visual !== visual) return true
+  if (label === undefined) return true
+  const already = selectionValuesInclude(engine.values, label)
+  if (additive) return !already || engine.values.length > 1
+  // Plain click on the only selected datum clears; on one of several
+  // it isolates that datum (still a cross-filter).
+  return !(already && engine.values.length === 1)
+}
+
+export type PointClickVerdict = 'ok' | 'unchanged' | 'mismatch'
+
+/**
+ * Verdict for a cross-filter click result. `pageReturned: false` is
+ * the engine's "nothing changed" (renderUnchanged off): the selection
+ * already was what the click asked for — never an error. A returned
+ * page whose cross-filter presence disagrees with the click, or
+ * whose values name a different datum, is the only mismatch.
+ */
+export function pointClickVerdict(opts: {
+  pageReturned: boolean
+  wantCross: boolean
+  sel: CrossFilterState | null
+  visual: string
+  label?: string
+}): PointClickVerdict {
+  if (!opts.pageReturned) return 'unchanged'
+  const sel = opts.sel && opts.sel.visual === opts.visual ? opts.sel : null
+  if (!!sel !== opts.wantCross) return 'mismatch'
+  if (opts.wantCross && opts.label && sel && sel.values.length && !selectionValuesInclude(sel.values, opts.label)) {
+    return 'mismatch'
+  }
+  return 'ok'
+}

@@ -42,7 +42,8 @@ export function slugProblem(slug: string): string | null {
 /** Why this title/slug pair cannot be published, or `null` when it can. */
 export function publishFormProblem(title: string, slug: string): string | null {
   if (!title.trim()) return 'Enter a dashboard title.'
-  if (title.trim().length > 120) return 'Use at most 120 characters in the dashboard title.'
+  // The server counts characters, not UTF-16 units: 61 emoji are 61.
+  if ([...title.trim()].length > 120) return 'Use at most 120 characters in the dashboard title.'
   return slugProblem(slug)
 }
 

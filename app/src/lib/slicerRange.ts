@@ -426,10 +426,12 @@ export function shouldAdoptRelativeDraft(
 /** Slicer Style choices of the Format pane, as Power BI lists them (values are `data.mode`). */
 export const SLICER_STYLE_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
   { value: 'Basic', label: 'List' },
+  { value: 'Tile', label: 'Tile' },
   { value: 'Dropdown', label: 'Dropdown' },
   { value: 'Between', label: 'Between' },
   { value: 'Before', label: 'Before' },
   { value: 'After', label: 'After' },
+  { value: 'Single', label: 'Single value' },
   { value: 'Relative', label: 'Relative date' },
   { value: 'RelativeTime', label: 'Relative time' },
 ]
