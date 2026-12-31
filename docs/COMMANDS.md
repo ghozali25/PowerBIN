@@ -3505,7 +3505,7 @@ Parameters:
 | `excelSafe` (optional) | boolean | CSV: prefix text cells starting with `=`, `+`, `-`, `@`, TAB or CR with `'` (spreadsheet formula-injection guard). |
 | `bom` (optional) | boolean | CSV: start with a UTF-8 BOM. |
 | `delimiter` (optional) | string \| null | CSV: field delimiter (default `,`). |
-| `compression` (optional) | `"zstd"` \| `"snappy"` \| `"none"` | Parquet: compression (default `zstd`). |
+| `compression` (optional) | `"zstd"` \| `"snappy"` \| `"none"` \| null | Parquet: compression (default `zstd`). |
 | `overwrite` (optional) | boolean | Replace an existing file. |
 
 Result:
