@@ -152,7 +152,7 @@ fn read_xlsx(
 /// two lines (or be the only delimiter present) so one stray `;` in a
 /// comma file's text cell cannot win.
 fn detect_delimiter(text: &str) -> u8 {
-    let candidates = *b",;\x09|";
+    let candidates = *b",;\t|";
     // Per candidate: (lines containing it, total occurrences).
     let mut stats = [(0usize, 0usize); 4];
     for line in text.lines().filter(|l| !l.trim().is_empty()).take(10) {

@@ -1358,6 +1358,34 @@ impl Session {
         Ok(pbi_core::edited_document(&baseline, &self.document())?)
     }
 
+    /// The opened document with the current report edits but the model
+    /// as last saved: what a PBIX write-back can hold. A PBIX's embedded
+    /// `DataModel` cannot be rewritten, so model edits (a new Enter-data
+    /// table, a measure, Power Query changes) have nowhere to go in the
+    /// file; writing the report edits anyway persists as much as the
+    /// format allows instead of refusing the whole save and losing the
+    /// report edits with the model edits on reload. The caller must
+    /// still surface the unwritten model edits (compare
+    /// [`saved_document`](Self::saved_document) with
+    /// [`document`](Self::document)) and must not mark the document
+    /// saved while they differ.
+    ///
+    /// # Errors
+    /// As [`edited_opened`](Self::edited_opened).
+    pub fn edited_opened_keeping_saved_model(&self) -> Result<OpenedDocument, SessionError> {
+        let baseline = Arc::clone(
+            &self
+                .inner
+                .saved
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .opened,
+        );
+        let mut current = (*self.document()).clone();
+        current.model = baseline.document.model.clone();
+        Ok(pbi_core::edited_document(&baseline, &current)?)
+    }
+
     /// Saves the current document, edits included, as a new PBIP project
     /// in `out_dir` ([`pbi_core::save_as_project`]) and continues editing
     /// it there: later [`save`](Self::save)s write to the new project, the
