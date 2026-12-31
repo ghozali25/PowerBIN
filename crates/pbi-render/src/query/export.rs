@@ -85,7 +85,8 @@ pub fn data_table_visual(visual: &Visual) -> Visual {
     // hit region at index 2 was Hiking: the click cross-filtered the
     // wrong category, the viewer called it a failure and cleared it.
     // Carry the visual's own default order into the table.
-    if table.sort.is_empty() && super::plan::sorts_by_value_by_default(&visual.visual_type)
+    if table.sort.is_empty()
+            && super::plan::sorts_by_value_by_default(&visual.visual_type)
         && let Some(value) = visual
             .projections
             .iter()
