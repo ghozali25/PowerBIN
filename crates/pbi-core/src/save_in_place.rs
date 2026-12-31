@@ -19,9 +19,10 @@
 //!   (`reportExtensions.json`) get their tables, measure references and
 //!   DAX (rewritten by the rename) written back. A legacy layout
 //!   (`report.json`, PBIX `Layout`) is patched in place for the changes
-//!   that map onto it (page order and names, visual order, positions,
-//!   types, projections and sort (the `prototypeQuery` rewritten),
-//!   formatting objects and filter definitions), keeping the rest
+//!   that map onto it (page order and names, added and deleted pages
+//!   and visuals, visual order, positions, types, projections and sort
+//!   (the `prototypeQuery` rewritten), formatting objects and filter
+//!   definitions), keeping the rest
 //!   of the layout verbatim. Report changes that cannot be written yet
 //!   are refused, never dropped.
 //! - **External changes are conflicts.** A [`ProjectFingerprint`] of the
@@ -338,8 +339,8 @@ pub fn save_in_place(
 /// # Errors
 /// [`CoreError::Save`] when the reports have changes that cannot be
 /// written yet: report changes other than the supported authoring edits,
-/// or a legacy-layout change with no direct legacy spelling (added or
-/// deleted pages or visuals, or interaction changes).
+/// or a legacy-layout change with no direct legacy spelling (interaction
+/// changes, an added visual group).
 pub fn edited_document(
     baseline: &OpenedDocument,
     current: &Document,
@@ -1418,7 +1419,10 @@ fn sync_reports(
 
 /// Patches a legacy layout (`report.json` / PBIX `Layout`) with the report
 /// changes that map onto it directly: the active page, page order and
-/// display names, visual order, positions, visual types, projections and
+/// display names, added and deleted pages (a new section is synthesized
+/// the way Desktop writes one, a deleted page's section is dropped),
+/// visual order, added and deleted visuals (a new container is
+/// synthesized from the visual), positions, visual types, projections and
 /// sort (the `prototypeQuery` rewritten, reusing surviving select items),
 /// formatting `objects`/`vcObjects` (the saved slicer state) and filter
 /// definitions. The layout document is lossless, so everything else
@@ -1426,9 +1430,9 @@ fn sync_reports(
 /// is kept as it was; only a visual whose fields changed loses its stale
 /// executed `query`/`dataTransforms` selects, which Desktop regenerates.
 /// Converting the report to PBIR instead would drop whatever the report
-/// AST does not hold. Changes with no direct legacy spelling (added or
-/// deleted pages or visuals, interaction or report-measure changes) are
-/// refused, never dropped.
+/// AST does not hold. Changes with no direct legacy spelling (interaction
+/// or report-measure changes, an added visual group) are refused, never
+/// dropped.
 ///
 /// Only `legacy.layout` is patched (that is what the writers serialize);
 /// the parsed `config`/`sections` copies are not consulted again.
@@ -1449,34 +1453,31 @@ fn sync_legacy_report(
     if before.measures != after.measures {
         return unsupported("a report-level measure change");
     }
-    if before.pages.len() != after.pages.len() {
-        return unsupported("an added or deleted page");
-    }
     // Pages and visuals are matched by their internal names, which the
     // layout itself carries; a duplicate or missing name cannot be matched.
+    // A page or visual with no baseline namesake is an addition (its
+    // section/container is synthesized below); a baseline page or visual
+    // with no namesake in `after` is a deletion.
     fn page_of<'a>(report: &'a Report, name: &str) -> Option<&'a pbi_model::Page> {
         report.pages.iter().find(|p| p.name == name)
     }
     for page in &after.pages {
         if page.name.is_empty()
             || after.pages.iter().filter(|p| p.name == page.name).count() > 1
-            || page_of(before, &page.name).is_none()
+            || before.pages.iter().filter(|p| p.name == page.name).count() > 1
         {
-            return unsupported("an added, deleted or renamed page");
+            return unsupported("a page without a unique name");
         }
-        let Some(old) = page_of(before, &page.name) else {
-            return unsupported("an added, deleted or renamed page");
-        };
-        if old.visual_interactions != page.visual_interactions {
+        let old = page_of(before, &page.name);
+        if let Some(old) = old
+            && old.visual_interactions != page.visual_interactions
+        {
             return unsupported("a visual interaction change");
         }
-        if old.visuals.len() != page.visuals.len() {
-            return unsupported("an added or deleted visual");
+        if old.is_none() && (!page.annotations.is_empty() || !page.extra.is_empty()) {
+            return unsupported("an added page with annotations");
         }
         for visual in &page.visuals {
-            let Some(old_visual) = old.visuals.iter().find(|v| v.name == visual.name) else {
-                return unsupported("an added, deleted or moved visual");
-            };
             if visual.name.is_empty()
                 || page
                     .visuals
@@ -1487,8 +1488,20 @@ fn sync_legacy_report(
             {
                 return unsupported("a visual without a unique name");
             }
-            if old_visual.kind != visual.kind {
-                return unsupported("a visual kind change");
+            match old.and_then(|o| o.visuals.iter().find(|v| v.name == visual.name)) {
+                Some(old_visual) => {
+                    if old_visual.kind != visual.kind {
+                        return unsupported("a visual kind change");
+                    }
+                }
+                None => {
+                    if visual.kind == pbi_model::VisualKind::Group {
+                        return unsupported("an added visual group");
+                    }
+                    if !visual.annotations.is_empty() {
+                        return unsupported("an added visual with annotations");
+                    }
+                }
             }
         }
     }
@@ -1503,14 +1516,84 @@ fn sync_legacy_report(
     }
     patch_legacy_filters(&mut layout.filters, &before.filters, &after.filters)
         .map_err(|what| legacy_error(after, &what))?;
-    if before.active_page != after.active_page {
-        let index = after.active_page.as_ref().and_then(|name| {
-            layout
-                .sections
+    let order_changed = before
+        .pages
+        .iter()
+        .map(|p| &p.name)
+        .ne(after.pages.iter().map(|p| &p.name));
+    // Rebuild the section list in the edited page order: surviving
+    // sections are patched in place (their verbatim content kept), added
+    // pages get a synthesized section, deleted pages' sections are gone.
+    let mut old_sections: Vec<(String, pbi_pbir::legacy::LegacySectionJson)> = layout
+        .sections
+        .take()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|s| (s.name.clone().unwrap_or_default(), s))
+        .collect();
+    let mut sections = Vec::with_capacity(after.pages.len());
+    for (index, new_page) in after.pages.iter().enumerate() {
+        let old_page = page_of(before, &new_page.name);
+        let existing = old_sections
+            .iter()
+            .position(|(name, _)| name == &new_page.name)
+            .map(|pos| old_sections.remove(pos).1);
+        let mut section = match (existing, old_page) {
+            (Some(section), Some(_)) => section,
+            // An added page, or a section the layout lost: synthesize.
+            _ => legacy_section_for_page(new_page).map_err(|what| legacy_error(after, &what))?,
+        };
+        if let Some(old_page) = old_page {
+            if old_page.display_name != new_page.display_name {
+                section.display_name = Some(new_page.display_name.clone());
+            }
+            patch_legacy_filters(&mut section.filters, &old_page.filters, &new_page.filters)
+                .map_err(|what| legacy_error(after, &what))?;
+        }
+        if order_changed {
+            section.ordinal = Some(Number::from(index));
+        }
+        // Rebuild the containers in the edited visual order, the same
+        // way: patched, synthesized, or dropped.
+        let mut old_containers: Vec<(String, pbi_pbir::legacy::LegacyVisualContainerJson)> =
+            section
+                .visual_containers
+                .take()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|c| (legacy_visual_name(&c), c))
+                .collect();
+        let mut containers = Vec::with_capacity(new_page.visuals.len());
+        for new_visual in &new_page.visuals {
+            let old_visual =
+                old_page.and_then(|o| o.visuals.iter().find(|v| v.name == new_visual.name));
+            let existing = old_containers
                 .iter()
-                .flatten()
-                .position(|s| s.name.as_deref() == Some(name.as_str()))
-        });
+                .position(|(name, _)| name == &new_visual.name)
+                .map(|pos| old_containers.remove(pos).1);
+            let container = match (existing, old_visual) {
+                (Some(mut container), Some(old_visual)) => {
+                    patch_legacy_visual(&mut container, old_visual, new_visual)
+                        .map_err(|what| legacy_error(after, &what))?;
+                    container
+                }
+                _ => legacy_container_for_visual(new_visual)
+                    .map_err(|what| legacy_error(after, &what))?,
+            };
+            containers.push(container);
+        }
+        section.visual_containers = Some(containers);
+        sections.push(section);
+    }
+    layout.sections = Some(sections);
+    if before.active_page != after.active_page || order_changed {
+        // The active section is an index into the section list, so an
+        // added, deleted or moved page renumbers it even when the active
+        // page itself did not change.
+        let index = after
+            .active_page
+            .as_ref()
+            .and_then(|name| after.pages.iter().position(|p| &p.name == name));
         let mut config = embedded_object(&layout.config).unwrap_or_default();
         match index {
             Some(index) => {
@@ -1525,59 +1608,127 @@ fn sync_legacy_report(
         }
         write_embedded(&mut layout.config, Value::Object(config));
     }
-    let order_changed = before
-        .pages
-        .iter()
-        .map(|p| &p.name)
-        .ne(after.pages.iter().map(|p| &p.name));
-    let Some(sections) = layout.sections.as_mut() else {
-        return unsupported("a report without sections");
-    };
-    for section in sections.iter_mut() {
-        let Some(name) = section.name.clone() else {
-            continue;
-        };
-        let (Some(old_page), Some(new_page)) = (page_of(before, &name), page_of(after, &name))
-        else {
-            continue;
-        };
-        if old_page.display_name != new_page.display_name {
-            section.display_name = Some(new_page.display_name.clone());
-        }
-        if order_changed && let Some(index) = after.pages.iter().position(|p| p.name == name) {
-            section.ordinal = Some(Number::from(index));
-        }
-        patch_legacy_filters(&mut section.filters, &old_page.filters, &new_page.filters)
-            .map_err(|what| legacy_error(after, &what))?;
-        let Some(containers) = section.visual_containers.as_mut() else {
-            continue;
-        };
-        // Visual order: reorder the containers to the page's order.
-        let mut by_name: Vec<(String, _)> = containers
-            .drain(..)
-            .map(|c| (legacy_visual_name(&c), c))
-            .collect();
-        let mut ordered = Vec::with_capacity(by_name.len());
-        for visual in &new_page.visuals {
-            if let Some(pos) = by_name.iter().position(|(n, _)| n == &visual.name) {
-                ordered.push(by_name.remove(pos).1);
-            }
-        }
-        ordered.extend(by_name.into_iter().map(|(_, c)| c));
-        *containers = ordered;
-        for container in containers.iter_mut() {
-            let visual_name = legacy_visual_name(container);
-            let (Some(old_visual), Some(new_visual)) = (
-                old_page.visuals.iter().find(|v| v.name == visual_name),
-                new_page.visuals.iter().find(|v| v.name == visual_name),
-            ) else {
-                continue;
-            };
-            patch_legacy_visual(container, old_visual, new_visual)
-                .map_err(|what| legacy_error(after, &what))?;
-        }
-    }
     Ok(())
+}
+
+/// A legacy section for an added page, in the shape Desktop writes: the
+/// page's name, display name, size and display option, its filter cards,
+/// and a `config` carrying its objects, visibility and visual
+/// interactions. The containers are filled in by the caller.
+fn legacy_section_for_page(page: &Page) -> Result<pbi_pbir::legacy::LegacySectionJson, String> {
+    let mut section = pbi_pbir::legacy::LegacySectionJson {
+        name: Some(page.name.clone()),
+        display_name: Some(page.display_name.clone()),
+        display_option: Some(Value::Number(Number::from(match page.display_option {
+            pbi_model::DisplayOption::FitToPage => 1,
+            pbi_model::DisplayOption::FitToWidth => 2,
+            pbi_model::DisplayOption::ActualSize => 3,
+            _ => 1,
+        }))),
+        width: Some(number(page.width).map_err(|e| e.to_string())?),
+        height: Some(number(page.height).map_err(|e| e.to_string())?),
+        visual_containers: Some(Vec::new()),
+        ..Default::default()
+    };
+    patch_legacy_filters(&mut section.filters, &[], &page.filters)?;
+    let mut config = serde_json::Map::new();
+    if !page.objects.is_null() {
+        config.insert("objects".into(), page.objects.clone());
+    }
+    if page.is_hidden {
+        config.insert("visibility".into(), Value::Number(Number::from(1)));
+    }
+    if !page.visual_interactions.is_empty() {
+        config.insert(
+            "relationships".into(),
+            Value::Array(
+                page.visual_interactions
+                    .iter()
+                    .map(|r| {
+                        serde_json::json!({
+                            "source": r.source,
+                            "target": r.target,
+                            "type": match r.kind {
+                                pbi_model::InteractionKind::DataFilter => 1,
+                                pbi_model::InteractionKind::HighlightFilter => 2,
+                                pbi_model::InteractionKind::NoFilter => 3,
+                                _ => 0,
+                            },
+                        })
+                    })
+                    .collect(),
+            ),
+        );
+    }
+    if !config.is_empty() {
+        section.config = Some(Value::String(Value::Object(config).to_string()));
+    }
+    Ok(section)
+}
+
+/// A legacy visual container for an added visual: its position, and a
+/// `config` with the `singleVisual` (type, projections and
+/// `prototypeQuery` built from the visual's fields, formatting objects)
+/// Desktop writes for a visual it created.
+fn legacy_container_for_visual(
+    visual: &Visual,
+) -> Result<pbi_pbir::legacy::LegacyVisualContainerJson, String> {
+    let p = &visual.position;
+    let mut position = serde_json::Map::new();
+    for (key, value) in [
+        ("x", p.x),
+        ("y", p.y),
+        ("z", p.z),
+        ("width", p.width),
+        ("height", p.height),
+    ] {
+        position.insert(
+            key.into(),
+            Value::Number(number(value).map_err(|e| e.to_string())?),
+        );
+    }
+    if let Some(tab_order) = p.tab_order {
+        position.insert("tabOrder".into(), Value::Number(Number::from(tab_order)));
+    }
+    if let Some(angle) = p.angle {
+        position.insert(
+            "angle".into(),
+            Value::Number(number(angle).map_err(|e| e.to_string())?),
+        );
+    }
+    let mut single = serde_json::Map::new();
+    single.insert(
+        "visualType".into(),
+        Value::String(visual.visual_type.clone()),
+    );
+    rewrite_legacy_projections(&mut single, visual)?;
+    set_or_remove(&mut single, "objects", &visual.objects);
+    set_or_remove(&mut single, "vcObjects", &visual.container_objects);
+    if visual.is_hidden {
+        single.insert("display".into(), serde_json::json!({ "mode": "hidden" }));
+    }
+    let mut config = serde_json::Map::new();
+    config.insert("name".into(), Value::String(visual.name.clone()));
+    config.insert(
+        "layouts".into(),
+        Value::Array(vec![serde_json::json!({ "id": 0, "position": position })]),
+    );
+    if let Some(parent) = &visual.parent_group_name {
+        config.insert("parentGroupName".into(), Value::String(parent.clone()));
+    }
+    config.insert("singleVisual".into(), Value::Object(single));
+    let mut container = pbi_pbir::legacy::LegacyVisualContainerJson {
+        x: Some(number(p.x).map_err(|e| e.to_string())?),
+        y: Some(number(p.y).map_err(|e| e.to_string())?),
+        z: Some(number(p.z).map_err(|e| e.to_string())?),
+        width: Some(number(p.width).map_err(|e| e.to_string())?),
+        height: Some(number(p.height).map_err(|e| e.to_string())?),
+        tab_order: p.tab_order.map(Number::from),
+        config: Some(Value::String(Value::Object(config).to_string())),
+        ..Default::default()
+    };
+    patch_legacy_filters(&mut container.filters, &[], &visual.filters)?;
+    Ok(container)
 }
 
 fn legacy_error(report: &Report, what: &str) -> CoreError {
