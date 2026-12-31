@@ -44,7 +44,13 @@
   const q = $derived(query.trim().toLowerCase())
   const results = $derived.by(() => {
     if (!q) return []
-    const hit = (i: SearchItem) => i.label.toLowerCase().includes(q) || (i.detail?.toLowerCase().includes(q) ?? false)
+    // Every word must match somewhere: "measure new" finds
+    // "New measure" (exact-phrase matching found nothing).
+    const words = q.split(/\s+/)
+    const hit = (i: SearchItem) => {
+      const hay = `${i.label} ${i.detail ?? ''}`.toLowerCase()
+      return words.every((w) => hay.includes(w))
+    }
     const commands = items.filter((i) => i.kind === 'command' && hit(i)).slice(0, 8)
     const fields = items.filter((i) => i.kind === 'field' && hit(i)).slice(0, 10)
     return [...commands, ...fields]
@@ -65,12 +71,12 @@
       input?.blur()
     } else if (event.key === 'ArrowDown') {
       event.preventDefault()
-      active = Math.min(results.length - 1, active + 1)
+      active = results.length ? Math.min(results.length - 1, active + 1) : 0
     } else if (event.key === 'ArrowUp') {
       event.preventDefault()
-      active = Math.max(0, active - 1)
+      active = Math.max(0, Math.min(active, results.length - 1) - 1)
     } else if (event.key === 'Enter') {
-      const item = results[active]
+      const item = results[Math.min(active, results.length - 1)]
       if (item) run(item)
     }
   }
@@ -127,6 +133,7 @@
         role="combobox"
         aria-expanded={open && results.length > 0}
         aria-controls="title-search-results"
+        aria-activedescendant={open && results.length ? `title-search-option-${Math.min(active, results.length - 1)}` : undefined}
       />
     </label>
     {#if open && q}
@@ -136,6 +143,7 @@
             <div class="section">{item.kind === 'command' ? 'Actions' : 'Fields'}</div>
           {/if}
           <button
+            id={`title-search-option-${i}`}
             role="option"
             aria-selected={i === active}
             class:active={i === active}

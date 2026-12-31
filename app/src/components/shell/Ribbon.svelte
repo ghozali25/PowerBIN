@@ -167,11 +167,23 @@
   }
 
   function tabKeydown(event: KeyboardEvent) {
-    if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return
+    if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(event.key)) return
     const ids = tabs.map((t) => t.id)
-    const i = ids.indexOf(active)
-    const next = ids[(i + (event.key === 'ArrowRight' ? 1 : ids.length - 1)) % ids.length]
-    if (next) onselect(next)
+    if (!ids.length) return
+    const i = Math.max(0, ids.indexOf(active))
+    const nextIndex =
+      event.key === 'Home' ? 0
+      : event.key === 'End' ? ids.length - 1
+      : (i + (event.key === 'ArrowRight' ? 1 : ids.length - 1)) % ids.length
+    const next = ids[nextIndex]
+    if (!next) return
+    event.preventDefault()
+    onselect(next)
+    // Focus follows selection: arrows used to switch the tab while
+    // focus stayed on the old one, so the next arrow jumped from a
+    // tab that was no longer selected.
+    const buttons = (event.currentTarget as HTMLElement).querySelectorAll<HTMLElement>('[role="tab"]')
+    buttons[nextIndex]?.focus()
   }
 
   $effect(() => {

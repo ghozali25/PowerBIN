@@ -26,7 +26,11 @@
     top = Math.max(4, Math.min(y, window.innerHeight - rect.height - 4))
   })
 
+  let opener: HTMLElement | null = null
   onMount(() => {
+    // Esc/Tab return focus to the button that opened the menu instead
+    // of dropping it on <body> (keyboard users lost their place).
+    opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
     menu?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus()
     const down = (event: MouseEvent) => {
       if (menu && !menu.contains(event.target as Node)) onclose()
@@ -39,17 +43,33 @@
     }
   })
 
+  function closeAndRefocus() {
+    onclose()
+    opener?.focus()
+  }
+
   function keydown(event: KeyboardEvent) {
     if (event.key === 'Escape') {
       event.stopPropagation()
-      onclose()
+      closeAndRefocus()
       return
     }
-    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+    if (event.key === 'Tab') {
+      // Tab leaves the menu: close it instead of leaving it floating
+      // over the canvas while focus moves on behind it.
+      closeAndRefocus()
+      return
+    }
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
     event.preventDefault()
     const buttons = [...(menu?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])]
+    if (!buttons.length) return
     const i = buttons.indexOf(document.activeElement as HTMLButtonElement)
-    const next = event.key === 'ArrowDown' ? (i + 1) % buttons.length : (i - 1 + buttons.length) % buttons.length
+    const next =
+      event.key === 'Home' ? 0
+      : event.key === 'End' ? buttons.length - 1
+      : event.key === 'ArrowDown' ? (i + 1) % buttons.length
+      : (i - 1 + buttons.length) % buttons.length
     buttons[next]?.focus()
   }
 
@@ -57,7 +77,7 @@
   function windowKeydown(event: KeyboardEvent) {
     if (event.key === 'Escape') {
       event.stopPropagation()
-      onclose()
+      closeAndRefocus()
     }
   }
 

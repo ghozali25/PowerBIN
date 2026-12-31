@@ -67,6 +67,20 @@
     if (next) onselect(next.id)
   }
 
+  /** Tablist keys: arrows/Home/End move selection and focus together. */
+  function tabKeydown(event: KeyboardEvent, i: number) {
+    const next =
+      event.key === 'ArrowRight' ? (i + 1) % pages.length
+      : event.key === 'ArrowLeft' ? (i - 1 + pages.length) % pages.length
+      : event.key === 'Home' ? 0
+      : event.key === 'End' ? pages.length - 1
+      : null
+    if (next === null || !pages[next]) return
+    event.preventDefault()
+    onselect(pages[next].id)
+    void refocusTab(pages[next].name)
+  }
+
   $effect(() => {
     void activeId
     strip?.querySelector<HTMLElement>('.page-tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
@@ -118,6 +132,8 @@
               if (e.key === 'F2' && canEdit) {
                 e.preventDefault()
                 startRename(p)
+              } else {
+                tabKeydown(e, pages.indexOf(p))
               }
             }}
             aria-keyshortcuts={canEdit ? 'F2' : undefined}
