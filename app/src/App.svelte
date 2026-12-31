@@ -47,7 +47,7 @@
   import TmdlView from './components/views/TmdlView.svelte'
   import * as ai from './lib/ai'
   import * as backend from './lib/backend'
-  import { AutosaveGate, ReadingStateTracker, TrailingRunner, documentIdentity, documentTitle, flushSaveRequest, lastIdentityForBoot, newDraftSessionToken, parseTitleRegistry, saveStateLabel, draftSlotForDocument, parseDraftRegistry, readingStateSignature, restorePathForBoot, reusableDraftDir, selectionSignature, slotForShow, titleForDocument, upsertDraftSlot, withDocumentTitle, type DraftSlot } from './lib/autosave'
+  import { AutosaveGate, ReadingStateTracker, TrailingRunner, documentIdentity, partialSaveWarning, warnBeforeUnload, documentTitle, flushSaveRequest, lastIdentityForBoot, newDraftSessionToken, parseTitleRegistry, saveStateLabel, draftSlotForDocument, parseDraftRegistry, readingStateSignature, restorePathForBoot, reusableDraftDir, selectionSignature, slotForShow, titleForDocument, upsertDraftSlot, withDocumentTitle, type DraftSlot } from './lib/autosave'
   import { appendPqSteps, clearPqSteps, migratePqSteps, removePqSteps, renamePqSteps } from './lib/powerQuery'
   import { editModeUrl, isEditModeSearch, publishedSlugFor, type PublishedLink } from './lib/publish'
   import { viewExportOptions } from './lib/exportOptions'
@@ -455,6 +455,9 @@
   const refreshing = $derived(run?.outcome === 'running')
   const canRefresh = $derived(backend.hasBackend && !busy && localModel && (doc?.summary.counts.tables ?? 0) > 0)
   const dataLoaded = $derived(anyDataLoaded(statuses))
+  /** Tri-state for surfaces that must not claim "No data loaded"
+   * while the first status answer (or a refresh) is still in flight. */
+  const dataLoadedState = $derived<boolean | null>(dataLoaded ? true : statusesKnown && !refreshing ? false : null)
   const hasMeasures = $derived((doc?.summary.counts.measures ?? 0) > 0 && localModel)
   const runCounts = $derived(run ? runProgress(run) : null)
 
@@ -1301,6 +1304,7 @@
       statusesSeq++
     }
     saveError = ''
+    partialSave = false
     savedAt = ''
     if (!sameDoc) {
       // A title renamed before publishing survives a reload: it is
@@ -1402,6 +1406,7 @@
       if (isWeb && !publishedSlug) {
         savedAt = ''
         saveError = ''
+        partialSave = false
       }
     } finally {
       busy = false
@@ -1443,15 +1448,14 @@
     getDataDialog = null
     // A fresh import must not inherit a deleted table's steps.
     if (doc) clearPqSteps(pqScopeOf(doc.summary), result.name)
-    status = { message: `Imported '${result.name}': ${result.rows} rows, ${result.columns.length} columns`, isError: false }
     selected = result.tableId
     run = null
     cacheNote = null
     newObject = null
     activeView = 'report'
-    // The toast announces the imported table: it fires only after the
+    // The status announces the imported table: it lands only after the
     // reload has put that table on screen, not over the closing dialog.
-    await afterEdit()
+    await settleStatus(`Imported '${result.name}': ${result.rows} rows, ${result.columns.length} columns`, () => afterEdit())
     // Materialise the draft now, not after the auto-save debounce: an
     // imported table is the document's whole content, and a reload
     // inside the debounce (or during the converting save) reopened a
@@ -1578,8 +1582,7 @@
     const params = synonymsParams(doc.summary.docId, field, o, text)
     const result = await ops.modelSynonymsSet(params)
     if (!result.ok) return result.error
-    status = { message: synonymsMessage(o, result.value.culture?.name ?? field.culture, result.value.synonyms.length), isError: false }
-    await afterEdit()
+    await settleStatus(synonymsMessage(o, result.value.culture?.name ?? field.culture, result.value.synonyms.length), () => afterEdit())
     return null
   }
 
@@ -1690,6 +1693,20 @@
     }
     const apply = result.ok ? historyGate.offer(token, history, result.value) : historyGate.fail(token, history)
     if (apply) history = apply
+  }
+
+  /**
+   * Run `settle` (the views reload that moves tabs/canvas to the new
+   * state), then announce `message` in the status bar. Announcing
+   * first left "Added Page 2" / "Renamed page…" / "Undid …" standing
+   * over the old tab and canvas until the reload landed — the status
+   * described a screen the user could not see yet. A status set while
+   * settling (a reload failure) wins over the success message.
+   */
+  async function settleStatus(message: string, settle: () => Promise<void>): Promise<void> {
+    const before = status
+    await settle()
+    if (status === before) status = { message, isError: false }
   }
 
   /** The document changed (edit, undo, redo, Save as): reload its views and keep the selection.
@@ -1831,6 +1848,10 @@
   }
   let savedAt = $state('')
   let saveError = $state('')
+  /** The last write saved the report edits but not the model edits
+   * (PBIX write-back): saveError holds the warning, the bar offers
+   * Save as project, and leaving the page asks first. */
+  let partialSave = $state(false)
   /** An auto-save debounce is counting down (title-bar state). */
   let autosavePending = $state(false)
   const TITLE_KEY = 'powerbin.documentTitles'
@@ -1972,6 +1993,7 @@
     let persistSkipped: string[] = []
     let okSaved = false
     let failure = ''
+    let partialWarning: string | null = null
     try {
       const persisted = await backend.persistState()
       if (!persisted.ok) throw new Error(persisted.error)
@@ -1984,6 +2006,7 @@
         const r = await backend.save(true)
         okSaved = r.ok
         if (!r.ok) failure = r.error
+        else partialWarning = partialSaveWarning(r.value)
       } else {
         // Other formats (PBIT etc., no embedded data to lose): write the
         // project into the published folder and point the registry at
@@ -2011,14 +2034,27 @@
       // A selection made during the write was not in it: it stays
       // dirty and auto-saves again instead of vanishing on reload.
       // So does a document edit made during the write, whose own
-      // schedule the write may have superseded.
+      // schedule the write may have superseded — unless the write was
+      // partial (model edits a PBIX cannot hold): the document stays
+      // dirty by design, and rescheduling would rewrite the PBIX
+      // every debounce until the user acts. The next edit schedules
+      // again; the bar and the leave-page prompt carry the warning.
       if (readingTracker.markSaved(readingSigAtStart)) scheduleAutosave()
       noteSelectionSaved(sigAtStart)
-      if (await documentDirty()) scheduleAutosave()
+      if (!partialWarning && (await documentDirty())) scheduleAutosave()
       warnPersistSkipped(persistSkipped)
-      saveError = ''
       savedAt = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-      status = { message: `Saved ${savedAt}`, isError: false }
+      if (partialWarning) {
+        const changed = partialWarning !== saveError
+        saveError = partialWarning
+        partialSave = true
+        status = { message: partialWarning, isError: true }
+        if (changed) toast('warning', partialWarning)
+      } else {
+        saveError = ''
+        partialSave = false
+        status = { message: `Saved ${savedAt}`, isError: false }
+      }
       void refreshHistory()
     } else {
       // Never fail silently: the indicator must not keep claiming
@@ -2027,6 +2063,7 @@
       const clean = autosaveErrorMessage(failure || 'unknown error')
       const changed = clean !== saveError
       saveError = clean
+      partialSave = false
       status = { message: saveError, isError: true }
       if (changed) toast('error', saveError)
     }
@@ -2046,6 +2083,7 @@
     const readingSigAtStart = readingTracker.signature
     saving = true
     let failure = ''
+    let partialWarning: string | null = null
     let persistSkipped: string[] = []
     try {
       const persisted = await backend.persistState()
@@ -2056,7 +2094,8 @@
         // kept) — converting a PBIX draft to PBIP would drop its data.
         const r = await backend.save(true)
         if (!r.ok) failure = r.error
-        else if (identity) {
+        else partialWarning = partialSaveWarning(r.value)
+        if (r.ok && identity) {
           const slot = draftSlotForDocument(readDraftRegistry(), identity, doc.summary.path)
           writeDraftSlot(identity, { path: doc.summary.path, dir: slot?.dir ?? null })
         }
@@ -2099,16 +2138,28 @@
       if (readingTracker.markSaved(readingSigAtStart)) scheduleAutosave()
       noteSelectionSaved(sigAtStart)
       warnPersistSkipped(persistSkipped)
-      saveError = ''
       savedAt = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-      status = { message: `Saved draft ${savedAt}`, isError: false }
       await documentSaved()
-      // An edit made during the write was not in it.
-      if (docId === doc?.summary.docId && (await documentDirty())) scheduleAutosave()
+      if (partialWarning) {
+        // documentSaved cleared the warning state; restore it: the
+        // model edits are still unsaved (see autosave()).
+        const changed = partialWarning !== saveError
+        saveError = partialWarning
+        partialSave = true
+        status = { message: partialWarning, isError: true }
+        if (changed) toast('warning', partialWarning)
+      } else {
+        saveError = ''
+        partialSave = false
+        status = { message: `Saved draft ${savedAt}`, isError: false }
+        // An edit made during the write was not in it.
+        if (docId === doc?.summary.docId && (await documentDirty())) scheduleAutosave()
+      }
     } else {
       const clean = autosaveErrorMessage(failure)
       const changed = clean !== saveError
       saveError = clean
+      partialSave = false
       status = { message: saveError, isError: true }
       if (changed) toast('error', saveError)
     }
@@ -2151,8 +2202,7 @@
 
   /** Options → CURRENT FILE (Auto date/time) changed the document as one undo step. */
   async function fileOptionChanged(message: string) {
-    status = { message, isError: false }
-    await afterEdit()
+    await settleStatus(message, () => afterEdit())
   }
 
   /** Applies `edits` as one undo step; resolves an error message, or `null` once the views show it. */
@@ -2164,9 +2214,8 @@
     if (edits.some((edit) => edit.type === 'updateColumn' && edit.dataType != null)) {
       warnings.push(...modeling.conversionWarnings(result.value.recalculated ?? []))
     }
-    status = { message: label, isError: false }
+    await settleStatus(label, () => afterEdit())
     if (warnings.length > 0) toast('warning', `${label}.${warnings.map((w) => ` Note: ${w}.`).join('')}`)
-    await afterEdit()
     return null
   }
 
@@ -2181,10 +2230,12 @@
     if (!result.ok) return result.error
     const out = result.value
     const rewritten = out.rewrites.length + (out.mRewrites?.length ?? 0)
-    status = { message: `Renamed '${name}' to '${out.newName}'${rewritten > 0 ? ` (${plural(rewritten, 'expression')} updated)` : ''}`, isError: false }
-    if (out.warnings.length > 0) toast('warning', `Renamed '${name}'.${out.warnings.map((w) => ` Note: ${w}.`).join('')}`)
     if (isTable) renamePqSteps(pqScopeOf(doc.summary), name, out.newName)
-    await afterEdit()
+    await settleStatus(
+      `Renamed '${name}' to '${out.newName}'${rewritten > 0 ? ` (${plural(rewritten, 'expression')} updated)` : ''}`,
+      () => afterEdit(),
+    )
+    if (out.warnings.length > 0) toast('warning', `Renamed '${name}'.${out.warnings.map((w) => ` Note: ${w}.`).join('')}`)
     return null
   }
 
@@ -2219,10 +2270,12 @@
       detailsError = null
       ++detailsSeq
     }
-    status = { message: check.kind === 'relationship' ? `Deleted the relationship ${check.name}` : `Deleted ${check.kind} '${check.name}'`, isError: false }
     // A later table reusing this name must not inherit its steps.
     if (check.kind === 'table' && doc) clearPqSteps(pqScopeOf(doc.summary), check.name)
-    await afterEdit()
+    await settleStatus(
+      check.kind === 'relationship' ? `Deleted the relationship ${check.name}` : `Deleted ${check.kind} '${check.name}'`,
+      () => afterEdit(),
+    )
   }
 
   /** The dry run of a delete: what refers to the object and what goes with it, or an error message. */
@@ -2342,8 +2395,7 @@
     const unloaded = result.value.unloaded.length > 0 ? ` Not looked at (no data loaded; refresh first): ${result.value.unloaded.join(', ')}.` : ''
     if (docId !== doc?.summary.docId) return message
     if (result.value.applied) {
-      status = { message: `Autodetect: ${message}`, isError: false }
-      await afterEdit()
+      await settleStatus(`Autodetect: ${message}`, () => afterEdit())
     }
     return `${message}${unloaded}`
   }
@@ -2443,18 +2495,17 @@
       created = { id: result.value.tableId, label: `Create table '${result.value.name}'`, warnings: modeling.conversionWarnings(result.value.recalculated ?? []) }
     }
     if (docId !== doc?.summary.docId) return null
-    status = { message: created.label, isError: false }
-    if (created.warnings.length > 0) toast('warning', `${created.label}.${created.warnings.map((w) => ` Note: ${w}.`).join('')}`)
     // Selected away while it was being created: keep that selection.
     if (newObject?.key !== pending.key) {
-      await afterEdit()
-      return null
+      await settleStatus(created.label, () => afterEdit())
+    } else {
+      // `afterEdit` selects it once the views list it: the formula bar goes from the pending
+      // object to the created one without closing in between.
+      selected = created.id
+      await settleStatus(created.label, () => afterEdit())
+      if (newObject?.key === pending.key) newObject = null
     }
-    // `afterEdit` selects it once the views list it: the formula bar goes from the pending
-    // object to the created one without closing in between.
-    selected = created.id
-    await afterEdit()
-    if (newObject?.key === pending.key) newObject = null
+    if (created.warnings.length > 0) toast('warning', `${created.label}.${created.warnings.map((w) => ` Note: ${w}.`).join('')}`)
     return null
   }
 
@@ -2524,9 +2575,8 @@
     const result = await ops.modelMeasureKpiSet({ ...params, docId: doc.summary.docId, measureId })
     if (!result.ok) return result.error
     const label = params.remove ? `Remove the KPI of measure '${name}'` : `Change the KPI of measure '${name}'`
-    status = { message: label, isError: false }
+    await settleStatus(label, () => afterEdit())
     if (result.value.warnings.length > 0) toast('warning', `${label}.${result.value.warnings.map((w) => ` Note: ${w}.`).join('')}`)
-    await afterEdit()
     return null
   }
 
@@ -2559,8 +2609,7 @@
     const result = await ops.modelTableMarkAsDate({ docId: doc.summary.docId, tableId, dateColumn })
     if (!result.ok) return result.error
     if (!result.value.changed) return null
-    status = { message: label, isError: false }
-    await afterEdit()
+    await settleStatus(label, () => afterEdit())
     return null
   }
 
@@ -2609,10 +2658,9 @@
     // Edit data replaces the content outside Power Query, and a new
     // table must not inherit a deleted namesake's steps.
     clearPqSteps(pqScopeOf(doc.summary), result.value.name)
-    status = { message: tableId === null ? `Create table '${result.value.name}'` : `Edit data of '${result.value.name}'`, isError: false }
     selected = result.value.tableId
     newObject = null
-    await afterEdit()
+    await settleStatus(tableId === null ? `Create table '${result.value.name}'` : `Edit data of '${result.value.name}'`, () => afterEdit())
     return null
   }
 
@@ -2638,16 +2686,14 @@
     const label = `Power Query changes to '${result.value.name}'`
     pqApplied.push({ scope: pqScopeOf(doc.summary), table: result.value.name, steps: [...steps] })
     pqUndone.length = 0
-    status = {
-      message:
-        (steps.length > 0 ? `Applied ${label} (${steps.join('; ')})` : `Applied ${label}`) +
-        (replacesSourceQuery ? '. The source query was replaced by these rows; Undo (Ctrl+Z) brings it back.' : ''),
-      isError: false,
-    }
     selected = result.value.tableId
     // Net-zero steps changed nothing in the backend: no undo step is
     // recorded there, so the timeline must not invent one either.
-    await afterEdit(result.value.changed ? 'edit' : 'save', label)
+    await settleStatus(
+      (steps.length > 0 ? `Applied ${label} (${steps.join('; ')})` : `Applied ${label}`) +
+        (replacesSourceQuery ? '. The source query was replaced by these rows; Undo (Ctrl+Z) brings it back.' : ''),
+      () => afterEdit(result.value.changed ? 'edit' : 'save', label),
+    )
     return null
   }
 
@@ -2679,10 +2725,9 @@
     const result = info.isGroup ? await ops.modelGroupUpdate(request) : await ops.modelGroupCreate(request)
     if (!result.ok) return result.error
     if (docId !== doc?.summary.docId) return null
-    status = { message: info.isGroup ? `Edit group '${result.value.name}'` : `New group '${result.value.name}'`, isError: false }
     selected = result.value.columnId
     newObject = null
-    await afterEdit()
+    await settleStatus(info.isGroup ? `Edit group '${result.value.name}'` : `New group '${result.value.name}'`, () => afterEdit())
     return null
   }
 
@@ -2738,10 +2783,11 @@
     if (!result.ok) return result.error
     if (docId !== doc?.summary.docId) return null
     const p = result.value.parameter
-    status = { message: info === null ? `New field parameter '${p.name}'` : `Edit field parameter '${p.name}'`, isError: false }
     newObject = null
-    await afterEdit()
-    await select(p.tableId)
+    await settleStatus(info === null ? `New field parameter '${p.name}'` : `Edit field parameter '${p.name}'`, async () => {
+      await afterEdit()
+      await select(p.tableId)
+    })
     return null
   }
 
@@ -2766,10 +2812,11 @@
     if (docId !== doc?.summary.docId) return null
     const p = result.value.parameter
     const warning = result.value.warnings?.[0]
-    status = { message: warning ? `New what-if parameter '${p.name}': ${warning}` : `New what-if parameter '${p.name}'`, isError: false }
     newObject = null
-    await afterEdit()
-    await select(p.tableId)
+    await settleStatus(warning ? `New what-if parameter '${p.name}': ${warning}` : `New what-if parameter '${p.name}'`, async () => {
+      await afterEdit()
+      await select(p.tableId)
+    })
     return null
   }
 
@@ -2818,10 +2865,9 @@
     const group = result.value.group
     calcGroup = group
     if (item !== undefined) calcItem = item === null ? null : { tableId: group.tableId, name: item }
-    status = { message: label, isError: false }
     const warnings = result.value.warnings ?? []
+    await settleStatus(label, () => afterEdit())
     if (warnings.length > 0) toast('warning', `${label}.${warnings.map((w) => ` Note: ${w}.`).join('')}`)
-    await afterEdit()
     return null
   }
 
@@ -2893,13 +2939,14 @@
     }
     if (docId !== doc?.summary.docId) return
     const g = result.value.group
-    status = { message: `New calculation group '${g.name}'`, isError: false }
     calcGroup = g
     newObject = null
-    await afterEdit()
-    setView('model')
-    dataPaneTab = 'model'
-    await select(g.tableId)
+    await settleStatus(`New calculation group '${g.name}'`, async () => {
+      await afterEdit()
+      setView('model')
+      dataPaneTab = 'model'
+      await select(g.tableId)
+    })
     const first = g.items[0]
     calcItem = first ? { tableId: g.tableId, name: first.name } : null
   }
@@ -2938,8 +2985,7 @@
       fail(r.error)
       return
     }
-    status = { message: 'Moved visual', isError: false }
-    await afterEdit()
+    await settleStatus('Moved visual', () => afterEdit())
   }
 
   async function resizeVisual(visualId: number, x: number, y: number, width: number, height: number) {
@@ -2964,8 +3010,7 @@
       fail(rr.error)
       return
     }
-    status = { message: 'Resized visual', isError: false }
-    await afterEdit()
+    await settleStatus('Resized visual', () => afterEdit())
   }
 
   async function toggleField(table: string, field: string, isValue: boolean, isUsed: boolean, isMeasure = false) {
@@ -2985,7 +3030,8 @@
       if (!target) return
       const r = await ops.reportVisualRemoveField({ docId: doc.summary.docId, report: report.name, page: page.name, visual: visual.name, role: target.role, index: target.index })
       if (!r.ok) { fail(r.error); return }
-      status = { message: `Removed ${field} from visual`, isError: false }
+      await settleStatus(`Removed ${field} from visual`, () => afterEdit())
+      return
     } else {
       const role = defaultWellForField(fallbackWellSpecs(visual.visualType), visual.fields, isValue, { visualType: visual.visualType, isMeasure })
       if (!role) {
@@ -2996,9 +3042,8 @@
       }
       const r = await ops.reportVisualAddField({ docId: doc.summary.docId, report: report.name, page: page.name, visual: visual.name, role, field: daxColumnRef(table, field) })
       if (!r.ok) { fail(r.error); return }
-      status = { message: `Added ${field} to visual`, isError: false }
+      await settleStatus(`Added ${field} to visual`, () => afterEdit())
     }
-    await afterEdit()
   }
 
   async function deleteVisual(visualId: number) {
@@ -3011,8 +3056,7 @@
       return
     }
     if (selectedVisualId === visualId) selectedVisualId = null
-    status = { message: 'Deleted visual', isError: false }
-    await afterEdit()
+    await settleStatus('Deleted visual', () => afterEdit())
   }
 
   async function ungroupVisual(name: string) {
@@ -3023,8 +3067,7 @@
       return
     }
     selectedVisualId = null
-    status = { message: 'Ungrouped — each visual can now be selected and moved on its own', isError: false }
-    await afterEdit()
+    await settleStatus('Ungrouped — each visual can now be selected and moved on its own', () => afterEdit())
   }
 
   async function addVisualFromRibbon(visualType: string) {
@@ -3081,8 +3124,7 @@
       if (!del.ok) fail(del.error)
       clipboardVisual = null
     }
-    status = { message: `Pasted ${clip.label}`, isError: false }
-    await afterEdit()
+    await settleStatus(`Pasted ${clip.label}`, () => afterEdit())
     selectVisualByName(r.value.visual)
   }
 
@@ -3112,8 +3154,7 @@
       fail(r.error)
       return
     }
-    status = { message: `Painted the formatting of ${armed.label} onto ${selectedVisual.title ?? selectedVisual.visualType}`, isError: false }
-    await afterEdit()
+    await settleStatus(`Painted the formatting of ${armed.label} onto ${selectedVisual.title ?? selectedVisual.visualType}`, () => afterEdit())
   }
 
   async function createQuickMeasure(qm: QuickMeasure) {
@@ -3124,9 +3165,8 @@
       fail(r.error)
       return
     }
-    status = { message: `Created measure '${name}' = ${qm.expression}`, isError: false }
     selected = r.value.measureId
-    await afterEdit()
+    await settleStatus(`Created measure '${name}' = ${qm.expression}`, () => afterEdit())
   }
 
   async function insertSpec(spec: InsertSpec, label: string) {
@@ -3152,8 +3192,7 @@
       fail(r.error)
       return
     }
-    status = { message: `Inserted ${label}`, isError: false }
-    await afterEdit()
+    await settleStatus(`Inserted ${label}`, () => afterEdit())
     selectVisualByName(r.value.visual)
   }
 
@@ -3183,8 +3222,7 @@
       fail(r.error)
       return
     }
-    status = { message: label, isError: false }
-    await afterEdit()
+    await settleStatus(label, () => afterEdit())
   }
 
   /** Sync slicers pane: sync/unsync every slicer over the selected slicer's field. */
@@ -3195,11 +3233,10 @@
       fail(r.error)
       return
     }
-    status = {
-      message: enabled ? `Synced ${r.value.synced} slicer(s) for ${r.value.groupName} across pages` : 'Slicers unsynced',
-      isError: false,
-    }
-    await afterEdit()
+    await settleStatus(
+      enabled ? `Synced ${r.value.synced} slicer(s) for ${r.value.groupName} across pages` : 'Slicers unsynced',
+      () => afterEdit(),
+    )
   }
 
   /** Filters pane eraser: clear one filter card's condition (card stays).
@@ -3222,11 +3259,13 @@
       fail(r.error)
       return
     }
-    status = { message: `Cleared filter '${filter.displayName ?? filter.field?.replace(/^'?([^'[]*)'?\[(.*)\]$/, '$2') ?? filter.name}'`, isError: false }
     // Keep the shown selections/filters until the post-edit render
     // lands (afterEdit bumps the data version once): clearing them
     // here blanked the Filters pane and repainted against the old page.
-    await afterEdit()
+    await settleStatus(
+      `Cleared filter '${filter.displayName ?? filter.field?.replace(/^'?([^'[]*)'?\[(.*)\]$/, '$2') ?? filter.name}'`,
+      () => afterEdit(),
+    )
   }
 
   async function addFilterCard(scope: 'report' | 'page' | 'visual') {
@@ -3240,8 +3279,7 @@
     })
     if (docId !== doc?.summary.docId) return
     if (!r.ok) { fail(r.error); return }
-    status = { message: `Added filter '${label}'`, isError: false }
-    await afterEdit()
+    await settleStatus(`Added filter '${label}'`, () => afterEdit())
   }
 
   /** Filters pane card editor: apply a Basic/Advanced/Between/Relative draft. */
@@ -3263,14 +3301,12 @@
       return
     }
     const label = filter.displayName ?? filter.name
-    status = {
-      message:
-        payload.mode === 'categorical' && payload.values.length === 0
-          ? `Cleared filter '${label}'`
-          : `Filter '${label}' updated (${payload.mode})`,
-      isError: false,
-    }
-    await afterEdit()
+    await settleStatus(
+      payload.mode === 'categorical' && payload.values.length === 0
+        ? `Cleared filter '${label}'`
+        : `Filter '${label}' updated (${payload.mode})`,
+      () => afterEdit(),
+    )
   }
 
   /** Distinct values for a card's Basic dropdown, from the column's
@@ -3300,9 +3336,8 @@
       fail(r.error)
       return
     }
-    status = { message: `Added bookmark '${r.value.displayName}' (current page and slicer selections)`, isError: false }
     // The bookmarks effect reloads the list when the history revision moves.
-    await afterEdit()
+    await settleStatus(`Added bookmark '${r.value.displayName}' (current page and slicer selections)`, () => afterEdit())
   }
 
   async function addPage() {
@@ -3312,10 +3347,11 @@
       fail(r.error)
       return
     }
-    status = { message: `Added ${r.value.displayName}`, isError: false }
-    await afterEdit()
-    const created = report?.pages.find((p) => p.name === r.value.page)
-    if (created) selectPage(created.id)
+    await settleStatus(`Added ${r.value.displayName}`, async () => {
+      await afterEdit()
+      const created = report?.pages.find((p) => p.name === r.value.page)
+      if (created) selectPage(created.id)
+    })
   }
 
   async function renamePage(pageName: string, displayName: string) {
@@ -3325,8 +3361,7 @@
       fail(r.error)
       return
     }
-    status = { message: `Renamed page to ${r.value.displayName}`, isError: false }
-    await afterEdit()
+    await settleStatus(`Renamed page to ${r.value.displayName}`, () => afterEdit())
   }
 
   async function deletePage(pageName: string) {
@@ -3336,8 +3371,7 @@
       fail(r.error)
       return
     }
-    status = { message: 'Deleted page', isError: false }
-    await afterEdit()
+    await settleStatus('Deleted page', () => afterEdit())
   }
 
   /** Undo / Redo (Quick Access Toolbar, Ctrl+Z, Ctrl+Y) of the newest step. */
@@ -3414,8 +3448,7 @@
         else undoTimeline.commitRedo()
         timelineVersion++
       }
-      status = { message: `${direction === 'undo' ? 'Undid' : 'Redid'} ${label}`, isError: false }
-      await afterEdit(direction)
+      await settleStatus(`${direction === 'undo' ? 'Undid' : 'Redid'} ${label}`, () => afterEdit(direction))
     } else fail(result.error)
     stepping = false
     const next = stepQueue.shift()
@@ -3490,6 +3523,7 @@
     // A manual Save stamps the title bar too: it kept showing
     // "Auto-save on" (or an older auto-save time) after Ctrl+S.
     saveError = ''
+    partialSave = false
     savedAt = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     tmdl = null
     tmdlError = null
@@ -3554,6 +3588,27 @@
       return false
     }
     const saved = result.value
+    const partialWarning = partialSaveWarning(saved)
+    if (partialWarning) {
+      // Ctrl+S wrote the report edits into the PBIX; the model edits
+      // have nowhere to go there. Say so now, with the remedy as the
+      // primary choice, instead of a plain "Saved" the reload then
+      // contradicts.
+      saveError = partialWarning
+      partialSave = true
+      status = { message: partialWarning, isError: true }
+      await refreshHistory()
+      const choice = await ask(
+        'Model edits are not in the PBIX file',
+        [partialWarning],
+        [
+          { id: 'saveAs', label: 'Save as project…', primary: true },
+          { id: 'keep', label: 'Keep editing' },
+        ],
+      )
+      if (choice === 'saveAs') return saveAsProject()
+      return false
+    }
     const deleted = saved.deleted.length > 0 ? `, ${plural(saved.deleted.length, 'file')} deleted` : ''
     status = { message: `Saved ${fileName}: ${plural(saved.written.length, 'file')} written${deleted}`, isError: false }
     if (readingTracker.markSaved(readingSigAtStart)) scheduleAutosave()
@@ -3639,6 +3694,7 @@
     externalUntracked = null
     await afterEdit('save')
     saveError = ''
+    partialSave = false
     savedAt = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     void refreshRecent()
     status = { message: isWeb ? `Saved as ${cleanFileName(saved.pbipFile)}` : `Saved as ${cleanFileName(saved.pbipFile)} in ${cleanPathForDisplay(saved.projectDir)}`, isError: false }
@@ -3655,36 +3711,31 @@
     viewAsOpen = false
     if (security) security = { ...security, viewAs: result.viewAs }
     const view = result.viewAs
-    status = { message: view.active ? `Now viewing as ${viewAsLabel(view)}` : 'Stopped viewing as: all rows and objects are shown again', isError: false }
-    const message = status.message
-    void dataChanged().then(() => toast('info', message))
+    const message = view.active ? `Now viewing as ${viewAsLabel(view)}` : 'Stopped viewing as: all rows and objects are shown again'
+    void settleStatus(message, () => dataChanged()).then(() => toast('info', message))
   }
 
   /** Modeling → Manage roles applied a role edit (one undo step): an active view follows it at once. */
   async function rolesChanged(result: RoleEditOut, message: string) {
-    status = { message, isError: false }
     if (security) security = { ...security, viewAs: result.viewAs }
-    await afterEdit()
+    await settleStatus(message, () => afterEdit())
   }
 
   /** Modeling → Perspectives applied a perspective edit (one undo step): a view of it follows at once. */
   async function perspectivesChanged(result: PerspectiveEditOut, message: string) {
-    status = { message, isError: false }
     if (security) security = { ...security, viewAs: result.viewAs }
-    await afterEdit()
+    await settleStatus(message, () => afterEdit())
   }
 
   /** Model explorer → Functions applied a function edit (one undo step). */
   async function functionsChanged(message: string) {
-    status = { message, isError: false }
-    await afterEdit()
+    await settleStatus(message, () => afterEdit())
   }
 
   /** Modeling → Translations applied a culture or translation edit (one undo step): a view of the culture follows at once. */
   async function translationsChanged(result: CultureEditOut, message: string) {
-    status = { message, isError: false }
     if (security) security = { ...security, viewAs: result.viewAs }
-    await afterEdit()
+    await settleStatus(message, () => afterEdit())
   }
 
   async function stopViewAs() {
@@ -3738,6 +3789,10 @@
       isError: false,
     }
     let doneToast: string | null = null
+    // Announced after dataChanged() below, with the toast: setting it
+    // here left "Loaded …" beside a "No data loaded" chip and stale
+    // visuals until the statuses reload landed.
+    let doneStatus: { message: string; isError: boolean } | null = null
     const result = await backend.refresh(tables, source, (event) => {
       if (run && run.outcome === 'running' && run.docId === docId) run = applyProgress(run, event)
     })
@@ -3763,13 +3818,13 @@
           ? `Loaded ${tableCount} in ${seconds} s`
           : `Refreshed ${tableCount} in ${seconds} s`
       if (report.ok) {
-        status = { message: done, isError: false }
+        doneStatus = { message: done, isError: false }
         refreshPanelOpen = false
         // Fired after dataChanged() below: the toast says the data is
         // loaded, so the repainted visuals must already show it.
         doneToast = done
       } else {
-        status = {
+        doneStatus = {
           message: `${pbipCache ? 'Cached data loaded' : fromCache ? 'Data loaded' : 'Refresh finished'} in ${seconds} s: ${plural(failed, 'table')} with errors`,
           isError: true,
         }
@@ -3777,12 +3832,13 @@
       }
     } else if (result.kind === 'cancelled') {
       run = stopRun(run, 'cancelled')
-      status = { message: 'Refresh cancelled — the previous data is kept', isError: false }
+      doneStatus = { message: 'Refresh cancelled — the previous data is kept', isError: false }
     } else {
       run = stopRun(run, 'error', result.error)
       fail(result.error)
     }
     await dataChanged()
+    if (doneStatus) status = doneStatus
     if (doneToast) toast('info', doneToast)
     drainPendingOpenLoad()
   }
@@ -3823,10 +3879,9 @@
     if (run) run = applyReport(run, result.report, false)
     const warnings = result.report.diagnostics.filter((d) => d.severity !== 'info')
     const message = `Loaded ${plural(result.rows, 'row')} into ${table} from CSV`
-    status = { message, isError: false }
     const kind = warnings.length > 0 ? 'warning' : 'info'
     const text = `${message}${warnings.length > 0 ? ` (${plural(warnings.length, 'warning')}: ${warnings[0].message})` : ''}.`
-    void dataChanged().then(() => toast(kind, text))
+    void settleStatus(message, () => dataChanged()).then(() => toast(kind, text))
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -4860,6 +4915,15 @@
       navigator.sendBeacon?.('/api/ops', new Blob([body], { type: 'application/json' }))
     }
     window.addEventListener('pagehide', flushBeacon)
+    // Edits no auto-save could write (model edits on a PBIX, a failed
+    // write) exist only in this session: ask before a reload/close
+    // discards them, instead of losing them silently. A pending
+    // auto-save does not ask; the beacon above flushes it.
+    const warnOnLeave = (event: BeforeUnloadEvent) => {
+      if (warnBeforeUnload({ isWeb, viewMode, isSample, dirty: history?.dirty ?? false, saveError }))
+        event.preventDefault()
+    }
+    window.addEventListener('beforeunload', warnOnLeave)
     // Tab hidden (switch, minimise, mobile background): flush now
     // while the write can still complete, not at pagehide.
     const flushOnHidden = () => { if (document.visibilityState === 'hidden') flushOnHide() }
@@ -4951,6 +5015,7 @@
 
     return () => {
       window.removeEventListener('pagehide', flushBeacon)
+      window.removeEventListener('beforeunload', warnOnLeave)
       document.removeEventListener('visibilitychange', flushOnHidden)
       disposed = true
       unlisten?.()
@@ -5038,7 +5103,7 @@
 {/snippet}
 
 <div class="shell">
-  <TitleBar title={windowTitle} items={searchItems} {qat} docName={doc ? displayTitle : null} saveState={isWeb && !viewMode && doc ? saveStateLabel({ isSample, saving, saveError, savedAt, dirty: (history?.dirty ?? false) || selectionDirty, pending: autosavePending }) : ''} onrename={viewMode || isSample ? undefined : (n) => void renameTitle(n)} />
+  <TitleBar title={windowTitle} items={searchItems} {qat} docName={doc ? displayTitle : null} saveState={isWeb && !viewMode && doc ? saveStateLabel({ isSample, saving, saveError, savedAt, dirty: (history?.dirty ?? false) || selectionDirty, pending: autosavePending, partial: partialSave }) : ''} onrename={viewMode || isSample ? undefined : (n) => void renameTitle(n)} />
   {#if viewMode}
     <div class="view-bar">
       <span class="view-note">View mode</span><nav class="view-nav"><a href="/">Dashboards</a><a href="/visuals">Visuals</a><a href="/designs">Designs</a><a href="/app">Open app</a></nav>
@@ -5069,6 +5134,15 @@
       </button>
       <button class="bar-action plain" onclick={keepMine} disabled={reloading} title="Keep this version; Save asks before overwriting the files changed on disk">Keep mine</button>
       <button class="bar-action plain" onclick={() => void compareWithDisk()} disabled={reloading} title="Compare this document with the files on disk, object by object">Compare</button>
+    </div>
+  {/if}
+  {#if saveError && doc && !viewMode && !isSample && (history?.dirty ?? false)}
+    <div class="bar save-warning" role="alert" aria-label="Unsaved edits">
+      <Icon name="warning" />
+      <span><strong>{partialSave ? 'Model edits unsaved.' : 'Auto-save failed.'}</strong> {saveError}</span>
+      <button class="bar-action" onclick={() => void saveAsProject(true)} disabled={!canEdit || saving} title="Write the document, model edits included, as a PBIP project on this server">
+        Save as project…
+      </button>
     </div>
   {/if}
   {#if viewing && doc}
@@ -5215,7 +5289,7 @@
               {snapToGrid}
               locked={lockObjects}
               mobile={mobileLayout}
-              dataLoaded={dataLoaded ? true : statusesKnown && !refreshing ? false : null}
+              dataLoaded={dataLoadedState}
               {hasMeasures}
               onmeasures={onMeasures}
               {canvasIncoming}
@@ -5276,7 +5350,7 @@
               deleteItems={deleteItem}
             />
           {:else if activeView === 'dax'}
-            <DaxQueryView bind:this={daxView} bind:tabs={daxTabs} bind:active={daxActive} hasData={dataLoaded} nextId={() => ++daxSeq} />
+            <DaxQueryView bind:this={daxView} bind:tabs={daxTabs} bind:active={daxActive} hasData={dataLoadedState} nextId={() => ++daxSeq} />
           {:else}
             <TmdlView {tmdl} error={tmdlError} loading={tmdlLoading} bind:path={tmdlPath} />
           {/if}
