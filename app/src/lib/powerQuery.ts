@@ -175,7 +175,15 @@ export function pqChangeType(t: PqTable, index: number, type: EnterDataTypeParam
   // whole Close & Apply. The old code only blanked whatever did not
   // already spell the new type, so percentage -> decimal (and the
   // reverse) emptied the column.
-  if (type !== 'text') {
+  if (type === 'text' && t.columns[index].type === 'percentage') {
+    // The stored value is a fraction spelled with %: as text it is
+    // the fraction (0.25), not the spelling (25%).
+    for (const row of next.rows) {
+      const v = row[index]
+      const n = v == null ? null : pqNumber(v)
+      if (n !== null) row[index] = formatPqNumber(n)
+    }
+  } else if (type !== 'text') {
     for (const row of next.rows) {
       const v = row[index]
       if (v != null && v.trim() !== '') row[index] = pqConvertValue(type, v)
@@ -323,10 +331,18 @@ export function pqAddColumn(t: PqTable, name: string, expression: string): PqTab
 }
 
 /** Why `pqAddColumn` would not add the column, or `null` when it will. */
-export function pqAddColumnProblem(t: PqTable, name: string, expression: string): string | null {
+export function pqAddColumnProblem(
+  t: PqTable,
+  name: string,
+  expression: string,
+  taken: readonly string[] = [],
+): string | null {
   const trimmed = name.trim()
   if (!trimmed) return 'Enter a name for the new column.'
-  if (t.columns.some((c) => c.name.toLowerCase() === trimmed.toLowerCase())) {
+  if (
+    t.columns.some((c) => c.name.toLowerCase() === trimmed.toLowerCase()) ||
+    taken.some((n) => n.toLowerCase() === trimmed.toLowerCase())
+  ) {
     return `A column named '${trimmed}' already exists.`
   }
   if (expression.trim() === '') return 'Enter an expression for the new column, for example [Profit] / [Sales].'
@@ -706,8 +722,10 @@ export function pqReplaceValues(
   replace: string,
   wholeCell = true,
 ): PqTable {
-  // A whitespace-only find trimmed to '' and matched every blank cell.
-  if (index < 0 || index >= t.columns.length || find.trim() === '') return t
+  // A whitespace-only whole-cell find trimmed to '' and matched
+  // every blank cell; as a substring it is a real search (replace
+  // the spaces), so only the whole-cell form refuses it.
+  if (index < 0 || index >= t.columns.length || find === '' || (wholeCell && find.trim() === '')) return t
   const next = clone(t)
   for (const row of next.rows) {
     const cell = row[index]
@@ -910,6 +928,19 @@ export function clearPqSteps(scope: string | null, tableName: string): void {
   const map = pqStepsMap()
   if (!(key in map)) return
   delete map[key]
+  pqStepsStore(map)
+}
+
+/** Moves a table's stored steps to its new name (table rename): the
+ * steps belong to the table, not to the name a later table reuses. */
+export function renamePqSteps(scope: string | null, fromTable: string, toTable: string): void {
+  const from = pqStepsKey(scope, fromTable)
+  const to = pqStepsKey(scope, toTable)
+  if (!from || !to || from === to) return
+  const map = pqStepsMap()
+  if (!(from in map)) return
+  map[to] = [...(map[to] ?? []), ...map[from]]
+  delete map[from]
   pqStepsStore(map)
 }
 

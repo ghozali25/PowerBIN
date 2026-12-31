@@ -139,10 +139,17 @@ export function nextVisualPlacement(page: {
       }
     }
   }
-  // Full page: least overlap on a coarse grid, smallest size.
-  const width = Math.min(180, Math.max(MIN_VISUAL_SIZE, Math.round(page.width)))
-  const height = Math.min(120, Math.max(MIN_VISUAL_SIZE, Math.round(page.height)))
-  let best: VisualRect = { x: 24, y: 24, width, height }
+  // Full page: least overlap on a coarse grid, smallest size. The
+  // fallback stays inside the page: on a small page (tooltip, custom)
+  // the old fixed 24,24 origin put most of the visual off-page.
+  const width = Math.min(180, Math.max(MIN_VISUAL_SIZE, Math.round(page.width) - 16))
+  const height = Math.min(120, Math.max(MIN_VISUAL_SIZE, Math.round(page.height) - 16))
+  let best: VisualRect = {
+    x: Math.max(0, Math.min(24, Math.round(page.width) - width - 8)),
+    y: Math.max(0, Math.min(24, Math.round(page.height) - height - 8)),
+    width,
+    height,
+  }
   let bestArea = Number.POSITIVE_INFINITY
   for (let y = 24; y + height <= page.height - 8; y += 24) {
     for (let x = 24; x + width <= page.width - 8; x += 24) {

@@ -278,13 +278,14 @@ export function moveActive(active: number, count: number, key: string, page = 8)
   if (count <= 0) return -1
   switch (key) {
     case 'ArrowDown':
-      return (active + 1) % count
+      return active < 0 ? 0 : (active + 1) % count
     case 'ArrowUp':
-      return (active - 1 + count) % count
+      // No selection yet: Up lands on the last item, not count - 2.
+      return active < 0 ? count - 1 : (active - 1 + count) % count
     case 'PageDown':
-      return Math.min(count - 1, active + page)
+      return Math.min(count - 1, Math.max(0, active) + page)
     case 'PageUp':
-      return Math.max(0, active - page)
+      return active < 0 ? count - 1 : Math.max(0, active - page)
     default:
       return active
   }

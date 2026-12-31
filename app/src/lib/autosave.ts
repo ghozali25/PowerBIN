@@ -569,3 +569,53 @@ export function documentTitle(input: {
 }): string | null {
   return input.publishedTitle ?? input.pendingTitle ?? input.fileName
 }
+
+/** Renamed-but-unpublished document titles, by document identity. */
+export type TitleRegistry = Record<string, string>
+
+/** The stored title registry, or an empty one when absent/corrupt. */
+export function parseTitleRegistry(json: string | null): TitleRegistry {
+  if (!json) return {}
+  try {
+    const parsed = JSON.parse(json) as unknown
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    const out: TitleRegistry = {}
+    for (const [identity, title] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof title === 'string' && title.trim()) out[identity] = title
+    }
+    return out
+  } catch {
+    return {}
+  }
+}
+
+/**
+ * The renamed title saved for a document, by any of its identities
+ * (session identity before its draft materialises, draft path after).
+ * The title used to live only in memory: renaming an Untitled draft
+ * and reloading brought "Untitled" back, although the draft itself
+ * reopened with every other edit.
+ */
+export function titleForDocument(
+  registry: TitleRegistry,
+  identities: readonly (string | null | undefined)[],
+): string | null {
+  for (const identity of identities) {
+    if (identity && registry[identity]) return registry[identity]
+  }
+  return null
+}
+
+/** The registry with `title` saved under every identity (capped). */
+export function withDocumentTitle(
+  registry: TitleRegistry,
+  identities: readonly (string | null | undefined)[],
+  title: string,
+  cap = 20,
+): TitleRegistry {
+  const next: TitleRegistry = { ...registry }
+  for (const identity of identities) if (identity) next[identity] = title
+  const keys = Object.keys(next)
+  for (const key of keys.slice(0, Math.max(0, keys.length - cap))) delete next[key]
+  return next
+}

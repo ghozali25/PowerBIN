@@ -422,13 +422,18 @@ export function relationshipLabel(r: Pick<RelationshipDto, 'fromTable' | 'fromCo
 
 /** The columns a relationship can join: every column except the internal row number. */
 export function joinableColumns(tables: Pick<TableDto, 'name' | 'columns'>[], table: string): string[] {
-  return tables.find((t) => t.name === table)?.columns.filter((c) => c.kind !== 'rowNumber').map((c) => c.name) ?? []
+  // Model names match ignoring case: a draft carrying another casing
+  // (dragged column, renamed table) listed no columns at all.
+  return tables.find((t) => t.name.toLowerCase() === table.toLowerCase())?.columns.filter((c) => c.kind !== 'rowNumber').map((c) => c.name) ?? []
 }
 
 /** What the form misses before it can be checked, or `null`. */
 export function draftProblem(draft: RelationshipDraft): string | null {
   if (!draft.fromTable || !draft.fromColumn) return 'Select the first table and column.'
   if (!draft.toTable || !draft.toColumn) return 'Select the second table and column.'
+  if (draft.fromTable.toLowerCase() === draft.toTable.toLowerCase()) {
+    return 'A relationship joins two different tables. Pick another table for one side.'
+  }
   return null
 }
 

@@ -58,7 +58,7 @@ function tokenize(text: string): Token[] {
       i = j
       continue
     }
-    const word = /^[A-Za-z_][A-Za-z0-9_.]*/.exec(text.slice(i))
+    const word = /^[\p{L}_][\p{L}\p{N}_.]*/u.exec(text.slice(i))
     if (word) {
       out.push({ text: word[0], verbatim: false })
       i += word[0].length
@@ -130,7 +130,7 @@ export function formatDax(text: string): string {
     }
     // Sales[Amount] stays glued; a bare [Measure] after an operator
     // keeps its space.
-    const glued = shown.startsWith('[') && /[\w'\]]$/.test(line.trimEnd())
+    const glued = shown.startsWith('[') && /[\p{L}\p{N}_'\]]$/u.test(line.trimEnd())
     if (line.trim() && !line.endsWith(' ') && !glued && !line.endsWith('[')) line += ' '
     line += shown
     if (tok.verbatim && (tok.text.startsWith('//') || tok.text.startsWith('--'))) {
@@ -145,11 +145,31 @@ export function formatDax(text: string): string {
 /** All match ranges of `needle` in `text` (case-insensitive unless told). */
 export function findAll(text: string, needle: string, caseSensitive = false): { start: number; end: number }[] {
   if (!needle) return []
-  const hay = caseSensitive ? text : text.toLowerCase()
-  const pin = caseSensitive ? needle : needle.toLowerCase()
+  if (caseSensitive) {
+    const out: { start: number; end: number }[] = []
+    for (let i = text.indexOf(needle); i >= 0; i = text.indexOf(needle, i + Math.max(1, needle.length))) {
+      out.push({ start: i, end: i + needle.length })
+    }
+    return out
+  }
+  // Case folding can change length (İ folds to two code units), so
+  // indices into the folded text are not indices into the original:
+  // fold per code point and map every folded offset back.
+  const pin = needle.toLowerCase()
+  let hay = ''
+  const origin: number[] = []
+  for (let i = 0; i < text.length;) {
+    const ch = String.fromCodePoint(text.codePointAt(i) ?? 0)
+    const folded = ch.toLowerCase()
+    for (let k = 0; k < folded.length; k++) origin.push(i)
+    hay += folded
+    i += ch.length
+  }
+  origin.push(text.length)
   const out: { start: number; end: number }[] = []
   for (let i = hay.indexOf(pin); i >= 0; i = hay.indexOf(pin, i + Math.max(1, pin.length))) {
-    out.push({ start: i, end: i + pin.length })
+    const lastOrigin = origin[i + pin.length - 1]
+    out.push({ start: origin[i], end: lastOrigin + String.fromCodePoint(text.codePointAt(lastOrigin) ?? 0).length })
   }
   return out
 }
@@ -178,7 +198,11 @@ export function replaceAll(text: string, needle: string, replacement: string, ca
  * such cell silently shifted every following column and row.
  */
 export function tsvField(text: string): string {
-  return /[\t\n\r"]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text
+  // A cell a spreadsheet would run as a formula (=, +, @, or - before
+  // a non-number) is quoted with a leading apostrophe, as Excel's own
+  // text marker: pasted results must stay data, never execute.
+  const guarded = /^[=+@]/.test(text) || /^-[^0-9.]/.test(text) ? `'${text}` : text
+  return /[\t\n\r"]/.test(guarded) ? `"${guarded.replaceAll('"', '""')}"` : guarded
 }
 
 /** A DAX result as TSV (header + rows), safe to paste into a spreadsheet. */
