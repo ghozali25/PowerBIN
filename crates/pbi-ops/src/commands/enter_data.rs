@@ -211,7 +211,11 @@ fn materialized_cell(value: &EngineValue, ty: EnterDataType) -> Option<Option<St
                 return None;
             }
             if ty == EnterDataType::Percentage {
-                Some(format!("{}%", d * 100.0))
+                // 0.29 * 100 spells 28.999999999999996%: the value
+                // Close & Apply writes back must be the value loaded.
+                let pct = format!("{:.10}", d * 100.0);
+                let pct = pct.trim_end_matches('0').trim_end_matches('.');
+                Some(format!("{pct}%"))
             } else {
                 Some(d.to_string())
             }
