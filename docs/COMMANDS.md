@@ -3552,6 +3552,7 @@ Result:
 | `columns` | string[] | Column headers. |
 | `rows` | integer | Data rows (without the header). |
 | `totals` | VisualTotalOut[] | Grand totals of the value fields (summarized mode). |
+| `totalsVisibility` | TotalsVisibilityOut | Totals the visual shows (see [`TotalsVisibilityOut`]). |
 | `truncated` | boolean | The rows were cut at the row limit (30 000). |
 | `warnings` | string[] | Filters not applied, columns left out. |
 | `path`? | string \| null | The written file. |
@@ -6709,7 +6710,8 @@ Result:
 | `deleted` | string[] | Files deleted (e.g. the `.tmdl` file of a renamed table). |
 | `overwritten` | FileChangeOut[] | Files changed on disk since the open or last save (only with `overwrite`). |
 | `revision` | integer | The revision saved. |
-| `dirty` | boolean | Whether the document has edits after the save (always `false`). |
+| `dirty` | boolean | Whether the document has edits after the save. A PBIX write-back that could not hold model edits leaves them unsaved (`true`) and says so in `warnings`; a PBIP save always writes everything. |
+| `warnings` | string[] | What the save did not write (model edits a PBIX cannot hold). Empty when everything was written. |
 
 Examples:
 

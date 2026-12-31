@@ -7,6 +7,62 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 
 ## 2026-12-31
 
+### Round 28 slice A: stale/lagging surfaces
+- **What**: Format pane catalog + read-only cards keyed to the
+  selected visual (`valueForKey`); `settleStatus` announces
+  every edit status (undo/redo, rename, page add/delete, bookmark,
+  visual/filter/model edits) after the
+  views reload (Added Page after selecting the new tab); Table view
+  no-data banner uses `tableDataLoaded` (status rows / grid rows);
+  DAX view takes the tri-state data status; refresh/CSV status
+  after `dataChanged()`; dashboard surface seeded from the viewport
+  (`dashboardStacked`) and cards keyed by report|page|visual.
+- **Why**: live retest showed matrix labels on a slicer, status
+  ahead of tab/canvas, "No data loaded" over loaded data, and
+  stale desktop cards on the first mobile frame.
+- **Numbers**: 7 new tests in round28a; screenshot in
+  `~/workspace/powerbin-r28-a-shots/after.png`.
+### Round 28 slice C: PBIX save/reload/export audit
+- **What**: legacy-layout sync synthesizes added page/visual
+  sections/containers and drops deleted ones, so an added page writes
+  back into the `.pbix` like a rename already did; a PBIX write-back
+  with model edits (Enter-data table, new measure, Power Query) now
+  persists the report edits, stays dirty and returns a `warnings`
+  entry (`DocumentSaveOut.warnings`) naming Save as project as the
+  only way to keep the model edits, instead of refusing the whole
+  save. The app shows a persistent warning bar with a Save as project
+  button, a title-bar "Report saved · model edits unsaved" state, a
+  Ctrl+S dialog offering Save as project, and a beforeunload prompt.
+  Export PBIX flushes report edits before refusing a download that
+  would omit model edits; export of a published PBIP flushes unsaved
+  edits into the project before zipping.
+- **Why**: on a PBIX, an Enter-data table, a YoY measure and an added
+  page all vanished on reload while a page rename persisted: the
+  model-edit refusal blocked the whole auto-save, and the legacy sync
+  refused added/deleted pages and visuals outright. The embedded
+  `DataModel` still cannot be rewritten (byte-identical carry-over),
+  so model edits persist only via Save as project, now said plainly
+  before the reload instead of after it.
+- **Numbers**: 2 new Rust tests in `pbi-core` save_in_place
+  (added/deleted page+visual write-back; Save as project keeps
+  Enter-data table, measure and added page), 1 in `powerbin-web`
+  (partial save persists page, stays dirty, warns), 5 in
+  `app/tests/round28c.test.ts`; screenshot in
+  `~/workspace/powerbin-r28-c-shots/`.
+### Round 28 slice D: Power Query local-path display redaction
+- **What**: `redactLocalPathsForDisplay` (app errors.ts) hides local
+  folders in displayed M/code/messages (`…\sales.csv`), applied in
+  CodeView (Queries M script, Properties, TMDL), the M formula bar,
+  refresh status/hint/tooltip, diagnostics and CSV/Get-data dialog
+  tooltips; `sanitizeMessage` handles quoted Windows paths with
+  spaces and keeps blob URLs intact. Backend import/load progress
+  and the "Imported from" description use the clean file name.
+  Copy, `m.preview`, Refresh and export keep the original M.
+- **Why**: opening a PBIX/PBIP showed the author's local CSV path
+  (user name, folders) in Power Query; screenshots/shared screens
+  exposed it, and the upload stamp leaked into descriptions.
+- **Numbers**: 6 new tests in round28d + 1 Rust unit test;
+  before/after screenshot in `~/workspace/powerbin-r28-d-shots/`.
 ### Round 27 slice A: matrix heat/data-bar stretch, pivot totals
 - **What**: `tableRows`/`tableGeometry` cap row height at 24px;
   `tableColumnLayout` caps column stretch (numeric 132px, text
