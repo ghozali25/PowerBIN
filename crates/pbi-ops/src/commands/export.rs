@@ -84,7 +84,7 @@ pub struct ExportTableParams {
     pub delimiter: Option<char>,
     /// Parquet: compression (default `zstd`).
     #[serde(default)]
-    pub compression: CompressionParam,
+    pub compression: Option<CompressionParam>,
     /// Replace an existing file.
     #[serde(default)]
     pub overwrite: bool,
@@ -131,6 +131,32 @@ impl Command for ExportTable {
     }
 
     async fn run(ws: &Workspace, p: Self::Params, ctx: &Ctx) -> Result<Self::Output, OpError> {
+        // Options of the other format are refused, not silently ignored
+        // (the CLI already refuses them): a Parquet export with
+        // `formatted`/`bom`/`excelSafe`/`delimiter`, or a CSV export
+        // with `compression`, wrote a different file than asked for.
+        match p.format {
+            TableFormat::Parquet => {
+                for (set, flag) in [
+                    (p.formatted, "formatted"),
+                    (p.excel_safe, "excelSafe"),
+                    (p.bom, "bom"),
+                    (p.delimiter.is_some(), "delimiter"),
+                ] {
+                    if set {
+                        return Err(OpError::invalid_params(format!(
+                            "{flag} only applies to format csv"
+                        )));
+                    }
+                }
+            }
+            TableFormat::Csv if p.compression.is_some() => {
+                return Err(OpError::invalid_params(
+                    "compression only applies to format parquet",
+                ));
+            }
+            TableFormat::Csv => {}
+        }
         let target = check_output(ws.policy(), &p.path, p.overwrite)?;
         let entry = loaded_doc(ws, &p.doc_id, ctx).await?;
         resolve::require_model(&entry)?;
@@ -160,7 +186,7 @@ impl Command for ExportTable {
                 }
                 TableFormat::Parquet => {
                     let options = ParquetExportOptions {
-                        compression: match p.compression {
+                        compression: match p.compression.unwrap_or_default() {
                             CompressionParam::Zstd => ParquetCompression::Zstd,
                             CompressionParam::Snappy => ParquetCompression::Snappy,
                             CompressionParam::None => ParquetCompression::None,
@@ -477,6 +503,11 @@ impl Command for ExportModel {
     }
 
     async fn run(ws: &Workspace, p: Self::Params, _ctx: &Ctx) -> Result<Self::Output, OpError> {
+        if p.title.is_some() && p.format == ModelFormat::Json {
+            return Err(OpError::invalid_params(
+                "title only applies to format markdown",
+            ));
+        }
         let target = p
             .path
             .as_deref()
@@ -733,7 +764,14 @@ impl Command for ConvertPbit {
         let report = names.get(index).cloned().unwrap_or_default();
         Ok(ConvertPbitOut {
             out_path: shown,
-            omitted_reports: names.into_iter().filter(|n| *n != report).collect(),
+            // By position, not name: two reports can share a name, and
+            // the other one was dropped from this list too.
+            omitted_reports: names
+                .into_iter()
+                .enumerate()
+                .filter(|(i, _)| *i != index)
+                .map(|(_, n)| n)
+                .collect(),
             report,
             bytes,
         })

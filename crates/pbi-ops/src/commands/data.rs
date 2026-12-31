@@ -854,21 +854,52 @@ impl Command for DataImportTable {
         let entry = doc(ws, &p.doc_id)?;
         resolve::require_model(&entry)?;
         let session = entry.session();
-        let use_headers = p.use_headers.unwrap_or(true);
+        // `csv.hasHeader` is the same switch: it used to be ignored on
+        // a workbook import, which read `useHeaders` only.
+        let use_headers = p.use_headers.or(p.csv.has_header).unwrap_or(true);
         let csv_options = CsvOptions {
             delimiter: p.csv.delimiter.unwrap_or(','),
             has_header: p.csv.has_header.unwrap_or(use_headers),
             encoding: p.csv.encoding.clone(),
         };
+        // Options that cannot apply are refused, not silently ignored:
+        // a sheet `item` on a CSV, CSV delimiter/encoding on a workbook,
+        // or kind xlsx for CSV text used to import something else than
+        // what was asked for.
+        let kind = p.kind.as_deref().map(str::to_ascii_lowercase);
+        if let Some(kind) = &kind
+            && !matches!(kind.as_str(), "xlsx" | "csv")
+        {
+            return Err(OpError::invalid_params(format!(
+                "unsupported import kind '{kind}'; use xlsx or csv"
+            )));
+        }
         let imported = match (&p.path, &p.csv_text) {
             (Some(path), None) => {
                 let checked = ws.policy().check_read(path)?;
-                let kind = p.kind.clone().unwrap_or_else(|| {
+                let kind = kind.unwrap_or_else(|| {
                     match path.extension().and_then(|e| e.to_str()) {
-                        Some(e) if e.eq_ignore_ascii_case("xlsx") => "xlsx".into(),
+                        // .xlsm is the same OOXML package; its macros are
+                        // never read. It used to fall through to CSV and
+                        // import binary garbage or fail as invalid CSV.
+                        Some(e)
+                            if e.eq_ignore_ascii_case("xlsx") || e.eq_ignore_ascii_case("xlsm") =>
+                        {
+                            "xlsx".into()
+                        }
                         _ => "csv".into(),
                     }
                 });
+                if kind == "csv" && p.item.is_some() {
+                    return Err(OpError::invalid_params(
+                        "item (worksheet or Excel table) only applies to an xlsx import",
+                    ));
+                }
+                if kind == "xlsx" && (p.csv.delimiter.is_some() || p.csv.encoding.is_some()) {
+                    return Err(OpError::invalid_params(
+                        "csv delimiter/encoding only apply to a csv import",
+                    ));
+                }
                 ctx.progress(format!("Importing {}", path.display()), None);
                 read_import_file(
                     checked,
@@ -880,7 +911,19 @@ impl Command for DataImportTable {
                 )
                 .await?
             }
-            (None, Some(text)) => parse_imported_csv(text.as_bytes(), &csv_options)?,
+            (None, Some(text)) => {
+                if kind.as_deref() == Some("xlsx") {
+                    return Err(OpError::invalid_params(
+                        "csvText is CSV text; kind xlsx needs a workbook path",
+                    ));
+                }
+                if p.item.is_some() {
+                    return Err(OpError::invalid_params(
+                        "item (worksheet or Excel table) only applies to an xlsx import",
+                    ));
+                }
+                parse_imported_csv(text.as_bytes(), &csv_options)?
+            }
             _ => {
                 return Err(OpError::invalid_params(
                     "give exactly one of path or csvText",
