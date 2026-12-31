@@ -167,8 +167,9 @@ export function nextVisualPlacement(page: {
 export function fallbackWellSpecs(visualType: string): WellMetadata[] {
   const w = (role: string, displayName: string, maxFields: number, acceptsMeasures: boolean): WellMetadata =>
     ({ role, displayName, maxFields, acceptsMeasures })
-  const cartesian = [w('Category', 'Axis', 16, false), w('Series', 'Legend', 1, false), w('Y', 'Values', 32, true)]
-  const pie = [w('Category', 'Legend', 16, false), w('Y', 'Values', 16, true)]
+  const cartesian = [w('Category', 'Axis', 16, false), w('Series', 'Legend', 1, false), w('Y', 'Values', 32, true), w('Tooltips', 'Tooltips', 16, true)]
+  const pie = [w('Category', 'Legend', 16, false), w('Y', 'Values', 16, true), w('Tooltips', 'Tooltips', 16, true)]
+  const categoryValue = [w('Category', 'Category', 16, false), w('Y', 'Values', 16, true), w('Tooltips', 'Tooltips', 16, true)]
   switch (visualType) {
     case 'barChart': case 'columnChart': case 'clusteredBarChart': case 'clusteredColumnChart':
     case 'stackedBarChart': case 'stackedColumnChart':
@@ -178,19 +179,21 @@ export function fallbackWellSpecs(visualType: string): WellMetadata[] {
       return cartesian
     case 'lineStackedColumnComboChart': case 'lineClusteredColumnComboChart':
       return [w('Category', 'Shared axis', 16, false), w('Series', 'Column legend', 1, false),
-        w('Y', 'Column values', 32, true), w('Y2', 'Line values', 32, true)]
-    case 'pieChart': case 'donutChart': case 'funnel': case 'waterfallChart':
+        w('Y', 'Column values', 32, true), w('Y2', 'Line values', 32, true), w('Tooltips', 'Tooltips', 16, true)]
+    case 'pieChart': case 'donutChart':
       return pie
+    case 'funnel': case 'waterfallChart':
+      return categoryValue
     case 'treemap':
-      return [w('Group', 'Category', 16, false), w('Details', 'Details', 16, false), w('Values', 'Values', 16, true)]
+      return [w('Group', 'Category', 16, false), w('Details', 'Details', 16, false), w('Values', 'Values', 16, true), w('Tooltips', 'Tooltips', 16, true)]
     case 'scatterChart':
-      return [w('Category', 'Values', 16, false), w('Series', 'Legend', 1, false),
-        w('X', 'X Axis', 1, true), w('Y', 'Y Axis', 1, true), w('Size', 'Size', 1, true)]
+      return [w('Category', 'Details', 16, false), w('Series', 'Legend', 1, false),
+        w('X', 'X Axis', 1, true), w('Y', 'Y Axis', 1, true), w('Size', 'Size', 1, true), w('Tooltips', 'Tooltips', 16, true)]
     case 'gauge':
       return [w('Y', 'Value', 1, true), w('MinValue', 'Minimum value', 1, true),
-        w('MaxValue', 'Maximum value', 1, true), w('TargetValue', 'Target value', 1, true)]
+        w('MaxValue', 'Maximum value', 1, true), w('TargetValue', 'Target value', 1, true), w('Tooltips', 'Tooltips', 16, true)]
     case 'kpi':
-      return [w('Indicator', 'Value', 1, true), w('TrendLine', 'Trend axis', 1, false), w('Goal', 'Target', 1, true)]
+      return [w('Indicator', 'Value', 1, true), w('TrendLine', 'Trend axis', 1, false), w('Goal', 'Target', 1, true), w('Tooltips', 'Tooltips', 16, true)]
     case 'card': return [w('Values', 'Fields', 1, true)]
     case 'cardVisual': return [w('Data', 'Data', 16, true)]
     case 'multiRowCard': return [w('Values', 'Fields', 32, true)]
@@ -201,7 +204,7 @@ export function fallbackWellSpecs(visualType: string): WellMetadata[] {
       return [w('Rows', 'Rows', 16, false), w('Columns', 'Columns', 16, false), w('Values', 'Values', 64, true)]
     case 'map': case 'filledMap': case 'shapeMap': case 'azureMap':
       return [w('Category', 'Location', 16, false), w('Series', 'Legend', 1, false),
-        w('Size', 'Bubble size', 1, true), w('Y', 'Values', 16, true)]
+        w('Size', 'Bubble size', 1, true), w('Y', 'Values', 16, true), w('Tooltips', 'Tooltips', 16, true)]
     case '': case 'textbox': case 'image': case 'shape': case 'basicShape':
     case 'actionButton': case 'bookmarkNavigator': case 'pageNavigator': case 'group':
       return []
@@ -649,8 +652,10 @@ export function syncPointSelection(
   if (!source || !local[source]?.length) return {}
   const labels = localLabels?.[source]
   if (labels?.length && sel.values?.length) {
-    const want = new Set(sel.values.map((v) => v.trim()))
-    if (labels.length !== want.size || labels.some((l) => !want.has(l.trim()))) return {}
+    // A multi-field point reports joined values ("Camping, Online"):
+    // match by component, or the correct highlight cleared itself.
+    const want = new Set(sel.values.flatMap((v) => v.split(', ').map((part) => part.trim())))
+    if (labels.some((l) => !want.has(l.trim()))) return {}
   }
   return { [source]: local[source] }
 }

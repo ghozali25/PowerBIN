@@ -70,7 +70,7 @@ test('fidelity legend hit parses instead of clearing the cross-filter', () => {
 })
 
 test('view mode click still cross-filters (DashboardView untouched gate)', () => {
-  assert.ok(dashboardView.includes('backend.canvasClick(report.id, page.id, hitId, mods)'))
+  assert.ok(dashboardView.includes('backend.canvasClick(reportId, pageId, hitId, mods)'))
   assert.ok(dashboardView.includes('Clear cross-filter'))
   assert.ok(!dashboardView.includes('editorClickAction'))
 })

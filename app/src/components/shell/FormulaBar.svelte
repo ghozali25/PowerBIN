@@ -126,7 +126,7 @@
       <option value="format">Format</option>
     </select>
   {/if}
-  <button class="icon-btn" disabled={!oncommit || !active || saving} onclick={cancel} title={oncommit ? 'Cancel (Esc)' : `${kind} (read-only)`} aria-label="Cancel"><Icon name="close" size={16} /></button>
+  <button class="icon-btn" disabled={!oncommit || (!active && !error) || saving} onclick={cancel} title={oncommit ? 'Cancel (Esc)' : `${kind} (read-only)`} aria-label="Cancel"><Icon name="close" size={16} /></button>
   <button class="icon-btn" disabled={!oncommit || !active || saving} onclick={() => void commit()} title={oncommit ? 'Commit (Enter)' : `${kind} (read-only)`} aria-label="Commit"><Icon name="check" size={16} /></button>
   {#if oncommit}
     <div class="editor-wrap">

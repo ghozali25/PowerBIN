@@ -3673,7 +3673,7 @@ export interface ExportTableParams {
   /** CSV: field delimiter (default `,`). */
   delimiter?: string | null
   /** Parquet: compression (default `zstd`). */
-  compression?: CompressionParam
+  compression?: CompressionParam | null
   /** Replace an existing file. */
   overwrite?: boolean
 }

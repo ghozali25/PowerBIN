@@ -41,7 +41,8 @@ export function spreadsheetDownloadUrl(raw: string): string {
     host === 'onedrive.live.com' ||
     host === 'view.officeapps.live.com' ||
     host === 'sharepoint.com' ||
-    host.endsWith('.sharepoint.com')
+    host.endsWith('.sharepoint.com') ||
+    host === '1drv.ms'
   ) {
     // Set (not append) download=1, and drop the fragment: appending
     // after `#page=1` never reached the server, and a link already
@@ -81,20 +82,31 @@ export function isSpreadsheetUrl(raw: string): boolean {
     const id = url.searchParams.get('id')
     return /^\/(open|uc)$/.test(url.pathname) && !!id && /^[\w-]+$/.test(id)
   }
+  if (host === '1drv.ms') {
+    // OneDrive short links carry the file kind: /x/ is Excel, /w/ Word,
+    // /p/ PowerPoint, /f/ a folder.
+    return /^\/x\//.test(url.pathname)
+  }
   if (
     host === 'onedrive.live.com' ||
     host === 'view.officeapps.live.com' ||
     host === 'sharepoint.com' ||
     host.endsWith('.sharepoint.com')
   ) {
-    // A folder share (`/:f:/…`) or a Word/PowerPoint file is not a
-    // spreadsheet: accepting it only failed later as an HTML download.
-    if (/\/:f:\//.test(url.pathname)) return false
+    // A folder share (`/:f:/…`), a Word share (`/:w:/…`) or a
+    // PowerPoint share (`/:p:/…`) is not a spreadsheet: accepting it
+    // only failed later as an HTML download. Only `/:x:/` (Excel) is.
+    const shareKind = /\/:([a-z]):\//i.exec(url.pathname)?.[1]?.toLowerCase()
+    if (shareKind) return shareKind === 'x'
+    // The classic OneDrive viewer link names no file; the resid is the
+    // workbook the user copied it from, and the server still checks
+    // what actually downloads.
+    if (/\/(view|edit)\.aspx$/i.test(url.pathname)) return url.searchParams.has('resid')
     const ext = /\.([a-z0-9]+)$/i.exec(url.pathname)?.[1]?.toLowerCase()
-    if (ext && !['xlsx', 'xls', 'csv', 'tsv'].includes(ext)) return false
+    if (ext && !['xlsx', 'xlsm', 'xls', 'csv', 'tsv'].includes(ext)) return false
     return true
   }
-  return /\.(csv|tsv|xlsx)$/i.test(url.pathname)
+  return /\.(csv|tsv|xlsx|xlsm)$/i.test(url.pathname)
 }
 
 /**
@@ -110,7 +122,7 @@ export function isCsvDownloadUrl(raw: string): boolean {
   } catch {
     return false
   }
-  if (url.hostname.toLowerCase() === 'docs.google.com') return true
+  if (url.hostname.toLowerCase() === 'docs.google.com') return /^\/spreadsheets\//.test(url.pathname)
   return /\.(csv|tsv)$/i.test(url.pathname)
 }
 
@@ -120,8 +132,8 @@ export function tableNameFromUrl(raw: string): string {
   try {
     const url = new URL(raw.trim())
     const file = decodeURIComponent(url.pathname.split('/').filter(Boolean).pop() ?? '')
-    const stem = file.replace(/\.(csv|tsv|xlsx)$/i, '').replace(/[_-]+/g, ' ').trim()
-    if (stem && /\.(csv|tsv|xlsx)$/i.test(file)) return stem
+    const stem = file.replace(/\.(csv|tsv|xlsx|xlsm)$/i, '').replace(/[_-]+/g, ' ').trim()
+    if (stem && /\.(csv|tsv|xlsx|xlsm)$/i.test(file)) return stem
   } catch {
     // Not a URL: the generic name below.
   }

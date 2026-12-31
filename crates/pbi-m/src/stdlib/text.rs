@@ -85,6 +85,16 @@ pub(super) fn register(b: &mut Builder) {
     b.func("Text.Remove", &["text", "removeChars"], remove);
     b.func("Text.Select", &["text", "selectChars"], select);
     b.func("Text.Insert", &["text", "offset", "newText"], insert);
+    b.func(
+        "Text.RemoveRange",
+        &["text", "offset", "?count"],
+        remove_range,
+    );
+    b.func(
+        "Text.ReplaceRange",
+        &["text", "offset", "count", "newText"],
+        replace_range,
+    );
     b.func("Text.Repeat", &["text", "count"], repeat);
     b.func("Text.Reverse", &["text"], reverse);
     b.func("Text.ToList", &["text"], to_list);
@@ -326,6 +336,48 @@ fn range(_: &Interp, args: &[Value]) -> Result<Value, MError> {
             byte_offset(t, end).unwrap_or(t.len()),
         );
         text(&t[a..b])
+    })
+}
+
+/// The char range `[offset, offset + count)` of `t` as byte bounds,
+/// with Text.Range's out-of-range errors. `count` absent: to the end.
+fn range_bounds(t: &str, offset: usize, count: Option<usize>) -> Result<(usize, usize), MError> {
+    let len = t.chars().count();
+    if offset > len {
+        return Err(MError::expression("The 'offset' argument is out of range."));
+    }
+    let end = match count {
+        Some(c) if offset.saturating_add(c) > len => {
+            return Err(MError::expression("The 'count' argument is out of range."));
+        }
+        Some(c) => offset + c,
+        None => len,
+    };
+    Ok((
+        byte_offset(t, offset).unwrap_or(t.len()),
+        byte_offset(t, end).unwrap_or(t.len()),
+    ))
+}
+
+fn remove_range(_: &Interp, args: &[Value]) -> Result<Value, MError> {
+    let offset = count_arg(args, 1)?.unwrap_or(0);
+    let count = count_arg(args, 2)?;
+    with_text(args, |t| {
+        let (a, b) = range_bounds(t, offset, count)?;
+        text(format!("{}{}", &t[..a], &t[b..]))
+    })
+}
+
+fn replace_range(_: &Interp, args: &[Value]) -> Result<Value, MError> {
+    let offset = count_arg(args, 1)?.unwrap_or(0);
+    let count = count_arg(args, 2)?;
+    let new_text = match arg(args, 3).plain() {
+        Value::Text(t) => t.to_string(),
+        other => return Err(convert_error(other, "Text")),
+    };
+    with_text(args, |t| {
+        let (a, b) = range_bounds(t, offset, count)?;
+        text(format!("{}{}{}", &t[..a], new_text, &t[b..]))
     })
 }
 

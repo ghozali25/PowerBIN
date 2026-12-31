@@ -27,7 +27,8 @@
 use pbi_dax::VirtualTable;
 use pbi_engine::Value;
 use pbi_model::{
-    FieldExpr, Model, Page, Projection, Report, SummarizeBy, Visual, dax_column_ref, dax_table_ref,
+    FieldExpr, Model, Page, Projection, Report, SortDirection, SortItem, SummarizeBy, Visual,
+    dax_column_ref, dax_table_ref,
 };
 use serde::Serialize;
 
@@ -77,6 +78,29 @@ pub fn data_table_visual(visual: &Visual) -> Visual {
         }
     }
     table.projections = projections;
+    // A bar/column/pie visual with no saved sort orders its categories
+    // by the first value, descending (the chart dataview's default).
+    // As a tableEx the same fields default to category-ascending, so
+    // the summarized CSV listed Camping at index 2 while the dataview
+    // hit region at index 2 was Hiking: the click cross-filtered the
+    // wrong category, the viewer called it a failure and cleared it.
+    // Carry the visual's own default order into the table. A hierarchy
+    // category (auto date/time Year, …) has no value default in the
+    // chart either: it keeps level order, which the table's
+    // category-ascending default already gives.
+    if table.sort.is_empty()
+        && super::plan::sorts_by_value_by_default(&visual.visual_type)
+        && !super::plan::has_hierarchy_category(visual)
+        && let Some(value) = visual
+            .projections
+            .iter()
+            .find(|p| value_role(&p.role) && p.active != Some(false))
+    {
+        table.sort = vec![SortItem {
+            field: value.field.clone(),
+            direction: SortDirection::Descending,
+        }];
+    }
     table
 }
 
@@ -447,6 +471,54 @@ fn find_reference(dax: &str, needle: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn data_table_keeps_chart_default_value_order() {
+        let proj = |role: &str, field: FieldExpr| Projection {
+            role: role.into(),
+            query_ref: field.query_ref().unwrap_or_default(),
+            field,
+            native_query_ref: None,
+            display_name: None,
+            active: None,
+            extra: Default::default(),
+        };
+        let mut visual = Visual {
+            visual_type: "clusteredColumnChart".into(),
+            projections: vec![
+                proj("Category", FieldExpr::column("Products", "Category")),
+                proj("Y", FieldExpr::measure("Orders", "Total Sales")),
+            ],
+            ..Visual::default()
+        };
+        let table = data_table_visual(&visual);
+        assert_eq!(table.sort.len(), 1);
+        assert_eq!(table.sort[0].direction, SortDirection::Descending);
+        assert_eq!(
+            table.sort[0].field,
+            FieldExpr::measure("Orders", "Total Sales")
+        );
+        // A saved sort wins; a line chart keeps category order.
+        visual.sort = vec![SortItem {
+            field: FieldExpr::column("Products", "Category"),
+            direction: SortDirection::Ascending,
+        }];
+        assert_eq!(data_table_visual(&visual).sort, visual.sort);
+        visual.sort.clear();
+        visual.visual_type = "lineChart".into();
+        assert!(data_table_visual(&visual).sort.is_empty());
+        // A hierarchy category (auto date/time Year) keeps level order:
+        // no value-descending default is carried into the table, so the
+        // CSV runs 2023, 2024 even when 2024's value is larger.
+        visual.visual_type = "clusteredColumnChart".into();
+        visual.projections[0].field = FieldExpr::HierarchyLevel {
+            entity: "Orders".into(),
+            hierarchy: "Date Hierarchy".into(),
+            level: "Year".into(),
+            variation: None,
+        };
+        assert!(data_table_visual(&visual).sort.is_empty());
+    }
 
     #[test]
     fn table_references_skip_longer_names() {

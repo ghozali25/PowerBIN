@@ -13,6 +13,7 @@
     stripNativeTooltips,
     catalogRows,
     crossTab,
+    matrixDiagonalHeader,
     matrixPivot,
     chartData,
     countUpText,
@@ -171,6 +172,13 @@
    * (no svg, no island, not loading) and the fidelity card under
    * it flashed through — country-code tiles before the map. */
   let islandPending = $state(false)
+  /** A data/style refetch is in flight over an already-drawn chart:
+   * the old values stay visible (dimmed) but must not read as
+   * current — KPI/donut sat stale with no sign while neighbouring
+   * visuals updated progressively through the serial queue. The
+   * Updating badge shows for this state; a pure resize refetch is
+   * not stale data and shows no badge. */
+  let updating = $state(false)
   let points = $state<HoverPoint[]>([])
   let pointsChart = $state('')
   let pointsDesign = $state<string | null>(null)
@@ -241,6 +249,11 @@
       width: renderW, height: renderH, design: pointsDesign, title,
       island: reactMode, seriesCount: points[0]?.rows.length ?? 1,
       labelLengths: points.map((p) => p.label.length),
+      // Diagonal matrix headers shift the drawn rows down; the
+      // crosshair slot must shift with them.
+      diagonalBand: (pointsChart || chartId) === 'matrix' && lastData
+        ? matrixDiagonalHeader(lastData, renderW, renderH, title ? 30 : 10)?.bandHeight
+        : undefined,
     })
   })
 
@@ -839,6 +852,7 @@
     if (keepFidelity || (!forceAnimated && fields.length === 0) || (!forceAnimated && style.mode !== 'animated')) {
       svg = null
       islandPending = false
+      updating = false
       unmountIsland()
       clearFx()
       loading = false
@@ -881,6 +895,7 @@
     const fetchKey = animatedRenderKey({ generation, styleVersion, retrySeq, viewportSeq, chart, effect, gaugeVariant: variant, design, theme, utilities: utils, visualName, fieldsKey, preserveOrder: sortChanged })
     const resizeOnly = fetchKey === lastFetchKey
     lastFetchKey = fetchKey
+    updating = !resizeOnly
     // Count-up/entrance only on first load and style/chart changes.
     // A filter generation with the same style updates instantly:
     // replaying the count-up showed false intermediate values on
@@ -1292,6 +1307,13 @@
     {/if}
     <canvas class="fx-layer" bind:this={fxCanvas}></canvas>
 
+    {#if updating && (loading || islandPending) && (svg || reactMode)}
+      <!-- Progressive refresh: this visual's old values are stale
+           until its refetch lands (neighbours may already show new
+           data). Dimming alone read as current on KPI/donut cards. -->
+      <span class="updating-badge" role="status" aria-label="Updating visual">Updating…</span>
+    {/if}
+
     {#if reactMode && utilities.length && lastData}
       <!-- Bklit Utility layers over the island (SVG mode embeds them). -->
       <div class="utility-layer" aria-hidden="true">
@@ -1482,6 +1504,37 @@
   .animated-visual.morphing :global(svg .line) { animation: none !important; }
   .animated-visual.refreshing :global(svg),
   .animated-visual.refreshing .react-island { opacity: 0.55; }
+  .updating-badge {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    z-index: 6;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: rgb(15 23 42 / 0.88);
+    color: #fff;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.3;
+    pointer-events: none;
+  }
+  .updating-badge::before {
+    content: "";
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #f59e0b;
+    animation: updating-pulse 1s ease-in-out infinite;
+  }
+  @keyframes updating-pulse {
+    50% { opacity: 0.25; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .updating-badge::before { animation: none; }
+  }
   .animated-visual :global(svg),
   .react-island { transition: opacity 0.2s ease; }
   .load-error {

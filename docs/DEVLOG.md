@@ -5,6 +5,23 @@ every wave or merged change ([AGENTS.md §9](../AGENTS.md#9-dev-log)); details l
 the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by short hash
 (`git show <hash>`) once it is known; the entries below predate the current history and carry none.
 
+## 2026-12-31
+
+### Round 26 slice D: home/list, Designs/Visuals, settings, mobile/PC
+- **What**: landing mobile nav row, phone dashboard table (actions on
+  screen, Copy URL in menu), actions-menu keyboard/focus/close-before-
+  dialog, sample menu with named disabled Rename/Delete, clear-search/
+  retry/busy/live-region/contrast fixes; catalog search counting and
+  palette cap (45 visuals / 40 designs), clear search, platform
+  shortcut label; Options disabled-page contrast + phone stacking.
+- **Why**: slice D of the round-26 audit; slices A/B/C/E/F untouched.
+  Duplicate-dashboard has no server endpoint (export+republish cannot
+  carry a PBIP project), so it stays a named gap, not a half feature.
+- **Numbers**: 5 new tests in round26d; before/after PC+mobile
+  harness screenshots and DOM probes in
+  `~/workspace/powerbin-r26-d-shots/` (mocked 12-dashboard API;
+  external CDN blocked in the harness).
+
 ## 2026-12-30
 
 ### Round 25 slice C: Power Query footer + donut

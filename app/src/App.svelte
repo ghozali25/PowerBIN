@@ -35,6 +35,7 @@
   import PageTabs from './components/shell/PageTabs.svelte'
   import Pane from './components/shell/Pane.svelte'
   import Ribbon from './components/shell/Ribbon.svelte'
+  import Menu from './components/shell/Menu.svelte'
   import StatusBar, { type DataStatus, type StatusZoom } from './components/shell/StatusBar.svelte'
   import TitleBar, { type QatAction, type SearchItem } from './components/shell/TitleBar.svelte'
   import ViewRail from './components/shell/ViewRail.svelte'
@@ -49,6 +50,7 @@
   import { AutosaveGate, ReadingStateTracker, TrailingRunner, documentIdentity, documentTitle, flushSaveRequest, lastIdentityForBoot, newDraftSessionToken, saveStateLabel, draftSlotForDocument, parseDraftRegistry, readingStateSignature, restorePathForBoot, reusableDraftDir, selectionSignature, slotForShow, upsertDraftSlot, type DraftSlot } from './lib/autosave'
   import { appendPqSteps, clearPqSteps, migratePqSteps, removePqSteps } from './lib/powerQuery'
   import { editModeUrl, isEditModeSearch, publishedSlugFor, type PublishedLink } from './lib/publish'
+  import { viewExportOptions } from './lib/exportOptions'
   import { dashboardSlug, exportServerFile, isWeb, newDraftDir, publishDashboard, renameDashboard, setEditMode } from './lib/web'
   import { swalInfo, swalPrompt, swalToast } from './lib/swal'
   import type {
@@ -514,6 +516,29 @@
   const canFilterEdit = $derived(backend.hasBackend && localModel && doc !== null)
   const defaultFidelity = $derived(doc?.summary.format === 'pbix' || doc?.summary.format === 'pbit')
   const readOnlyReason = $derived(isSample ? 'Sample is read-only: open your own file to edit, save or publish.' : null)
+  /** View-bar Export menu position (`null`: closed). Every format is
+   * listed; the ones the web view cannot run explain why instead of
+   * being missing, and the sample's Export opens the menu with the
+   * read-only reason instead of a disabled button whose title never
+   * shows. */
+  let viewExportMenu = $state<{ x: number; y: number } | null>(null)
+  let viewExportClosedAt = 0
+  function openViewExport(event: MouseEvent) {
+    // Menu closes on mousedown-capture, so the click that follows a
+    // close-by-button would reopen it without this guard.
+    if (Date.now() - viewExportClosedAt < 350) return
+    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+    viewExportMenu = viewExportMenu ? null : { x: rect.left, y: rect.bottom + 4 }
+  }
+  function downloadViewExport() {
+    if (!publishedSlug) return
+    const a = document.createElement('a')
+    a.href = `/api/dashboards/${publishedSlug}/export`
+    a.download = ''
+    document.body.append(a)
+    a.click()
+    a.remove()
+  }
 
   const selectedField = $derived.by((): SelectedModelField | null => {
     const s = selection
@@ -4904,10 +4929,16 @@
   {#if viewMode}
     <div class="view-bar">
       <span class="view-note">View mode</span><nav class="view-nav"><a href="/">Dashboards</a><a href="/visuals">Visuals</a><a href="/designs">Designs</a><a href="/app">Open app</a></nav>
-      {#if publishedSlug}{#if isSample}<button class="view-edit view-export" disabled aria-disabled="true" title={readOnlyReason}>Export</button>{:else}<a class="view-edit view-export" class:disabled={!doc} aria-disabled={!doc} href={doc ? `/api/dashboards/${publishedSlug}/export` : undefined} download title={doc?.summary.format === 'pbix' ? 'Download this dashboard as a PBIX file, unsaved report edits included' : 'Download the source file'}>Export{doc?.summary.format === 'pbix' ? ' PBIX' : ''}</a>{/if}
+      {#if publishedSlug}<button class="view-edit view-export" aria-haspopup="menu" aria-expanded={viewExportMenu !== null} title={isSample ? readOnlyReason : 'Export this dashboard'} onclick={openViewExport}>Export{doc?.summary.format === 'pbix' ? ' PBIX' : ''} ▾</button>
       <button class="view-edit view-export" disabled={!doc} onclick={() => { void navigator.clipboard?.writeText(editModeUrl(location.href, false)).then(() => toast('info', 'URL copied')).catch(() => toast('warning', location.href)) }}>Copy URL</button>{/if}
       <button class="view-edit" disabled={!doc} onclick={() => setViewMode(false)}>Edit</button>
     </div>
+    {#if viewExportMenu}
+      <Menu label="Export" x={viewExportMenu.x} y={viewExportMenu.y}
+        items={viewExportOptions({ isSample, format: doc?.summary.format ?? null, docReady: doc !== null, onDownload: downloadViewExport })}
+        onclose={() => { viewExportMenu = null; viewExportClosedAt = Date.now() }}
+        onunavailable={(label, reason) => toast('warning', `${label}: ${reason}`)} />
+    {/if}
   {:else}
     <Ribbon tabs={ribbonTabs} active={ribbonTab} collapsed={ribbonCollapsed} onselect={(id) => (ribbonTab = id)} onfile={() => openBackstage()} ontogglecollapse={() => (ribbonCollapsed = !ribbonCollapsed)} onunavailable={(label, reason) => toast('warning', `${label}: ${reason}`)} />
   {/if}

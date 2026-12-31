@@ -1098,7 +1098,12 @@ fn spreadsheet_host_allowed(url: &str) -> bool {
         .to_ascii_lowercase();
     matches!(
         host.as_str(),
-        "docs.google.com" | "drive.google.com" | "onedrive.live.com" | "view.officeapps.live.com"
+        "docs.google.com"
+            | "drive.google.com"
+            | "onedrive.live.com"
+            | "view.officeapps.live.com"
+            | "sharepoint.com"
+            | "1drv.ms"
     ) || host.ends_with(".sharepoint.com")
         || host.ends_with(".googleusercontent.com")
         || host.ends_with(".live.com")
@@ -1187,9 +1192,22 @@ async fn import_url(
     let result = tokio::task::spawn_blocking(move || {
         let (bytes, content_type) = fetch_spreadsheet(&request.url, max_bytes)
             .map_err(|message| app_error("unsupported", message))?;
-        // XLSX is a ZIP; anything else must be CSV text, not a web page.
-        let is_xlsx = bytes.starts_with(b"PK\x03\x04")
-            || content_type.contains("spreadsheetml");
+        // XLSX is a ZIP holding xl/workbook.xml; a Word/PowerPoint
+        // share is a ZIP too and used to be classified xlsx, failing
+        // later inside the workbook reader with a misleading error.
+        // Anything else must be CSV text, not a web page.
+        let is_zip = bytes.starts_with(b"PK\x03\x04");
+        let is_xlsx = content_type.contains("spreadsheetml")
+            || (is_zip
+                && bytes
+                    .windows(b"xl/workbook".len())
+                    .any(|w| w == b"xl/workbook"));
+        if is_zip && !is_xlsx {
+            return Err(app_error(
+                "unsupported",
+                "that link returned an Office file that is not an Excel workbook. Share the workbook itself, or download it and use Get data \u{2192} File.",
+            ));
+        }
         if !is_xlsx && bytes.iter().take(512).any(|b| *b == b'<') && content_type.contains("html")
         {
             return Err(app_error(
@@ -2718,6 +2736,8 @@ mod tests {
             "https://onedrive.live.com/view.aspx?resid=1&download=1",
             "https://contoso-my.sharepoint.com/personal/x/file.xlsx",
             "https://doc-0s-sheets.googleusercontent.com/export/x",
+            "https://1drv.ms/x/s!abc?download=1",
+            "https://sharepoint.com/:x:/s/site/abc?download=1",
         ] {
             assert!(spreadsheet_host_allowed(ok), "{ok}");
         }
@@ -2727,6 +2747,7 @@ mod tests {
             "https://docs.google.com.evil.example/sheet.csv",
             "https://evil.example@docs.google.com.evil.example/x",
             "https://127.0.0.1/admin",
+            "https://1drv.ms.evil.example/x/s!abc",
         ] {
             assert!(!spreadsheet_host_allowed(no), "{no}");
         }

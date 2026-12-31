@@ -229,6 +229,21 @@ pre {
 
 /* Toasts (SweetAlert2 bottom-end) sit above the page tabs + status bar
    instead of covering the zoom slider and status controls. */
+/* Prompt input on the navy popup: SweetAlert2 leaves the field
+   transparent with inherited ink, which read faint against the dark
+   background. Explicit field, ink and placeholder. */
+.powerbin-swal .swal2-input {
+  background: #101a30;
+  border-color: #2a3c61;
+  color: #f4f7fc;
+  box-shadow: none;
+}
+
+.powerbin-swal .swal2-input::placeholder {
+  color: #a9bcd6;
+  opacity: 1;
+}
+
 .swal2-container.swal2-bottom-end {
   padding-bottom: calc(var(--statusbar-height) + var(--pagetabs-height) + 12px);
   padding-right: 16px;

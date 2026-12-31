@@ -6,7 +6,7 @@
   import * as backend from '../../lib/backend'
   import type { CanvasAction, FilterSpec, PageDto, RenderedPage, ReportDto, TooltipLine, TooltipPage, VisualDto } from '../../lib/backend'
   import type { CanvasInteractionOut } from '../../lib/ops'
-  import { contains, dataPointHitAt, dropdownIntentAfterClick, dropdownsToReopen, editorClickAction, parseHit, sanitizeSvg, scrollableAt, shouldReopenDropdown, wheelPixels, type Hit } from '../../lib/canvas'
+  import { canReopenDropdown, contains, dataPointHitAt, dropdownIntentAfterClick, dropdownsToReopen, editorClickAction, parseHit, sanitizeSvg, scrollableAt, shouldReopenDropdown, wheelPixels, type Hit } from '../../lib/canvas'
   import { DRILL_COMMANDS, canDrill, drillMenu, drillthroughMenu } from '../../lib/drillthrough'
   import type { DrillActionParam } from '../../lib/ops'
   import type { IconName } from '../../lib/icons'
@@ -14,6 +14,7 @@
   import { visualKind } from '../../lib/visuals'
   import { animatedOwnsTooltip, getStyle } from '../../lib/animated'
   import { acceptRender, applyMoveDelta, applyResizeDelta, CanvasLoadGate, canvasLayers, chromeScale, chromeVisible, firstPaintPlaceholders, headerShown, keyboardEdit, nextPointSelection, pageStamp, nudgeDeltaForKey, shownRender, snapRect, SNAP_STEP, syncPointSelection, type CanvasLoadKey, type ResizeHandle, type VisualRect } from '../../lib/canvasEdit'
+  import { crossFilterFromSelections, crossWantedAfterClick, pointClickVerdict } from '../../lib/dashboard'
   import { DEFAULT_RELATIVE_DURATION, effectiveIsDate, handleX, normalizeRangeText, parseRangeInput, periodFor, rangeBound, rangeText, relativePeriods, snap, step, valueAt } from '../../lib/slicerRange'
   import type { RangeBound, RangeOut, RelativeAnchorArg, RelativeOut, RelativePeriodArg } from '../../lib/ops'
 
@@ -279,7 +280,13 @@
    * post-edit render wins even if its generation restarted. */
   function accept(dto: RenderedPage | null | undefined): boolean {
     if (!dto || !isShown(dto)) return false
-    if (rendered && isShown(rendered) && !acceptRender(rendered, dto)) return false
+    if (rendered && isShown(rendered) && !acceptRender(rendered, dto)) {
+      // A rejected render paints nothing, but the shown render may
+      // still owe the reader an open dropdown (its own reconcile was
+      // dropped while a reopen toggle was in flight).
+      reconcileDropdowns(rendered)
+      return false
+    }
     rendered = dto
     animatedSelected = syncPointSelection(animatedSelected, dto.selections, animatedSelectedLabels)
     if (!Object.keys(animatedSelected).length) animatedSelectedLabels = {}
@@ -313,13 +320,17 @@
     return next
   }
   function reconcileDropdowns(dto: RenderedPage) {
-    if (readOnly || dropdownIntent.size === 0) return
+    // No readOnly exemption: the read-only sample editor lets the reader
+    // open the dropdown (the button toggle is allowed there), so an
+    // Updating… rerender landing closed must reopen it there too. The
+    // guard here was why the sample editor's dropdown auto-closed.
+    if (dropdownIntent.size === 0) return
     // A render showing the intended dropdown open ends the failure run.
     for (const visual of dropdownIntent)
       if (dto.interactions.some((i) => i.visual === visual && i.dropdownOpen)) reopenFailures.delete(visual)
     const reopen = dropdownsToReopen(dropdownIntent, dto.interactions, reopening)
     for (const visual of reopen) {
-      if ((reopenFailures.get(visual) ?? 0) >= 3) continue
+      if (!canReopenDropdown(reopenFailures.get(visual) ?? 0)) continue
       reopening.add(visual)
       void enqueueCanvas(async () => {
         try {
@@ -327,11 +338,19 @@
           // may already have opened it, and toggling again would close it.
           if (!rendered || !shouldReopenDropdown(dropdownIntent, rendered.interactions, visual)) return
           const result = await run(() => backend.canvasClick(report.id, page.id, `${visual}|button`, { ctrl: false, shift: false }))
-          if (result) accept(result.page)
-          if (rendered && shouldReopenDropdown(dropdownIntent, rendered.interactions, visual))
+          const accepted = result ? accept(result.page) : false
+          // Only an accepted render still showing it closed is a failed
+          // reopen. A rejected one means a newer render is on screen;
+          // counting it burned the retry budget on renders that never
+          // painted and stranded the dropdown closed.
+          if ((!result || accepted) && rendered && shouldReopenDropdown(dropdownIntent, rendered.interactions, visual))
             reopenFailures.set(visual, (reopenFailures.get(visual) ?? 0) + 1)
         } finally {
           reopening.delete(visual)
+          // A render that landed closed while this toggle was in flight
+          // could not plan its own reopen (in-flight filter); plan it
+          // now instead of waiting for a next render that may not come.
+          if (rendered && isShown(rendered)) reconcileDropdowns(rendered)
         }
       })
     }
@@ -425,6 +444,10 @@
       if (rendered && !isShown(rendered)) {
         dropdownIntent = new Set()
         reopenFailures.clear()
+        // The old page's cross-highlight indices dimmed unrelated
+        // bars on the new page until its first render landed.
+        animatedSelected = {}
+        animatedSelectedLabels = {}
         rendered = null
         tip = null
         searchEdit = null
@@ -589,6 +612,7 @@
       }
       const before = animatedSelected
       const beforeLabels = animatedSelectedLabels
+      const engineCrossBefore = crossFilterFromSelections(rendered.selections)
       // Power BI isolate: plain click = only this item, Ctrl/Cmd/Shift adds.
       const additive = mods.ctrl || mods.shift
       const next = nextPointSelection(before[visualName] ?? [], index, additive)
@@ -604,14 +628,23 @@
       if (!result) { animatedSelected = before; animatedSelectedLabels = beforeLabels; return }
       accept(result.page)
       if (result.action) onaction?.(result.action)
-      const sel = (result.page?.selections ?? []).find((x) => x.kind === 'crossFilter' && x.visual === visualName)
-      const mismatch = next.length > 0 && label && sel?.values?.length && !sel.values.includes(label)
-      if (result.page && (!!sel !== (next.length > 0) || mismatch)) {
+      const sel = crossFilterFromSelections(result.page?.selections ?? [])
+      // Judge against the engine's pre-click cross-filter: one set in
+      // view mode (or before a page switch) has no local index here,
+      // and re-clicking that datum toggles it off — not a failure.
+      // Joined multi-field values ("Camping, Online") match by
+      // component, so a correct cross-filter is not cleared as wrong.
+      const verdict = pointClickVerdict({
+        pageReturned: result.page != null,
+        wantCross: crossWantedAfterClick(engineCrossBefore, visualName, label, additive),
+        sel, visual: visualName, label,
+      })
+      if (verdict === 'mismatch') {
         // The backend selection is the truth: keep the local
         // highlight only where it still matches its values.
         // Restoring `before` unconditionally re-lit the previous
         // datum after the cross-filter had moved or cleared.
-        animatedSelected = syncPointSelection(before, result.page.selections, beforeLabels)
+        animatedSelected = syncPointSelection(before, result.page?.selections ?? [], beforeLabels)
         if (!Object.keys(animatedSelected).length) animatedSelectedLabels = {}
         else animatedSelectedLabels = beforeLabels
         onerror?.('The cross-filter could not be applied to that data point.')
@@ -633,12 +666,18 @@
       if (!rendered) return
       selectVisual(visualName)
       const before = animatedSelected
+      const engineCrossBefore = crossFilterFromSelections(rendered.selections)
       const result = await run(() => backend.canvasClick(report.id, page.id, `${visualName}|legend|${series}`, mods))
       if (!result) return
       accept(result.page)
       if (result.action) onaction?.(result.action)
-      const sel = (result.page?.selections ?? []).find((x) => x.kind === 'crossFilter' && x.visual === visualName)
-      if (label && sel?.values?.length && !sel.values.includes(label) && !(mods.ctrl || mods.shift)) {
+      const sel = crossFilterFromSelections(result.page?.selections ?? [])
+      const verdict = pointClickVerdict({
+        pageReturned: result.page != null,
+        wantCross: crossWantedAfterClick(engineCrossBefore, visualName, label, mods.ctrl || mods.shift),
+        sel, visual: visualName, label,
+      })
+      if (verdict === 'mismatch' && !(mods.ctrl || mods.shift)) {
         animatedSelected = syncPointSelection(before, result.page?.selections ?? [], animatedSelectedLabels)
         if (!Object.keys(animatedSelected).length) animatedSelectedLabels = {}
         onerror?.('The cross-filter could not be applied to that legend value.')
@@ -1085,6 +1124,9 @@
     if (tipCacheGeneration !== generation) {
       tipCacheGeneration = generation
       tipPageCache.clear()
+      // Lines too: a hit id survives a filter/data change, and the
+      // cached lines showed the previous render's values.
+      tipCache.clear()
     }
     let tipPage = tipPageCache.get(hit.id)
     if (tipPage === undefined) {
@@ -1632,7 +1674,13 @@
               <button
                 class="drill-button"
                 class:on
-                title={b.label}
+                title={b.action === 'mode'
+                  ? (levels.canDrillDown || on ? b.label : 'Drill mode needs a next level to drill into')
+                  : canDrill(levels, b.action, false)
+                    ? b.label
+                    : b.action === 'up'
+                      ? 'Already at the top level'
+                      : 'No next level to show'}
                 aria-label={b.label}
                 aria-pressed={b.action === 'mode' ? on : undefined}
                 disabled={b.action === 'mode' ? !levels.canDrillDown && !on : !canDrill(levels, b.action, false)}

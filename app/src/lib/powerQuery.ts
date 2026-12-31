@@ -706,7 +706,8 @@ export function pqReplaceValues(
   replace: string,
   wholeCell = true,
 ): PqTable {
-  if (index < 0 || index >= t.columns.length || find === '') return t
+  // A whitespace-only find trimmed to '' and matched every blank cell.
+  if (index < 0 || index >= t.columns.length || find.trim() === '') return t
   const next = clone(t)
   for (const row of next.rows) {
     const cell = row[index]
@@ -721,6 +722,106 @@ export function pqReplaceValues(
       const escaped = find.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
       const next = cell.replace(new RegExp(escaped, 'gi'), () => replace)
       row[index] = next === '' ? null : next
+    }
+  }
+  return next
+}
+
+
+// -------------------------------------------------------------------------------------------------
+// More ribbon transforms (Transform / Add column tabs of Power Query):
+// text cleanup, blank-row removal, keep-top, duplicate/move column and
+// fill down/up. Same contract as above: a new table, or the same table
+// when nothing would change (the dialog then says so instead of adding
+// a step).
+// -------------------------------------------------------------------------------------------------
+
+export type PqTextTransform = 'trim' | 'clean' | 'lowercase' | 'uppercase' | 'capitalize'
+
+/** Text.Transform / Text.Trim / Text.Clean over one column. Clean drops
+ * control characters (tab/newline included, as M does); capitalize is
+ * Text.Proper (first letter of each word up, the rest down). */
+export function pqTransformText(t: PqTable, index: number, kind: PqTextTransform): PqTable {
+  if (index < 0 || index >= t.columns.length) return t
+  const apply = (v: string): string => {
+    switch (kind) {
+      case 'trim':
+        return v.trim()
+      case 'clean':
+        return v.replace(/[\u0000-\u001f\u007f]/g, '')
+      case 'lowercase':
+        return v.toLowerCase()
+      case 'uppercase':
+        return v.toUpperCase()
+      case 'capitalize':
+        return v.toLowerCase().replace(/(^|[^\p{L}\p{N}])(\p{L})/gu, (_m, sep: string, ch: string) => sep + ch.toUpperCase())
+    }
+  }
+  const next = clone(t)
+  for (const row of next.rows) {
+    const v = row[index]
+    if (v !== null) row[index] = apply(v)
+  }
+  return next
+}
+
+/** Remove blank rows: every cell blank (null or whitespace). */
+export function pqRemoveBlankRows(t: PqTable): PqTable {
+  const next = clone(t)
+  next.rows = next.rows.filter((row) => row.some((v) => v !== null && v.trim() !== ''))
+  return next
+}
+
+/** Keep the top `count` rows (Table.FirstN). A count at or past the
+ * row count, or not a positive whole number, changes nothing. */
+export function pqKeepTopRows(t: PqTable, count: number): PqTable {
+  if (!Number.isInteger(count) || count < 0 || count >= t.rows.length) return t
+  const next = clone(t)
+  next.rows = next.rows.slice(0, count)
+  return next
+}
+
+/** Duplicate a column after itself, named "Name - Copy", "Name - Copy 2", … */
+export function pqDuplicateColumn(t: PqTable, index: number): PqTable {
+  if (index < 0 || index >= t.columns.length) return t
+  const taken = new Set(t.columns.map((c) => c.name.toLowerCase()))
+  let name = `${t.columns[index].name} - Copy`
+  for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${t.columns[index].name} - Copy ${n}`
+  const next = clone(t)
+  next.columns.splice(index + 1, 0, { name, type: t.columns[index].type })
+  for (const row of next.rows) row.splice(index + 1, 0, row[index])
+  return next
+}
+
+/** Move a column one place left/right; at the edge nothing changes. */
+export function pqMoveColumn(t: PqTable, index: number, direction: 'left' | 'right'): PqTable {
+  const target = direction === 'left' ? index - 1 : index + 1
+  if (index < 0 || index >= t.columns.length || target < 0 || target >= t.columns.length) return t
+  const next = clone(t)
+  const swap = <T,>(arr: T[]) => {
+    const tmp = arr[index]
+    arr[index] = arr[target]
+    arr[target] = tmp
+  }
+  swap(next.columns)
+  for (const row of next.rows) swap(row)
+  return next
+}
+
+/** Fill down/up (Table.FillDown/FillUp): blanks take the nearest
+ * non-blank value above (down) or below (up). Leading blanks in a
+ * fill-down (trailing in fill-up) stay blank. */
+export function pqFill(t: PqTable, index: number, direction: 'down' | 'up'): PqTable {
+  if (index < 0 || index >= t.columns.length) return t
+  const next = clone(t)
+  let carry: string | null = null
+  const order = direction === 'down' ? next.rows : [...next.rows].reverse()
+  for (const row of order) {
+    const v = row[index]
+    if (v === null || v.trim() === '') {
+      if (carry !== null) row[index] = carry
+    } else {
+      carry = v
     }
   }
   return next

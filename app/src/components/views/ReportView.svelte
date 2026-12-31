@@ -4,7 +4,7 @@
   import ReportCanvas from './ReportCanvas.svelte'
   import type { CanvasAction, FilterDto, FilterSpec, MeasureValue, PageDto, RenderedPage, ReportDto } from '../../lib/backend'
   import { fieldTooltip } from '../../lib/model'
-  import { reportZoomScale, type ZoomMode } from '../../lib/shell'
+  import { canvasEdgeState, reportZoomScale, revealScroll, type ZoomMode } from '../../lib/shell'
   import { visualKind } from '../../lib/visuals'
 
   // Report view centre: the gray canvas surround with the page (ReportCanvas: the rendered,
@@ -121,6 +121,63 @@
     if (viewportWidth > 0) onzoom(zoom * 100)
   })
 
+  // At Actual size (100%) the page overflows the canvas and the cut
+  // right/bottom edge read as clipped, not scrollable (thin/overlay
+  // scrollbars are near-invisible over the surround texture). Fade
+  // every edge that still hides content; the fade clears as the
+  // edge is reached.
+  let edges = $state({ left: false, right: false, top: false, bottom: false })
+  function measureEdges() {
+    if (!surround) return
+    const next = canvasEdgeState({
+      scrollLeft: surround.scrollLeft,
+      scrollTop: surround.scrollTop,
+      clientWidth: surround.clientWidth,
+      clientHeight: surround.clientHeight,
+      scrollWidth: surround.scrollWidth,
+      scrollHeight: surround.scrollHeight,
+    })
+    if (next.left !== edges.left || next.right !== edges.right
+      || next.top !== edges.top || next.bottom !== edges.bottom) edges = next
+  }
+  $effect(() => {
+    void zoom
+    void viewportWidth
+    void viewportHeight
+    void page?.id
+    void page?.width
+    void page?.height
+    const raf = requestAnimationFrame(measureEdges)
+    return () => cancelAnimationFrame(raf)
+  })
+
+  // Selecting a visual clipped outside the 100% canvas (right/bottom
+  // edge) scrolls the surround just enough to reveal its outline
+  // and handles; a visual already visible never moves the canvas.
+  $effect(() => {
+    const id = selectedVisualId
+    const z = zoom
+    void viewportWidth
+    void viewportHeight
+    if (!surround || !page || id === null) return
+    const v = page.visuals.find((x) => x.id === id)
+    if (!v || surround.clientWidth <= 0) return
+    const next = revealScroll({
+      rect: v.position,
+      zoom: z,
+      pad: 24,
+      scrollLeft: surround.scrollLeft,
+      scrollTop: surround.scrollTop,
+      clientWidth: surround.clientWidth,
+      clientHeight: surround.clientHeight,
+    })
+    if (next) {
+      surround.scrollLeft = next.scrollLeft
+      surround.scrollTop = next.scrollTop
+      measureEdges()
+    }
+  })
+
   /** Ctrl/⌘ + wheel zooms the canvas, as in Desktop (a non-passive listener, to stop scrolling). */
   $effect(() => {
     const el = surround
@@ -148,7 +205,8 @@
   {:else if !page}
     <div class="surround"><p class="empty">The report has no pages.</p></div>
   {:else if canvasMode === 'wireframe'}
-    <div class="surround" class:fit={zoomMode === 'fitPage'} bind:clientWidth={viewportWidth} bind:clientHeight={viewportHeight} bind:this={surround}>
+    <div class="surround-wrap">
+    <div class="surround" class:fit={zoomMode === 'fitPage'} bind:clientWidth={viewportWidth} bind:clientHeight={viewportHeight} bind:this={surround} onscroll={measureEdges}>
       <div class="pad">
         <ReportCanvas
           {report}
@@ -175,6 +233,11 @@
           {defaultFidelity}
         />
       </div>
+    </div>
+    {#if edges.right}<div class="edge-fade right" aria-hidden="true"></div>{/if}
+    {#if edges.bottom}<div class="edge-fade bottom" aria-hidden="true"></div>{/if}
+    {#if edges.left}<div class="edge-fade left" aria-hidden="true"></div>{/if}
+    {#if edges.top}<div class="edge-fade top" aria-hidden="true"></div>{/if}
     </div>
   {:else}
     <div class="outline-scroll">
@@ -233,31 +296,72 @@
     background: var(--color-canvas);
   }
 
+  .surround-wrap {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    display: flex;
+  }
+
   .surround {
     flex: 1;
+    min-width: 0;
     min-height: 0;
     overflow: auto;
     /* Reserve the scrollbar track: an overlay scrollbar covered the
        page's right edge (KPI/donut/matrix) at 100% with the Filters
        pane open, reading as a clipped report. */
     scrollbar-gutter: stable;
-    /* Visible thumb: at 100% the page overflows a typical canvas, and
-       a near-invisible scrollbar read as a permanently clipped page
-       instead of a scrollable one. */
-    scrollbar-color: #8fa9c2 transparent;
+    /* Classic, visible scrollbars on the canvas: the global thin
+       scrollbar (app.css) disables the ::-webkit-scrollbar sizing
+       below in Chromium and its pale thumb over the surround
+       texture read as no scrollbar at all — the 100% page looked
+       permanently clipped instead of scrollable. `auto` restores
+       the 12px track/thumb; Firefox takes the colour pair. */
+    scrollbar-width: auto;
+    scrollbar-color: #5b7d9e #d7e2ee;
     background: var(--color-canvas);
     background-image: var(--home-texture);
     background-size: 28px 28px;
   }
 
   .surround::-webkit-scrollbar {
-    width: 10px;
-    height: 10px;
+    width: 12px;
+    height: 12px;
+  }
+
+  .surround::-webkit-scrollbar-track {
+    background: #d7e2ee;
   }
 
   .surround::-webkit-scrollbar-thumb {
-    background: #8fa9c2;
-    border-radius: 5px;
+    background: #5b7d9e;
+    border-radius: 6px;
+  }
+
+  /* Scroll edge fades: an edge that still hides page content at
+     100% fades out instead of ending in a hard cut against the
+     pane; each fade clears when its edge is reached. */
+  .edge-fade {
+    position: absolute;
+    pointer-events: none;
+    z-index: 5;
+  }
+  .edge-fade.right {
+    top: 0; right: 0; bottom: 0; width: 34px;
+    background: linear-gradient(90deg, transparent, rgb(23 63 95 / 0.28));
+  }
+  .edge-fade.left {
+    top: 0; left: 0; bottom: 0; width: 34px;
+    background: linear-gradient(270deg, transparent, rgb(23 63 95 / 0.28));
+  }
+  .edge-fade.bottom {
+    left: 0; right: 0; bottom: 0; height: 30px;
+    background: linear-gradient(180deg, transparent, rgb(23 63 95 / 0.28));
+  }
+  .edge-fade.top {
+    left: 0; right: 0; top: 0; height: 30px;
+    background: linear-gradient(0deg, transparent, rgb(23 63 95 / 0.28));
   }
 
   /* Fit-to-page normally fits exactly, but the 10% zoom floor (or a

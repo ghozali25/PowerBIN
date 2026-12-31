@@ -326,6 +326,14 @@ fn parquet_round_trips_values_and_metadata() {
             .filter_map(|kv| Some((kv.key.clone(), kv.value.clone()?)))
             .collect();
         assert_eq!(kv.get(meta::SCHEMA_VERSION).map(String::as_str), Some("1"));
+        // PowerBIN keys, with the pre-rename dashcraft.* aliases kept.
+        assert_eq!(meta::SCHEMA_VERSION, "powerbin.schemaVersion");
+        assert_eq!(
+            kv.get("dashcraft.table").map(String::as_str),
+            Some("Sample")
+        );
+        assert_eq!(kv.get("powerbin.table").map(String::as_str), Some("Sample"));
+        assert!(kv.contains_key("dashcraft.columns") && kv.contains_key("powerbin.columns"));
         assert_eq!(kv.get(meta::TABLE).map(String::as_str), Some("Sample"));
         assert_eq!(
             kv.get(meta::TABLE_DESCRIPTION).map(String::as_str),

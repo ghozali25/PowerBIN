@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hasher};
 
 use super::Builder;
-use super::args::{arg, catch, count_arg, func_arg, items, num_arg, req_func, req_list};
+use super::args::{arg, catch, count_arg, func_arg, items, num_arg, req_func, req_list, text_arg};
 use super::table::is_ignore_case;
 use crate::ast::BinaryOp;
 use crate::eval::interp::{Interp, convert_error};
@@ -20,6 +20,7 @@ pub(super) fn register(b: &mut Builder) {
     b.func("List.RemoveNulls", &["list"], remove_nulls);
     b.func("List.Count", &["list"], count);
     b.func("List.NonNullCount", &["list"], non_null_count);
+    b.func("List.FindText", &["list", "text"], find_text);
     b.func(
         "List.Contains",
         &["list", "value", "?equationCriteria"],
@@ -280,6 +281,23 @@ fn index_of(
         }
     }
     Ok(None)
+}
+
+/// `List.FindText`: the text items that contain `text`, ignoring case
+/// (non-text items are skipped, as in Table.FindText).
+fn find_text(it: &Interp, args: &[Value]) -> Result<Value, MError> {
+    let list = items(it, req_list(args, 0)?)?;
+    let needle = text_arg(args, 1, "List.FindText")?
+        .unwrap_or_default()
+        .to_lowercase();
+    let found = list
+        .into_iter()
+        .filter(|v| match v.plain() {
+            Value::Text(t) => t.to_lowercase().contains(&needle),
+            _ => false,
+        })
+        .collect();
+    Ok(list_of(found))
 }
 
 fn contains(it: &Interp, args: &[Value]) -> Result<Value, MError> {

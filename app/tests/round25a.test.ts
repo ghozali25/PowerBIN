@@ -28,15 +28,20 @@ function assertNoOverlap(svg: string, w: number) {
   const texts = [...svg.matchAll(/<text x="([\d.-]+)" y="([\d.-]+)"([^>]*)>(?:<title>[^<]*<\/title>)?([^<]*)<\/text>/g)]
     .map((m) => {
       const fs = Number(/font-size:([\d.]+)px/.exec(m[3])?.[1] ?? 10)
-      const width = m[4].length * fs * 0.58
+      // Diagonal matrix headers (r26): projected horizontal extent
+      // is width*cos(angle); neighbouring diagonals overlap in
+      // projection by design and separate perpendicular instead.
+      const angle = Number(/transform="rotate\((-?[\d.]+) /.exec(m[3])?.[1] ?? 0)
+      const diagonal = m[3].includes('data-diagonal-header')
+      const width = m[4].length * fs * 0.58 * (diagonal ? Math.cos((Math.abs(angle) * Math.PI) / 180) : 1)
       const end = m[3].includes('text-anchor="end"')
-      return { x: Number(m[1]), y: Number(m[2]), left: end ? Number(m[1]) - width : Number(m[1]), right: end ? Number(m[1]) : Number(m[1]) + width, text: m[4] }
+      return { x: Number(m[1]), y: Number(m[2]), left: end ? Number(m[1]) - width : Number(m[1]), right: end ? Number(m[1]) : Number(m[1]) + width, text: m[4], diagonal }
     })
   for (const t of texts) {
     assert.ok(t.left >= -1 && t.right <= w + 1, `"${t.text}" spans ${t.left.toFixed(1)}..${t.right.toFixed(1)} outside ${w}`)
   }
   const byRow = new Map<number, typeof texts>()
-  for (const t of texts) {
+  for (const t of texts.filter((x) => !x.diagonal)) {
     const row = byRow.get(t.y) ?? []
     row.push(t)
     byRow.set(t.y, row)

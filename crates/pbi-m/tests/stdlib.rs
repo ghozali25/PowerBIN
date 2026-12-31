@@ -1360,3 +1360,57 @@ fn culture_conversions_and_formatting() {
         "{1234.5, #date(2024, 1, 31)}",
     );
 }
+
+#[test]
+fn round26f_number_text_list_duration_and_is_in() {
+    // Number trig/log/factorial family (was unsupported).
+    check("Number.Sin(0)", "0");
+    check("Number.Cos(0)", "1");
+    check("Number.Atan2(1, 1)", "Number.PI / 4");
+    check("Number.Log(100, 10)", "2");
+    check("Number.Log(Number.E)", "1");
+    check("Number.Factorial(5)", "120");
+    check("Number.Factorial(0)", "1");
+    check("Number.Combinations(5, 2)", "10");
+    check("Number.Permutations(5, 2)", "20");
+    check("Number.Sin(null)", "null");
+    // Text range edits.
+    check(r#"Text.RemoveRange("abcdef", 2, 2)"#, r#""abef""#);
+    check(r#"Text.RemoveRange("abcdef", 4)"#, r#""abcd""#);
+    check(r#"Text.ReplaceRange("abcdef", 2, 2, "XY")"#, r#""abXYef""#);
+    fails(r#"Text.RemoveRange("abc", 2, 5)"#, "out of range");
+    // List.FindText keeps matching text items only, ignoring case.
+    check(
+        r#"List.FindText({"Sales 2026", "costs", 42, null, "SALES total"}, "sales")"#,
+        r#"{"Sales 2026", "SALES total"}"#,
+    );
+    // Duration.ToRecord.
+    check(
+        "Duration.ToRecord(#duration(1, 2, 3, 4))",
+        "[Days = 1, Hours = 2, Minutes = 3, Seconds = 4]",
+    );
+    // IsIn family against the fixed clock (local 2024-05-06 09:08:09).
+    check("Date.IsInCurrentDay(#date(2024, 5, 6))", "true");
+    check("Date.IsInNextDay(#date(2024, 5, 7))", "true");
+    check("Date.IsInPreviousWeek(#date(2024, 5, 4))", "true");
+    check("Date.IsInCurrentWeek(#date(2024, 5, 4))", "false");
+    check("Date.IsInCurrentQuarter(#date(2024, 6, 30))", "true");
+    check("Date.IsInNextNDays(#date(2024, 5, 12), 7)", "true");
+    check("Date.IsInNextNDays(#date(2024, 5, 13), 7)", "false");
+    check("Date.IsInPreviousNDays(#date(2024, 4, 30), 7)", "true");
+    check("Date.IsInYearToDate(#date(2024, 1, 1))", "true");
+    check("Date.IsInYearToDate(#date(2024, 12, 1))", "false");
+    check("Date.IsInCurrentDay(null)", "null");
+    check(
+        "DateTime.IsInCurrentHour(#datetime(2024, 5, 6, 9, 30, 0))",
+        "true",
+    );
+    check(
+        "DateTime.IsInNextNHours(#datetime(2024, 5, 6, 11, 0, 0), 3)",
+        "true",
+    );
+    check(
+        "DateTime.IsInPreviousMinute(#datetime(2024, 5, 6, 9, 7, 30))",
+        "true",
+    );
+}

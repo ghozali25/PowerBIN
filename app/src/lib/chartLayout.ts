@@ -246,7 +246,18 @@ export function tableGeometry(
   count: number,
   height: number,
   top: number,
+  diagonalBand?: number,
 ): { headerHeight: number; rowStart: number; shown: number; rowHeight: number } {
+  // Diagonal matrix headers (diagonalHeaderLayout) take a taller
+  // band above the rows; the row fit below it is the same tableRows
+  // compression, so hover points sharing this geometry stay on the
+  // drawn rows. Rows compress to 6px before any drops, exactly like
+  // the micro tier.
+  if (diagonalBand && diagonalBand > 0) {
+    const rowStart = top + 2 + diagonalBand + 4
+    const fit = tableRows(count, height - rowStart - 2, 16, 6)
+    return { headerHeight: diagonalBand, rowStart, ...fit }
+  }
   // Tiers roomy -> compact -> dense -> micro. The dashboard card
   // body is the visual rectangle minus fixed chrome, so at 100% a
   // 180px matrix has a ~132px body and at fit-to-page ~87px: the
@@ -276,6 +287,81 @@ export function tableGeometry(
     }
   }
   return best!
+}
+
+export interface DiagonalHeader {
+  /** Rotation in degrees (labels rise to the left of their column). */
+  angle: number
+  fontSize: number
+  /** Header band height the diagonal labels need above the rows. */
+  bandHeight: number
+}
+
+/**
+ * Diagonal (small, rotated) matrix column headers for narrow cards.
+ * Horizontal headers on a view-mode matrix shrank to the 3.2px floor
+ * and still ellipsised long members ("United Ar…", "Destenati…") —
+ * unreadable at any zoom. When a header cannot fit its column at a
+ * readable horizontal size, every header rotates diagonal at a small
+ * readable font in a taller band instead, like the bar chart's
+ * category axis. The band is capped (longest members may still
+ * ellipsise, but at 7.5px+ with far more characters shown) and it
+ * shrinks before it would drop a row the horizontal header showed.
+ * `null` keeps the horizontal header: roomy cards and the editor at
+ * full size are unchanged.
+ */
+export function diagonalHeaderLayout(
+  headers: readonly string[],
+  colWidths: readonly number[],
+  colX: readonly number[],
+  height: number,
+  top: number,
+  rowCount: number,
+): DiagonalHeader | null {
+  if (headers.length < 3 || height < 110 || rowCount <= 0) return null
+  // Horizontal font each header would need to fit its column whole
+  // (the renderer's 0.62em header estimate). One header under the
+  // readable floor switches the whole row diagonal — mixed
+  // orientations read as a rendering bug.
+  const horizontalFs = headers.map((hd, c) =>
+    (colWidths[c] - 4) / Math.max(1, hd.length * 0.62))
+  if (!horizontalFs.some((fs, c) => headers[c].length >= 5 && fs < 6.5)) return null
+  const longest = Math.max(...headers.map((hd) => hd.length))
+  const minGap = Math.min(...colWidths.slice(1))
+  // Angle first at a provisional font: steepen only as far as the
+  // first (row-dimension) header needs to stay inside the card's
+  // left edge, then size the font to the perpendicular spacing
+  // between neighbouring diagonals so labels never collide.
+  let fontSize = 8.5
+  let angle = 32
+  for (let pass = 0; pass < 2; pass++) {
+    const firstLen = textWidth(headers[0], fontSize)
+    const firstAnchor = (colX[0] ?? 0) + (colWidths[0] ?? 0) - 3
+    const cosNeeded = firstLen > 0 ? (firstAnchor - 2) / firstLen : 1
+    angle = cosNeeded >= Math.cos((32 * Math.PI) / 180)
+      ? 32
+      : Math.min(55, Math.max(32, (Math.acos(Math.max(0.2, cosNeeded)) * 180) / Math.PI))
+    const spacing = minGap * Math.sin((angle * Math.PI) / 180)
+    // Small diagonal: the font also caps with card height, so a
+    // fit-shrunken card's headers stay in scale with its ~6px cells
+    // and more of each name fits the band.
+    fontSize = Math.max(6.5, Math.min(9, Math.max(7, height * 0.045), spacing * 0.92))
+  }
+  const sin = Math.sin((angle * Math.PI) / 180)
+  const needed = textWidth('x'.repeat(longest), fontSize) * sin + 10
+  let bandHeight = Math.min(needed, Math.max(34, Math.min(62, height * 0.36)))
+  // Never drop a row the horizontal header kept: shrink the band
+  // (labels ellipsise a little more) before rows go behind "+N more".
+  const horizontalShown = tableGeometry(rowCount, height, top).shown
+  while (bandHeight > 24
+    && tableGeometry(rowCount, height, top, bandHeight).shown < horizontalShown) {
+    bandHeight -= 4
+  }
+  // Even the smallest useful band would drop rows (dense matrix):
+  // keep the horizontal header rather than lose data rows.
+  if (bandHeight < 24
+    || tableGeometry(rowCount, height, top, bandHeight).shown < horizontalShown) return null
+  return { angle: Math.round(angle * 10) / 10, fontSize: Math.round(fontSize * 10) / 10, bandHeight: Math.round(bandHeight) }
 }
 
 /**

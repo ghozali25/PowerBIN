@@ -7,7 +7,7 @@
 import { axisCompactFormatter, compactValue } from './displayValue.ts'
 import { countryName, detectGeo, geoFallbackRows, isCountryLabel, quantileBuckets, wrapGeoNote } from './geo.ts'
 import { barEnd, barPath } from './barGeometry.ts'
-import { axisAssignment, axisBandHeight, axisLabelIndices, bottomLegendCols, bottomLegendLayout, clampLabelCentre, columnWidths, declutterLabels, donutGeometry, horizontalBarRows, squareLegendLayout, tableGeometry, tableRows, tableTextBaseline, textWidth, treemapTiles, uniformLabelOrientation, usesSecondaryAxis } from './chartLayout.ts'
+import { axisAssignment, axisBandHeight, axisLabelIndices, bottomLegendCols, bottomLegendLayout, clampLabelCentre, columnWidths, declutterLabels, diagonalHeaderLayout, donutGeometry, horizontalBarRows, squareLegendLayout, tableGeometry, tableRows, tableTextBaseline, textWidth, treemapTiles, uniformLabelOrientation, usesSecondaryAxis, type DiagonalHeader } from './chartLayout.ts'
 
 export { isCountryLabel }
 
@@ -2045,6 +2045,82 @@ export function matrixPivot(d: ChartData): CrossTab | null {
   }
 }
 
+/** Table/matrix column layout shared by the drawn SVG, its hover
+ * points and the crosshair slot: columns ask for the width their
+ * header/cells need (capped, so one long header cannot starve short
+ * ones) and share the card exactly; side padding scales with the
+ * card so a fit-shrunken viewer matrix keeps the editor's effective
+ * column widths. One definition — three copies drifted apart. */
+export function tableColumnLayout(
+  headers: readonly string[],
+  rows: readonly (readonly string[])[],
+  numericCol: readonly boolean[],
+  w: number,
+): { padX: number; colW: number[]; colX: number[] } {
+  const needs = headers.map((hd, c) => Math.max(
+    Math.min(textWidth(hd, 12) + 18, numericCol[c] ? 92 : 180),
+    ...rows.slice(0, 40).map((r) => Math.min(
+      textWidth(String(r[c] ?? ''), 10) + 18, numericCol[c] ? 60 : 160)),
+    numericCol[c] ? 44 : 88))
+  const padX = Math.max(6, Math.min(14, w * 0.04))
+  const colW = columnWidths(needs, Math.max(40, w - 2 * padX))
+  const colX = colW.map((_, c) => padX + colW.slice(0, c).reduce((a, b) => a + b, 0))
+  return { padX, colW, colX }
+}
+
+/** Numeric-column flags for a drawn table/matrix (shared render/hover). */
+export function tableNumericCols(
+  headers: readonly string[],
+  rows: readonly (readonly string[])[],
+): boolean[] {
+  return headers.map((_, c) => rows.length > 0
+    && rows.every((r) => (r[c] ?? '') === '' || !Number.isNaN(num(r[c] ?? '')))
+    && rows.some((r) => !Number.isNaN(num(r[c] ?? ''))))
+}
+
+/** The drawn matrix's headers/rows after pivot + duplicate-column
+ * drop, for hover/crosshair geometry: they must decide diagonal
+ * headers from the same columns the SVG drew. */
+function matrixDrawnShape(d: ChartData): { headers: string[]; rows: string[][] } | null {
+  const pivot = matrixPivot(d)
+  const rawHeaders = pivot
+    ? [pivot.rowName, ...pivot.cols]
+    : d.headers?.length ? d.headers : null
+  if (!rawHeaders) return null
+  const rawRows = pivot
+    ? pivot.rows.map((r) => [r, ...pivot.cols.map((c) => {
+        const v = pivot.cells.get(cellKey(r, c))
+        return v === undefined ? '' : String(v)
+      })])
+    : d.rows?.length ? d.rows : null
+  if (!rawRows) return null
+  const keep = rawHeaders.map((_, c) => pivot !== null || c === 0 || !rawHeaders.some((_, p) =>
+    p < c
+    && rawHeaders[p].trim().toLowerCase() === rawHeaders[c].trim().toLowerCase()
+    && rawRows.length > 0
+    && rawRows.every((r) => r[p] === r[c])))
+  return {
+    headers: rawHeaders.filter((_, c) => keep[c]),
+    rows: rawRows.map((r) => r.filter((_, c) => keep[c])),
+  }
+}
+
+/** Diagonal header decision for a matrix at this card size, or null
+ * for the horizontal header. Shared by render, hover points and the
+ * crosshair slot so all three agree on where the rows start. */
+export function matrixDiagonalHeader(
+  d: ChartData,
+  w: number,
+  h: number,
+  top: number,
+): DiagonalHeader | null {
+  const shape = matrixDrawnShape(d)
+  if (!shape) return null
+  const numericCol = tableNumericCols(shape.headers, shape.rows)
+  const { colW, colX } = tableColumnLayout(shape.headers, shape.rows, numericCol, w)
+  return diagonalHeaderLayout(shape.headers, colW, colX, h, top, shape.rows.length)
+}
+
 /** Scatter geometry shared by render + hover: pure x/y from the first two
  * measures (third measure = bubble size), domains from the data with
  * padding, never forced through zero and never a time/index axis when
@@ -3455,29 +3531,8 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
       const cols = Math.max(headers.length, 1)
       // Text columns (Category, Subcategory, Month…) are left-aligned and
       // wider; only numeric columns right-align into the heat cells.
-      const numericCol = headers.map((_, c) => rows.length > 0 && rows.every((r) => (r[c] ?? '') === '' || !Number.isNaN(num(r[c] ?? ''))) && rows.some((r) => !Number.isNaN(num(r[c] ?? ''))))
-      // Columns ask for the width their header/cells need and share
-      // the card exactly: equal weights truncated long headers, and
-      // a fixed minimum pushed the last columns off the card.
-      const needs = headers.map((hd, c) => Math.max(
-        // Header ask capped like the cells: one long country header
-        // asked 174px and proportional shrink starved short headers
-        // (Iraq -> "Ir…", Oman -> "Om…") on the viewer card.
-        Math.min(textWidth(hd, 12) + 18, numericCol[c] ? 92 : 180),
-        // Numeric cells cap their ask: a 7-digit QTY under a year
-        // column starved every other column, then truncated anyway;
-        // the compact fallback (1.75M) is the readable form there.
-        ...rows.slice(0, 40).map((r) => Math.min(
-          textWidth(String(r[c] ?? ''), 10) + 18, numericCol[c] ? 60 : 160)),
-        numericCol[c] ? 44 : 88))
-      // Side padding scales with the card: fixed 14px margins ate
-      // 13% of a fit-shrunken viewer matrix (215px body) while the
-      // editor scales the whole visual uniformly, so viewer columns
-      // were narrower than the editor's at the same effective size
-      // and compact cells spilled over their neighbours.
-      const padX = Math.max(6, Math.min(14, w * 0.04))
-      const colW = columnWidths(needs, Math.max(40, w - 2 * padX))
-      const colX = colW.map((_, c) => padX + colW.slice(0, c).reduce((a, b) => a + b, 0))
+      const numericCol = tableNumericCols(headers, rows)
+      const { padX, colW, colX } = tableColumnLayout(headers, rows, numericCol, w)
       // Table grand-total row (Desktop parity): the backend totals
       // are the measure evaluated with grouping dropped, so an
       // average/distinct-count totals as the KPI reads, never as a
@@ -3495,7 +3550,12 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
       // Shared with hoverPoints (tableGeometry): rows compress to
       // 10.5px and the header band compresses before any row drops
       // behind the footer — dropped rows are unreachable in an SVG.
-      const geo = tableGeometry(rows.length + (hasTotalRow ? 1 : 0), h, top)
+      // A narrow matrix rotates its headers diagonal (small, whole)
+      // in a taller band instead of truncating them at 3.2px.
+      const diagonal = id === 'matrix'
+        ? diagonalHeaderLayout(headers, colW, colX, h, top, rows.length)
+        : null
+      const geo = tableGeometry(rows.length + (hasTotalRow ? 1 : 0), h, top, diagonal?.bandHeight)
       const headerH = geo.headerHeight
       const rowStart = geo.rowStart
       const fit = geo
@@ -3520,6 +3580,23 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
       const anchor = (c: number) => (numericCol[c] ? ' text-anchor="end"' : '')
       let s = `<rect x="${padX - 4}" y="${top + 2}" width="${w - 2 * padX + 8}" height="${headerH}" rx="5" fill="${PAL[0]}" opacity=".16"/>`
         + headers.map((hd, c) => {
+          if (diagonal) {
+            // Diagonal header: anchored at the column's right edge
+            // just above the rows, rising to the left at the shared
+            // angle/font. Length is capped by the band (top) and,
+            // for the first column, by the card's left edge — the
+            // full name stays in <title>.
+            const ax = colX[c] + colW[c] - 3
+            const ay = top + 2 + headerH - 3
+            const rad = (diagonal.angle * Math.PI) / 180
+            const maxLen = Math.min(
+              (headerH - 6) / Math.sin(rad),
+              c === 0 ? (ax - 2) / Math.cos(rad) : Infinity,
+            )
+            // Positive SVG rotation: the end-anchored label's start
+            // (west of the anchor) rises north-west into the band.
+            return `<text x="${ax.toFixed(1)}" y="${ay.toFixed(1)}" text-anchor="end" transform="rotate(${diagonal.angle.toFixed(1)} ${ax.toFixed(1)} ${ay.toFixed(1)})" class="v" data-diagonal-header="1" style="font-size:${diagonal.fontSize.toFixed(1)}px"><title>${esc(hd)}</title>${esc(fitText(hd, maxLen, diagonal.fontSize))}</text>`
+          }
           // Shrink the header font before truncating the name; the
           // font never exceeds the (compressed) header band and the
           // baseline centres in it — the old floor + fixed baseline
@@ -4574,6 +4651,8 @@ export function plotSlotGeometry(
   opts: {
     width: number; height: number; design?: string | null; title?: string | null
     island?: boolean; seriesCount?: number; labelLengths?: number[]
+    /** Diagonal matrix header band (matrixDiagonalHeader), when drawn. */
+    diagonalBand?: number
   },
 ): PlotSlot | null {
   const { width: w, height: h } = opts
@@ -4623,8 +4702,9 @@ export function plotSlotGeometry(
     if (chart === 'table' || chart === 'matrix') {
       // Same geometry as the drawn rows (tableGeometry): splitting
       // the card evenly put the crosshair a header band above the
-      // row it marked.
-      const geo = tableGeometry(count, h, top)
+      // row it marked. A diagonal matrix header band shifts the
+      // rows down by the same amount the SVG drew.
+      const geo = tableGeometry(count, h, top, chart === 'matrix' ? opts.diagonalBand : undefined)
       return { left: 12, top: geo.rowStart + geo.rowHeight * pos, width: Math.max(1, w - 24), height: geo.rowHeight }
     }
     const plotTop = opts.title ? 38 : 18
@@ -4730,7 +4810,8 @@ export function hoverPoints(
     // column (year) value of that row.
     const pivot = matrixPivot(data)
     if (pivot) {
-      const geo = tableGeometry(pivot.rows.length, height, top)
+      const geo = tableGeometry(pivot.rows.length, height, top,
+        matrixDiagonalHeader(data, width, height, top)?.bandHeight)
       return pivot.rows.slice(0, geo.shown).map((row, pos) => ({
         ...make(row, pivot.cols.map((c, ci) => ({
           name: c,
@@ -4773,7 +4854,8 @@ export function hoverPoints(
         && !/^(year|id|code|rank)$/i.test(hd.trim()))
       && aligned.some((v, c) => v !== null && numericCol[c]
         && !/^(year|id|code|rank)$/i.test(headers[c].trim()))
-    const geo = tableGeometry(order.length + (hasTotalRow ? 1 : 0), height, top)
+    const geo = tableGeometry(order.length + (hasTotalRow ? 1 : 0), height, top,
+      chart === 'matrix' ? matrixDiagonalHeader(data, width, height, top)?.bandHeight : undefined)
     const rowStart = geo.rowStart
     const fit = geo
     const shown = fit.shown

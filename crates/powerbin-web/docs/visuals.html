@@ -6,7 +6,7 @@ body{margin:0;font-family:"Segoe UI",system-ui,sans-serif;background:linear-grad
 header{padding:28px 32px 6px}h1{margin:0;font-size:30px;letter-spacing:-.02em}header p{color:#4a6b7c;max-width:900px}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(430px,1fr));gap:18px;padding:20px 32px 40px}
 .card{background:rgba(255,255,255,.97);border:1px solid var(--pba-border,#dbe4ec);border-radius:16px;box-shadow:0 10px 28px rgba(15,76,92,.09);padding:16px}
-.card h3{margin:0 0 2px;font-size:16px}.card small{color:#6b8a99}.chart{height:320px;margin-top:8px}
+.card h3{margin:0 0 2px;font-size:16px}.card small{color:#6b8a99}.chart{height:340px;margin-top:8px}
 .wc span{display:inline-block;margin:4px 8px;font-weight:700}
 .picto{display:flex;gap:6px}.picto i{width:24px;height:24px;border-radius:4px;background:#e2e8f0}.picto i.on{background:#118dff}
 </style><link rel="stylesheet" href="/docs-assets/css/powerba-ui.css?v=001cefbc43"><script>document.documentElement.dataset.theme="dark"</script><script>window.echarts=window.echarts||{init:function(){return{setOption:function(){},resize:function(){}}},getInstanceByDom:function(){return null},graphic:{LinearGradient:function(){return{}}}};</script><link rel="stylesheet" href="/docs-assets/css/bklit.css?v=d1ca7af14e"><script>window.process=window.process||{env:{NODE_ENV:"production"}}</script><script src="/docs-assets/js/bklit-charts.js?v=c15a6d2eff"></script><style>
@@ -127,11 +127,11 @@ new MutationObserver((_,o)=>{const e=document.getElementById('footStatus');
 
 <h1 class="display">Visuals</h1>
 <p class="lead">45 visuals on sample data.</p>
-<div class="docs-search"><input id="docsSearch" type="search" placeholder="Search visuals…" aria-label="Search Visuals"><button type="button" id="paletteBtn" aria-label="Open search palette"><kbd>⌘K</kbd></button><span class="docs-count" id="docsCount"></span></div>
+<div class="docs-search"><input id="docsSearch" type="search" placeholder="Search visuals…" aria-label="Search Visuals"><button type="button" id="paletteBtn" aria-label="Open search palette"><kbd>⌘K</kbd></button><span class="docs-count" id="docsCount" role="status" aria-live="polite"></span></div>
 </div></section><div class="catalog-container"><section class="catalog-page" id="visuals">
 
 <nav class="docs-anchor-nav" id="docsAnchorNav" aria-label="Visuals on this page"></nav>
-<div class="docs-noresults" id="docsNoResults" role="status">No matches. Clear the search to see everything.</div>
+<div class="docs-noresults" id="docsNoResults" role="status">No matches. <button type="button" id="docsClearSearch" style="color:#fb923c;text-decoration:underline;text-underline-offset:3px;background:none;border:0;font:inherit;cursor:pointer;padding:0">Clear search</button> to see everything.</div>
 <div class="utility-bar"><h2>Utility</h2><p>Utility layers for the charts below. They stack, and the same choices are in the editor under Format visual.</p><div class="sel util-sel" role="group" aria-label="Utility layers"></div></div>
 <div class="grid" id="grid"></div>
 <script src="/docs-assets/js/powerba-ui.js?v=417abaaeb5"></script>
@@ -545,7 +545,7 @@ addEventListener('resize',()=>document.querySelectorAll('.chart').forEach(el=>{c
   </div>
   <div class="wrap legal"><span>© 2026 PowerBIN contributors</span></div>
 </footer>
-<div class="palette" id="palette" role="dialog" aria-label="Search this page"><div class="palette-box">
+<div class="palette" id="palette" role="dialog" aria-modal="true" aria-label="Search this page"><div class="palette-box">
 <input id="paletteInput" type="search" placeholder="Search visuals…" aria-label="Search">
 <div class="palette-list" id="paletteList"></div></div></div>
 <script>
@@ -603,19 +603,18 @@ addEventListener('resize',()=>document.querySelectorAll('.chart').forEach(el=>{c
       const childHit = [...c.querySelectorAll('.cat-card')].some((x) => hits.has(x));
       const show = hits.has(c) || childHit;
       c.style.display = show ? '' : 'none';
-      if (show && hits.has(c) && !c.querySelector('.cat-card')) n++;
-      else if (show && hits.has(c) && c.classList.contains('cat-card')) n++;
+      if (show && hits.has(c)) n++;
     });
     if (q) cards.forEach((c) => {
       if (hits.has(c) && name(c).toLowerCase().includes(q))
         c.querySelectorAll('.cat-card').forEach((x) => { x.style.display = ''; });
     });
-    if (!q) n = cards.filter((c) => !c.querySelector('.cat-card')).length;
+    if (!q) n = cards.length;
     anchorNav?.querySelectorAll('[data-card]').forEach((a) => {
       const c = document.getElementById(a.dataset.card);
       a.style.display = c && c.style.display !== 'none' ? '' : 'none';
     });
-    const total = cards.filter((c) => !c.querySelector('.cat-card')).length;
+    const total = cards.length;
     count.textContent = q ? `${n} of ${total} shown` : `${total} shown`;
     document.getElementById('docsNoResults')?.classList.toggle('show', n === 0);
     return n;
@@ -684,7 +683,7 @@ addEventListener('resize',()=>document.querySelectorAll('.chart').forEach(el=>{c
   let sel = 0;
   const render = (q) => {
     q = q.trim().toLowerCase();
-    const hits = cards.filter((c) => !q || name(c).toLowerCase().includes(q)).slice(0, 30);
+    const hits = cards.filter((c) => !q || name(c).toLowerCase().includes(q));
     sel = Math.min(sel, Math.max(0, hits.length - 1));
     list.innerHTML = hits.map((c, i) =>
       `<button type="button" role="option" aria-selected="${i === sel}" class="${i === sel ? 'sel' : ''}" data-id="${c.id}">${name(c)}</button>`
@@ -695,7 +694,14 @@ addEventListener('resize',()=>document.querySelectorAll('.chart').forEach(el=>{c
     });
   };
   const open = () => { collect(); pal.classList.add('open'); pin.value = ''; sel = 0; render(''); pin.focus(); };
-  const close = () => pal.classList.remove('open');
+  const close = () => { pal.classList.remove('open'); document.getElementById('paletteBtn')?.focus(); };
+  document.getElementById('docsClearSearch')?.addEventListener('click', () => {
+    input.value = ''; apply(''); input.focus();
+  });
+  if (!/Mac|iPhone|iPad/.test(navigator.platform || '')) {
+    const kbd = document.querySelector('#paletteBtn kbd');
+    if (kbd) kbd.textContent = 'Ctrl K';
+  }
   window.openPalette = open;
   pin.addEventListener('input', () => { sel = 0; render(pin.value); });
   pin.addEventListener('keydown', (e) => {

@@ -127,7 +127,7 @@ new MutationObserver((_,o)=>{const e=document.getElementById('footStatus');
 
 <h1 class="display">Designs</h1>
 <p class="lead">KPI cards, gauges, rings and surface styles for dashboards.</p>
-<div class="docs-search"><input id="docsSearch" type="search" placeholder="Search designs…" aria-label="Search Designs"><button type="button" id="paletteBtn" aria-label="Open search palette"><kbd>⌘K</kbd></button><span class="docs-count" id="docsCount"></span></div>
+<div class="docs-search"><input id="docsSearch" type="search" placeholder="Search designs…" aria-label="Search Designs"><button type="button" id="paletteBtn" aria-label="Open search palette"><kbd>⌘K</kbd></button><span class="docs-count" id="docsCount" role="status" aria-live="polite"></span></div>
 </div></section><div class="catalog-container"><section class="catalog-page" id="designs"><style>
 .pbin-nav{position:sticky;top:0;z-index:50;display:flex;align-items:center;gap:22px;padding:10px 32px;background:#101a30;color:#e8eef7;box-shadow:0 2px 14px rgba(16,26,48,.35)}
 .pbin-nav .brand{display:flex;align-items:center;gap:10px;font-weight:800;font-size:18px;color:#fff;text-decoration:none}
@@ -142,7 +142,7 @@ h1{color:#0f3556}
 </style>
 
 <nav class="docs-anchor-nav" id="docsAnchorNav" aria-label="Designs on this page"></nav>
-<div class="docs-noresults" id="docsNoResults" role="status">No matches. Clear the search to see everything.</div>
+<div class="docs-noresults" id="docsNoResults" role="status">No matches. <button type="button" id="docsClearSearch" style="color:#fb923c;text-decoration:underline;text-underline-offset:3px;background:none;border:0;font:inherit;cursor:pointer;padding:0">Clear search</button> to see everything.</div>
 <div>
 <section class="card"><h2>KPI Card</h2><div class="sel" id="kpiSel"></div><div class="design-stage" id="kpiStage"></div></section>
 <section class="card"><h2>Combo Chart</h2><div class="sel" id="comboSel"></div><div class="design-stage" id="comboStage" style="display:block;padding:10px"></div><div class="docs-legend" id="comboLegend"></div></section>
@@ -507,7 +507,7 @@ footer.footer h3{color:#f4f7fc}
   </div>
   <div class="wrap legal"><span>© 2026 PowerBIN contributors</span></div>
 </footer>
-<div class="palette" id="palette" role="dialog" aria-label="Search this page"><div class="palette-box">
+<div class="palette" id="palette" role="dialog" aria-modal="true" aria-label="Search this page"><div class="palette-box">
 <input id="paletteInput" type="search" placeholder="Search designs…" aria-label="Search">
 <div class="palette-list" id="paletteList"></div></div></div>
 <script>
@@ -565,19 +565,18 @@ footer.footer h3{color:#f4f7fc}
       const childHit = [...c.querySelectorAll('.cat-card')].some((x) => hits.has(x));
       const show = hits.has(c) || childHit;
       c.style.display = show ? '' : 'none';
-      if (show && hits.has(c) && !c.querySelector('.cat-card')) n++;
-      else if (show && hits.has(c) && c.classList.contains('cat-card')) n++;
+      if (show && hits.has(c)) n++;
     });
     if (q) cards.forEach((c) => {
       if (hits.has(c) && name(c).toLowerCase().includes(q))
         c.querySelectorAll('.cat-card').forEach((x) => { x.style.display = ''; });
     });
-    if (!q) n = cards.filter((c) => !c.querySelector('.cat-card')).length;
+    if (!q) n = cards.length;
     anchorNav?.querySelectorAll('[data-card]').forEach((a) => {
       const c = document.getElementById(a.dataset.card);
       a.style.display = c && c.style.display !== 'none' ? '' : 'none';
     });
-    const total = cards.filter((c) => !c.querySelector('.cat-card')).length;
+    const total = cards.length;
     count.textContent = q ? `${n} of ${total} shown` : `${total} shown`;
     document.getElementById('docsNoResults')?.classList.toggle('show', n === 0);
     return n;
@@ -646,7 +645,7 @@ footer.footer h3{color:#f4f7fc}
   let sel = 0;
   const render = (q) => {
     q = q.trim().toLowerCase();
-    const hits = cards.filter((c) => !q || name(c).toLowerCase().includes(q)).slice(0, 30);
+    const hits = cards.filter((c) => !q || name(c).toLowerCase().includes(q));
     sel = Math.min(sel, Math.max(0, hits.length - 1));
     list.innerHTML = hits.map((c, i) =>
       `<button type="button" role="option" aria-selected="${i === sel}" class="${i === sel ? 'sel' : ''}" data-id="${c.id}">${name(c)}</button>`
@@ -657,7 +656,14 @@ footer.footer h3{color:#f4f7fc}
     });
   };
   const open = () => { collect(); pal.classList.add('open'); pin.value = ''; sel = 0; render(''); pin.focus(); };
-  const close = () => pal.classList.remove('open');
+  const close = () => { pal.classList.remove('open'); document.getElementById('paletteBtn')?.focus(); };
+  document.getElementById('docsClearSearch')?.addEventListener('click', () => {
+    input.value = ''; apply(''); input.focus();
+  });
+  if (!/Mac|iPhone|iPad/.test(navigator.platform || '')) {
+    const kbd = document.querySelector('#paletteBtn kbd');
+    if (kbd) kbd.textContent = 'Ctrl K';
+  }
   window.openPalette = open;
   pin.addEventListener('input', () => { sel = 0; render(pin.value); });
   pin.addEventListener('keydown', (e) => {

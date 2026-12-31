@@ -14,12 +14,18 @@
     pqAddColumnProblem,
     pqChangeType,
     pqDeleteColumn,
+    pqDuplicateColumn,
+    pqFill,
     pqFilterRows,
     pqInsertColumn,
+    pqKeepTopRows,
+    pqMoveColumn,
+    pqRemoveBlankRows,
     pqRemoveDuplicates,
     pqRenameColumn,
     pqReplaceValues,
     pqSortRows,
+    pqTransformText,
     type PqFilterOp,
     type PqTable,
   } from '../lib/powerQuery'
@@ -85,6 +91,7 @@
   let filterOp = $state<PqFilterOp>('equals')
   let filterValue = $state('')
   let replaceFind = $state('')
+  let keepTop = $state('')
   let replaceWith = $state('')
 
   const dirty = $derived(steps.length > 0)
@@ -362,6 +369,20 @@
             <button onclick={() => table && applyStep(`Sorted by ${table.columns[column].name} descending`, pqSortRows(table, column, 'desc'))}>Sort Z→A</button>
             <button onclick={removeDuplicates} title="Keep the first row per value of the selected column">Remove duplicates</button>
           </div>
+          <div class="tool-row">
+            <button onclick={() => table && applyStep(`Duplicated column ${table.columns[column].name}`, pqDuplicateColumn(table, column))}>Duplicate column</button>
+            <button onclick={() => table && applyStep(`Moved ${table.columns[column].name} left`, pqMoveColumn(table, column, 'left'), 'That column is already first.')}>Move left</button>
+            <button onclick={() => table && applyStep(`Moved ${table.columns[column].name} right`, pqMoveColumn(table, column, 'right'), 'That column is already last.')}>Move right</button>
+            <button onclick={() => table && applyStep(`Filled down ${table.columns[column].name}`, pqFill(table, column, 'down'), 'No blank below a value to fill.')}>Fill down</button>
+            <button onclick={() => table && applyStep(`Filled up ${table.columns[column].name}`, pqFill(table, column, 'up'), 'No blank above a value to fill.')}>Fill up</button>
+          </div>
+          <div class="tool-row">
+            <button onclick={() => table && applyStep(`Trimmed ${table.columns[column].name}`, pqTransformText(table, column, 'trim'))}>Trim</button>
+            <button onclick={() => table && applyStep(`Cleaned ${table.columns[column].name}`, pqTransformText(table, column, 'clean'))}>Clean</button>
+            <button onclick={() => table && applyStep(`Lowercased ${table.columns[column].name}`, pqTransformText(table, column, 'lowercase'))}>lowercase</button>
+            <button onclick={() => table && applyStep(`Uppercased ${table.columns[column].name}`, pqTransformText(table, column, 'uppercase'))}>UPPERCASE</button>
+            <button onclick={() => table && applyStep(`Capitalized ${table.columns[column].name}`, pqTransformText(table, column, 'capitalize'))}>Capitalize Each Word</button>
+          </div>
         </fieldset>
 
         <fieldset disabled={!canEdit || applying}>
@@ -384,7 +405,29 @@
           <div class="tool-row">
             <input bind:value={replaceFind} aria-label="Find value" placeholder="Find" />
             <input bind:value={replaceWith} aria-label="Replace with" placeholder="Replace with" />
-            <button onclick={() => table && applyStep(`Replaced ${replaceFind} in ${table.columns[column].name}`, pqReplaceValues(table, column, replaceFind, replaceWith), replaceFind === '' ? 'Enter a value to find first.' : `'${replaceFind}' does not occur in ${table.columns[column].name}.`)}>Replace values</button>
+            <button onclick={() => table && applyStep(`Replaced ${replaceFind} in ${table.columns[column].name}`, pqReplaceValues(table, column, replaceFind, replaceWith), replaceFind.trim() === '' ? 'Enter a value to find first.' : `'${replaceFind}' does not occur in ${table.columns[column].name}.`)}>Replace values</button>
+          </div>
+        </fieldset>
+
+        <fieldset disabled={!canEdit || applying}>
+          <legend>Rows</legend>
+          <div class="tool-row">
+            <button onclick={() => {
+              if (!table) return
+              const next = pqRemoveBlankRows(table)
+              const removed = table.rows.length - next.rows.length
+              if (removed === 0) { notice = 'No blank rows — 0 rows removed.'; return }
+              applyStep(`Removed blank rows (${removed} ${removed === 1 ? 'row' : 'rows'} removed)`, next)
+            }}>Remove blank rows</button>
+          </div>
+          <div class="tool-row">
+            <input bind:value={keepTop} aria-label="Rows to keep" placeholder="Rows to keep" inputmode="numeric" />
+            <button onclick={() => {
+              if (!table) return
+              const count = Number(keepTop.trim())
+              if (keepTop.trim() === '' || !Number.isInteger(count) || count < 0) { notice = 'Enter a whole number of rows to keep (0 or more).'; return }
+              applyStep(`Kept top ${count} ${count === 1 ? 'row' : 'rows'}`, pqKeepTopRows(table, count), `The table already has ${table.rows.length} rows.`)
+            }}>Keep top rows</button>
           </div>
         </fieldset>
 

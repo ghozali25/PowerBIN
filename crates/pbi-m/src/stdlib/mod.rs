@@ -25,6 +25,7 @@ pub(crate) mod value_fns;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
+use crate::eval::interp::Interp;
 use crate::merror::{DATA_ACCESS_HINT, LOAD_MANUALLY_HINT, MError};
 use crate::value::{FunctionValue, NativeFn, NativeImpl, Value};
 
@@ -68,6 +69,22 @@ impl Builder {
             name,
             &param_specs(params),
             NativeImpl::Static(f),
+        ));
+        self.value(name, v);
+    }
+
+    /// Registers a native function built from a capturing closure
+    /// (a family of names sharing one implementation).
+    pub fn func_dyn(
+        &mut self,
+        name: &'static str,
+        params: &[&'static str],
+        f: impl Fn(&Interp, &[Value]) -> Result<Value, MError> + Send + Sync + 'static,
+    ) {
+        let v = Value::Function(FunctionValue::native(
+            name,
+            &param_specs(params),
+            NativeImpl::Dyn(Arc::new(f)),
         ));
         self.value(name, v);
     }

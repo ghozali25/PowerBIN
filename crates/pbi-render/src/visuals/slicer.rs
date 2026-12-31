@@ -539,6 +539,7 @@ impl Slicer {
             .and_then(|s| s.condition.as_ref());
         let relative_selected = selected_condition.is_some_and(relative::is_relative);
         let mode = match mode_text.as_deref() {
+            Some("tile") => SlicerMode::Tile,
             Some("dropdown") => SlicerMode::Dropdown,
             Some("relative" | "relativetime") => SlicerMode::Relative,
             Some("relativedatepicker")

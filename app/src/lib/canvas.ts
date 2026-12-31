@@ -194,6 +194,15 @@ export function dropdownsToReopen(
  * closed. Checking only the intent at execution time toggled an already
  * reopened dropdown shut again.
  */
+/** Consecutive reopen toggles that may land still closed before the
+ * canvas stops retrying (a backend that keeps refusing must not loop
+ * renders forever). An explicit reader click resets the count. */
+export const MAX_DROPDOWN_REOPEN_FAILURES = 3
+
+export function canReopenDropdown(failures: number): boolean {
+  return failures < MAX_DROPDOWN_REOPEN_FAILURES
+}
+
 export function shouldReopenDropdown(
   intent: DropdownIntent,
   interactions: Array<{ visual: string; dropdownOpen: boolean; slicerMode?: string | null }>,

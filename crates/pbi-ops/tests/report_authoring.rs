@@ -29,7 +29,7 @@ async fn report_authoring_commands_execute_undo_redo_and_save() {
         .iter()
         .map(|w| w["role"].as_str().unwrap())
         .collect();
-    assert_eq!(roles, vec!["Category", "Series", "Y"]);
+    assert_eq!(roles, vec!["Category", "Series", "Y", "Tooltips"]);
 
     // 2. Add page (auto-named cleanly) & rename it.
     let added_page = runner

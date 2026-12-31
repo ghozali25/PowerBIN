@@ -75,3 +75,28 @@ export function visualKind(visualType: string): { label: string; icon: IconName 
   if (g) return { label: g.label, icon: g.icon }
   return OTHER[visualType] ?? { label: visualType || 'Visual', icon: 'moreVisuals' }
 }
+
+/**
+ * Gallery types PowerBIN cannot create (the ribbon's AI / Power Platform
+ * groups say the same): their tiles stay visible for recognition, as in
+ * Desktop, but inserting one made a visual that could never draw.
+ * Existing visuals of these types in a file still show as current.
+ */
+export const GALLERY_UNAVAILABLE: Record<string, string> = {
+  scriptVisual: 'R script visuals need an R runtime; PowerBIN cannot run them.',
+  pythonVisual: 'Python visuals need a Python runtime; PowerBIN cannot run them.',
+  keyDriversVisual: 'Key influencers is a Power BI AI visual that needs the Microsoft service; PowerBIN cannot run it.',
+  decompositionTreeVisual: 'Decomposition tree is a Power BI AI visual that needs the Microsoft service; PowerBIN cannot run it.',
+  qnaVisual: 'Q&A needs the Microsoft Power BI service (natural-language engine); PowerBIN cannot run it offline.',
+  aiNarratives: 'Narrative (smart narrative) needs the Microsoft Power BI AI service; PowerBIN cannot generate it offline.',
+  narrativeVisual: 'Narrative (smart narrative) needs the Microsoft Power BI AI service; PowerBIN cannot generate it offline.',
+  paginatedReportVisual: 'Paginated reports need Power BI Report Builder / the Microsoft service; PowerBIN opens PBIX/PBIP reports only.',
+  scorecard: 'Metrics (scorecards) need the Microsoft Power BI service; PowerBIN cannot create them offline.',
+  powerApps: 'Power Apps needs a Microsoft Power Platform account; PowerBIN cannot embed or run Power Apps.',
+  powerAutomate: 'Power Automate needs a Microsoft Power Platform account; PowerBIN cannot run flows.',
+}
+
+/** Why a gallery type cannot be inserted, or `null` when it can. */
+export function galleryUnavailableReason(visualType: string): string | null {
+  return GALLERY_UNAVAILABLE[visualType] ?? null
+}

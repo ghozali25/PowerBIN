@@ -36,6 +36,7 @@ const CARTESIAN_WELLS: &[WellSpec] = &[
     well("Category", "Axis", 16, false),
     well("Series", "Legend", 1, false),
     well("Y", "Values", 32, true),
+    well("Tooltips", "Tooltips", 16, true),
 ];
 
 const COMBO_WELLS: &[WellSpec] = &[
@@ -43,25 +44,38 @@ const COMBO_WELLS: &[WellSpec] = &[
     well("Series", "Column legend", 1, false),
     well("Y", "Column values", 32, true),
     well("Y2", "Line values", 32, true),
+    well("Tooltips", "Tooltips", 16, true),
 ];
 
 const PIE_WELLS: &[WellSpec] = &[
     well("Category", "Legend", 16, false),
     well("Y", "Values", 16, true),
+    well("Tooltips", "Tooltips", 16, true),
+];
+
+/// Waterfall and funnel label their category well "Category", not
+/// "Legend" (Desktop): sharing the pie wells mislabelled it and left
+/// both without a Tooltips well.
+const CATEGORY_VALUE_WELLS: &[WellSpec] = &[
+    well("Category", "Category", 16, false),
+    well("Y", "Values", 16, true),
+    well("Tooltips", "Tooltips", 16, true),
 ];
 
 const TREEMAP_WELLS: &[WellSpec] = &[
     well("Group", "Category", 16, false),
     well("Details", "Details", 16, false),
     well("Values", "Values", 16, true),
+    well("Tooltips", "Tooltips", 16, true),
 ];
 
 const SCATTER_WELLS: &[WellSpec] = &[
-    well("Category", "Values", 16, false),
+    well("Category", "Details", 16, false),
     well("Series", "Legend", 1, false),
     well("X", "X Axis", 1, true),
     well("Y", "Y Axis", 1, true),
     well("Size", "Size", 1, true),
+    well("Tooltips", "Tooltips", 16, true),
 ];
 
 const GAUGE_WELLS: &[WellSpec] = &[
@@ -69,12 +83,14 @@ const GAUGE_WELLS: &[WellSpec] = &[
     well("MinValue", "Minimum value", 1, true),
     well("MaxValue", "Maximum value", 1, true),
     well("TargetValue", "Target value", 1, true),
+    well("Tooltips", "Tooltips", 16, true),
 ];
 
 const KPI_WELLS: &[WellSpec] = &[
     well("Indicator", "Value", 1, true),
     well("TrendLine", "Trend axis", 1, false),
     well("Goal", "Target", 1, true),
+    well("Tooltips", "Tooltips", 16, true),
 ];
 
 const MAP_WELLS: &[WellSpec] = &[
@@ -82,6 +98,7 @@ const MAP_WELLS: &[WellSpec] = &[
     well("Series", "Legend", 1, false),
     well("Size", "Bubble size", 1, true),
     well("Y", "Values", 16, true),
+    well("Tooltips", "Tooltips", 16, true),
 ];
 
 const MATRIX_WELLS: &[WellSpec] = &[
@@ -120,7 +137,8 @@ fn known_wells(visual_type: &str) -> Option<&'static [WellSpec]> {
         | "hundredPercentStackedAreaChart"
         | "ribbonChart" => CARTESIAN_WELLS,
         "lineStackedColumnComboChart" | "lineClusteredColumnComboChart" => COMBO_WELLS,
-        "pieChart" | "donutChart" | "funnel" | "waterfallChart" => PIE_WELLS,
+        "pieChart" | "donutChart" => PIE_WELLS,
+        "funnel" | "waterfallChart" => CATEGORY_VALUE_WELLS,
         "treemap" => TREEMAP_WELLS,
         "scatterChart" => SCATTER_WELLS,
         "gauge" => GAUGE_WELLS,

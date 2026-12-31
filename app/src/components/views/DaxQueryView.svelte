@@ -78,7 +78,9 @@
    */
   export async function run(targetId?: number) {
     const t = targetId == null ? tab : tabs.find((x) => x.id === targetId)
-    if (!t || t.running) return
+    // One query at a time: Cancel is global, so a second tab running
+    // made Cancel ambiguous and results race the same backend slot.
+    if (!t || tabs.some((x) => x.running)) return
     const selection =
       targetId == null && editor && editor.selectionStart !== editor.selectionEnd
         ? t.text.slice(editor.selectionStart, editor.selectionEnd)
@@ -147,7 +149,8 @@
     }
     editor.focus()
     editor.setSelectionRange(match.start, match.end)
-    findStatus = `${total} match${total === 1 ? '' : 'es'}`
+    const nth = findAll(t.text.slice(0, match.start), findText).length + 1
+    findStatus = `${nth} of ${total} match${total === 1 ? '' : 'es'}`
   }
 
   function replaceStep(all: boolean) {
@@ -238,6 +241,8 @@
       copiedTimer = setTimeout(() => (copied = false), 1200)
     } catch {
       copied = false
+      findStatus = 'Copy failed: clipboard unavailable'
+      findOpen = true
     }
   }
 </script>
@@ -249,7 +254,7 @@
         <Icon name="stop" size={16} /> Cancel
       </button>
     {:else}
-      <button class="run" onclick={() => void run()} disabled={!tab || !backend.hasBackend} title="Run the query, or the selected lines (F5, Ctrl+Enter)">
+      <button class="run" onclick={() => void run()} disabled={!tab || !backend.hasBackend || tabs.some((t) => t.running)} title={!backend.hasBackend ? 'Run needs the PowerBIN backend' : tabs.some((t) => t.running) ? 'Another query is running; cancel it first' : 'Run the query, or the selected lines (F5, Ctrl+Enter)'}>
         <Icon name="play" size={16} /> Run
       </button>
     {/if}
