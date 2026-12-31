@@ -47,8 +47,8 @@
   import TmdlView from './components/views/TmdlView.svelte'
   import * as ai from './lib/ai'
   import * as backend from './lib/backend'
-  import { AutosaveGate, ReadingStateTracker, TrailingRunner, documentIdentity, documentTitle, flushSaveRequest, lastIdentityForBoot, newDraftSessionToken, saveStateLabel, draftSlotForDocument, parseDraftRegistry, readingStateSignature, restorePathForBoot, reusableDraftDir, selectionSignature, slotForShow, upsertDraftSlot, type DraftSlot } from './lib/autosave'
-  import { appendPqSteps, clearPqSteps, migratePqSteps, removePqSteps } from './lib/powerQuery'
+  import { AutosaveGate, ReadingStateTracker, TrailingRunner, documentIdentity, documentTitle, flushSaveRequest, lastIdentityForBoot, newDraftSessionToken, parseTitleRegistry, saveStateLabel, draftSlotForDocument, parseDraftRegistry, readingStateSignature, restorePathForBoot, reusableDraftDir, selectionSignature, slotForShow, titleForDocument, upsertDraftSlot, withDocumentTitle, type DraftSlot } from './lib/autosave'
+  import { appendPqSteps, clearPqSteps, migratePqSteps, removePqSteps, renamePqSteps } from './lib/powerQuery'
   import { editModeUrl, isEditModeSearch, publishedSlugFor, type PublishedLink } from './lib/publish'
   import { viewExportOptions } from './lib/exportOptions'
   import { dashboardSlug, exportServerFile, isWeb, newDraftDir, publishDashboard, renameDashboard, setEditMode } from './lib/web'
@@ -169,6 +169,15 @@
   function scopeOf(summary: { path: string; docId: string }): string {
     if (publishedSlug) return publishedSlug
     return /[/\\]/.test(summary.path) ? cleanPathForDisplay(summary.path) : identityOf(summary)
+  }
+  /** Power Query steps scope: the document identity itself, never the
+   * display path. `cleanPathForDisplay` strips the server's storage
+   * stamps, so every materialised draft cleaned to
+   * `…/drafts/Draft/Report.pbip` and two uploads of one file name to
+   * one path: a table's Applied Steps leaked into every other
+   * document with a table of that name. */
+  function pqScopeOf(summary: { path: string; docId: string }): string {
+    return identityOf(summary)
   }
   /** Registry title of the published dashboard (rename target; slug stays). */
   let publishedTitle = $state<string | null>(null)
@@ -306,7 +315,7 @@
   let tmdlPath = $state<string | null>(null)
 
   // Dialogs.
-  let powerQuery = $state<{ initial: number | null } | null>(null)
+  let powerQuery = $state<{ initial: number | null; tableId?: number | null } | null>(null)
   let relationshipsOpen = $state(false)
   /** A column dropped on a column in the Model view: the Create relationship dialog, prefilled. */
   let relationshipDraft = $state<modeling.RelationshipDraft | null>(null)
@@ -664,12 +673,12 @@
     const redoTitle = redoStep
       ? `Redo ${redoStep.label ?? (redoStep.kind === 'style' ? styleHist.redoLabel : history?.redoLabel) ?? 'the last undone edit'} (${isMac ? '⌘⇧Z' : 'Ctrl+Y'})`
       : titles.redo
-    const canUndo = undoStep ? (undoStep.kind === 'style' ? styleHist.canUndo : (history?.canUndo ?? false)) : (history?.canUndo ?? false)
-    const canRedo = redoStep ? (redoStep.kind === 'style' ? styleHist.canRedo : (history?.canRedo ?? false)) : undoTimeline.isEmpty && (history?.canRedo ?? false)
+    const canUndo = undoStep ? (undoStep.kind === 'style' ? styleHist.canUndo : (history?.canUndo ?? true)) : (history?.canUndo ?? false)
+    const canRedo = redoStep ? (redoStep.kind === 'style' ? styleHist.canRedo : (history?.canRedo ?? true)) : undoTimeline.isEmpty && (history?.canRedo ?? false)
     return {
       save: { enabled: canEdit && !saving, title: isSample ? 'Sample is read-only: Save is disabled' : `Save (${isMac ? '⌘S' : 'Ctrl+S'})`, run: () => void saveDocument() },
-      undo: { enabled: canEdit && !saving && canUndo, title: isSample ? 'Sample is read-only: nothing to undo' : undoTitle, run: () => void stepHistory('undo') },
-      redo: { enabled: canEdit && !saving && canRedo, title: isSample ? 'Sample is read-only: nothing to redo' : redoTitle, run: () => void stepHistory('redo') },
+      undo: { enabled: canEdit && canUndo, title: isSample ? 'Sample is read-only: nothing to undo' : undoTitle, run: () => void stepHistory('undo') },
+      redo: { enabled: canEdit && canRedo, title: isSample ? 'Sample is read-only: nothing to redo' : redoTitle, run: () => void stepHistory('redo') },
     }
   })
 
@@ -732,7 +741,13 @@
       fieldParameter,
       act: {
         refresh: () => void startRefresh(null),
-        transformData: () => (powerQuery = { initial: null }),
+        transformData: () => {
+          // Transform the table the user selected, not the first
+          // transformable one: adding DoubleAmount to the wrong table
+          // left the selected table's M partition without it.
+          const picked = doc?.tree.tables.find((t) => t.id === selected && enterData.isTransformableTable(t))
+          powerQuery = { initial: null, tableId: picked?.id ?? null }
+        },
         editParameters: () => (powerQuery = { initial: doc?.tree.expressions.find((e) => e.isParameter)?.id ?? null }),
         chooseBlobMap: () => void chooseBlobMap(),
         clearBlobMap: () => void clearBlobMap(),
@@ -1089,6 +1104,7 @@
       if (!(await saveDocument())) return
       if (!doc) return
       const scope = getStyleScope()
+      const pqScope = pqScopeOf(doc.summary)
       // Re-publishing your own slug updates it: the slug is taken by
       // this same document (same published path, or the same source
       // file name after a re-upload), not by someone else's dashboard.
@@ -1113,7 +1129,7 @@
       const published = await publishDashboard(slug, title, doc.summary.path, overwrite)
       pendingTitle = title
       publishedLink = { slug: published.slug, docId: doc.summary.docId, path: doc.summary.path }
-      migratePqSteps(scope, published.slug)
+      migratePqSteps(pqScope, `slug:${published.slug}`)
       migrateStyleScope(scope, published.slug)
       const url = `${location.origin}${published.url}`
       try {
@@ -1223,6 +1239,11 @@
       zoomMode = choice.mode
       zoomPercent = choice.percent
       effectiveZoom = choice.mode === 'custom' ? choice.percent : 100
+      // The Model view zoom is per document too: it was one global
+      // value, so a diagram fitted to ~50% in one document left the
+      // next document (a blank Untitled included) opening at 50%
+      // instead of the 100% default.
+      modelZoom = 100
       clearStyleHistory()
       styleHist = styleHistoryState()
       undoTimeline.clear()
@@ -1281,7 +1302,24 @@
     }
     saveError = ''
     savedAt = ''
-    if (!sameDoc) pendingTitle = null
+    if (!sameDoc) {
+      // A title renamed before publishing survives a reload: it is
+      // stored per document identity (the draft path once the draft
+      // materialised), not only in memory.
+      pendingTitle = null
+      if (isWeb && !publishedSlug) {
+        try {
+          const identity = identityOf(summary)
+          const slot = draftSlotForDocument(readDraftRegistry(), identity, summary.path)
+          pendingTitle = titleForDocument(parseTitleRegistry(localStorage.getItem(TITLE_KEY)), [
+            identity,
+            slot?.path ? documentIdentity({ publishedSlug: null, path: slot.path, docId: summary.docId, sessionToken: draftSessionToken }) : null,
+          ])
+        } catch {
+          // Storage blocked: the file name shows, as before.
+        }
+      }
+    }
     selectionBaseline.clear()
     selectionLatest.clear()
     selectionDirty = false
@@ -1403,6 +1441,8 @@
   /** A spreadsheet table was imported: select it and show the report. */
   async function spreadsheetImported(result: EnterDataOut) {
     getDataDialog = null
+    // A fresh import must not inherit a deleted table's steps.
+    if (doc) clearPqSteps(pqScopeOf(doc.summary), result.name)
     status = { message: `Imported '${result.name}': ${result.rows} rows, ${result.columns.length} columns`, isError: false }
     selected = result.tableId
     run = null
@@ -1705,8 +1745,11 @@
     // the new scope first, so the migration check below it could
     // never fire and every design reverted at the draft path.
     const scope = scopeOf(views.value.summary)
-    const previousScope = adoptStyleScope(scope)
-    if (previousScope !== null) migratePqSteps(previousScope, scope)
+    const previousPqScope = doc ? pqScopeOf(doc.summary) : null
+    adoptStyleScope(scope)
+    // Draft materialisation / Save as moved this same document: its
+    // steps follow its identity to the new path.
+    if (previousPqScope !== null) migratePqSteps(previousPqScope, pqScopeOf(views.value.summary))
     doc = views.value
     tmdl = null
     tmdlError = null
@@ -1790,6 +1833,7 @@
   let saveError = $state('')
   /** An auto-save debounce is counting down (title-bar state). */
   let autosavePending = $state(false)
+  const TITLE_KEY = 'powerbin.documentTitles'
   const DRAFT_DIR_KEY = 'powerbin.draftDir'
   const DRAFT_PATH_KEY = 'powerbin.draftPath'
   const DRAFT_REGISTRY_KEY = 'powerbin.drafts'
@@ -2087,6 +2131,19 @@
       }
     } else {
       pendingTitle = title
+      if (isWeb) {
+        try {
+          const identity = identityOf(doc.summary)
+          const slot = draftSlotForDocument(readDraftRegistry(), identity, doc.summary.path)
+          const registry = withDocumentTitle(parseTitleRegistry(localStorage.getItem(TITLE_KEY)), [
+            identity,
+            slot?.path ? documentIdentity({ publishedSlug: null, path: slot.path, docId: doc.summary.docId, sessionToken: draftSessionToken }) : null,
+          ], title)
+          localStorage.setItem(TITLE_KEY, JSON.stringify(registry))
+        } catch {
+          // Storage blocked: the title lasts for this session only.
+        }
+      }
       toast('info', `Title set to "${title}" — Publish will offer it as the dashboard title`)
       status = { message: `Title: ${title} (not published yet)`, isError: false }
     }
@@ -2119,12 +2176,14 @@
    */
   async function renameObject(objectId: number, name: string, newName: string): Promise<string | null> {
     if (!canEdit || !doc) return 'This document cannot be edited: it has no local model.'
+    const isTable = doc.tree.tables.some((t) => t.id === objectId)
     const result = await ops.modelObjectRename({ docId: doc.summary.docId, objectId, newName })
     if (!result.ok) return result.error
     const out = result.value
     const rewritten = out.rewrites.length + (out.mRewrites?.length ?? 0)
     status = { message: `Renamed '${name}' to '${out.newName}'${rewritten > 0 ? ` (${plural(rewritten, 'expression')} updated)` : ''}`, isError: false }
     if (out.warnings.length > 0) toast('warning', `Renamed '${name}'.${out.warnings.map((w) => ` Note: ${w}.`).join('')}`)
+    if (isTable) renamePqSteps(pqScopeOf(doc.summary), name, out.newName)
     await afterEdit()
     return null
   }
@@ -2161,6 +2220,8 @@
       ++detailsSeq
     }
     status = { message: check.kind === 'relationship' ? `Deleted the relationship ${check.name}` : `Deleted ${check.kind} '${check.name}'`, isError: false }
+    // A later table reusing this name must not inherit its steps.
+    if (check.kind === 'table' && doc) clearPqSteps(pqScopeOf(doc.summary), check.name)
     await afterEdit()
   }
 
@@ -2541,7 +2602,13 @@
     const result = tableId === null ? await ops.modelEnterData({ docId, name, ...content }) : await ops.modelEnterDataUpdate({ docId, tableId, ...content })
     if (!result.ok) return result.error
     if (docId !== doc?.summary.docId) return null
-    if (tableId !== null) clearPqSteps(scopeOf(doc.summary), result.value.name)
+    if (tableId !== null && !result.value.changed) {
+      status = { message: `No changes to '${result.value.name}'`, isError: false }
+      return null
+    }
+    // Edit data replaces the content outside Power Query, and a new
+    // table must not inherit a deleted namesake's steps.
+    clearPqSteps(pqScopeOf(doc.summary), result.value.name)
     status = { message: tableId === null ? `Create table '${result.value.name}'` : `Edit data of '${result.value.name}'`, isError: false }
     selected = result.value.tableId
     newObject = null
@@ -2569,7 +2636,7 @@
     // One undo step for the whole Close & Apply, labelled as what the
     // user did (the backend step alone reads "Change table 'X'").
     const label = `Power Query changes to '${result.value.name}'`
-    pqApplied.push({ scope: scopeOf(doc.summary), table: result.value.name, steps: [...steps] })
+    pqApplied.push({ scope: pqScopeOf(doc.summary), table: result.value.name, steps: [...steps] })
     pqUndone.length = 0
     status = {
       message:
@@ -2578,7 +2645,9 @@
       isError: false,
     }
     selected = result.value.tableId
-    await afterEdit('edit', label)
+    // Net-zero steps changed nothing in the backend: no undo step is
+    // recorded there, so the timeline must not invent one either.
+    await afterEdit(result.value.changed ? 'edit' : 'save', label)
     return null
   }
 
@@ -3306,6 +3375,13 @@
       if (next) void stepHistory(next)
       return
     }
+    // The shown history can lag the edit (its refresh raced or
+    // failed): a timeline doc step means there is something to undo,
+    // so re-read before refusing. Enter data's Load left Undo
+    // disabled this way while the backend could undo.
+    if (step?.kind === 'doc' && !(direction === 'undo' ? history?.canUndo : history?.canRedo)) {
+      await refreshHistory()
+    }
     const h = history
     if (!canEdit || !(direction === 'undo' ? h?.canUndo : h?.canRedo)) {
       stepping = false
@@ -3832,19 +3908,31 @@
     }
   }
 
-  /** The Data pane's in-place rename of a hierarchy or level (Enter or leaving the field). */
+  /** The Data pane's in-place rename (Enter or leaving the field):
+   *  a hierarchy or level through its hierarchy edit, a table, column
+   *  or measure through `model.object.rename` — the same undoable,
+   *  auto-saved edit as Table/Column tools → Name, so the new name is
+   *  in the PBIP/PBIX the auto-save writes and survives a reload. The
+   *  Data pane used to offer rename only for hierarchies: a table,
+   *  column or measure could not be renamed from the pane at all. */
   async function commitRename(name: string | null) {
     const id = renaming
     renaming = null
     if (id == null || name == null || !doc) return
-    const found = findHierarchy(doc.tree, id)
-    if (!found) return
     if (name.trim() === '') {
       fail('Enter a name.')
       return
     }
-    const change = found.level ? modeling.renameLevelChange(found.hierarchy, found.level.id, name) : modeling.renameHierarchyChange(found.hierarchy, name)
-    const error = await applyHierarchyChange(change)
+    const found = findHierarchy(doc.tree, id)
+    if (found) {
+      const change = found.level ? modeling.renameLevelChange(found.hierarchy, found.level.id, name) : modeling.renameHierarchyChange(found.hierarchy, name)
+      const error = await applyHierarchyChange(change)
+      if (error) fail(error)
+      return
+    }
+    const object = doc.tree.tables.flatMap((t) => [t, ...t.columns, ...t.measures]).find((o) => o.id === id)
+    if (!object || name.trim() === object.name) return
+    const error = await renameObject(id, object.name, name.trim())
     if (error) fail(error)
   }
 
@@ -4168,6 +4256,23 @@
     }
   })
 
+  // A renamed title follows the document when its draft materialises
+  // (session identity → draft path), so a reload finds it by path.
+  $effect(() => {
+    const summary = doc?.summary
+    const title = pendingTitle
+    if (!isWeb || publishedSlug || !summary || !title || !/[\\/]/.test(summary.path)) return
+    try {
+      const identity = identityOf(summary)
+      const registry = parseTitleRegistry(localStorage.getItem(TITLE_KEY))
+      if (registry[identity] !== title) {
+        localStorage.setItem(TITLE_KEY, JSON.stringify(withDocumentTitle(registry, [identity], title)))
+      }
+    } catch {
+      // Storage blocked: the title lasts for this session only.
+    }
+  })
+
   function onMeasures(values: MeasureValue[]) {
     measureValues = new Map(values.filter((m) => m.id != null && m.error == null).map((m) => [m.id as number, m.formatted ?? '']))
   }
@@ -4184,6 +4289,7 @@
       const s = statuses.find((x) => x.name === t.name)
       items.push(
         ...properties(t.id),
+        { label: 'Rename', enabled: canEdit && t.kind !== 'remote', title: t.kind === 'remote' ? 'A remote table cannot be renamed offline' : canEdit ? `Rename table '${t.name}'; DAX, M and report fields follow` : 'Needs a document with a local model', onclick: () => (renaming = t.id) },
         newMeasureItem(t),
         newColumnItem(t),
         ...modeling.dateTableMenu(t, canEdit, openDateTable),
@@ -4225,6 +4331,7 @@
       const explain = explainAction(m, target.table)
       items.push(
         ...properties(m.id),
+        { label: 'Rename', enabled: canEdit, title: canEdit ? `Rename measure '${m.name}'; DAX and report fields follow` : 'Needs a document with a local model', onclick: () => (renaming = m.id) },
         newMeasureItem(target.table),
         newColumnItem(target.table),
         ...deleteItem(m.id),
@@ -4246,6 +4353,7 @@
       const group = groupItem(table, c)
       items.push(
         ...properties(c.id),
+        { label: 'Rename', enabled: canEdit && c.kind !== 'rowNumber', title: c.kind === 'rowNumber' ? 'The row-number column cannot be renamed' : canEdit ? `Rename column '${c.name}'; DAX and report fields follow` : 'Needs a document with a local model', onclick: () => (renaming = c.id) },
         newMeasureItem(table),
         newColumnItem(table),
         ...(group ? [group] : []),
@@ -4727,8 +4835,8 @@
     // chart made inside the debounce survived only when the debounce
     // happened to fire before the reload.
     const flushBeacon = () => {
-      if (!isWeb || viewMode || isSample || !doc || publishedSlug) return
-      if (!autosavePending && !saving && !(history?.dirty ?? false) && !selectionDirty) return
+      if (!isWeb || viewMode || isSample || !doc) return
+      if (!autosavePending && !saving && !autosaveGate.busy && !(history?.dirty ?? false) && !selectionDirty) return
       clearAutosaveTimer()
       const identity = identityOf(doc.summary)
       const slot = draftSlotForDocument(readDraftRegistry(), identity, doc.summary.path)
@@ -4739,10 +4847,15 @@
         draftDir: slot?.dir ?? null,
       })
       if (!req) return
+      // A published dashboard in Edit mode flushes too (it used to be
+      // skipped entirely, so a rename inside the debounce was lost on
+      // reload): the beacon carries the slug and edit flag the ops
+      // endpoint keys the workspace and the save permission on.
       const body = JSON.stringify({
         requestId: `flush-${Date.now()}-${Math.random().toString(36).slice(2)}`,
         id: req.id,
         params: req.params,
+        ...(publishedSlug ? { slug: publishedSlug, edit: true } : {}),
       })
       navigator.sendBeacon?.('/api/ops', new Blob([body], { type: 'application/json' }))
     }
@@ -5344,8 +5457,9 @@
     <PowerQueryDialog
       tree={doc.tree}
       docId={doc.summary.docId}
-      scope={scopeOf(doc.summary)}
+      scope={pqScopeOf(doc.summary)}
       initial={powerQuery.initial}
+      initialTable={powerQuery.tableId ?? null}
       {canEdit}
       onapply={applyPowerQuery}
       onclose={() => (powerQuery = null)}
