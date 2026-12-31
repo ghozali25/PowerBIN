@@ -24,8 +24,8 @@
 //! - Parquet ([`ParquetExportOptions`]): Zstd (default), Snappy or no
 //!   compression. The Arrow schema (with the field metadata) is embedded as
 //!   usual, and the file's key-value metadata holds
-//!   `dashcraft.schemaVersion`, `dashcraft.table`, `dashcraft.tableDescription`,
-//!   `dashcraft.culture` and `dashcraft.columns` (a JSON array of
+//!   `powerbin.schemaVersion`, `powerbin.table`, `powerbin.tableDescription`,
+//!   `powerbin.culture` and `powerbin.columns` (a JSON array of
 //!   `{ name, dataType?, kind?, description?, formatString?, sourceColumn?, derived? }`).
 //!
 //! # Model documentation
@@ -69,32 +69,32 @@ pub use self::parquet_writer::{ParquetCompression, ParquetExportOptions, write_p
 /// Metadata keys written by [`annotate_batch`] (Arrow field and schema
 /// metadata) and [`write_parquet`] (Parquet key-value metadata).
 pub mod meta {
-    /// File: version of the DashCraft export metadata (`1`).
-    pub const SCHEMA_VERSION: &str = "dashcraft.schemaVersion";
+    /// File: version of the PowerBIN export metadata (`1`).
+    pub const SCHEMA_VERSION: &str = "powerbin.schemaVersion";
     /// Schema / file: model table name.
-    pub const TABLE: &str = "dashcraft.table";
+    pub const TABLE: &str = "powerbin.table";
     /// Schema / file: table description (TMDL `///`).
-    pub const TABLE_DESCRIPTION: &str = "dashcraft.tableDescription";
+    pub const TABLE_DESCRIPTION: &str = "powerbin.tableDescription";
     /// Schema / file: model culture used for formatting (`en-US`).
-    pub const CULTURE: &str = "dashcraft.culture";
+    pub const CULTURE: &str = "powerbin.culture";
     /// File: JSON array describing every column.
-    pub const COLUMNS: &str = "dashcraft.columns";
+    pub const COLUMNS: &str = "powerbin.columns";
     /// Field: model data type (`string`, `int64`, `decimal`, `dateTime`, …).
-    pub const DATA_TYPE: &str = "dashcraft.dataType";
+    pub const DATA_TYPE: &str = "powerbin.dataType";
     /// Field: `data`, `calculated` or `calculatedTableColumn`.
-    pub const KIND: &str = "dashcraft.kind";
+    pub const KIND: &str = "powerbin.kind";
     /// Field: column description (TMDL `///`).
-    pub const DESCRIPTION: &str = "dashcraft.description";
+    pub const DESCRIPTION: &str = "powerbin.description";
     /// Field: model format string.
-    pub const FORMAT_STRING: &str = "dashcraft.formatString";
+    pub const FORMAT_STRING: &str = "powerbin.formatString";
     /// Field: source column of a data column.
-    pub const SOURCE_COLUMN: &str = "dashcraft.sourceColumn";
+    pub const SOURCE_COLUMN: &str = "powerbin.sourceColumn";
     /// Field: `true` for a session derived column (not part of the model
     /// files; see [`crate::derived`]).
-    pub const DERIVED: &str = "dashcraft.derived";
+    pub const DERIVED: &str = "powerbin.derived";
 }
 
-/// Version of the export metadata (`dashcraft.schemaVersion`).
+/// Version of the export metadata (`powerbin.schemaVersion`).
 pub const EXPORT_METADATA_VERSION: u32 = 1;
 
 /// Error of an export.

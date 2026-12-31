@@ -12,7 +12,7 @@ use serde_json::{Map, Value as Json};
 
 use super::{EXPORT_METADATA_VERSION, ExportError, ExportSummary, meta};
 
-/// Field metadata keys copied into `dashcraft.columns`, with their JSON names.
+/// Field metadata keys copied into `powerbin.columns`, with their JSON names.
 const COLUMN_KEYS: [(&str, &str); 6] = [
     (meta::DATA_TYPE, "dataType"),
     (meta::KIND, "kind"),
@@ -47,10 +47,12 @@ pub struct ParquetExportOptions {
 /// stay `Decimal128(19, 4)`, date/times are `TIMESTAMP(MICROS)` without a
 /// time zone). The Arrow schema, with the field metadata of
 /// [`annotate_batch`](super::annotate_batch), is embedded as usual; the
-/// file's key-value metadata adds `dashcraft.schemaVersion`, the schema's
-/// `dashcraft.table`, `dashcraft.tableDescription` and `dashcraft.culture`, and
-/// `dashcraft.columns`: a JSON array of `{ name, dataType?, kind?,
+/// file's key-value metadata adds `powerbin.schemaVersion`, the schema's
+/// `powerbin.table`, `powerbin.tableDescription` and `powerbin.culture`, and
+/// `powerbin.columns`: a JSON array of `{ name, dataType?, kind?,
 /// description?, formatString?, sourceColumn? }` in column order.
+/// The same entries are repeated under the legacy `dashcraft.*` keys
+/// for readers of exports written before the PowerBIN rename.
 ///
 /// # Errors
 /// [`ExportError::Parquet`] (including write failures).
@@ -106,5 +108,19 @@ fn key_value_metadata(batch: &RecordBatch) -> Vec<KeyValue> {
         meta::COLUMNS.to_owned(),
         Json::Array(columns).to_string(),
     ));
+    // Legacy aliases: exports written before the PowerBIN rename used
+    // `dashcraft.*` keys, and readers of those files look for them.
+    let legacy: Vec<KeyValue> = kv
+        .iter()
+        .filter_map(|entry| {
+            entry.key.strip_prefix("powerbin.").map(|rest| {
+                KeyValue::new(
+                    format!("dashcraft.{rest}"),
+                    entry.value.clone().unwrap_or_default(),
+                )
+            })
+        })
+        .collect();
+    kv.extend(legacy);
     kv
 }
