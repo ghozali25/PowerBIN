@@ -20,7 +20,7 @@
   } from '../../lib/diagram'
   import { CARDINALITY, CROSS_FILTER, daxColumnRef, nameTooltip, type SelectedId } from '../../lib/model'
   import { zoomPanAt } from '../../lib/dashboard'
-  import type { RelationshipDraft } from '../../lib/modeling'
+  import { relationshipFilterDirection, type RelationshipDraft } from '../../lib/modeling'
   import type { DiagramOperation, ModelDiagramOut } from '../../lib/ops'
   import type { MenuItem } from '../../lib/shell'
 
@@ -228,7 +228,7 @@
   }
 
   function lineTitle(r: RelationshipDto): string {
-    const dir = r.crossFilter === 'both' ? `${r.fromTable} and ${r.toTable} filter each other` : `${r.toTable} filters ${r.fromTable}`
+    const dir = relationshipFilterDirection(r)
     return `${daxColumnRef(r.fromTable, r.fromColumn)} ${CARDINALITY[r.cardinality].short} ${daxColumnRef(r.toTable, r.toColumn)}\n${CARDINALITY[r.cardinality].long} · ${CROSS_FILTER[r.crossFilter]} (${dir})${r.active ? '' : '\nInactive'}`
   }
 
@@ -551,7 +551,7 @@
                 tabindex="0"
                 aria-label={lineTitle(l.r)}
                 onclick={() => onselect(l.r.id)}
-                onkeydown={(ev) => (ev.key === 'Enter' || ev.key === ' ') && onselect(l.r.id)}
+                onkeydown={(ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); onselect(l.r.id) } }}
               >
                 <title>{lineTitle(l.r)}</title>
               </path>
@@ -593,7 +593,7 @@
             >
               <Icon name={c.table.kind === 'calculatedTable' ? 'calcTable' : c.table.kind === 'remote' ? 'remote' : 'table'} size={16} />
               <span class="name">{c.table.name}</span>
-              {#if c.table.hidden}<Icon name="hidden" size={14} title="Hidden" />{:else}<Icon name="eye" size={14} />{/if}
+              {#if c.table.hidden}<Icon name="hidden" size={14} title="Hidden" />{/if}
             </button>
             {#if !c.collapsed}
               <ul class="fields">
@@ -620,7 +620,7 @@
                 {/each}
               </ul>
             {/if}
-            <button class="collapse" onclick={() => (collapsed[c.table.id] = !c.collapsed)}>
+            <button class="collapse" aria-expanded={!c.collapsed} aria-label={`${c.collapsed ? 'Expand' : 'Collapse'} ${c.table.name}`} onclick={() => (collapsed[c.table.id] = !c.collapsed)}>
               {c.collapsed ? 'Expand' : 'Collapse'}
               <Icon name={c.collapsed ? 'chevronDown' : 'chevronUp'} size={10} />
             </button>

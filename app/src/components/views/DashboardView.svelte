@@ -3,7 +3,7 @@
   import { parseCsv } from '../../lib/animated'
   import { DEFAULT_RELATIVE_DURATION, clampThumb, draftThumbValue, effectiveIsDate, normalizeRangeText, parseDate, periodFor, rangeBoxText, rangeEnds, rangeText, relativePeriods, shouldAdoptHydratedDraft, shouldAdoptRelativeDraft, slicerKind, step as rangeStep, thumbPercent } from '../../lib/slicerRange'
   import type { RangeOut } from '../../lib/ops.gen'
-  import { dashboardBoardScale, isDropdownMode, mergeSlicerStates, slicerAllChecked, slicerCheckedValues, slicerDropdownSummary, slicerControlScale, slicerFitScale, slicerOptionChecked, slicerOptionLabel, slicerOptionsFromRows, slicerSelectedCount, slicerStateKey, slicerStatesFromSelections, slicerWireValue, svgOnlyForVisual, toggleMultiValue, type SlicerSelectionState } from '../../lib/dashboard'
+  import { crossFilterFromSelections, crossFilterIndices, crossWantedAfterClick, dashboardBoardScale, isDropdownMode, pointClickVerdict, mergeSlicerStates, slicerAllChecked, slicerCheckedValues, slicerDropdownSummary, slicerControlScale, slicerFitScale, slicerOptionChecked, slicerOptionLabel, slicerOptionsFromRows, slicerSelectedCount, slicerStateKey, slicerStatesFromSelections, slicerWireValue, svgOnlyForVisual, toggleMultiValue, type CrossFilterState, type SlicerSelectionState } from '../../lib/dashboard'
   import { visualFieldsKey } from '../../lib/canvasEdit'
   import * as backend from '../../lib/backend'
   import type { PageDto, ReportDto, VisualDto } from '../../lib/bindings'
@@ -212,10 +212,17 @@
   /** Serializes engine mutations: two slicers / a cross-filter clicked in
    *  quick succession used to race and clear each other's busy state. */
   let mutationChain: Promise<unknown> = Promise.resolve()
+  /** Engine mutations queued or in flight. While one runs, every
+   * non-slicer card still shows the previous filter context; with
+   * no board-level sign, stale KPI/donut values read as current
+   * until the generation refetch lands visual by visual. */
+  let mutating = $state(0)
+  const boardUpdating = $derived(mutating > 0 || busySlicer !== null)
   function enqueue<T>(run: () => Promise<T>): Promise<T> {
+    mutating += 1
     const next = mutationChain.then(run, run)
     mutationChain = next.catch(() => undefined)
-    return next
+    return next.finally(() => { mutating -= 1 })
   }
 
   $effect(() => {
@@ -239,7 +246,14 @@
         const ordered = ['pieChart', 'donutChart', 'funnel'].includes(v.visualType)
           ? rows.slice().sort((a, b) => (Number(b[1]) || 0) - (Number(a[1]) || 0))
           : rows
-        pointOptions = { ...pointOptions, [v.name]: slicerOptionsFromRows(ordered) }
+        const options = slicerOptionsFromRows(ordered)
+        pointOptions = { ...pointOptions, [v.name]: options }
+        // A cross-filter that predates this mount (editor, other page)
+        // highlights its datum again once the labels are known.
+        if (engineCross?.visual === v.name && !(selected[v.name]?.length)) {
+          const idx = crossFilterIndices(engineCross.values, options)
+          if (idx.length) selected = { [v.name]: idx }
+        }
       })
     }
     for (const v of visuals.filter(isSlicer)) {
@@ -256,6 +270,11 @@
         } else optionsError = { ...optionsError, [v.name]: r.error }
       })
     }
+    // Our own click/slicer mutation already returned the selections
+    // and bumped the generation: re-rendering the whole page here
+    // just to hydrate them queued a second full render behind every
+    // cross-filter (view felt stuck, propagation waited on it).
+    if (gen === ownGeneration) { hydrating = false; return }
     void backend.renderPage(reportId, pageId).then((r) => {
       if (mine !== hydrateSeq) return
       hydrating = false
@@ -273,6 +292,16 @@
       for (const name of merged.confirmed) locallyChanged.delete(name)
       slicerValue = Object.fromEntries(Object.entries(merged.state).map(([n, st]) => [n, st.values]))
       slicerInverted = Object.fromEntries(Object.entries(merged.state).map(([n, st]) => [n, st.inverted]))
+      // Adopt the engine cross-filter (set in the editor, or before a
+      // page switch): Clear shows and the datum highlights instead of
+      // the page staying filtered with no way to clear it here.
+      engineCross = crossFilterFromSelections(r.value.selections)
+      if (engineCross) {
+        const idx = crossFilterIndices(engineCross.values, pointOptions[engineCross.visual] ?? [])
+        if (idx.length) selected = { [engineCross.visual]: idx }
+      } else if (!Object.values(selected).some((idx) => idx.length)) {
+        selected = {}
+      }
       const nextApplied: Record<string, boolean> = {}
       const nextRangeInfo: Record<string, RangeOut> = { ...rangeInfo }
       const nextRelativeKnown: Record<string, boolean> = { ...relativeKnown }
@@ -326,8 +355,16 @@
 
   async function runSlicer(
     v: VisualDto,
-    run: () => Promise<{ ok: boolean; error?: string; value?: { interactions?: Array<{ visual: string; pending?: boolean }> } }>,
+    run: (reportId: number, pageId: number) => Promise<{ ok: boolean; error?: string; value?: { interactions?: Array<{ visual: string; pending?: boolean }>; selections?: Array<{ kind: string; visual: string; values?: string[] }> } }>,
   ): Promise<boolean> {
+    // Capture the page this mutation belongs to: the queued closure
+    // used to read the page prop at execution time, so a page switch
+    // while it waited sent the slicer change to the new page, and its
+    // error/rollback landed there too.
+    const key = pageKeyOf()
+    const reportId = report.id
+    const pageId = page.id
+    const stale = () => pageKeyOf() !== key
     // In-flight visual-data fetches carry the old filter context; left
     // running, one slow visual query blocks the serial ops queue and
     // this mutation (and every chart refetch) waits behind it, so the
@@ -337,7 +374,8 @@
     busySlicer = v.name
     slicerError = null
     try {
-      const r = await enqueue(run)
+      const r = await enqueue(() => run(reportId, pageId))
+      if (stale()) return true
       if (!r.ok) {
         slicerError = r.error ?? 'The filter could not be applied.'
         return false
@@ -349,16 +387,19 @@
       // applied value. Apply this slicer's pending selection at once;
       // the editor canvas keeps Power BI's Apply-button behaviour.
       if (r.value?.interactions?.some((i) => i.visual === v.name && i.pending)) {
-        const applied = await enqueue(() => backend.applySlicers(report.id, page.id, v.name))
+        const applied = await enqueue(() => backend.applySlicers(reportId, pageId, v.name))
+        if (stale()) return true
         if (!applied.ok) {
           slicerError = applied.error ?? 'The filter could not be applied.'
           return false
         }
+        if (applied.value?.selections) engineCross = crossFilterFromSelections(applied.value.selections)
       }
+      if (r.value?.selections) engineCross = crossFilterFromSelections(r.value.selections)
       // Keep the draft dirty until a hydrate confirms the same bounds:
       // clearing it here let the post-apply hydrate (old/empty selection)
       // overwrite the date the reader just picked.
-      oninteract?.()
+      interact()
       return true
     } finally {
       if (busySlicer === v.name) busySlicer = null
@@ -390,10 +431,10 @@
     const next = toggleMultiValue(before, opt, checked)
     slicerValue = { ...slicerValue, [v.name]: next }
     slicerInverted = { ...slicerInverted, [v.name]: false }
-    const ok = await runSlicer(v, () =>
+    const ok = await runSlicer(v, (rid, pid) =>
       !next.length
-        ? backend.clearSelections(report.id, page.id, v.name)
-        : backend.setSlicer(report.id, page.id, v.name, next.map(slicerWireValue)),
+        ? backend.clearSelections(rid, pid, v.name)
+        : backend.setSlicer(rid, pid, v.name, next.map(slicerWireValue)),
     )
     if (!ok) {
       slicerValue = { ...slicerValue, [v.name]: beforeValues }
@@ -405,7 +446,7 @@
     const beforeInverted = !!slicerInverted[v.name]
     slicerValue = { ...slicerValue, [v.name]: [] }
     slicerInverted = { ...slicerInverted, [v.name]: false }
-    const ok = await runSlicer(v, () => backend.clearSelections(report.id, page.id, v.name))
+    const ok = await runSlicer(v, (rid, pid) => backend.clearSelections(rid, pid, v.name))
     if (!ok) {
       slicerValue = { ...slicerValue, [v.name]: before }
       slicerInverted = { ...slicerInverted, [v.name]: beforeInverted }
@@ -421,10 +462,10 @@
     const all = slicerAllChecked(slicerChoices(v), slicerStateOf(v.name))
     slicerValue = { ...slicerValue, [v.name]: [] }
     slicerInverted = { ...slicerInverted, [v.name]: !all }
-    const ok = await runSlicer(v, () =>
+    const ok = await runSlicer(v, (rid, pid) =>
       all
-        ? backend.clearSelections(report.id, page.id, v.name)
-        : backend.setSlicer(report.id, page.id, v.name, [], true),
+        ? backend.clearSelections(rid, pid, v.name)
+        : backend.setSlicer(rid, pid, v.name, [], true),
     )
     if (!ok) {
       slicerValue = { ...slicerValue, [v.name]: beforeValues }
@@ -471,11 +512,11 @@
       slicerError = 'The range start is after its end.'
       return
     }
-    if (await runSlicer(v, () => backend.setRange(report.id, page.id, v.name, low, high)))
+    if (await runSlicer(v, (rid, pid) => backend.setRange(rid, pid, v.name, low, high)))
       appliedSlicer = { ...appliedSlicer, [v.name]: low !== null || high !== null }
   }
   async function clearRange(v: VisualDto) {
-    if (await runSlicer(v, () => backend.setRange(report.id, page.id, v.name, null, null))) {
+    if (await runSlicer(v, (rid, pid) => backend.setRange(rid, pid, v.name, null, null))) {
       rangeDraft = { ...rangeDraft, [v.name]: { low: '', high: '' } }
       dirtyDraft = { ...dirtyDraft, [v.name]: false }
       appliedSlicer = { ...appliedSlicer, [v.name]: false }
@@ -486,8 +527,8 @@
   async function applyRelative(v: VisualDto) {
     const d = relOf(v)
     const period = periodFor(d.anchor, d.time, d.period as never)
-    if (await runSlicer(v, () =>
-      backend.setRelativeDate(report.id, page.id, v.name, {
+    if (await runSlicer(v, (rid, pid) =>
+      backend.setRelativeDate(rid, pid, v.name, {
         anchor: d.anchor,
         duration: Math.max(1, Math.round(d.duration) || 1),
         period,
@@ -496,7 +537,7 @@
     )) appliedSlicer = { ...appliedSlicer, [v.name]: true }
   }
   async function clearRelative(v: VisualDto) {
-    if (await runSlicer(v, () => backend.setRelativeDate(report.id, page.id, v.name, null))) {
+    if (await runSlicer(v, (rid, pid) => backend.setRelativeDate(rid, pid, v.name, null))) {
       // Back to the unset default and clean, so the next hydrate (the
       // saved props, inactive) can adopt instead of the cleared
       // setting sticking on screen.
@@ -512,7 +553,27 @@
   // Ctrl/shift-click toggles points in/out of a multi-select; a plain
   // click replaces the selection (re-clicking the only point clears it).
   let selected = $state<Record<string, number[]>>({})
-  const hasCross = $derived(Object.values(selected).some((idx) => idx.length > 0))
+  /** The engine's cross-filter on this page, from hydrate/click
+   * results. It survives view/editor/page switches while the local
+   * highlight resets, so Clear must key on it too: a leaked
+   * cross-filter with no Clear button filtered the page invisibly,
+   * and a legend cross-filter (no local index) never showed Clear. */
+  let engineCross = $state<CrossFilterState | null>(null)
+  const hasCross = $derived(engineCross !== null || Object.values(selected).some((idx) => idx.length > 0))
+  /** Identity of the page an async interaction started on. A click
+   * still in flight when the reader switches page must not land on
+   * the new page: its error, highlight restore and clearSelections
+   * (read from the then-current page prop) leaked onto Product
+   * Detail after a Camping click on Executive Summary. */
+  const pageKeyOf = () => slicerStateKey(docId, report.id, page.id)
+  /** Generation bump our own interaction is about to cause: the
+   * hydrate for it would re-render the whole page just to read
+   * selections the mutation result already returned. */
+  let ownGeneration = -1
+  function interact() {
+    ownGeneration = generation + 1
+    oninteract?.()
+  }
   // A different page/report starts without a cross-filter: the old page's
   // indices dimmed unrelated bars and left a stale "Clear cross-filter".
   let crossPageKey = ''
@@ -525,6 +586,7 @@
     if (key !== crossPageKey) {
       crossPageKey = key
       selected = {}
+      engineCross = null
       slicerValue = seedSlicerValues()
       slicerInverted = Object.fromEntries(
         Object.entries(seedSlicerStates()).map(([n, st]) => [n, st.inverted]),
@@ -550,64 +612,112 @@
   })
   async function pointClick(v: VisualDto, index: number, mods = { ctrl: false, shift: false }, label?: string) {
     backend.cancelVisualDataFetches()
+    const key = pageKeyOf()
+    const reportId = report.id
+    const pageId = page.id
+    const stale = () => pageKeyOf() !== key
     const before = selected
+    const beforeCross = engineCross
+    const clickedLabel = label ?? pointOptions[v.name]?.[index]
+    const additive = mods.ctrl || mods.shift
+    // Judge the click against the engine's cross-filter, not only the
+    // local highlight: after a view/editor/page switch the engine
+    // selection survives with no local index, and re-clicking that
+    // datum toggles it off instead of failing to apply.
+    const wantCross = crossWantedAfterClick(beforeCross, v.name, clickedLabel, additive)
     const mine = before[v.name] ?? []
-    if (mods.ctrl || mods.shift) {
+    if (additive) {
       const next = mine.includes(index) ? mine.filter((i) => i !== index) : [...mine, index]
       selected = { ...before, [v.name]: next }
-    } else if (mine.length === 1 && mine[0] === index && Object.values(before).every((idx) => idx.length <= 1)) {
+    } else if (!wantCross) {
       selected = {}
     } else {
       selected = { [v.name]: [index] }
     }
-    // No renderPage prefetch: the hit id is deterministic, so the click
-    // reaches the engine at once (the prefetch delayed every cross-filter
-    // by a full page render, generation after generation).
-    const wantCross = (selected[v.name]?.length ?? 0) > 0
     // One canonical hit id (series 0, category index). Trying the
-    // transposed id selected category 0 and cleared a switch.
+    // transposed id selected category 0 and cleared a switch. No
+    // renderPage prefetch: the hit id is deterministic, so the click
+    // reaches the engine at once.
     const hitId = `${v.name}|dataPoint|0|${index}`
-    const r = await enqueue(() => backend.canvasClick(report.id, page.id, hitId, mods))
-    if (r.ok) {
-      const sel = (r.value.page?.selections ?? []).find((s) => s.kind !== 'slicer' && s.visual === v.name)
-      const clickedLabel = label ?? pointOptions[v.name]?.[index]
-      const mismatch = wantCross && clickedLabel && sel?.values?.length && !sel.values.includes(clickedLabel)
-      if (!!sel !== wantCross || mismatch) {
-        await enqueue(() => backend.clearSelections(report.id, page.id, v.name))
-        slicerError = 'The cross-filter could not be applied to that data point.'
-        selected = before
-        oninteract?.()
-        return
-      }
-      oninteract?.()
+    const r = await enqueue(() => backend.canvasClick(reportId, pageId, hitId, mods))
+    // Page switched while the click was in flight: its result belongs
+    // to the old page. Landing it here showed the old page's error on
+    // the new page and restored its highlight over unrelated bars.
+    if (stale()) return
+    if (!r.ok) {
+      slicerError = r.error
+      selected = before
       return
     }
-    slicerError = r.error
-    selected = before
+    const sel = crossFilterFromSelections(r.value.page?.selections ?? [])
+    const verdict = pointClickVerdict({
+      pageReturned: r.value.page != null, wantCross, sel, visual: v.name, label: clickedLabel,
+    })
+    if (verdict === 'mismatch') {
+      await enqueue(() => backend.clearSelections(reportId, pageId, v.name))
+      if (stale()) return
+      slicerError = 'The cross-filter could not be applied to that data point.'
+      selected = before
+      engineCross = beforeCross
+      interact()
+      return
+    }
+    // 'unchanged' (no page returned) means the engine already held
+    // exactly this selection: keep the highlight, no error.
+    engineCross = verdict === 'unchanged'
+      ? (wantCross ? { visual: v.name, values: clickedLabel ? [clickedLabel] : (beforeCross?.values ?? []) } : null)
+      : sel
+    if (!wantCross) selected = {}
+    slicerError = null
+    interact()
   }
   async function legendClick(v: VisualDto, series: number, mods = { ctrl: false, shift: false }, label?: string) {
     backend.cancelVisualDataFetches()
+    const key = pageKeyOf()
+    const reportId = report.id
+    const pageId = page.id
+    const stale = () => pageKeyOf() !== key
     const before = selected
-    const r = await enqueue(() => backend.canvasClick(report.id, page.id, `${v.name}|legend|${series}`, mods))
+    const beforeCross = engineCross
+    const additive = mods.ctrl || mods.shift
+    const wantCross = crossWantedAfterClick(beforeCross, v.name, label, additive)
+    const r = await enqueue(() => backend.canvasClick(reportId, pageId, `${v.name}|legend|${series}`, mods))
+    if (stale()) return
     if (!r.ok) { slicerError = r.error; return }
-    const sel = (r.value.page?.selections ?? []).find((x) => x.kind !== 'slicer' && x.visual === v.name)
-    if (label && sel?.values?.length && !sel.values.includes(label) && !(mods.ctrl || mods.shift)) {
-      await enqueue(() => backend.clearSelections(report.id, page.id, v.name))
+    const sel = crossFilterFromSelections(r.value.page?.selections ?? [])
+    const verdict = pointClickVerdict({
+      pageReturned: r.value.page != null, wantCross, sel, visual: v.name, label,
+    })
+    if (verdict === 'mismatch' && !additive) {
+      await enqueue(() => backend.clearSelections(reportId, pageId, v.name))
+      if (stale()) return
       slicerError = 'The cross-filter could not be applied to that legend value.'
       selected = before
-      oninteract?.()
+      engineCross = beforeCross
+      interact()
       return
     }
-    // Legend-value selection has no category index to isolate locally.
-    selected = sel ? {} : before
-    oninteract?.()
+    // Legend-value selection has no category index to isolate locally;
+    // engineCross carries it, so Clear cross-filter still shows.
+    selected = {}
+    engineCross = verdict === 'unchanged'
+      ? (wantCross ? { visual: v.name, values: label ? [label] : (beforeCross?.values ?? []) } : null)
+      : sel
+    slicerError = null
+    interact()
   }
   async function clearCross() {
     backend.cancelVisualDataFetches()
-    const r = await enqueue(() => backend.clearSelections(report.id, page.id, null))
+    const key = pageKeyOf()
+    const reportId = report.id
+    const pageId = page.id
+    const r = await enqueue(() => backend.clearSelections(reportId, pageId, null))
+    if (pageKeyOf() !== key) return
     if (!r.ok) { slicerError = r.error; return }
     selected = {}
-    oninteract?.()
+    engineCross = null
+    slicerError = null
+    interact()
   }
   // Hover (tooltip/crosshair/dim) works on every chart via
   // AnimatedVisual; these types also cross-filter on datum click.
@@ -625,7 +735,7 @@
   onkeydown={(e) => { if (e.key === 'Escape') { if (openDropdown) openDropdown = null; else if (hasCross) void clearCross() } }}
 />
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -- empty-area click clears the cross-filter; Esc and the Clear button are the keyboard paths -->
-<div class="dashboard" onclick={(e) => { if (hasCross && (e.target as HTMLElement).closest('.board') && !(e.target as HTMLElement).closest('.card')) void clearCross() }} bind:this={dashboardEl} bind:clientWidth={surfaceW} bind:clientHeight={surfaceH} aria-busy={hydrating || busySlicer !== null}>
+<div class="dashboard" onclick={(e) => { if (hasCross && (e.target as HTMLElement).closest('.board') && !(e.target as HTMLElement).closest('.card')) void clearCross() }} bind:this={dashboardEl} bind:clientWidth={surfaceW} bind:clientHeight={surfaceH} aria-busy={hydrating || boardUpdating}>
   <header bind:clientHeight={headerH}>
     <h1>{title}</h1>
     <span class="page-name">{page.displayName}</span>
@@ -634,12 +744,13 @@
         Clear cross-filter ✕
       </button>
     {/if}
-    <span class="page-name loading-slot" role="status" aria-hidden={!boardLoading}>{boardLoading ? 'Loading…' : ''}</span>
+    <span class="page-name loading-slot" role="status" aria-hidden={!boardLoading && !boardUpdating}>{boardLoading ? 'Loading…' : boardUpdating ? 'Updating…' : ''}</span>
     {#if slicerError}<span class="slicer-error" role="alert">{slicerError}</span>{/if}
   </header>
   <div
     class="board"
     class:stacked
+    class:board-updating={boardUpdating}
     style={stacked ? `--slicer-scale:${slicerScale};--board-scale:1` : `width:${page.width * scale}px;height:${page.height * scale}px;--slicer-scale:${slicerScale};--board-scale:${scale}`}
   >
     {#each displayVisuals as v, i (v.id)}
@@ -956,7 +1067,13 @@
   .card.stacked-card .slicer-options { max-height: 180px; flex: none; }
   @media (prefers-reduced-motion: reduce) { .card { animation: none; } }
   .card h2 { margin: 0 0 calc(6px * var(--board-scale, 1)); font-size: 13px; font-weight: 600; color: #173a5e; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .card-body { position: relative; flex: 1; min-height: 0; }
+  .card-body { position: relative; flex: 1; min-height: 0; transition: opacity 0.2s ease; }
+  /* Mutation in flight: non-slicer cards show the previous filter
+     context until the generation refetch lands. Dim them (the
+     slicer being used stays full strength) and the header carries
+     Updating…; each card then shows its own Updating badge while
+     its refetch is queued. */
+  .board.board-updating .card:not(.slicer-card) .card-body { opacity: 0.55; }
   .slicer { display: flex; flex-direction: column; gap: calc(2px * var(--slicer-scale, 1)); flex: 1; min-height: 0; min-width: 0; font-size: calc(11px * var(--slicer-scale, 1)); font-weight: 600; letter-spacing: .02em; color: var(--muted-foreground); }
   /* Chips wrap fully inside the (grown) card; only a genuinely long
      value list scrolls, capped at two chip rows so the grown card
