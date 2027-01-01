@@ -670,6 +670,7 @@ impl Command for ConvertPbip {
         // stored in the copy as static tables, or the conversion is
         // refused before anything is written. The open document keeps
         // its source and queries either way.
+        entry.session().ensure_loaded_for_pbip().await?;
         let (opened, _materialized) = entry.session().edited_opened_for_pbip()?;
         let dir = out_dir;
         let (files, bytes) = tokio::task::spawn_blocking(move || {
