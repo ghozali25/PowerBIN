@@ -60,7 +60,7 @@ test('editor click path wires the toggle before the gate', () => {
   // search check and the overlay close run on the raw hit first.
   assert.ok(canvas.indexOf('void openSearch(search)') < canvas.indexOf('const toggleHit'))
   assert.ok(canvas.indexOf('inOverlay(event)') < canvas.indexOf('const toggleHit'))
-  assert.ok(canvas.includes('dropdownCardToggleHit(rendered.visuals, rendered.interactions, point.x, point.y)'))
+  assert.ok(canvas.includes('slicerCardHitAt(rendered.visuals, rendered.interactions, rendered.hitRegions, point.x, point.y)'))
   // Keyboard Enter/Space on a dropdown slicer toggles too.
   assert.ok(canvas.includes("dropdownToggleHit(\n        { id: '', visual: v.name, kind: 'visual' },"))
 })

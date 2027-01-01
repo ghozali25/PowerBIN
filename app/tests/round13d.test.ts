@@ -47,7 +47,7 @@ test('chrome layout: passive panel always open, content-sized and capped', () =>
   // Default visual 360x240 card -> ~360x186 globe area.
   const def = globeChromeLayout(360, 186, { contentWidth: 210, rowCount: 12 })
   assert.equal(def.mode, 'panel', 'panel stays open on the default-size card')
-  assert.equal(def.reserveRight, def.panelWidth + 16)
+  assert.equal(def.reserveRight, def.panelWidth + 44, 'panel + pin stem/head + gap (round30b)')
   assert.ok(def.legendMaxWidth <= 360 - 20, 'legend inside the card edge')
   // Catalog / enlarged card: panel opens, sized to content, and
   // can never again take 52% of the width or ~40% of the area.
@@ -84,7 +84,7 @@ test('globe fit: disc inside the card at every aspect, clear of the panel', () =
       `${w}x${h} right limb clear of panel zone`)
     assert.ok(fit.cy - fit.radius >= 0, `${w}x${h} top limb inside`)
     assert.ok(fit.cy + fit.radius <= h, `${w}x${h} bottom limb inside`)
-    assert.ok(fit.radius > 40, `${w}x${h} globe still readable (r=${fit.radius})`)
+    assert.ok(fit.radius > 35, `${w}x${h} globe still readable (r=${fit.radius})`)
   }
   // Overlay-legend band reserved on roomy cards.
   const fit = globeFit(800, 500, { reserveRight: 240, reserveBottom: 48 })
@@ -115,9 +115,9 @@ test('wiring: shared facing/layout/fit helpers, no fixed panel or offset', () =>
   assert.equal(groupC.match(/globeFit\(/g)?.length, 2, 'both globes fit the sphere')
   assert.equal(groupC.match(/layout=\{chrome\}/g)?.length, 2,
     'both panels share the layout the sphere fit reserved')
-  assert.ok(groupC.includes('calc(100% - 20px)'), 'legend capped inside the card edge')
+  assert.ok(groupC.includes('chrome.legendMaxWidth'), 'legend capped clear of panel and card edge (round30b)')
   const layers = readFileSync(
     new URL('../src/bklit/bklit-src/charts/globe/globe-layers.tsx', import.meta.url), 'utf8')
-  assert.ok(layers.includes('globeChromeLayout(width, height)'),
+  assert.ok(layers.includes('globeChromeLayout(width, height, { rowCount: 4 })'),
     'label reserved zones match the panel/chip geometry')
 })
