@@ -7,6 +7,18 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 
 ## 2027-01-01
 
+### Round 29 CI fix: blob-map queries preserved, unloaded PBIX save-as loads first
+- **What**: `materialize.rs` takes the session's blob-map state —
+  `AzureStorage.Blobs` is external only with no blob map configured;
+  `Session::ensure_loaded_for_pbip` refreshes embedded/cache rows
+  before Save As / `convert.pbip` materialises them.
+- **Why**: PR #62 CI — e2e column/relationship tests save-as after
+  undo and expect byte-identical TMDL (materialising the Acme Azure
+  queries broke it), and the app save/close test panicked on Save as
+  from an unrefreshed PBIX (refused as unloaded).
+- **Numbers**: e2e 3/3 named tests, save suite 30/30, app check
+  925/925.
+
 ### Round 29: a11y/map, matrix Total, PBIP save, slicer dropdown
 - **What**: slices `64dc60f` (Fidelity stale background/a11y cleared,
   choropleth + fidelity map label declutter), `8a00fd1` (Animated
