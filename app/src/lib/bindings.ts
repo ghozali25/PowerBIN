@@ -325,6 +325,13 @@ export type DocumentSummary = {
 	cache: CacheInfoDto | null,
 	/**  What the UI loads right after opening, as Power BI Desktop does. */
 	onOpen: OpenLoad,
+	/**
+	 *  Regular tables whose source query cannot run here (a
+	 *  `File.Contents` partition of an old PBIP, say): their rows only
+	 *  exist via embedded data or the local cache, and the UI names
+	 *  them instead of showing a silent 0 rows.
+	 */
+	unrunnableTables: UnrunnableTableDto[],
 };
 
 /**  Everything the panes need about an open document (`document_views`). */
@@ -879,6 +886,13 @@ export type TmdlSourceDto =
 export type TmdlViewDto = {
 	source: TmdlSourceDto,
 	files: TmdlFileDto[],
+};
+
+/**  One table of [`DocumentSummary::unrunnable_tables`]. */
+export type UnrunnableTableDto = {
+	name: string,
+	/**  Why the query cannot run here (the first blocking diagnostic). */
+	reason: string,
 };
 
 /**

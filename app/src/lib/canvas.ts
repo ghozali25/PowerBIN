@@ -240,20 +240,46 @@ export interface VisualRectLike {
 }
 
 /**
- * The topmost visual container at (`x`, `y`): visuals are in paint
- * order, so the last containing rectangle is the one the reader sees
- * on top. Group containers are skipped (their children paint above
+ * The topmost visual container at (`x`, `y`) in paint order (back to
+ * front): the last containing rectangle is the one the reader sees on
+ * top. Group containers are skipped (their children paint above
  * them). DOM hit-testing cannot answer this in the editor: animated
  * chart layers are opaque and take pointer events over the fidelity
  * SVG, so a chart painted *below* a slicer still swallowed the
  * slicer's card clicks whenever their rectangles overlapped.
+ *
+ * Paint order comes from `hitRegions`, never from `visuals`: the
+ * render DTO lists visuals in *page* (document) order, while the
+ * scene — and therefore its hit regions — is in z paint order. A
+ * slicer raised above a chart but earlier in the document resolved
+ * as below it, so its first editor click only selected (or fell
+ * through to the chart datum) while the read-only sample, whose
+ * slicers happen to sit late in document order, opened at once.
+ * Without regions the list order is the fallback.
  */
-export function topmostVisualAt(visuals: VisualRectLike[], x: number, y: number): VisualRectLike | null {
+export function topmostVisualAt(
+  visuals: VisualRectLike[],
+  x: number,
+  y: number,
+  hitRegions: HitRegionDto[] = [],
+): VisualRectLike | null {
+  const paint = new Map<string, number>()
+  hitRegions.forEach((r, i) => {
+    const hit = parseHit(r.id)
+    if (hit?.kind === 'visual') paint.set(hit.visual, i)
+  })
   let top: VisualRectLike | null = null
-  for (const v of visuals) {
-    if (v.hidden || v.visualType === 'group' || !contains(v.rect, x, y)) continue
-    top = v
-  }
+  let topKey = -Infinity
+  visuals.forEach((v, i) => {
+    if (v.hidden || v.visualType === 'group' || !contains(v.rect, x, y)) return
+    // Paint index decides; document order only breaks ties (and is
+    // the whole key when no regions were supplied).
+    const key = paint.size ? (paint.get(v.name) ?? -1) * (visuals.length + 1) + i : i
+    if (key > topKey) {
+      topKey = key
+      top = v
+    }
+  })
   return top
 }
 
@@ -271,11 +297,45 @@ export function dropdownCardToggleHit(
   interactions: Array<{ visual: string; slicerMode?: string | null }>,
   x: number,
   y: number,
+  hitRegions: HitRegionDto[] = [],
 ): Hit | null {
-  const top = topmostVisualAt(visuals, x, y)
+  const top = topmostVisualAt(visuals, x, y, hitRegions)
   if (!top) return null
   const mode = interactions.find((i) => i.visual === top.name)?.slicerMode
   return dropdownToggleHit({ id: '', visual: top.name, kind: 'visual' }, mode)
+}
+
+/**
+ * The hit for a click at (`x`, `y`) when the topmost visual there is
+ * a slicer of any mode: the click is the slicer's, resolved by
+ * geometry, even when the DOM target was an animated chart layer
+ * painted below the card. A button/item region of that slicer at the
+ * point is the exact control (dropdown box, list/tile item); a
+ * dropdown card's background toggles like its button; any other
+ * slicer background is its `visual` hit (select in the editor, never
+ * the chart datum below cross-filtering, never an outside click
+ * closing an open dropdown). `null` when the topmost visual is not a
+ * slicer — charts and shapes painted above keep their click.
+ */
+export function slicerCardHitAt(
+  visuals: VisualRectLike[],
+  interactions: Array<{ visual: string; slicerMode?: string | null }>,
+  hitRegions: HitRegionDto[],
+  x: number,
+  y: number,
+): Hit | null {
+  const top = topmostVisualAt(visuals, x, y, hitRegions)
+  if (!top) return null
+  const mode = interactions.find((i) => i.visual === top.name)?.slicerMode
+  if (!mode) return null
+  for (let i = hitRegions.length - 1; i >= 0; i--) {
+    if (!contains(hitRegions[i].rect, x, y)) continue
+    const hit = parseHit(hitRegions[i].id)
+    if (hit && hit.visual === top.name && (hit.kind === 'button' || hit.kind === 'slicerItem')) return hit
+  }
+  if (mode === 'dropdown') return dropdownToggleHit({ id: '', visual: top.name, kind: 'visual' }, mode)
+  const id = `${top.name.replace(/%/g, '%25').replace(/\|/g, '%7C')}|visual`
+  return { id, visual: top.name, kind: 'visual' }
 }
 
 /**

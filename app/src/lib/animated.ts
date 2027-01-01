@@ -5,7 +5,10 @@
 // the visual, filters/slicers applied) — never dummy data. Convert changes
 // drawing only; fields, filters and cross-filter are untouched.
 import { axisCompactFormatter, compactValue } from './displayValue.ts'
-import { countryName, detectGeo, geoFallbackRows, isCountryLabel, quantileBuckets, wrapGeoNote } from './geo.ts'
+import { gaugeReading } from './gauge.ts'
+
+export { gaugeReading } from './gauge.ts'
+import { countryName, detectGeo, geoFallbackRows, globeScreenLabels, isCountryLabel, quantileBuckets, wrapGeoNote } from './geo.ts'
 import { barEnd, barPath } from './barGeometry.ts'
 import { axisAssignment, axisBandHeight, axisLabelIndices, bottomLegendCols, bottomLegendLayout, clampLabelCentre, columnWidths, declutterLabels, diagonalHeaderLayout, donutGeometry, horizontalBarRows, squareLegendLayout, tableGeometry, tableRows, tableTextBaseline, tableTotalGeometry, textWidth, treemapTiles, uniformLabelOrientation, usesSecondaryAxis, type DiagonalHeader } from './chartLayout.ts'
 
@@ -763,6 +766,10 @@ export function animatedRenderKey(parts: {
   theme: string | null
   utilities?: string[]
   visualName: string
+  /** Report/page identity: the same visual name on another page is a
+   * different visual — its refetch is not a resize, and the previous
+   * page's values must not sit unbadged while it lands. */
+  identity?: string
   /** Bound fields identity: a bind/unbind repaints at once, never as a resize. */
   fieldsKey?: string
   /** A user sort override is active: backend row order is the drawn order. */
@@ -770,7 +777,7 @@ export function animatedRenderKey(parts: {
 }): string {
   return [parts.generation, parts.styleVersion, parts.retrySeq ?? 0, parts.viewportSeq ?? 0, parts.chart,
     parts.effect, parts.gaugeVariant, parts.design, parts.theme, cleanUtilities(parts.utilities).join(','),
-    parts.visualName, parts.fieldsKey ?? '', parts.preserveOrder ? 'sorted' : ''].join('|')
+    parts.identity ?? '', parts.visualName, parts.fieldsKey ?? '', parts.preserveOrder ? 'sorted' : ''].join('|')
 }
 
 /** Tooltip panel placement inside a box (the card, or the viewport for
@@ -1657,9 +1664,13 @@ export function utilityOverlayGroup(
     const startX = geo ? 148 : L
     const maxX = geo ? w - 48 : w - 8
     let lx = startX, ly = geo ? titleBand + 8 : titleBand + 6, chips = '', rows = 1, rowW = 0
+    let hiddenChips = 0
     for (const it of items) {
       const label = `${it.name} ${compact(it.value)}`
       const cw = Math.min(190, 22 + label.length * 6)
+      // Geo pill stays one row under the title: wrapping grew it
+      // down over the Globe/Map toggle + zoom controls.
+      if (geo && lx + cw > maxX && lx > startX) { hiddenChips++; continue }
       if (lx + cw > maxX && lx > startX) { lx = startX; ly += 18; rows++ }
       const chip = `<circle cx="${lx + 5}" cy="${ly + 5}" r="5" fill="${it.color}"/>` + txt(lx + 14, ly + 9, fitText(label, cw - 16, 10), 'start', ink, 600)
       // Legend chips cross-filter their category (share) or legend
@@ -1671,6 +1682,10 @@ export function utilityOverlayGroup(
           ? `<g data-legend-series="${it.series}" data-legend-label="${esc(it.name)}" style="cursor:pointer;pointer-events:auto"><rect x="${lx - 2}" y="${ly - 2}" width="${cw}" height="16" fill="transparent"/>${chip}</g>`
           : chip
       lx += cw + 8; rowW = Math.max(rowW, lx - startX - 8)
+    }
+    if (hiddenChips) {
+      chips += txt(lx, ly + 9, `+${hiddenChips} more`, 'start', ink, 600)
+      rowW = Math.max(rowW, lx - startX + 44)
     }
     const pill = geo
       ? `<rect x="${startX - 8}" y="${titleBand + 2}" width="${Math.min(rowW + 16, w - startX - 40)}" height="${rows * 18 + 6}" rx="9" fill="${opts.dark ? '#18181b' : '#ffffff'}" opacity=".92" stroke="${mut}" stroke-opacity=".35"/>`
@@ -3070,12 +3085,13 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         + legend(ct.rows, ct.rows.map((r) => ct.rowTotals.get(r) ?? 0), w, h, ct.valueName, true, undefined, { indices: ct.rows.map((r) => ct.cols.map((c) => ct.cellRows.get(cellKey(r, c))?.first).find((f) => f !== undefined) ?? -1) })
     }
     case 'gauge': {
-      // Gauge CSV is one row: Y, MinValue, MaxValue, TargetValue columns.
-      const multi = d.series.length > 1 && labels.length <= 2
-      const gv = multi ? (d.series[0].values[0] ?? 0) : vals[0]
-      const gmin = multi ? (d.series[1]?.values[0] ?? 0) : Math.min(0, gv)
-      const gmax = multi ? (d.series[2]?.values[0] ?? Math.max(gv * 2, 1)) : Math.max(gv * 2, max, 1)
-      return gauge(gv, gmax, cx, cy, R, variant ?? DESIGN ?? 'Needle', d.series[0]?.name ?? '', gmin, top, h)
+      // One reading for island, SVG and a11y (lib/gauge): wells shape
+      // reads Value/Min/Max/Target by name, category shape reads the
+      // total. The SVG used to draw the first category row while the
+      // island centre showed the total.
+      const g = gaugeReading(d.series, labels.length, d.totals)
+      if (!g) return ''
+      return gauge(g.value, g.max, cx, cy, R, variant ?? DESIGN ?? 'Needle', g.label, g.min, top, h)
     }
     case 'funnel': {
       // Date stages keep chronological order (renderAnimated already
@@ -3452,6 +3468,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         s += `<ellipse cx="${gcx}" cy="${cy}" rx="${R * Math.abs(Math.cos((i * Math.PI) / 6))}" ry="${R}" fill="none" stroke="rgba(14,116,144,.16)"/>`
         s += `<ellipse cx="${gcx}" cy="${cy + (R * i) / 3}" rx="${R * Math.sqrt(Math.max(0, 1 - (i / 3) ** 2))}" ry="${R * 0.18}" fill="none" stroke="rgba(14,116,144,.16)"/>`
       }
+      const labelPts: { key: string; text: string; value: number; x: number; y: number; visible: boolean }[] = []
       const bubbleBase = shown > 20 ? 4 : shown > 8 ? 5 : 7
       const bubbleSpan = shown > 8 ? 6 : 8
       s += vals.slice(0, shown).map((v, i) => {
@@ -3465,12 +3482,17 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
           // sized by value at the outer stem end.
           const dist = Math.hypot(x - gcx, y - cy) || 1
           const len = 6 + 22 * Math.pow(Math.abs(v) / max, 0.4)
-          const ex = Math.max(2, Math.min(avail, x + ((x - gcx) / dist) * len))
-          const ey = Math.max(2, Math.min(h - 2, y + ((y - cy) / dist) * len))
+          // Head stays clear of the facing panel (right) and the
+          // legend line (bottom): clamping to avail / h-2 put the
+          // bullet under the panel and on the legend text.
+          const ex = Math.max(9, Math.min(w - pw2 - 17, x + ((x - gcx) / dist) * len))
+          const ey = Math.max(top + 9, Math.min(h - 33, y + ((y - cy) / dist) * len))
+          labelPts.push({ key: String(i), text: countryName(String(labels[i] ?? '')) ?? String(labels[i] ?? ''), value: v, x: ex, y: ey, visible: true })
           return `<line x1="${x}" y1="${y}" x2="${ex}" y2="${ey}" stroke="#f97316" stroke-width="2.4" stroke-linecap="round"/>` +
             `<circle class="pin-anchor" cx="${x}" cy="${y}" r="2" fill="#f97316" stroke="#fff" stroke-width="1"/>` +
             `<circle class="pop datum pin-head" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" style="animation-delay:${i * 70}ms" cx="${ex}" cy="${ey}" r="${3 + 4 * Math.pow(Math.abs(v) / max, 0.5)}" fill="#f97316" stroke="#fff" stroke-width="1.6">${title}</circle>`
         }
+        labelPts.push({ key: String(i), text: countryName(String(labels[i] ?? '')) ?? String(labels[i] ?? ''), value: v, x, y, visible: true })
         return `<circle class="fade" cx="${x}" cy="${y}" r="${bubbleBase + (bubbleSpan * Math.abs(v)) / max}" fill="${bucket(v)}" opacity=".85">${title}</circle>` +
           `<circle class="pop datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" style="animation-delay:${i * 70}ms" cx="${x}" cy="${y}" r="3.6" fill="#173f5f" stroke="#fff" stroke-width="1.6">${title}</circle>`
       }).join('')
@@ -3480,7 +3502,10 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       // four largest by value. Panel box ends above the legend
       // line (h-24) and starts below the title band.
       const panelAvailH = Math.max(31, h - 24 - (top + 2))
-      const fitRows = Math.max(1, Math.min(4, Math.floor((panelAvailH - 18) / 13)))
+      // Rows are 21px (rowH below) over a 30px header: dividing
+      // by 13 fitted four rows into a short card and pushed the
+      // panel top up over the title band.
+      const fitRows = Math.max(1, Math.min(4, Math.floor((panelAvailH - 30) / 21)))
       const topRows = lay.order.slice(0, fitRows)
       const rowH = 21
       const panelH = 30 + topRows.length * rowH
@@ -3500,6 +3525,19 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
             + `<text x="${px + 8}" y="${py + 16 + r * rowH + rowH - 3}" class="l" fill="#173f5f" opacity="${r === 0 ? 1 : ".85"}" style="font-size:11px;font-weight:${r === 0 ? 700 : 600}"><title>${esc(plain)}</title>${esc(fitText(`${plain} :`, labAvail, labFs))}</text>`
             + `<text x="${px + pw2 - 8}" y="${py + 16 + r * rowH + rowH - 3}" text-anchor="end" class="l" fill="#173f5f" opacity="${r === 0 ? 1 : ".85"}" style="font-size:11px;font-weight:700">${esc(valueText)}</text>`
         }).join('') + `</g>`
+      // Pin labels, decluttered like the island (geo.ts): the
+      // fallback drew bare pins, so places read only in the panel.
+      // Reserved: title band, facing panel, legend line.
+      const placedLabels = globeScreenLabels(labelPts, w, h, {
+        fontSize: 10,
+        reserved: [
+          { x: 0, y: 0, w, h: top },
+          { x: px - 4, y: py - 4, w: pw2 + 12, h: panelH + 8 },
+          { x: 0, y: h - 24, w, h: 24 },
+        ],
+      })
+      const labelSvg = [...placedLabels.entries()].map(([key, at]) =>
+        `<text data-globe-label="${esc(key)}" x="${at.x.toFixed(1)}" y="${at.y.toFixed(1)}" text-anchor="${at.anchor}" class="l" fill="#173f5f" style="font-size:10px;font-weight:600;paint-order:stroke;stroke:#fff;stroke-width:3px">${esc(labelPts[Number(key)]?.text ?? '')}</text>`).join('')
       const legendSvg = powerba
         ? `<defs><linearGradient id="${GRAD}globe-grad" x1="0" x2="1"><stop offset="0" stop-color="rgba(17,141,255,.25)"/><stop offset="1" stop-color="rgba(17,141,255,1)"/></linearGradient></defs>`
           + `<text x="10" y="${h - 10}" class="l" style="font-size:9.5px">0</text>`
@@ -3521,12 +3559,16 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
           const fs = Math.max(5.5, Math.min(8.5, 8.5 * textBudget / Math.max(textNeed, 1)))
           let lx = 10
           return qscale.buckets.map(({ color: c }, i) => {
-            const slot = `<rect x="${lx.toFixed(1)}" y="${h - 17}" width="10" height="10" rx="2" fill="${c}"/><text x="${(lx + 13).toFixed(1)}" y="${h - 8}" class="l" style="font-size:${fs.toFixed(1)}px">${esc(texts[i])}</text>`
-            lx += 19 + textW(texts[i], fs)
+            // Font floor reached: truncate the slot text to its
+            // budget instead of running past the card edge.
+            const slotBudget = Math.max(24, (w - 10 - lx) / Math.max(texts.length - i, 1) - 19)
+            const shownText = fitText(texts[i], slotBudget, fs)
+            const slot = `<rect x="${lx.toFixed(1)}" y="${h - 18}" width="10" height="10" rx="2" fill="${c}"/><text x="${(lx + 13).toFixed(1)}" y="${h - 9}" class="l" style="font-size:${fs.toFixed(1)}px">${esc(shownText)}</text>`
+            lx += 19 + textW(shownText, fs)
             return slot
           }).join('')
         })()
-      return s + panel + legendSvg
+      return s + panel + labelSvg + legendSvg
     }
     case 'kpi': case 'card': {
       // PowerBA KPI Card: 12 themes (designs.html kpiThemes), each with its
@@ -4368,6 +4410,9 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
  * default visual. Panel capped at 40% of the card. */
 function globeSvgLayout(w: number, h: number, top: number) {
   const pw = Math.min(172, Math.max(64, w * 0.56), Math.max(64, w - 16))
+  // Disc fits left of the panel; pin heads are clamped clear of
+  // the panel at draw time (below), so no stem reserve is needed
+  // here — reserving it shrank the small-card disc to a marble.
   const avail = Math.max(40, w - pw - 16)
   const R = Math.max(12, Math.min(avail, h - top - 24) / 2 - 4)
   return { pw, avail, gcx: avail / 2 + 4, R, cy: top + (h - top - 24) / 2 }
@@ -5002,16 +5047,46 @@ export function hoverPoints(
   const labelOf = (i: number) => String(data.labels[i] ?? '').trim() || '(Blank)'
   const make = (label: string, rows: HoverRow[], index: number | null, share: number | null = null, pos?: number): HoverPoint => ({
     label, rows, index, share, pos: pos ?? index ?? 0,
-    detail: rows.map((r) => `${r.name}: ${r.value}`).join(' · '),
+    // A row named exactly like the point label drops its prefix: the
+    // aria label already reads "Total Sales: …", and the detail made
+    // it "Total Sales: Total Sales: $56.1K" on every card/KPI point.
+    detail: rows.map((r) => (r.name.trim().toLowerCase() === label.trim().toLowerCase()
+      ? r.value
+      : `${r.name}: ${r.value}`)).join(' · '),
   })
 
   // Gauge: one reading with its scale, not one point per category.
+  // Same reading the island/SVG draw (lib/gauge): category data reads
+  // the total, never the first row the button used to name.
   if (chart === 'gauge') {
-    const names = ['Value', 'Minimum', 'Maximum', 'Target']
-    const rows = data.series.slice(0, 4).map((sr, i) => ({
-      name: sr.name || names[i], value: fmtHover(sr.name, sr.values[0] ?? 0, formats, opts.title), color: pal[i % pal.length],
-    }))
-    return rows.length ? [make(opts.title?.trim() || data.series[0].name, rows, 0)] : []
+    const aligned = opts.totals?.length
+      ? alignTotals(data.series.map((sr) => sr.name), opts.totals)
+      : data.totals
+    const g = gaugeReading(data.series, data.labels.length, aligned)
+    if (!g) return []
+    const row = (si: number, name: string, v: number, ci: number): HoverRow => ({
+      name, value: fmtHover(data.series[si]?.name ?? name, v, formats, opts.title), color: pal[ci % pal.length],
+    })
+    const rows = g.wells
+      ? [
+          row(g.valueSi, data.series[g.valueSi]?.name || 'Value', g.value, 0),
+          row(g.minSi >= 0 ? g.minSi : g.valueSi, (g.minSi >= 0 && data.series[g.minSi]?.name) || 'Minimum', g.min, 1),
+          row(g.maxSi >= 0 ? g.maxSi : g.valueSi, (g.maxSi >= 0 && data.series[g.maxSi]?.name) || 'Maximum', g.max, 2),
+          ...(g.target !== null
+            ? [row(g.targetSi, data.series[g.targetSi]?.name || 'Target', g.target, 3)]
+            : []),
+        ]
+      : [
+          row(0, g.label, g.value, 0),
+          ...(data.labels.length > 1
+            ? [{
+                name: `Largest (${String(data.labels[g.topIndex] ?? '').trim() || '(Blank)'})`,
+                value: fmtHover(data.series[0].name, g.topValue, formats, opts.title),
+                color: pal[1 % pal.length],
+              }]
+            : []),
+        ]
+    return [make(opts.title?.trim() || g.label, rows, 0)]
   }
   // Box plot: the distribution of the value series.
   if (chart === 'boxplot' && data.series.length) {

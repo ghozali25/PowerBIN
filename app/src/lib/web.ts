@@ -13,15 +13,29 @@ export const isWeb: boolean =
   /^https?:$/.test(location.protocol) &&
   location.port !== '1420' // Vite dev server: no Rust backend behind it
 
+let detachedFromDashboard = false
+/** Published dashboards open in view mode; mutating ops need explicit Edit. */
+let editMode = false
+
 /** The published-dashboard slug of `/d/<slug>`, if this page is one. */
 export function dashboardSlug(): string | null {
-  if (!isWeb) return null
+  if (!isWeb || detachedFromDashboard) return null
   const match = /^\/d\/([a-z0-9-]+)\/?$/.exec(location.pathname)
   return match ? match[1] : null
 }
 
-/** Published dashboards open in view mode; mutating ops need explicit Edit. */
-let editMode = false
+/**
+ * Leave the published dashboard's context for the rest of this page:
+ * opening your own file from a /d/<slug> editor (the read-only sample
+ * included) must run in the default workspace, not inherit the
+ * dashboard's slug, title and auto-save target. The caller moves the
+ * address to /app; this stops every later request carrying the slug.
+ */
+export function detachDashboardSlug(): void {
+  detachedFromDashboard = true
+  editMode = false
+}
+
 export function setEditMode(on: boolean): void {
   editMode = on
 }
