@@ -102,6 +102,71 @@ impl Example {
     }
 }
 
+/// A resolver whose inner map can be swapped after opening, as the
+/// app installs: present from the start, configured only once a map
+/// is chosen.
+#[derive(Debug)]
+struct Switchable(std::sync::RwLock<Arc<dyn pbi_m::BlobResolver>>);
+
+impl Switchable {
+    fn current(&self) -> Arc<dyn pbi_m::BlobResolver> {
+        Arc::clone(&self.0.read().unwrap())
+    }
+}
+
+impl pbi_m::BlobResolver for Switchable {
+    fn is_configured(&self) -> bool {
+        self.current().is_configured()
+    }
+
+    fn list(&self, container_url: &str) -> Result<Vec<pbi_m::BlobEntry>, pbi_m::ResolverError> {
+        self.current().list(container_url)
+    }
+
+    fn open(&self, container_url: &str, name: &str) -> Result<Vec<u8>, pbi_m::ResolverError> {
+        self.current().open(container_url, name)
+    }
+}
+
+/// The app opens every document behind a switchable resolver with no
+/// map chosen yet: that presence alone must not make the example's
+/// `AzureStorage.Blobs` tables "runnable" (the summary then claimed
+/// an on-open query refresh into the offline error, and Save As
+/// would not materialise their rows). Choosing the map afterwards
+/// flips the same session, without reopening.
+#[test]
+fn switchable_resolver_without_a_map_is_not_a_blob_map() {
+    let Some(example) = example() else {
+        return;
+    };
+    let switchable = Arc::new(Switchable(std::sync::RwLock::new(
+        Arc::new(pbi_m::NoBlobResolver) as Arc<dyn pbi_m::BlobResolver>,
+    )));
+    let session = Session::open(
+        &example.pbip,
+        SessionOptions {
+            resolver: Some(Arc::clone(&switchable) as Arc<dyn pbi_m::BlobResolver>),
+            ..SessionOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(!session.has_blob_map(), "no map chosen yet");
+    let unrunnable = session.unrunnable_tables();
+    assert!(
+        unrunnable.iter().any(|t| t.name == "Orders"),
+        "Azure tables named while offline: {unrunnable:?}"
+    );
+
+    *switchable.0.write().unwrap() =
+        Arc::new(pbi_m::MapBlobResolver::from_map_file(&example.blob_map).unwrap());
+    assert!(session.has_blob_map(), "map chosen after opening");
+    assert!(
+        session.unrunnable_tables().is_empty(),
+        "every query runs through the map: {:?}",
+        session.unrunnable_tables()
+    );
+}
+
 /// Collects expected-vs-actual comparisons, prints them as a table and
 /// fails with every mismatch at once.
 #[derive(Default)]
