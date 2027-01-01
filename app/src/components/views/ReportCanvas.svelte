@@ -6,7 +6,7 @@
   import * as backend from '../../lib/backend'
   import type { CanvasAction, FilterSpec, PageDto, RenderedPage, ReportDto, TooltipLine, TooltipPage, VisualDto } from '../../lib/backend'
   import type { CanvasInteractionOut } from '../../lib/ops'
-  import { canReopenDropdown, contains, dataPointHitAt, dropdownIntentAfterClick, dropdownToggleHit, dropdownsToReopen, editorClickAction, parseHit, sanitizeSvg, scrollableAt, shouldReopenDropdown, wheelPixels, type Hit } from '../../lib/canvas'
+  import { canReopenDropdown, contains, dataPointHitAt, dropdownCardToggleHit, dropdownIntentAfterClick, dropdownToggleHit, dropdownsToReopen, editorClickAction, parseHit, popupClickAt, sanitizeSvg, scrollableAt, shouldReopenDropdown, wheelPixels, type Hit } from '../../lib/canvas'
   import { DRILL_COMMANDS, canDrill, drillMenu, drillthroughMenu } from '../../lib/drillthrough'
   import type { DrillActionParam } from '../../lib/ops'
   import type { IconName } from '../../lib/icons'
@@ -253,13 +253,16 @@
 
   function endDrag(e: PointerEvent) {
     if (!dragState) return
-    suppressClickUntil = Date.now() + 350
     const d = dragState
     dragState = null
     const el = e.currentTarget as HTMLElement
     if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId)
     const moved = d.current.x !== d.orig.x || d.current.y !== d.orig.y
     const resized = d.current.width !== d.orig.width || d.current.height !== d.orig.height
+    // Only a real move/resize suppresses the click that follows: a
+    // plain click on the selected visual's border strip is a click
+    // (on a dropdown slicer it toggles the popup), not a drag.
+    if (moved || resized) suppressClickUntil = Date.now() + 350
     if (d.mode === 'move') {
       if (moved) onmovevisual?.(d.visualId, d.current.x, d.current.y)
     } else if (moved || resized) {
@@ -702,38 +705,65 @@
     if (!rendered || wireframe) return
     const point = toPage(event)
     const rawHit = hitOf(event)
+    // An open popup owns every click inside its rectangle, by
+    // geometry: its padding/search/scrollbar paint let clicks fall
+    // through to the animated chart below (a December bar
+    // cross-filtered, the popup closed as an "outside" click).
+    const popup = popupClickAt(rendered.interactions, rendered.overlayHitRegions, point.x, point.y)
     // The slicer dropdown button/item wins over the search box rect that
     // overlaps its header: the first click opens the dropdown instead
     // of only focusing search.
-    const search = rawHit?.kind === 'button' || rawHit?.kind === 'slicerItem'
+    const search = rawHit?.kind === 'button' || rawHit?.kind === 'slicerItem' || popup?.hit
       ? undefined
       : rendered.interactions.find((i) => contains(i.search, point.x, point.y))
     if (search && !readOnly) {
       void openSearch(search)
       return
     }
-    if (!rawHit && inOverlay(event)) {
+    if (popup && !popup.hit) {
+      // Popup background: swallow it and keep the popup open. It is
+      // inside the slicer, never an outside click, and it must not
+      // reach the visual painted below the popup.
+      tip = null
+      selectVisual(popup.visual)
+      return
+    }
+    if (!rawHit && !popup && inOverlay(event)) {
       if (rendered.interactions.some((i) => i.dropdownOpen)) void closeDropdowns()
       return
     }
     // Donut centre/legend and other animated-only areas carry no
     // fidelity hit target: fall back to the topmost visual rectangle
     // under the pointer so the click still selects the visual.
-    const containing = !rawHit
-      ? rendered.visuals.filter((v) => v.rect && !v.hidden && contains(v.rect, point.x, point.y))
-      : []
+    const containing = rendered.visuals.filter((v) => v.rect && !v.hidden && contains(v.rect, point.x, point.y))
     const fallbackVisual = containing.length ? containing[containing.length - 1].name : null
-    // A dropdown slicer's header/background (or its rect with no hit
-    // target) is its dropdown trigger: the first click selects AND
-    // opens, a second toggles closed. The fallback form only counts
-    // when no other visual shares the point, so an overlapping chart
-    // area never opens a slicer hiding under it.
+    // A dropdown slicer's whole card is its trigger, resolved by
+    // geometry (topmost visual container at the point): the first
+    // click selects AND opens, a second toggles closed. Resolving
+    // from the DOM target alone only selected the slicer whenever an
+    // animated chart layer or a fidelity datum painted below the
+    // card took the click, and the old no-other-visual-shares-the-
+    // point guard blocked the toggle on every overlapping layout.
+    // A visual painted above the slicer is topmost instead and
+    // keeps its click.
     const rawEffective = rawHit ?? (fallbackVisual ? { id: '', visual: fallbackVisual, kind: 'visual' as const } : null)
-    const toggleHit =
-      rawHit || containing.length === 1
-        ? dropdownToggleHit(rawEffective, rendered.interactions.find((i) => i.visual === rawEffective?.visual)?.slicerMode)
+    // A plain click on the selected outline's move strip / resize
+    // handle is a click on that visual's border: when the selected
+    // visual is a dropdown slicer it toggles, even where another
+    // visual's rectangle paints above that border strip (the FMCG
+    // KPI strip covers the Year slicer's bottom edge).
+    const outlineToggle =
+      !popup && selectedName && (event.target as Element).closest?.('.move-edge, .handle')
+        ? dropdownToggleHit(
+            { id: '', visual: selectedName, kind: 'visual' },
+            rendered.interactions.find((i) => i.visual === selectedName)?.slicerMode,
+          )
         : null
-    const hit = toggleHit ?? rawHit
+    const toggleHit =
+      outlineToggle ??
+      dropdownCardToggleHit(rendered.visuals, rendered.interactions, point.x, point.y) ??
+      dropdownToggleHit(rawEffective, rendered.interactions.find((i) => i.visual === rawEffective?.visual)?.slicerMode)
+    const hit = popup?.hit ?? toggleHit ?? rawHit
     tip = null
     if (hit?.kind === 'dataPoint' && (event.target as Element).closest('.pbi-expander')) {
       void toggleRow(hit.id)
@@ -745,7 +775,9 @@
     // so the advertised Arrow-key move / Alt+arrow resize / Delete work
     // right after the click (before, focus stayed on <body> and the keys
     // did nothing until the user Tabbed to the visual).
-    const focusName = rawHit && (rawHit.kind === 'visual' || rawHit.kind === 'dataPoint' || rawHit.kind === 'legend') ? rawHit.visual : fallbackVisual
+    const focusName = hit && hit !== rawHit
+      ? hit.visual
+      : rawHit && (rawHit.kind === 'visual' || rawHit.kind === 'dataPoint' || rawHit.kind === 'legend') ? rawHit.visual : fallbackVisual
     if (canEdit && focusName) {
       pageEl?.querySelector<HTMLElement>(`.focus-target[data-visual-name="${CSS.escape(focusName)}"]`)?.focus({ preventScroll: true })
     }
@@ -762,7 +794,7 @@
         void enqueueCanvas(async () => accept(await run(() => backend.clearSelections(reportId, pageId, null))))
       }
       const openDropdown = rendered.interactions.find((i) => i.dropdownOpen)?.visual
-      if ((dropdownIntent.size > 0 || openDropdown) && hit?.visual !== openDropdown) {
+      if ((dropdownIntent.size > 0 || openDropdown) && hit?.visual !== openDropdown && fallbackVisual !== openDropdown) {
         dropdownIntent = new Set()
         reopenFailures.clear()
         void closeDropdowns()
@@ -799,6 +831,36 @@
     )
     reopenFailures.clear()
     void click(hit?.id ?? null, modifiers(event))
+  }
+
+  /**
+   * Capture phase, before an animated chart layer can consume the
+   * click as a datum cross-filter: a click whose geometry belongs to
+   * an open slicer popup or to a dropdown slicer card (topmost
+   * visual there) is the slicer's, even when the DOM target is the
+   * animated layer painted below it or the selected outline's move
+   * strip. Chrome controls (header, eraser, Apply, search, range)
+   * keep their own clicks; a real drag still suppresses its click
+   * in `onclick`.
+   */
+  function onclickcapture(event: MouseEvent) {
+    if (Date.now() < suppressClickUntil || !rendered || wireframe) return
+    const target = event.target as Element | null
+    if (!target?.closest?.('.animated-layer, .move-edge, .handle')) return
+    if (target.closest('.chrome-control')) return
+    const point = toPage(event)
+    const popup = popupClickAt(rendered.interactions, rendered.overlayHitRegions, point.x, point.y)
+    const card = popup ? null : dropdownCardToggleHit(rendered.visuals, rendered.interactions, point.x, point.y)
+    const outline =
+      !popup && selectedName && target.closest('.move-edge, .handle')
+        ? dropdownToggleHit(
+            { id: '', visual: selectedName, kind: 'visual' },
+            rendered.interactions.find((i) => i.visual === selectedName)?.slicerMode,
+          )
+        : null
+    if (!popup && !card && !outline) return
+    event.stopPropagation()
+    onclick(event)
   }
 
   let menu = $state<{ items: MenuItem[]; x: number; y: number; label: string } | null>(null)
@@ -1473,7 +1535,11 @@
           info: {
             name: dto.name,
             rect: info?.rect ?? dtoRect(dto),
-            title: info?.title ?? dto.title,
+            // Document title first: the rendered title is the
+            // previous name after a rename until the repaint lands
+            // (the a11y label read the old name). Null dto title
+            // keeps the rendered automatic title.
+            title: dto.title ?? info?.title ?? null,
             visualType: dto.visualType,
             error: info?.error ?? null,
           },
@@ -1530,6 +1596,7 @@
   data-data-version={dataVersion}
   data-filter-count={filters?.filters.length ?? 0}
   {onclick}
+  {onclickcapture}
   {ondblclick}
   {oncontextmenu}
   {onpointermove}
