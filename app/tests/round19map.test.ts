@@ -56,13 +56,16 @@ test('choropleth markers show labels, no-data land recedes', () => {
   const groupC = src('../src/bklit/bklit-group-c.tsx')
   const choro = groupC.slice(groupC.indexOf('function ChoroplethReal'),
     groupC.indexOf('function GlobeReal'))
-  assert.ok((choro.match(/showLabel/g) ?? []).length >= 3,
-    'real + catalog + selected markers label')
+  // r29a: labels ride the decluttered ChoroplethLabels layer
+  // (real incl. selected + catalog), not per-marker showLabel.
+  assert.ok((choro.match(/<ChoroplethLabels/g) ?? []).length >= 2,
+    'real + catalog markers label')
+  assert.ok(choro.includes('sel-'), 'selected markers label')
   assert.ok(choro.includes('CHORO_NO_DATA'), 'pale no-data land')
   assert.ok(choro.includes('CHORO_RAMPS'), 'saturated data ramp')
   const marker = src('../src/bklit/bklit-src/charts/choropleth/choropleth-marker.tsx')
-  assert.ok(marker.includes('textAnchor={point[0] > width * 0.7 ? "end" : "start"}'),
-    'label flips at the right edge')
+  assert.ok(marker.includes('mapLabelPlacements(candidates, width, height, { zoomScale })'),
+    'labels declutter in screen space (right edge flips inside)')
   const feature = src('../src/bklit/bklit-src/charts/choropleth/choropleth-feature.tsx')
   assert.ok(feature.includes('baseOpacity: 1'), 'land not washed out')
 })

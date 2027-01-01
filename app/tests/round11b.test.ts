@@ -109,7 +109,10 @@ test('first render: overlay holds the skeleton while the island imports', () => 
   assert.ok(visual.includes('let islandPending = $state(false)'))
   assert.ok(visual.includes('islandPending = true'),
     'pending set before the island import starts')
-  assert.ok(visual.includes('{#if svg || reactMode || loading || islandPending || loadError}'),
+  // r29a: the gate also requires animatedActive, so Back to
+  // Fidelity unmounts at once instead of painting the stale
+  // animated background/labels until the effect clears state.
+  assert.ok(visual.includes('{#if animatedActive && (svg || reactMode || loading || islandPending || loadError)}'),
     'overlay never unmounts mid-import (fidelity tiles cannot flash through)')
   assert.ok(visual.includes('data-geo-loading="1"'), 'geo charts get the map skeleton')
   assert.ok(visual.includes('Loading map…'), 'map skeleton label')

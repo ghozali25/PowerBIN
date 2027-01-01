@@ -53,14 +53,14 @@ test('other slicer modes and visuals keep their own hit', () => {
 
 test('editor click path wires the toggle before the gate', () => {
   assert.ok(canvas.includes('dropdownToggleHit(rawEffective,'))
-  assert.ok(canvas.includes('const hit = toggleHit ?? rawHit'))
+  // Round 29d: geometry (open popup, then topmost card) resolves
+  // before the DOM hit, superseding the containing.length guard.
+  assert.ok(canvas.includes('const hit = popup?.hit ?? toggleHit ?? rawHit'))
   // Search box and popup background still win over the toggle: the
   // search check and the overlay close run on the raw hit first.
   assert.ok(canvas.indexOf('void openSearch(search)') < canvas.indexOf('const toggleHit'))
   assert.ok(canvas.indexOf('inOverlay(event)') < canvas.indexOf('const toggleHit'))
-  // Fallback (no hit target) only toggles when no other visual
-  // shares the point.
-  assert.ok(canvas.includes('rawHit || containing.length === 1'))
+  assert.ok(canvas.includes('dropdownCardToggleHit(rendered.visuals, rendered.interactions, point.x, point.y)'))
   // Keyboard Enter/Space on a dropdown slicer toggles too.
   assert.ok(canvas.includes("dropdownToggleHit(\n        { id: '', visual: v.name, kind: 'visual' },"))
 })
