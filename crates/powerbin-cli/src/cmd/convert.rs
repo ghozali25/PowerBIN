@@ -7,8 +7,10 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context as _, anyhow, bail};
 use pbi_core::{OpenedDocument, SaveOptions, export_pbit, save_as_pbip};
 use pbi_model::{Severity, names_eq};
+use pbi_session::{RefreshOptions, RefreshSource, Session, SessionOptions};
 
 use crate::common::{Context, ReadArgs, Status, open_document};
+use crate::data::runtime;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum Target {
@@ -46,31 +48,64 @@ pub fn run(args: &ConvertArgs, ctx: &Context) -> anyhow::Result<Status> {
         bail!("--report only applies to --to pbit");
     }
     check_output(&args.out, args.to, args.force)?;
-    let mut opened = open_document(&args.path, &args.read.open_options())?;
     let out = &args.out;
-    match args.to {
-        Target::Pbip => {
-            save_as_pbip(
-                &opened,
-                out,
-                &SaveOptions {
-                    overwrite: args.force,
-                },
-            )
-            .map_err(|e| anyhow!(e).context(format!("cannot write {}", out.display())))?;
-            ctx.note(format!("wrote PBIP project to {}", out.display()));
+    if args.to == Target::Pbip {
+        // A PBIP project has no embedded data: converting a PBIX by
+        // writing the model alone left every File.Contents table empty
+        // on reload. Load the data first (embedded storage, the local
+        // cache, else the queries) and store the rows that would not
+        // reload as static tables in the project; when they cannot be
+        // stored the conversion is refused and nothing is written.
+        let session = Session::open(
+            &args.path,
+            SessionOptions {
+                open: args.read.open_options(),
+                ..SessionOptions::default()
+            },
+        )
+        .map_err(|e| anyhow!(e).context(format!("cannot open {}", args.path.display())))?;
+        let rt = runtime()?;
+        rt.block_on(session.refresh(RefreshOptions::all().with_source(RefreshSource::Auto)))
+            .map_err(|e| anyhow!(e).context("loading the data to convert failed"))?;
+        let (opened, materialized) = session
+            .edited_opened_for_pbip()
+            .map_err(|e| anyhow!(e).context("cannot convert without losing data"))?;
+        save_as_pbip(
+            &opened,
+            out,
+            &SaveOptions {
+                overwrite: args.force,
+            },
+        )
+        .map_err(|e| anyhow!(e).context(format!("cannot write {}", out.display())))?;
+        if !materialized.is_empty() {
+            ctx.warn(format!(
+                "the loaded rows of {} were stored in the project as static tables, because their source queries cannot run here; reloading the project shows the same rows",
+                materialized
+                    .iter()
+                    .map(|t| format!("'{t}'"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
         }
-        Target::Pbit => {
-            select_report(&mut opened, args.report.as_deref(), ctx)?;
-            if let Some(parent) = out.parent().filter(|p| !p.as_os_str().is_empty()) {
-                fs::create_dir_all(parent)
-                    .with_context(|| format!("cannot create {}", parent.display()))?;
-            }
-            export_pbit(&opened, out)
-                .map_err(|e| anyhow!(e).context(format!("cannot write {}", out.display())))?;
-            ctx.note(format!("wrote PBIT to {}", out.display()));
-        }
+        ctx.note(format!("wrote PBIP project to {}", out.display()));
+        report_diagnostics(&opened, ctx);
+        return Ok(Status::of(&opened.document));
     }
+    let mut opened = open_document(&args.path, &args.read.open_options())?;
+    select_report(&mut opened, args.report.as_deref(), ctx)?;
+    if let Some(parent) = out.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)
+            .with_context(|| format!("cannot create {}", parent.display()))?;
+    }
+    export_pbit(&opened, out)
+        .map_err(|e| anyhow!(e).context(format!("cannot write {}", out.display())))?;
+    ctx.note(format!("wrote PBIT to {}", out.display()));
+    report_diagnostics(&opened, ctx);
+    Ok(Status::of(&opened.document))
+}
+
+fn report_diagnostics(opened: &OpenedDocument, ctx: &Context) {
     for d in &opened.document.diagnostics {
         let origin = d
             .origin
@@ -83,7 +118,6 @@ pub fn run(args: &ConvertArgs, ctx: &Context) -> anyhow::Result<Status> {
             Severity::Info => {}
         }
     }
-    Ok(Status::of(&opened.document))
 }
 
 /// Refuses to replace existing, non-empty outputs unless `force`.

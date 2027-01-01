@@ -84,14 +84,18 @@ test('10x10 pivot: diagonal headers, compact totals, total row inside card', () 
   }
 })
 
-test('dense matrix footer counts the dropped total row', () => {
+test('dense matrix footer counts hidden body rows, total pinned drawn', () => {
+  // Round 29b supersedes the dropped-total footer: the Total row
+  // pins above the footer, so "+N more" counts body rows only.
   let csv = 'Category,Year,Sales\n'
   for (let i = 0; i < 40; i++) for (const y of [2022, 2023, 2024]) csv += `Cat${i},${y},${1000 + i}\n`
   const svg = renderAnimated('matrix', chartData(csv), { width: 215, height: 140, title: null })
   const shownBody = [...svg.matchAll(/class="fade datum"/g)].length
   const footer = svg.match(/\+(\d+) more rows/)
   assert.ok(footer, 'footer drawn')
-  assert.equal(shownBody + Number(footer[1]), 41, '40 body rows + total row accounted')
+  assert.equal(shownBody + Number(footer[1]), 40, '40 body rows accounted')
+  assert.ok(svg.includes('data-pinned-total="1"'), 'total row pinned, not dropped')
+  assert.ok(svg.includes('>Total</text>'), 'Total label drawn')
 })
 
 test('non-additive pivot measure draws no fabricated totals', () => {

@@ -47,6 +47,7 @@ import {
   ChoroplethChart,
   ChoroplethFeatureComponent,
   ChoroplethGraticule,
+  ChoroplethLabels,
   ChoroplethMarker,
   ChoroplethTooltip,
 } from "./bklit-src/charts/choropleth";
@@ -1978,6 +1979,7 @@ function ChoroplethReal({ d, design }: { d: Data; design: string }) {
           zoomEnabled
           clickToZoom
           focusMaxZoom={6}
+          ariaLabel={`${seriesName(d, 0)} by country`}
         >
           {hatch && <ChoroplethBackground pattern="diagonal-up" opacity={0.35} />}
           <ChoroplethGraticule step={[20, 20]} />
@@ -2022,8 +2024,6 @@ function ChoroplethReal({ d, design }: { d: Data; design: string }) {
               color="#f97316"
               stroke="var(--background)"
               pulse="hover"
-              showLabel
-              labelDy={[0, -13, 13][i] ?? 0}
             />
           ))}
           {selMarkers.filter((m) => !markers.some((t) => t.code === m.code)).map((m) => (
@@ -2036,9 +2036,27 @@ function ChoroplethReal({ d, design }: { d: Data; design: string }) {
               color="#f97316"
               stroke="var(--background)"
               pulse="always"
-              showLabel
             />
           ))}
+          {/* Decluttered labels (box collision, value priority):
+              rank-only offsets stacked clustered countries and the
+              selected label over the top-3. */}
+          <ChoroplethLabels entries={[
+            ...markers.map((m) => ({
+              key: m.code,
+              label: `${agg.get(m.code)?.name ?? m.label} · ${fmtShort(d, 0, m.value)}`,
+              value: m.value,
+              coordinates: m.coordinates as [number, number],
+            })),
+            ...selMarkers
+              .filter((m) => !markers.some((t) => t.code === m.code))
+              .map((m) => ({
+                key: `sel-${m.code}`,
+                label: m.label,
+                value: agg.get(m.code)?.values[0] ?? 0,
+                coordinates: m.coordinates as [number, number],
+              })),
+          ]} />
           <ChoroplethHoverReporter geo={geo} onHover={onHover} />
           <ChoroplethTooltip content={geoTipContent(d, agg)} />
         </ChoroplethChart>
@@ -2086,6 +2104,7 @@ function ChoroplethView({ d, design }: { d: Data; design: string }) {
         zoomEnabled
         clickToZoom
         focusMaxZoom={6}
+        ariaLabel="Revenue by country"
       >
         {hatch && <ChoroplethBackground pattern="diagonal-up" opacity={0.35} />}
         <ChoroplethGraticule step={[20, 20]} />
@@ -2115,10 +2134,12 @@ function ChoroplethView({ d, design }: { d: Data; design: string }) {
             color="#f97316"
             stroke="var(--background)"
             pulse="hover"
-            showLabel
-            labelDy={[0, -13, 13][i] ?? 0}
           />
         ))}
+        <ChoroplethLabels entries={markers.map((m) => ({
+          key: m.code, label: m.label, value: m.value,
+          coordinates: m.coordinates as [number, number],
+        }))} />
         <ChoroplethTooltip
           valueLabel="Revenue"
           formatValue={compact}

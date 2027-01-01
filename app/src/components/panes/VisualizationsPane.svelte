@@ -146,7 +146,13 @@
 
   // Bklit Utility layers live in Format visual (paintbrush tab), not a
   // new menu: multi-toggle chips, stacked on the selected visual.
-  const activeUtilities = $derived(cleanUtilities(visualStyle?.utilities))
+  // Utility chips read pressed only while Animated owns the
+  // visual: in Fidelity the retained Background pick showed on
+  // (aria-pressed) over a fidelity visual that draws no utility.
+  // Effect chips already gated on the mode; utilities did not.
+  const activeUtilities = $derived(
+    visualStyle?.mode === 'animated' ? cleanUtilities(visualStyle?.utilities) : [],
+  )
   function toggleUtility(id: string) {
     const next = activeUtilities.includes(id)
       ? activeUtilities.filter((u) => u !== id)
@@ -735,7 +741,7 @@
         <section class="utility" aria-label="Effect">
           <div class="utility-head">
             <h4>Effect</h4>
-            <span class="utility-count">{visualStyle?.effect ? ANIMATED_EFFECTS.find((e) => e.id === visualStyle.effect)?.label : 'None'}</span>
+            <span class="utility-count">{visualStyle?.mode === 'animated' && visualStyle?.effect ? ANIMATED_EFFECTS.find((e) => e.id === visualStyle.effect)?.label : 'None'}</span>
             <button class="utility-all" disabled={!canEdit || !page || !reportName || !visualStyle?.effect} onclick={() => applyAnimated({ effect: null })}>None</button>
           </div>
           <p class="hint">One at a time. Stacks with Utility.</p>

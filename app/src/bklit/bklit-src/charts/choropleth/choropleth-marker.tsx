@@ -11,6 +11,7 @@ import {
   useChoroplethStable,
   useChoroplethZoom,
 } from "./choropleth-context";
+import { mapLabelPlacements } from "../../../../lib/geo";
 
 export type ChoroplethMarkerShape =
   | "circle"
@@ -274,3 +275,74 @@ export const ChoroplethMarker = memo(function ChoroplethMarker({
 ChoroplethMarker.displayName = "ChoroplethMarker";
 
 export default ChoroplethMarker;
+
+/* -------------------------------------------------------------------------- */
+/* ChoroplethLabels                                                           */
+/* -------------------------------------------------------------------------- */
+
+export interface ChoroplethLabelEntry {
+  key: string;
+  /** Text shown beside the marker (name, or name · value). */
+  label: string;
+  /** Declutter priority: larger |value| labels place first. */
+  value: number;
+  coordinates: [number, number];
+}
+
+/**
+ * Decluttered marker labels for the flat map, the choropleth
+ * counterpart of GlobeLabels. Labels used to ride on each marker
+ * with a rank-only vertical offset (0/-13/+13, always to the
+ * right), so clustered top countries printed over each other and
+ * a selected country's label overlapped the top-3 labels.
+ * Placement is screen-space box collision (mapLabelPlacements in
+ * lib/geo, shared with the globe): E/W/NE/NW/SE/SW/N/S anchors by
+ * value, a label with no free anchor is dropped, never stacked.
+ * Text is counter-scaled like the markers, so it keeps a constant
+ * screen size while the camera/zoom move the geography under it.
+ */
+export function ChoroplethLabels({ entries }: { entries: ChoroplethLabelEntry[] }) {
+  const { projectPoint, width, height } = useChoroplethStable();
+  const { zoom } = useChoroplethZoom();
+  const zoomScale = zoom?.transformMatrix.scaleX ?? 1;
+  const candidates = entries.flatMap((e) => {
+    const point = projectPoint(e.coordinates);
+    return point
+      ? [{ key: e.key, text: e.label, value: e.value, x: point[0], y: point[1] }]
+      : [];
+  });
+  const placed = mapLabelPlacements(candidates, width, height, { zoomScale });
+  return (
+    <g pointerEvents="none">
+      {entries.map((e) => {
+        const at = placed.get(e.key);
+        if (!at) return null;
+        return (
+          <g
+            key={e.key}
+            style={{
+              transform: `translate(${at.x}px, ${at.y}px) scale(calc(1 / (var(${CHOROPLETH_CAMERA_SCALE_VAR}, 1) * ${zoomScale})))`,
+            }}
+          >
+            <text
+              className="pointer-events-none select-none font-medium text-[11px]"
+              data-choropleth-label={e.key}
+              fill="var(--foreground)"
+              paintOrder="stroke"
+              stroke="var(--background)"
+              strokeLinejoin="round"
+              strokeWidth={3}
+              textAnchor={at.anchor}
+              x={0}
+              y={0}
+            >
+              {e.label}
+            </text>
+          </g>
+        );
+      })}
+    </g>
+  );
+}
+
+ChoroplethLabels.displayName = "ChoroplethLabels";

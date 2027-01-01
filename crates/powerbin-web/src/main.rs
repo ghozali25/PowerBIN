@@ -536,11 +536,12 @@ fn published_pbix(state: &AppState, slug: &str) -> Option<Dashboard> {
 
 /// What a PBIX write-back could not hold, as the user reads it. The
 /// report edits were written; the model edits were not, and only Save
-/// as project (a PBIP folder, without the imported data) keeps them.
+/// as project (a PBIP folder, with the loaded rows stored as static
+/// tables where their source query cannot run here) keeps them.
 const MODEL_EDITS_NOT_IN_PBIX: &str = "Report edits were saved into the PBIX file, but model \
     edits (new tables, measures or Power Query changes) cannot be stored in a PBIX file: its \
-    embedded data model is read-only here. Use Save as project to keep the model edits in a \
-    PBIP project (the imported data is not carried over); reloading this page loses them.";
+    embedded data model is read-only here. Use Save as project to keep the model edits and the \
+    loaded rows in a PBIP project; reloading this page loses them.";
 
 /// `doc.save` of a PBIX on this server: writes the report edits back
 /// into the `.pbix` itself ([`pbi_core::pbix_bytes`] keeps the embedded

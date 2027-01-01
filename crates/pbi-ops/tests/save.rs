@@ -919,7 +919,19 @@ async fn save_as_from_a_pbix_keeps_the_loaded_data() {
         .await;
     assert_eq!(out["previousFormat"], "pbix", "{out}");
     let warnings = out["warnings"].to_string();
-    assert!(warnings.contains("imported data"), "{warnings}");
+    assert!(
+        warnings.contains("stored in the project as static tables"),
+        "the loaded rows are stored, not dropped: {warnings}"
+    );
+    // No written table query still chases the author's local files.
+    for (path, bytes) in files(&project) {
+        if path.ends_with(".tmdl") {
+            assert!(
+                !String::from_utf8_lossy(&bytes).contains("File.Contents"),
+                "{path} still reads a local file"
+            );
+        }
+    }
     assert!(
         project.join(out["pbipFile"].as_str().unwrap()).is_file(),
         "{out}"
@@ -952,6 +964,199 @@ async fn save_as_from_a_pbix_keeps_the_loaded_data() {
         .await;
     assert_eq!(reopened["tables"], json!(tables.len()), "{reopened}");
     assert_eq!(reopened["format"], "pbip");
+    // The reload that used to empty the tables: refresh the reopened
+    // project and the largest table still holds every row and value.
+    let refresh = fresh
+        .run(
+            "data.refresh",
+            json!({"docId": reopened["docId"], "source": "query"}),
+        )
+        .await;
+    let largest_status = refresh["tables"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == largest["name"])
+        .unwrap();
+    assert_eq!(largest_status["status"]["state"], "ok", "{refresh}");
+    assert_eq!(
+        scalar(&fresh, reopened["docId"].as_str().unwrap(), &count).await,
+        largest["rows"],
+        "the reopened project kept the rows"
+    );
+}
+
+/// Round 29C: Save as PBIP used to write only the model, so a table
+/// behind a `File.Contents` query (every PBIX import table) reloaded
+/// empty and the editor document, moved to the project, lost its data
+/// on the next refresh. The loaded rows are now stored in the project
+/// as a static table; Enter-data and measure edits ride along, a
+/// `convert.pbip` copy does the same without touching the open
+/// document, and a failed Save As leaves the document exactly as it was.
+#[tokio::test(flavor = "multi_thread")]
+async fn save_as_stores_rows_behind_file_contents_and_reload_keeps_them() {
+    let dir = tmp_dir("save-as-materialize-");
+    let source = dir.path().join("source");
+    let pbip = mini_pbip(&source);
+    // The PBIX shape: the partition reads the author's local file.
+    let sales_path = source.join(SALES_TMDL);
+    let sales = fs::read_to_string(&sales_path).unwrap();
+    let head = sales.split("\tpartition Sales = m").next().unwrap();
+    fs::write(
+        &sales_path,
+        format!(
+            "{head}\tpartition Sales = m\n\t\tmode: import\n\t\tsource =\n\t\t\t\tlet\n\t\t\t\t    Source = Csv.Document(File.Contents(\"C:\\\\data\\\\sales.csv\"), [Delimiter = \",\"]),\n\t\t\t\t    #\"Promoted Headers\" = Table.PromoteHeaders(Source)\n\t\t\t\tin\n\t\t\t\t    #\"Promoted Headers\"\n"
+        ),
+    )
+    .unwrap();
+    let csv = dir.path().join("sales.csv");
+    fs::write(
+        &csv,
+        "Item,Region,Amount\nAlpha,East,10\nBeta,West,20\nGamma,East,30\n",
+    )
+    .unwrap();
+
+    let r = Runner::new();
+    let doc = r.open(json!({"path": pbip, "autoRefresh": false})).await;
+    r.run(
+        "data.loadCsv",
+        json!({"docId": doc, "table": "Sales", "path": csv}),
+    )
+    .await;
+    r.run(
+        "model.enterData",
+        json!({"docId": doc, "name": "Goals", "columns": [
+            {"name": "Region"}, {"name": "Goal"}
+        ], "rows": [["East", "100"], ["West", "200"]]}),
+    )
+    .await;
+    let measures = r.run("model.measures", json!({"docId": doc})).await;
+    let total = measures["measures"][0]["id"].as_u64().unwrap();
+    r.run(
+        "model.setMeasureExpression",
+        json!({"docId": doc, "measureId": total,
+               "expression": "SUM(Sales[Amount]) + SUM(Goals[Goal])"}),
+    )
+    .await;
+    assert_eq!(scalar(&r, &doc, "[Total]").await, json!(360));
+    assert_eq!(scalar(&r, &doc, "COUNTROWS(Sales)").await, json!(3));
+
+    // A failed Save As (non-empty folder, no overwrite) changes nothing:
+    // same document, same path, same dirty edits, same rows.
+    let blocked = dir.path().join("blocked");
+    fs::create_dir_all(&blocked).unwrap();
+    fs::write(blocked.join("keep.txt"), "keep").unwrap();
+    let err = r
+        .try_run("doc.saveAs", json!({"docId": doc, "outDir": blocked}))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, OpErrorCode::Io, "{err:?}");
+    let list = r.run("doc.list", json!({})).await;
+    assert_eq!(
+        list["documents"][0]["path"],
+        json!(pbip.to_string_lossy()),
+        "the document did not move: {list}"
+    );
+    assert_eq!(scalar(&r, &doc, "[Total]").await, json!(360));
+
+    // convert.pbip: a separate copy that reloads with its rows, while
+    // the open document keeps its source and its File.Contents query.
+    let copy = dir.path().join("copy");
+    r.run("convert.pbip", json!({"docId": doc, "outDir": copy}))
+        .await;
+    let copied = fs::read_to_string(copy.join(SALES_TMDL)).unwrap();
+    assert!(
+        !copied.contains("File.Contents") && copied.contains("Table.FromRows"),
+        "the copy stores the rows: {copied}"
+    );
+    let list = r.run("doc.list", json!({})).await;
+    assert_eq!(list["documents"][0]["path"], json!(pbip.to_string_lossy()));
+
+    // Save As proper: the warning names the stored table, the editor
+    // keeps its rows, and a fresh reload + refresh reproduces them.
+    let project = dir.path().join("project");
+    let out = r
+        .run("doc.saveAs", json!({"docId": doc, "outDir": project}))
+        .await;
+    let warnings = out["warnings"].to_string();
+    assert!(
+        warnings.contains("stored in the project as static tables")
+            && warnings.contains("'Sales'")
+            && !warnings.contains("'Goals'"),
+        "{warnings}"
+    );
+    assert_eq!(scalar(&r, &doc, "[Total]").await, json!(360));
+    let again = r.run("doc.save", json!({"docId": doc})).await;
+    assert_eq!(
+        (&again["written"], &again["deleted"]),
+        (&json!([]), &json!([])),
+        "nothing changed since the Save As: {again}"
+    );
+
+    for root in [&copy, &project] {
+        let fresh = Runner::new();
+        let reopened = fresh
+            .open(json!({"path": root.join("Mini.pbip"), "autoRefresh": false}))
+            .await;
+        let refresh = fresh
+            .run(
+                "data.refresh",
+                json!({"docId": reopened, "source": "query"}),
+            )
+            .await;
+        assert_eq!(refresh["ok"], true, "reload refresh: {refresh}");
+        assert_eq!(scalar(&fresh, &reopened, "[Total]").await, json!(360));
+        assert_eq!(
+            scalar(&fresh, &reopened, "COUNTROWS(Sales)").await,
+            json!(3)
+        );
+        assert_eq!(
+            scalar(&fresh, &reopened, "COUNTROWS(Goals)").await,
+            json!(2),
+            "the Enter-data table persisted"
+        );
+        let page = fresh
+            .run(
+                "data.page",
+                json!({"docId": reopened, "table": "Sales", "limit": 10}),
+            )
+            .await;
+        let text = page.to_string();
+        for value in ["Alpha", "Beta", "Gamma"] {
+            assert!(text.contains(value), "{value} survived reload: {page}");
+        }
+    }
+}
+
+/// Round 29C/CI fix: a PBIX whose embedded rows were never loaded is
+/// loaded by Save As itself before materialising, so the project
+/// reloads with its rows instead of the conversion being refused
+/// (the app's File -> Save as on a freshly opened PBIX).
+#[tokio::test(flavor = "multi_thread")]
+async fn save_as_loads_an_unloaded_pbix_and_stores_its_rows() {
+    let Some(pbix) = fixture(MS_PBIX) else {
+        return;
+    };
+    let r = Runner::new();
+    let doc = r.open(json!({"path": pbix, "autoRefresh": false})).await;
+    let dir = tmp_dir("save-as-unloaded-");
+    let project = dir.path().join("project");
+    let out = r
+        .run("doc.saveAs", json!({"docId": doc, "outDir": project}))
+        .await;
+    assert_eq!(out["dirty"], false, "{out}");
+    assert!(
+        out["warnings"]
+            .to_string()
+            .contains("stored in the project as static tables"),
+        "{out}"
+    );
+    assert!(
+        project.join("Revenue Opportunities.pbip").exists(),
+        "the project was written"
+    );
+    let list = r.run("doc.list", json!({})).await;
+    assert_eq!(list["documents"][0]["format"], json!("pbip"), "{list}");
 }
 
 /// The lineage tag of the measure `name` in the document's model.

@@ -753,10 +753,31 @@ export function canvasLayers(
   pageVisuals: PageLayer[],
   focus: boolean,
 ): RenderedLayer[] {
-  const pageNames = new Set(pageVisuals.map((v) => v.name))
-  const layers = rendered.filter(
-    (v) => v.rect && !v.hidden && (pageNames.has(v.name) || v.name.endsWith('~table')),
-  )
+  const pageByName = new Map(pageVisuals.map((v) => [v.name, v]))
+  const layers = rendered
+    .filter((v) => {
+      if (!v.rect || v.hidden) return false
+      const dto = pageByName.get(v.name)
+      // A visual just hidden (or deleted) leaves at once: its
+      // animated layer otherwise sat over the fidelity page with
+      // the old title/background until the repaint landed.
+      if (dto) return !dto.hidden
+      return v.name.endsWith('~table')
+    })
+    .map((v) => {
+      const dto = pageByName.get(v.name)
+      if (!dto) return v
+      // The document is newer than the shown render: a rename or
+      // type change names the layer (chart title, a11y label) at
+      // once, not when the repaint lands. The rendered rect stays:
+      // focus mode and group children position from the render.
+      // A null dto title keeps the rendered automatic title.
+      return {
+        ...v,
+        title: dto.title ?? v.title,
+        visualType: dto.visualType,
+      }
+    })
   if (focus) return layers
   const shown = new Set(layers.map((v) => v.name))
   for (const v of pageVisuals) {

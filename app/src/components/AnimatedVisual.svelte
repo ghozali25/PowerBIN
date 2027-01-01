@@ -15,6 +15,7 @@
     crossTab,
     matrixDiagonalHeader,
     matrixPivot,
+    tableBodyRowCount,
     tableHasTotalRow,
     chartData,
     countUpText,
@@ -153,7 +154,15 @@
   /** Legend well bound: series are legend-field category values. */
   const legendSeries = $derived(fields.some((f) => f.role === 'Series'))
   /** Bklit Utility layers enabled in Format visual (paintbrush tab). */
-  const utilities = $derived(cleanUtilities(style.utilities))
+  /** Animated actually owns this visual right now. The template
+   * gates on this, not on effect-cleared state: Back to Fidelity
+   * (or a type change to a slicer/shape) left the old animated
+   * background, utility overlay, brush and datum a11y labels on
+   * screen for the frame(s) until the effect cleared svg/points. */
+  const animatedActive = $derived(
+    forceAnimated || (style.mode === 'animated' && !keepsFidelityVisual(visualType) && fields.length > 0),
+  )
+  const utilities = $derived(animatedActive ? cleanUtilities(style.utilities) : [])
   let lastData = $state.raw<ChartData | null>(null)
   let brushRange = $state<{ start: number; end: number } | null>(null)
   let brushDrag = $state<number | null>(null)
@@ -283,6 +292,8 @@
         ? matrixDiagonalHeader(lastData, renderW, renderH, title ? 30 : 10, dataCache?.totalsVisibility)?.bandHeight
         : undefined,
       extraRows: lastData && tableHasTotalRow(pointsChart || chartId, lastData, dataCache?.totals, dataCache?.totalsVisibility) ? 1 : 0,
+      // Pinned total band position depends on the body-row count.
+      bodyRows: lastData ? tableBodyRowCount(pointsChart || chartId, lastData) ?? undefined : undefined,
     })
   })
 
@@ -1308,7 +1319,7 @@
   })
 </script>
 
-{#if svg || reactMode || loading || islandPending || loadError}
+{#if animatedActive && (svg || reactMode || loading || islandPending || loadError)}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div
     class="animated-visual"

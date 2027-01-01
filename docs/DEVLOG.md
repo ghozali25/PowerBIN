@@ -5,6 +5,35 @@ every wave or merged change ([AGENTS.md §9](../AGENTS.md#9-dev-log)); details l
 the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by short hash
 (`git show <hash>`) once it is known; the entries below predate the current history and carry none.
 
+## 2027-01-01
+
+### Round 29 CI fix: blob-map queries preserved, unloaded PBIX save-as loads first
+- **What**: `materialize.rs` takes the session's blob-map state —
+  `AzureStorage.Blobs` is external only with no blob map configured;
+  `Session::ensure_loaded_for_pbip` refreshes embedded/cache rows
+  before Save As / `convert.pbip` materialises them.
+- **Why**: PR #62 CI — e2e column/relationship tests save-as after
+  undo and expect byte-identical TMDL (materialising the Acme Azure
+  queries broke it), and the app save/close test panicked on Save as
+  from an unrefreshed PBIX (refused as unloaded).
+- **Numbers**: e2e 3/3 named tests, save suite 30/30, app check
+  925/925.
+
+### Round 29: a11y/map, matrix Total, PBIP save, slicer dropdown
+- **What**: slices `64dc60f` (Fidelity stale background/a11y cleared,
+  choropleth + fidelity map label declutter), `8a00fd1` (Animated
+  matrix/table Total pinned in a reserved band with visible
+  scrollbar), `bbdf842` (PBIP save-as/convert materializes loaded
+  rows behind unrunnable queries, refuses before writing when it
+  cannot), `86ae056` (editor slicer click geometry: first click
+  opens, popup owns its rectangle, no fall-through).
+- **Why**: live `696770b` retest — stale Fidelity background label,
+  overlapping map labels, matrix grand total clipped/gone on mobile
+  and desktop, Save as PBIP emptied data on reload
+  (`File.Contents` unsupported) and destroyed the editor document,
+  slicer dropdown needed a second click, closed itself, and clicks
+  fell through to the December bar.
+
 ## 2026-12-31
 
 ### Round 28 slice A: stale/lagging surfaces

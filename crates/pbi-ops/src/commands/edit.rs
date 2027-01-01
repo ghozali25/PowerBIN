@@ -6436,6 +6436,17 @@ impl Command for DocumentSaveAs {
             .await
             .map_err(user_save_error)?;
         let mut warnings = Vec::new();
+        if !report.materialized_tables.is_empty() {
+            warnings.push(format!(
+                "the loaded rows of {} were stored in the project as static tables, because their source queries cannot run here; reloading the project shows the same rows, and refreshing no longer re-reads the original source",
+                report
+                    .materialized_tables
+                    .iter()
+                    .map(|t| format!("'{t}'"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
         if report.data_not_carried {
             warnings.push(
                 "the imported data of the source is not carried over: refresh the project from its data sources".to_owned(),

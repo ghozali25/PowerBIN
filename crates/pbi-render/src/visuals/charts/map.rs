@@ -721,49 +721,120 @@ pub fn render(cc: &ChartCtx<'_>, kind: MapKind) -> Group {
     }
     map_group.push(marks);
 
-    // Optional categoryLabels with simple bounding-box collision suppression.
+    // Optional categoryLabels with bounding-box collision
+    // suppression. One fixed anchor (centred above the bubble)
+    // dropped every clustered label whose box touched a neighbour
+    // and let labels print over neighbouring bubbles and over the
+    // "Natural Earth" attribution. Try above/below/right/left in
+    // order, reserve the attribution box, and prefer an anchor
+    // covering no other item's centre (soft: a covered centre with
+    // no clean anchor still beats dropping the label).
     let o = cc.objects();
     if o.bool("categoryLabels", "show").unwrap_or(false) {
         let style: TextStyle = o.text_style("categoryLabels", "label");
         let fonts = cc.fonts();
         let mut drawn_boxes: Vec<Rect> = Vec::new();
+        if kind != MapKind::Shape && plot.width >= 140.0 && plot.height >= 80.0 {
+            // Attribution drawn below, bottom-right.
+            drawn_boxes.push(Rect::new(
+                plot.right() - 84.0,
+                plot.bottom() - 16.0,
+                84.0,
+                16.0,
+            ));
+        }
+        let centres: Vec<Option<(f64, f64)>> = items
+            .iter()
+            .map(|item| {
+                let (lon, lat) = item.loc.center(ds);
+                vp.map_xy(proj, lon, lat)
+            })
+            .collect();
         let mut lg = Group::new().with_class("pbi-map-labels");
-        for &idx in order.iter().take(MAX_LABELS) {
+        let mut drawn = 0usize;
+        for &idx in &order {
+            if drawn >= MAX_LABELS {
+                break;
+            }
             let item = &items[idx];
             if item.label.is_empty() {
                 continue;
             }
-            let (lon, lat) = item.loc.center(ds);
-            let Some((cx, cy)) = vp.map_xy(proj, lon, lat) else {
+            let Some((cx, cy)) = centres[idx] else {
                 continue;
             };
             let text = tailor(fonts, &item.label, &style, (plot.width * 0.35).max(32.0));
             let tw = width(fonts, &text, &style);
             let lh = style.line_height();
-            let ly = cy - radii[idx] - 2.0;
-            let b = Rect::new(cx - tw * 0.5, ly - lh, tw, lh);
-            if b.x < plot.x
-                || b.right() > plot.right()
-                || b.y < plot.y
-                || b.bottom() > plot.bottom()
-            {
-                continue;
+            let r = radii[idx];
+            let candidates = [
+                (
+                    Rect::new(cx - tw * 0.5, cy - r - 2.0 - lh, tw, lh),
+                    TextAnchor::Middle,
+                ),
+                (
+                    Rect::new(cx - tw * 0.5, cy + r + 2.0, tw, lh),
+                    TextAnchor::Middle,
+                ),
+                (
+                    Rect::new(cx + r + 3.0, cy - lh * 0.5, tw, lh),
+                    TextAnchor::Start,
+                ),
+                (
+                    Rect::new(cx - r - 3.0 - tw, cy - lh * 0.5, tw, lh),
+                    TextAnchor::End,
+                ),
+            ];
+            let mut best: Option<(Rect, TextAnchor, usize)> = None;
+            for (b, anchor) in candidates {
+                if b.x < plot.x
+                    || b.right() > plot.right()
+                    || b.y < plot.y
+                    || b.bottom() > plot.bottom()
+                {
+                    continue;
+                }
+                if drawn_boxes.iter().any(|prev| {
+                    b.x < prev.right() + 2.0
+                        && b.right() + 2.0 > prev.x
+                        && b.y < prev.bottom() + 1.0
+                        && b.bottom() + 1.0 > prev.y
+                }) {
+                    continue;
+                }
+                let covered = centres
+                    .iter()
+                    .enumerate()
+                    .filter(|(j, c)| {
+                        *j != idx
+                            && c.is_some_and(|(px, py)| {
+                                px > b.x && px < b.right() && py > b.y && py < b.bottom()
+                            })
+                    })
+                    .count();
+                if best.as_ref().is_none_or(|(_, _, n)| covered < *n) {
+                    best = Some((b, anchor, covered));
+                }
+                if covered == 0 {
+                    break;
+                }
             }
-            if drawn_boxes.iter().any(|prev| {
-                b.x < prev.right() + 2.0
-                    && b.right() + 2.0 > prev.x
-                    && b.y < prev.bottom() + 1.0
-                    && b.bottom() + 1.0 > prev.y
-            }) {
+            let Some((b, anchor, _)) = best else {
                 continue;
-            }
+            };
             drawn_boxes.push(b);
+            drawn += 1;
+            let tx = match anchor {
+                TextAnchor::Start => b.x,
+                TextAnchor::End => b.right(),
+                TextAnchor::Middle => cx,
+            };
             lg.text(
-                cx,
+                tx,
                 baseline_centered(&style, b.y + lh * 0.5),
                 text,
                 style.clone(),
-                TextAnchor::Middle,
+                anchor,
             );
         }
         map_group.push(lg);

@@ -39,6 +39,8 @@ export {
   type ChoroplethGraticuleProps,
 } from "./choropleth-graticule";
 export {
+  ChoroplethLabels,
+  type ChoroplethLabelEntry,
   ChoroplethMarker,
   type ChoroplethMarkerProps,
   type ChoroplethMarkerPulse,

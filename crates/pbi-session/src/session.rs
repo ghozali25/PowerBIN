@@ -287,11 +287,20 @@ pub struct SaveAsReport {
     /// Format of the document before the Save As.
     pub previous_format: pbi_model::SourceFormat,
     /// The source had imported data (PBIX VertiPaq storage) that the project
-    /// does not carry: refresh it from its sources.
+    /// does not carry: refresh it from its sources. (Loaded rows that
+    /// would not reload are materialised instead — see
+    /// `materialized_tables` — so this is now only set when no table's
+    /// rows needed storing, e.g. remote tables.)
     pub data_not_carried: bool,
     /// The source project had a local data cache (`.pbi/cache.abf`) that was
     /// not copied.
     pub cache_not_copied: bool,
+    /// Tables whose loaded rows were stored in the project as static
+    /// (Enter-data) partitions, because their source query would not
+    /// reload them here (a `File.Contents` partition of a PBIX, say).
+    /// Their original query is replaced in the saved document: a refresh
+    /// no longer re-reads the original source.
+    pub materialized_tables: Vec<String>,
     /// The revision saved.
     pub revision: u64,
 }
@@ -1390,19 +1399,29 @@ impl Session {
     /// in `out_dir` ([`pbi_core::save_as_project`]) and continues editing
     /// it there: later [`save`](Self::save)s write to the new project, the
     /// revision is marked saved and the undo history is kept. Works from
-    /// any source format; a PBIX's imported data and a PBIP's local data
-    /// cache are not carried over (the loaded data stays in memory).
+    /// any source format. A PBIP project has no embedded data, so the
+    /// loaded rows that would not reload from it (a PBIX table behind a
+    /// `File.Contents` query, rows from a PBIP's local data cache) are
+    /// stored in the project as static Enter-data partitions first
+    /// ([`SaveAsReport::materialized_tables`]); reloading the project
+    /// then shows the same rows instead of empty tables.
     ///
     /// # Errors
     /// [`SessionError::Open`] with [`pbi_core::CoreError::Save`] (`out_dir`
-    /// not empty without `overwrite`, or report changes that cannot be
-    /// written yet; nothing written), [`pbi_core::CoreError::PartialSave`]
-    /// or an I/O or reader error.
+    /// not empty without `overwrite`, report changes that cannot be
+    /// written yet, or loaded rows that would be lost and cannot be
+    /// stored in the project; nothing written and the document is
+    /// unchanged), [`pbi_core::CoreError::PartialSave`] or an I/O or
+    /// reader error.
     pub async fn save_as(
         &self,
         out_dir: impl AsRef<Path>,
         overwrite: bool,
     ) -> Result<SaveAsReport, SessionError> {
+        // An unrefreshed PBIX/cache document loads its embedded rows
+        // first, so they can be stored in the project (refresh takes
+        // the refresh lock itself, hence before it is held here).
+        self.ensure_loaded_for_pbip().await?;
         let handle = crate::refresh::runtime()?;
         let _refresh = self.inner.refresh_lock.lock().await;
         let baseline = Arc::clone(
@@ -1413,10 +1432,16 @@ impl Session {
                 .unwrap_or_else(PoisonError::into_inner)
                 .opened,
         );
-        let current = self.document();
+        // Materialise before anything is written or the document moves:
+        // a refusal here leaves the editor document exactly as it was.
+        let (current, materialized_tables) = self.document_for_pbip(&self.document())?;
+        let current = Arc::new(current);
         let previous_format = current.source.format.clone();
-        let data_not_carried = self.is_pbix();
-        let cache_not_copied = self.cache_info().is_some();
+        // Loaded rows are materialised above or reload from their query,
+        // so embedded data is carried; the cache file itself is not
+        // copied, which only matters when no rows were stored from it.
+        let data_not_carried = false;
+        let cache_not_copied = self.cache_info().is_some() && materialized_tables.is_empty();
         let out_dir = out_dir.as_ref().to_path_buf();
         let options = self.inner.open_options;
         let dir = out_dir.clone();
@@ -1452,6 +1477,7 @@ impl Session {
             previous_format,
             data_not_carried,
             cache_not_copied,
+            materialized_tables,
             revision: history.revision(),
         })
     }
@@ -1559,6 +1585,36 @@ impl Session {
 
     pub(crate) fn refresh_lock(&self) -> &tokio::sync::Mutex<()> {
         &self.inner.refresh_lock
+    }
+
+    /// The engine snapshot of all rows, ignoring "View as" (saving and
+    /// materialising work on the whole data, never the role-filtered
+    /// part).
+    pub(crate) fn unrestricted_snapshot(&self) -> Arc<EngineSnapshot> {
+        self.read().engine.snapshot()
+    }
+
+    /// How each table's loaded data was produced, by folded table name.
+    pub(crate) fn refresh_kinds(
+        &self,
+    ) -> std::collections::HashMap<String, crate::report::RefreshKind> {
+        self.read()
+            .tables
+            .iter()
+            .map(|(name, refresh)| (name.clone(), refresh.kind))
+            .collect()
+    }
+
+    /// The opened document as last saved (the baseline of the saves).
+    pub(crate) fn saved_opened(&self) -> Arc<OpenedDocument> {
+        Arc::clone(
+            &self
+                .inner
+                .saved
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .opened,
+        )
     }
 
     pub(crate) fn resolver(&self) -> Arc<dyn BlobResolver> {

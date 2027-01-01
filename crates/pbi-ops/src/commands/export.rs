@@ -665,7 +665,13 @@ impl Command for ConvertPbip {
         let out_dir = check_out_dir(ws, &p.out_dir, p.overwrite)?;
         let shown = out_dir.path().to_string_lossy().into_owned();
         let entry = doc(ws, &p.doc_id)?;
-        let opened = entry.session().edited_opened()?;
+        // The copy must reload with its rows: loaded data behind a query
+        // that cannot run here (a PBIX's File.Contents partition) is
+        // stored in the copy as static tables, or the conversion is
+        // refused before anything is written. The open document keeps
+        // its source and queries either way.
+        entry.session().ensure_loaded_for_pbip().await?;
+        let (opened, _materialized) = entry.session().edited_opened_for_pbip()?;
         let dir = out_dir;
         let (files, bytes) = tokio::task::spawn_blocking(move || {
             let files = pbip_files(&opened)?;

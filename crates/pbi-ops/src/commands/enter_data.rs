@@ -3,9 +3,8 @@
 //! them ([`pbi_core::enter_data`]).
 
 use pbi_core::enter_data::{EnterData, EnterDataColumn, EnterDataType};
-use pbi_engine::Value as EngineValue;
 use pbi_model::{
-    ChangeEvent, Column, ColumnKind, CreateTable, DataType, ObjectId, ObjectPath, PartitionMode,
+    ChangeEvent, Column, ColumnKind, CreateTable, ObjectId, ObjectPath, PartitionMode,
     PartitionSource, SetTableDefinition, SummarizeBy, Table, names_eq,
 };
 use pbi_session::Session;
@@ -166,75 +165,6 @@ fn table_content(table: &Table) -> Option<EnterData> {
     single_query(table).and_then(EnterData::parse)
 }
 
-/// The Enter-data type a model column materialises as, or `None` for a
-/// column whose values cannot ride in a static query (binary/variant).
-fn materialized_type(column: &Column) -> Option<EnterDataType> {
-    Some(match column.data_type {
-        DataType::String | DataType::Automatic => EnterDataType::Text,
-        DataType::Int64 => EnterDataType::WholeNumber,
-        DataType::Double => {
-            if column
-                .format_string
-                .as_deref()
-                .is_some_and(|f| f.contains('%'))
-            {
-                EnterDataType::Percentage
-            } else {
-                EnterDataType::DecimalNumber
-            }
-        }
-        DataType::Decimal => EnterDataType::FixedDecimalNumber,
-        DataType::Boolean => EnterDataType::TrueFalse,
-        DataType::DateTime => {
-            match pbi_model::props::find_annotation(
-                &column.annotations,
-                "UnderlyingDateTimeDataType",
-            ) {
-                Some(v) if v.eq_ignore_ascii_case("date") => EnterDataType::Date,
-                Some(v) if v.eq_ignore_ascii_case("time") => EnterDataType::Time,
-                _ => EnterDataType::DateTime,
-            }
-        }
-        DataType::Binary | DataType::Variant | DataType::Unknown(_) => return None,
-    })
-}
-
-/// One loaded cell as Enter-data text of type `ty`: `Some(None)` is a
-/// blank, `None` a value a static query cannot hold (non-finite number).
-fn materialized_cell(value: &EngineValue, ty: EnterDataType) -> Option<Option<String>> {
-    Some(match value {
-        EngineValue::Blank => None,
-        EngineValue::Boolean(b) => Some(if *b { "TRUE" } else { "FALSE" }.to_owned()),
-        EngineValue::Integer(i) => Some(i.to_string()),
-        EngineValue::Double(d) => {
-            if !d.is_finite() {
-                return None;
-            }
-            if ty == EnterDataType::Percentage {
-                // 0.29 * 100 spells 28.999999999999996%: the value
-                // Close & Apply writes back must be the value loaded.
-                let pct = format!("{:.10}", d * 100.0);
-                let pct = pct.trim_end_matches('0').trim_end_matches('.');
-                Some(format!("{pct}%"))
-            } else {
-                Some(d.to_string())
-            }
-        }
-        EngineValue::Decimal(_) => Some(value.to_string()),
-        EngineValue::String(text) => Some(text.to_string()),
-        EngineValue::DateTime(_) => {
-            let text = value.to_string();
-            Some(match ty {
-                EnterDataType::Date => text.split(' ').next().unwrap_or_default().to_owned(),
-                EnterDataType::Time => text
-                    .split_once(' ')
-                    .map_or_else(|| text.clone(), |(_, t)| t.to_owned()),
-                _ => text,
-            })
-        }
-    })
-}
-
 /// The loaded rows of a regular import table (a PBIX table, say) as
 /// Enter-data content, so Power Query can transform it: the table's
 /// data columns (source names and types) and every loaded row. `None`
@@ -256,71 +186,11 @@ pub(crate) fn materialized_content(session: &Session, table: &Table) -> Option<E
     // are exactly the rows Power Query can still transform, and the
     // dialog warns that applying replaces the source query. Blocking
     // after a failed refresh but allowing before it made PBIX tables
-    // untransformable as soon as Refresh was pressed.
-    let info = session
-        .tables()
-        .into_iter()
-        .find(|t| names_eq(&t.name, &table.name))?;
-    if !info.loaded {
-        return None;
-    }
-    let mut columns: Vec<EnterDataColumn> = Vec::new();
-    let mut model_columns: Vec<&Column> = Vec::new();
-    for column in &table.columns {
-        let ColumnKind::Data { source_column } = &column.kind else {
-            continue;
-        };
-        let name = if source_column.trim().is_empty() {
-            column.name.clone()
-        } else {
-            source_column.clone()
-        };
-        if columns.iter().any(|c| names_eq(&c.name, &name)) {
-            return None;
-        }
-        columns.push(EnterDataColumn {
-            name,
-            data_type: materialized_type(column)?,
-        });
-        model_columns.push(column);
-    }
-    if columns.is_empty() {
-        return None;
-    }
-    let batch = session.table_batch(&table.name).ok()?;
-    if batch.num_rows().saturating_mul(columns.len()) > pbi_core::enter_data::MAX_CELLS {
-        return None;
-    }
-    let mut by_column: Vec<Vec<Option<String>>> = Vec::with_capacity(columns.len());
-    for (column, model) in columns.iter().zip(&model_columns) {
-        let index = batch
-            .schema()
-            .fields()
-            .iter()
-            .position(|f| f.name() == &model.name)
-            .or_else(|| {
-                batch
-                    .schema()
-                    .fields()
-                    .iter()
-                    .position(|f| names_eq(f.name(), &model.name))
-            })?;
-        let values = pbi_engine::value::values_from_array(batch.column(index)).ok()?;
-        let mut cells = Vec::with_capacity(values.len());
-        for value in &values {
-            cells.push(materialized_cell(value, column.data_type)?);
-        }
-        by_column.push(cells);
-    }
-    let rows = (0..batch.num_rows())
-        .map(|r| {
-            by_column
-                .iter()
-                .map(|cells| cells.get(r).cloned().unwrap_or_default())
-                .collect()
-        })
-        .collect();
-    Some(EnterData { columns, rows })
+    // untransformable as soon as Refresh was pressed. The session
+    // materialises from the unrestricted engine and refuses unloaded
+    // tables itself; the "View as" refusal above is what keeps the
+    // role-filtered rows from standing in for all of them here.
+    session.materialized_enter_data(table)
 }
 
 /// The model column a query column loads.
