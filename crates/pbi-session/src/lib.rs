@@ -139,6 +139,7 @@ mod filters;
 mod identifiers;
 mod import_table;
 mod lint;
+mod materialize;
 mod options;
 mod preview;
 mod query;
