@@ -6,7 +6,7 @@
   import * as backend from '../../lib/backend'
   import type { CanvasAction, FilterSpec, PageDto, RenderedPage, ReportDto, TooltipLine, TooltipPage, VisualDto } from '../../lib/backend'
   import type { CanvasInteractionOut } from '../../lib/ops'
-  import { canReopenDropdown, contains, dataPointHitAt, dropdownCardToggleHit, dropdownIntentAfterClick, dropdownToggleHit, dropdownsToReopen, editorClickAction, parseHit, popupClickAt, sanitizeSvg, scrollableAt, shouldReopenDropdown, wheelPixels, type Hit } from '../../lib/canvas'
+  import { canReopenDropdown, contains, dataPointHitAt, dropdownIntentAfterClick, dropdownToggleHit, dropdownsToReopen, editorClickAction, parseHit, popupClickAt, sanitizeSvg, scrollableAt, shouldReopenDropdown, slicerCardHitAt, topmostVisualAt, wheelPixels, type Hit } from '../../lib/canvas'
   import { DRILL_COMMANDS, canDrill, drillMenu, drillthroughMenu } from '../../lib/drillthrough'
   import type { DrillActionParam } from '../../lib/ops'
   import type { IconName } from '../../lib/icons'
@@ -710,10 +710,20 @@
     // through to the animated chart below (a December bar
     // cross-filtered, the popup closed as an "outside" click).
     const popup = popupClickAt(rendered.interactions, rendered.overlayHitRegions, point.x, point.y)
+    // A slicer card painted topmost at the point owns the click, by
+    // paint-order geometry (hit regions), whatever the DOM target
+    // was: an animated chart layer below the card took the first
+    // editor click as a select or a datum cross-filter. The selected
+    // outline's move strip / handles are the selected visual's
+    // border, not the card below them.
+    const onOutline = !!(event.target as Element).closest?.('.move-edge, .handle')
+    const cardHit = popup || onOutline
+      ? null
+      : slicerCardHitAt(rendered.visuals, rendered.interactions, rendered.hitRegions, point.x, point.y)
     // The slicer dropdown button/item wins over the search box rect that
     // overlaps its header: the first click opens the dropdown instead
     // of only focusing search.
-    const search = rawHit?.kind === 'button' || rawHit?.kind === 'slicerItem' || popup?.hit
+    const search = rawHit?.kind === 'button' || rawHit?.kind === 'slicerItem' || popup?.hit || cardHit?.kind === 'button' || cardHit?.kind === 'slicerItem'
       ? undefined
       : rendered.interactions.find((i) => contains(i.search, point.x, point.y))
     if (search && !readOnly) {
@@ -734,18 +744,18 @@
     }
     // Donut centre/legend and other animated-only areas carry no
     // fidelity hit target: fall back to the topmost visual rectangle
-    // under the pointer so the click still selects the visual.
-    const containing = rendered.visuals.filter((v) => v.rect && !v.hidden && contains(v.rect, point.x, point.y))
-    const fallbackVisual = containing.length ? containing[containing.length - 1].name : null
-    // A dropdown slicer's whole card is its trigger, resolved by
-    // geometry (topmost visual container at the point): the first
-    // click selects AND opens, a second toggles closed. Resolving
-    // from the DOM target alone only selected the slicer whenever an
-    // animated chart layer or a fidelity datum painted below the
-    // card took the click, and the old no-other-visual-shares-the-
-    // point guard blocked the toggle on every overlapping layout.
-    // A visual painted above the slicer is topmost instead and
-    // keeps its click.
+    // under the pointer so the click still selects the visual. Paint
+    // order (hit regions), not document order: rendered.visuals is
+    // page order, so the last containing rectangle was a chart
+    // painted below a raised slicer.
+    const fallbackVisual = onOutline && selectedName
+      ? selectedName
+      : (topmostVisualAt(rendered.visuals, point.x, point.y, rendered.hitRegions)?.name ?? null)
+    // A dropdown slicer's whole card is its trigger (cardHit above):
+    // the first click selects AND opens, a second toggles closed,
+    // in the editor exactly as in the read-only sample. A visual
+    // painted above the slicer is topmost instead and keeps its
+    // click.
     const rawEffective = rawHit ?? (fallbackVisual ? { id: '', visual: fallbackVisual, kind: 'visual' as const } : null)
     // A plain click on the selected outline's move strip / resize
     // handle is a click on that visual's border: when the selected
@@ -753,7 +763,7 @@
     // visual's rectangle paints above that border strip (the FMCG
     // KPI strip covers the Year slicer's bottom edge).
     const outlineToggle =
-      !popup && selectedName && (event.target as Element).closest?.('.move-edge, .handle')
+      !popup && selectedName && onOutline
         ? dropdownToggleHit(
             { id: '', visual: selectedName, kind: 'visual' },
             rendered.interactions.find((i) => i.visual === selectedName)?.slicerMode,
@@ -761,7 +771,7 @@
         : null
     const toggleHit =
       outlineToggle ??
-      dropdownCardToggleHit(rendered.visuals, rendered.interactions, point.x, point.y) ??
+      cardHit ??
       dropdownToggleHit(rawEffective, rendered.interactions.find((i) => i.visual === rawEffective?.visual)?.slicerMode)
     const hit = popup?.hit ?? toggleHit ?? rawHit
     tip = null
@@ -836,12 +846,12 @@
   /**
    * Capture phase, before an animated chart layer can consume the
    * click as a datum cross-filter: a click whose geometry belongs to
-   * an open slicer popup or to a dropdown slicer card (topmost
-   * visual there) is the slicer's, even when the DOM target is the
-   * animated layer painted below it or the selected outline's move
-   * strip. Chrome controls (header, eraser, Apply, search, range)
-   * keep their own clicks; a real drag still suppresses its click
-   * in `onclick`.
+   * an open slicer popup or to a slicer card painted topmost there
+   * (any mode, paint order from the hit regions) is the slicer's,
+   * even when the DOM target is the animated layer painted below it
+   * or the selected outline's move strip. Chrome controls (header,
+   * eraser, Apply, search, range) keep their own clicks; a real
+   * drag still suppresses its click in `onclick`.
    */
   function onclickcapture(event: MouseEvent) {
     if (Date.now() < suppressClickUntil || !rendered || wireframe) return
@@ -850,7 +860,11 @@
     if (target.closest('.chrome-control')) return
     const point = toPage(event)
     const popup = popupClickAt(rendered.interactions, rendered.overlayHitRegions, point.x, point.y)
-    const card = popup ? null : dropdownCardToggleHit(rendered.visuals, rendered.interactions, point.x, point.y)
+    // The card claim is for animated-layer targets only: a move
+    // strip / handle is the selected visual's border (outline below).
+    const card = popup || !target.closest('.animated-layer')
+      ? null
+      : slicerCardHitAt(rendered.visuals, rendered.interactions, rendered.hitRegions, point.x, point.y)
     const outline =
       !popup && selectedName && target.closest('.move-edge, .handle')
         ? dropdownToggleHit(
