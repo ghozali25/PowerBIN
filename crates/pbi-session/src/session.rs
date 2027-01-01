@@ -1418,6 +1418,10 @@ impl Session {
         out_dir: impl AsRef<Path>,
         overwrite: bool,
     ) -> Result<SaveAsReport, SessionError> {
+        // An unrefreshed PBIX/cache document loads its embedded rows
+        // first, so they can be stored in the project (refresh takes
+        // the refresh lock itself, hence before it is held here).
+        self.ensure_loaded_for_pbip().await?;
         let handle = crate::refresh::runtime()?;
         let _refresh = self.inner.refresh_lock.lock().await;
         let baseline = Arc::clone(

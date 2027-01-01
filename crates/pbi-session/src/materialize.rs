@@ -14,8 +14,8 @@
 //! in the project itself, as a static "Enter data" partition
 //! ([`pbi_core::enter_data`]): tables whose query reads something this
 //! engine cannot (a data-access connector such as `File.Contents`, a
-//! custom connector, `AzureStorage.Blobs` without the blob map a reload
-//! would not have, a broken query), and tables whose rows came from
+//! custom connector, `AzureStorage.Blobs` with no blob map configured
+//! in this session, a broken query), and tables whose rows came from
 //! embedded/cache/manual data rather than from the query as written.
 //! Tables whose query is self-contained (an Enter-data table, inline M)
 //! keep their query untouched, as do calculated tables and calculation
@@ -42,6 +42,7 @@ use pbi_model::{
 };
 
 use crate::error::SessionError;
+use crate::options::{RefreshOptions, RefreshSource};
 use crate::refresh::mquery::{m_environment, shared_queries};
 use crate::report::RefreshKind;
 use crate::session::Session;
@@ -53,6 +54,12 @@ pub(crate) struct DataOrigin {
     pub embedded: bool,
     /// A PBIP local data cache (`.pbi/cache.abf`) backs the document.
     pub cache: bool,
+    /// A blob map / custom resolver is configured, so an
+    /// `AzureStorage.Blobs` query refreshes in this session (and the
+    /// saved-as document keeps the same resolver): such a query is the
+    /// table's real source and is preserved, not frozen into a static
+    /// snapshot. Without one it cannot run here and rows materialise.
+    pub blob_map: bool,
 }
 
 impl Session {
@@ -91,6 +98,7 @@ impl Session {
         let origin = DataOrigin {
             embedded: self.is_pbix(),
             cache: self.cache_info().is_some(),
+            blob_map: self.has_blob_map(),
         };
         materialize_document(
             current,
@@ -98,6 +106,51 @@ impl Session {
             &self.refresh_kinds(),
             &origin,
         )
+    }
+
+    /// Loads the embedded/cache rows a PBIP conversion would need but
+    /// that were never refreshed into the session, so Save As /
+    /// `convert.pbip` from an unrefreshed PBIX stores its data instead
+    /// of refusing. A no-op when nothing is at risk (query-sourced
+    /// documents keep their queries untouched).
+    ///
+    /// # Errors
+    /// As [`refresh`](Self::refresh); a table that still cannot load is
+    /// then refused by [`document_for_pbip`](Self::document_for_pbip)
+    /// before anything is written.
+    pub async fn ensure_loaded_for_pbip(&self) -> Result<(), SessionError> {
+        let origin = DataOrigin {
+            embedded: self.is_pbix(),
+            cache: self.cache_info().is_some(),
+            blob_map: self.has_blob_map(),
+        };
+        if !origin.embedded && !origin.cache {
+            return Ok(());
+        }
+        let document = self.document();
+        let Some(model) = &document.model else {
+            return Ok(());
+        };
+        let shared = shared_queries(model);
+        let env = m_environment(model);
+        let snapshot = self.unrestricted_snapshot();
+        let at_risk = model.tables.iter().any(|table| {
+            table.kind() == TableKind::Regular
+                && table
+                    .columns
+                    .iter()
+                    .any(|c| matches!(c.kind, ColumnKind::Data { .. }))
+                && !snapshot.table(&table.name).is_ok_and(|d| d.is_loaded())
+                && !single_m_query(table).is_some_and(|q| EnterData::parse(q).is_some())
+                && ((origin.embedded && !table.partitions.is_empty())
+                    || (origin.cache
+                        && table_external_reason(table, &shared, &env, origin.blob_map).is_some()))
+        });
+        if at_risk {
+            self.refresh(RefreshOptions::all().with_source(RefreshSource::Auto))
+                .await?;
+        }
+        Ok(())
     }
 
     /// [`edited_opened`](Self::edited_opened) with the loaded rows that
@@ -149,7 +202,7 @@ pub(crate) fn materialize_document(
             continue;
         }
         let enter_data = single_m_query(table).is_some_and(|q| EnterData::parse(q).is_some());
-        let external = table_external_reason(table, &shared, &env);
+        let external = table_external_reason(table, &shared, &env, origin.blob_map);
         let data = snapshot.table(&table.name).ok();
         let loaded = data.is_some_and(|d| d.is_loaded());
         if !loaded {
@@ -261,6 +314,7 @@ fn table_external_reason(
     table: &Table,
     shared: &IndexMap<String, String>,
     env: &pbi_m::service::Environment,
+    blob_map: bool,
 ) -> Option<String> {
     if table.partitions.is_empty() {
         return Some("the table has no partition query to reload from".to_owned());
@@ -277,7 +331,7 @@ fn table_external_reason(
                         partition.name
                     ));
                 }
-                if let Some(why) = query_external_reason(expression, shared, env) {
+                if let Some(why) = query_external_reason(expression, shared, env, blob_map) {
                     return Some(why);
                 }
             }
@@ -305,11 +359,13 @@ fn query_external_reason(
     expression: &str,
     shared: &IndexMap<String, String>,
     env: &pbi_m::service::Environment,
+    blob_map: bool,
 ) -> Option<String> {
     fn visit(
         expression: &str,
         shared: &IndexMap<String, String>,
         env: &pbi_m::service::Environment,
+        blob_map: bool,
         seen: &mut HashSet<String>,
     ) -> Option<String> {
         // Every diagnostic code means the query cannot refresh here.
@@ -321,7 +377,7 @@ fn query_external_reason(
         }
         let parsed = pbi_m::parse_expression(expression).ok()?;
         for name in pbi_m::free_names(&parsed).free {
-            if name.text == "AzureStorage.Blobs" {
+            if name.text == "AzureStorage.Blobs" && !blob_map {
                 return Some(
                     "the query reads AzureStorage.Blobs, which a reloaded project has no blob map for"
                         .to_owned(),
@@ -329,14 +385,14 @@ fn query_external_reason(
             }
             if let Some((key, query)) = shared.iter().find(|(key, _)| names_eq(key, &name.text))
                 && seen.insert(name_key(key))
-                && let Some(why) = visit(query, shared, env, seen)
+                && let Some(why) = visit(query, shared, env, blob_map, seen)
             {
                 return Some(why);
             }
         }
         None
     }
-    visit(expression, shared, env, &mut HashSet::new())
+    visit(expression, shared, env, blob_map, &mut HashSet::new())
 }
 
 /// The Enter-data type a model column materialises as, or `None` for a
