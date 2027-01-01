@@ -3124,3 +3124,130 @@ async fn acme_files_stay_byte_identical_after_adding_and_removing_each_m11_objec
         }
     }
 }
+
+/// Round 30C: an old PBIP saved before loaded rows were stored in the
+/// project opens behind a `File.Contents` query. Without a local cache
+/// the session names the unrunnable table (the UI shows the recovery
+/// note instead of a silent 0 rows); with a cache the rows load from
+/// it and the explicit migration — Save As into the project's own
+/// folder — stores them in the project, so deleting the cache and
+/// reopening still shows every row.
+#[tokio::test(flavor = "multi_thread")]
+async fn old_pbip_unrunnable_tables_are_named() {
+    let dir = tmp_dir("old-pbip-unrunnable-");
+    let source = dir.path().join("source");
+    let pbip = mini_pbip(&source);
+    let sales_path = source.join(SALES_TMDL);
+    let sales = fs::read_to_string(&sales_path).unwrap();
+    let head = sales.split("\tpartition Sales = m").next().unwrap();
+    fs::write(
+        &sales_path,
+        format!(
+            "{head}\tpartition Sales = m\n\t\tmode: import\n\t\tsource =\n\t\t\tlet\n\t\t\t    Source = Csv.Document(File.Contents(\"C:\\\\data\\\\sales.csv\"), [Delimiter = \",\"])\n\t\t\tin\n\t\t\t    Source\n"
+        ),
+    )
+    .unwrap();
+
+    let r = Runner::new();
+    let summary = r
+        .run("doc.open", json!({"path": pbip, "autoRefresh": false}))
+        .await;
+    assert_eq!(summary["hasCache"], false, "{summary}");
+    let doc = summary["docId"].as_str().unwrap().to_owned();
+    let unrunnable = r.ws.find(&doc).unwrap().session().unrunnable_tables();
+    assert_eq!(unrunnable.len(), 1, "{unrunnable:?}");
+    assert_eq!(unrunnable[0].name, "Sales");
+    assert!(
+        unrunnable[0].reason.contains("File.Contents"),
+        "{}",
+        unrunnable[0].reason
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn old_pbip_cache_rows_migrate_into_the_project() {
+    let (Some(pbix), Some(facts)) = (fixture(MS_PBIX), ms_expected(MS_PBIX)) else {
+        return;
+    };
+    let tables = facts["model"]["tables"].as_array().unwrap();
+    let largest = tables
+        .iter()
+        .max_by_key(|t| t["rows"].as_u64().unwrap())
+        .unwrap();
+    let count = format!("COUNTROWS('{}')", largest["name"].as_str().unwrap());
+
+    // The old project shape: model + report, rows only in the cache.
+    let dir = tmp_dir("old-pbip-migrate-");
+    let opened = pbi_core::open_path(&pbix, &pbi_core::OpenOptions::default()).unwrap();
+    pbi_core::save_as_pbip(&opened, dir.path(), &pbi_core::SaveOptions::default()).unwrap();
+    let Some(pbi_core::ModelSource::Abf { archive, .. }) = &opened.model_source else {
+        panic!("the PBIX model is not read from its DataModel");
+    };
+    let entries: Vec<std::path::PathBuf> = fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    let find = |suffix: &str| {
+        entries
+            .iter()
+            .find(|p| p.to_string_lossy().ends_with(suffix))
+            .cloned()
+            .unwrap()
+    };
+    let cache_dir = find(".SemanticModel").join(".pbi");
+    fs::create_dir_all(&cache_dir).unwrap();
+    let cache_file = cache_dir.join("cache.abf");
+    fs::write(&cache_file, archive.as_bytes()).unwrap();
+    let pbip = find(".pbip");
+
+    let r = Runner::new();
+    let summary = r
+        .run("doc.open", json!({"path": pbip, "autoRefresh": false}))
+        .await;
+    assert_eq!(summary["hasCache"], true, "{summary}");
+    let doc = summary["docId"].as_str().unwrap().to_owned();
+    let report = r
+        .run("data.refresh", json!({"docId": doc, "source": "cache"}))
+        .await;
+    assert_eq!(report["ok"], true, "{report}");
+    assert_eq!(scalar(&r, &doc, &count).await, largest["rows"]);
+
+    // The migration the banner runs: Save As into the project's own
+    // folder. The cache file itself is left alone.
+    let out = r
+        .run(
+            "doc.saveAs",
+            json!({"docId": doc, "outDir": dir.path(), "overwrite": true}),
+        )
+        .await;
+    assert!(
+        out["warnings"]
+            .to_string()
+            .contains("stored in the project as static tables"),
+        "{out}"
+    );
+    assert!(cache_file.is_file(), "migration keeps the cache file");
+    assert!(
+        r.ws.find(&doc)
+            .unwrap()
+            .session()
+            .unrunnable_tables()
+            .is_empty(),
+        "no table still chases its old source"
+    );
+
+    // Without the cache the migrated project still reloads its rows.
+    fs::remove_file(&cache_file).unwrap();
+    let fresh = Runner::new();
+    let reopened = fresh
+        .open(json!({"path": pbip, "autoRefresh": false}))
+        .await;
+    let refresh = fresh
+        .run(
+            "data.refresh",
+            json!({"docId": reopened, "source": "query"}),
+        )
+        .await;
+    assert_eq!(refresh["ok"], true, "{refresh}");
+    assert_eq!(scalar(&fresh, &reopened, &count).await, largest["rows"]);
+}
