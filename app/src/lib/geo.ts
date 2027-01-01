@@ -113,7 +113,7 @@ export function declutterLabels<T extends { x: number; y: number; value: number;
     ]
     for (const t of tries) {
       const box = { x: t.x, y: t.y, w, h }
-      if (box.x < 2 || box.y < 2 || box.x + w > width - 2 || box.y + h > height - 2) continue
+      if (box.x < 4 || box.y < 4 || box.x + w > width - 4 || box.y + h > height - 4) continue
       if (placed.some((p) => box.x < p.x + p.w && box.x + w > p.x && box.y < p.y + p.h && box.y + h > p.y)) continue
       placed.push(box)
       out.push({ ...it, box, anchor: t.anchor })
@@ -685,8 +685,11 @@ export function globeScreenLabels(
     })
   for (const c of sorted) {
     if (out.size >= max) break
-    const w = c.text.length * fontSize * 0.6 + 6
-    const h = fontSize + 3
+    // Halo stroke (3px, paint-order) extends past the glyph box:
+    // estimate wide and keep a 4px card margin, or edge labels
+    // clip their halo (and descenders) at the tile border.
+    const w = c.text.length * fontSize * 0.62 + 8
+    const h = fontSize + 4
     const tries: { x: number; y: number; anchor: 'start' | 'end' }[] = [
       { x: c.x + 8, y: c.y - h / 2, anchor: 'start' },
       { x: c.x - 8 - w, y: c.y - h / 2, anchor: 'end' },
@@ -704,7 +707,7 @@ export function globeScreenLabels(
     let best: { box: LabelBox; anchor: 'start' | 'end'; pins: number } | null = null
     for (const t of tries) {
       const box = { x: t.x, y: t.y, w, h }
-      if (box.x < 2 || box.y < 2 || box.x + w > width - 2 || box.y + h > height - 2) continue
+      if (box.x < 4 || box.y < 4 || box.x + w > width - 4 || box.y + h > height - 4) continue
       // 2px breathing room: touching boxes read as one stacked label.
       if (placed.some((p) => box.x < p.x + p.w + 2 && box.x + w + 2 > p.x
         && box.y < p.y + p.h + 2 && box.y + h + 2 > p.y)) continue
@@ -761,7 +764,7 @@ export function mapLabelPlacements(
   candidates: MapLabelCandidate[],
   width: number,
   height: number,
-  opts: { zoomScale?: number; fontSize?: number } = {},
+  opts: { zoomScale?: number; fontSize?: number; reserved?: LabelBox[] } = {},
 ): Map<string, PlacedGlobeLabel> {
   const zoom = opts.zoomScale && Number.isFinite(opts.zoomScale) && opts.zoomScale > 0
     ? opts.zoomScale : 1
@@ -772,7 +775,12 @@ export function mapLabelPlacements(
     })),
     width * zoom,
     height * zoom,
-    { max: candidates.length, fontSize: opts.fontSize ?? 11 },
+    {
+      max: candidates.length, fontSize: opts.fontSize ?? 11,
+      reserved: (opts.reserved ?? []).map((b) => ({
+        x: b.x * zoom, y: b.y * zoom, w: b.w * zoom, h: b.h * zoom,
+      })),
+    },
   )
   const out = new Map<string, PlacedGlobeLabel>()
   for (const [key, p] of placed) {
@@ -938,7 +946,16 @@ export function globeChromeLayout(
     72,
     Math.min(rowsH, heightCap),
   ));
-  const reserveRight = panelWidth + 16;
+  // Reserve the panel PLUS pin clearance: the disc fit only kept
+  // the sphere out of the panel zone, but PowerBA pin stems reach
+  // ~30px past the limb with a ~7px bullet head, so a pin rotating
+  // to the lower-right limb (Boise on the Acme store map) slid
+  // under the facing panel. 44px = stem + head + gap, capped so
+  // a narrow card still leaves a readable disc beside the panel.
+  const reserveRight = Math.round(Math.min(
+    panelWidth + 44,
+    Math.max(panelWidth + 16, w - 80),
+  ));
   const legendMaxWidth = Math.round(Math.max(
     96,
     Math.min(280, w - reserveRight - 20, w - 20),

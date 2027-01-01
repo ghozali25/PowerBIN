@@ -131,7 +131,7 @@ test('editor wiring: geometry first, capture before animated layers', () => {
   assert.ok(canvas.indexOf('if (popup && !popup.hit)') < canvas.indexOf('const toggleHit'))
   // Card toggle by topmost-container geometry; the old
   // containing.length === 1 guard is gone.
-  assert.ok(canvas.includes('dropdownCardToggleHit(rendered.visuals, rendered.interactions, point.x, point.y)'))
+  assert.ok(canvas.includes('slicerCardHitAt(rendered.visuals, rendered.interactions, rendered.hitRegions, point.x, point.y)'))
   assert.ok(!canvas.includes('containing.length === 1'))
   assert.ok(canvas.includes('const hit = popup?.hit ?? toggleHit ?? rawHit'))
   // Capture phase intercepts animated-layer / move-strip targets
@@ -142,7 +142,7 @@ test('editor wiring: geometry first, capture before animated layers', () => {
   // A plain click on the selected slicer's outline strip toggles it
   // even where another visual paints above that border.
   assert.ok(canvas.includes('const outlineToggle ='))
-  assert.ok(canvas.includes("selectedName && (event.target as Element).closest?.('.move-edge, .handle')"))
+  assert.ok(canvas.includes('!popup && selectedName && onOutline'))
   assert.ok(canvas.includes("target.closest('.chrome-control')"))
   assert.ok(canvas.includes('{onclickcapture}'))
   // A plain border click is not a drag: only moved/resized drags

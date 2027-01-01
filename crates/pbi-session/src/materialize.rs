@@ -62,7 +62,55 @@ pub(crate) struct DataOrigin {
     pub blob_map: bool,
 }
 
+/// A regular table whose source query cannot run in this session, so
+/// its rows only exist when something else carries them (embedded
+/// PBIX data, a PBIP `.pbi/cache.abf`, a manual load). An old PBIP
+/// saved before loaded rows were stored in the project is exactly
+/// this shape behind a `File.Contents` partition: with a cache the
+/// rows load and can be migrated into the project, without one the
+/// table opens with 0 rows and the UI must say so plainly instead of
+/// auto-refreshing into a cryptic connector error.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnrunnableTable {
+    /// The table name.
+    pub name: String,
+    /// Why the query cannot run here (the first blocking diagnostic).
+    pub reason: String,
+}
+
 impl Session {
+    /// The regular tables whose source query cannot run in this
+    /// session (see [`UnrunnableTable`]), in model order. A blob map
+    /// makes `AzureStorage.Blobs` runnable, as in a refresh.
+    #[must_use]
+    pub fn unrunnable_tables(&self) -> Vec<UnrunnableTable> {
+        let document = self.document();
+        let Some(model) = &document.model else {
+            return Vec::new();
+        };
+        let shared = shared_queries(model);
+        let env = m_environment(model);
+        model
+            .tables
+            .iter()
+            .filter(|table| {
+                table.kind() == TableKind::Regular
+                    && table
+                        .columns
+                        .iter()
+                        .any(|c| matches!(c.kind, ColumnKind::Data { .. }))
+            })
+            .filter_map(|table| {
+                table_external_reason(table, &shared, &env, self.has_blob_map()).map(|reason| {
+                    UnrunnableTable {
+                        name: table.name.clone(),
+                        reason,
+                    }
+                })
+            })
+            .collect()
+    }
+
     /// The loaded rows of `table` as Enter-data content (its data columns
     /// under their source names and types, every loaded row), from the
     /// unrestricted engine. `None` when the table is not loaded or its

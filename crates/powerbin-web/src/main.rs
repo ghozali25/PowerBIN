@@ -43,7 +43,7 @@ use pbi_ops::{CallerKind, CommandInfo, Ctx, OpError, PathPolicy, Registry, Works
 use pbi_session::{CacheInfo, Session};
 use pbi_views::dto::{
     AutoRecoveryDto, BlobMapDto, CacheInfoDto, DocumentSummary, DocumentViewsDto, EntryKind,
-    ModelAvailability, OpenLoad, RecentFileDto,
+    ModelAvailability, OpenLoad, RecentFileDto, UnrunnableTableDto,
 };
 use pbi_views::mapping::{self, PathInfo, clean_display_name};
 use pbi_views::views;
@@ -414,6 +414,34 @@ fn view_safe_command(id: &str) -> bool {
         || matches!(id, "report.filter.set" | "report.filter.clear")
 }
 
+/// Why `id` may not run in the bundled sample's workspace, if it may
+/// not: a new document, or opening anything but the sample itself.
+/// The sample workspace is read-only and titled as the sample, so a
+/// document opened there inherited both; own files belong in the
+/// default (/app) workspace.
+fn sample_workspace_refusal(
+    id: &str,
+    params: &Value,
+    sample_path: Option<&str>,
+) -> Option<&'static str> {
+    const REASON: &str = "the bundled sample is read-only: open your own file from the app (/app), not from the sample editor";
+    match id {
+        "doc.new" => Some(REASON),
+        "doc.open" => {
+            let path = params
+                .get("path")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let same = sample_path.is_some_and(|sample| {
+                path.replace('\\', "/").trim_end_matches('/')
+                    == sample.replace('\\', "/").trim_end_matches('/')
+            });
+            (!same).then_some(REASON)
+        }
+        _ => None,
+    }
+}
+
 async fn ops_execute(
     State(state): State<Arc<AppState>>,
     Json(req): Json<OpsRequest>,
@@ -466,6 +494,24 @@ async fn ops_execute(
             return Json(op_error_json(&OpError::invalid_params(
                 "the bundled sample is read-only; publish your own copy to save changes",
             )));
+        }
+        // Opening your own file (or a blank report) from the sample
+        // editor must not land in the sample workspace, where it
+        // inherited the sample's read-only state and title: the UI
+        // detaches to /app first, and this refuses any client that
+        // does not. Reopening the sample itself stays allowed.
+        if is_sample {
+            let sample_path = state
+                .list_dashboards()
+                .into_iter()
+                .find(|d| d.slug == SAMPLE_SLUG)
+                .map(|d| d.path);
+            if let Some(reason) =
+                sample_workspace_refusal(&req.id, &req.params, sample_path.as_deref())
+            {
+                lock(&state.requests).remove(&req.request_id);
+                return Json(op_error_json(&OpError::invalid_params(reason)));
+            }
         }
         let always_refused = matches!(req.id.as_str(), "doc.save" | "doc.saveAs") && !req.edit;
         // Rendering a published dashboard needs data.refresh (loads the
@@ -805,6 +851,7 @@ fn open_load(session: &Session, summary: &DocumentSummary) -> OpenLoad {
         summary.cache.is_some(),
         summary.model_status.availability == ModelAvailability::Local,
         summary.counts.tables,
+        summary.unrunnable_tables.is_empty(),
     )
 }
 
@@ -831,15 +878,20 @@ fn document_views(workspace: &Workspace, doc_id: &str) -> Result<Value, Value> {
     let opened = session.opened();
     let mut summary = mapping::summary(&opened, entry.id(), &info);
     summary.cache = session.cache_info().map(cache_info);
+    summary.unrunnable_tables = session
+        .unrunnable_tables()
+        .into_iter()
+        .map(|t| UnrunnableTableDto {
+            name: t.name,
+            reason: t.reason,
+        })
+        .collect();
     summary.on_open = open_load(session, &summary);
-    // Web demo: a PBIP whose sources resolve through the server blob map
-    // (the published sample) refreshes on open so visitors see data at once.
-    if summary.on_open == OpenLoad::None
-        && summary.counts.tables > 0
-        && workspace.settings().blob_map.is_some()
-    {
-        summary.on_open = OpenLoad::Query;
-    }
+    // No blob-map override here: the sample's AzureStorage.Blobs queries
+    // are runnable through the server blob map, so open_load already
+    // refreshes them; forcing Query for every PBIP in a blob-map
+    // workspace auto-refreshed an old File.Contents project into a
+    // failed 0-rows load instead of naming its unrunnable tables.
     Ok(to_value(&DocumentViewsDto {
         summary,
         tree: mapping::model_tree(&opened),
@@ -2604,6 +2656,33 @@ mod tests {
         assert!(!view_safe_command("doc.save"));
         assert!(!view_safe_command("doc.undo"));
         assert!(!view_safe_command("model.measure.create"));
+    }
+
+    #[test]
+    fn sample_workspace_refuses_own_files_and_new_documents() {
+        let sample = Some("/srv/sample/AcmeOutfitters.pbip");
+        assert_eq!(
+            sample_workspace_refusal(
+                "doc.open",
+                &json!({"path": "/srv/sample/AcmeOutfitters.pbip"}),
+                sample
+            ),
+            None,
+            "reopening the sample itself"
+        );
+        assert!(
+            sample_workspace_refusal(
+                "doc.open",
+                &json!({"path": "/srv/data/uploads/1735689600000-FMCG.pbip"}),
+                sample
+            )
+            .is_some_and(|r| r.contains("/app"))
+        );
+        assert!(sample_workspace_refusal("doc.new", &json!({}), sample).is_some());
+        assert_eq!(
+            sample_workspace_refusal("data.refresh", &json!({}), sample),
+            None
+        );
     }
 
     #[test]

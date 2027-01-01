@@ -1034,16 +1034,12 @@
               onlegendclick={clickable(v) ? (series, mods, label) => void legendClick(v, series, mods, label) : undefined}
               selectedPoints={selected[v.name] ?? []}
             />
-            {#if clickable(v) && (pointOptions[v.name]?.length ?? 0) > 0}
-              <div class="point-buttons" role="group" aria-label={`Data points of ${v.title ?? 'chart'}`}>
-                {#each pointOptions[v.name] as label, pi (label)}
-                  <button type="button" class="point-btn" aria-pressed={(selected[v.name] ?? []).includes(pi)}
-                    onclick={(e) => void pointClick(v, pi, { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey })}>
-                    Filter by {label}
-                  </button>
-                {/each}
-              </div>
-            {/if}
+            <!-- No second data-point group here: AnimatedVisual owns the
+                 keyboard/AT datum buttons (label + values + Updating
+                 state). This card used to render its own "Data points
+                 of …" group beside it, so every datum was announced
+                 and tabbed twice. pointOptions still feeds the
+                 cross-filter label mapping above. -->
           {/if}
         </div>
       </section>
@@ -1162,10 +1158,6 @@
   .dropdown-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 4px; padding: 6px 8px 2px; border-top: 1px solid var(--border); font-size: 11.5px; font-weight: 500; color: var(--muted-foreground); }
   .dropdown-clear { border: 0; background: none; padding: 0; font-size: 11.5px; font-weight: 600; color: var(--foreground); cursor: pointer; }
   .dropdown-clear:disabled { opacity: .45; cursor: default; }
-  /* Data-point buttons: available to keyboard/AT, visible on focus. */
-  .point-buttons { position: absolute; left: 4px; bottom: 4px; display: flex; flex-wrap: wrap; gap: 4px; max-width: calc(100% - 8px); }
-  .point-btn { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 1px solid #f0b27a; background: #fff4e8; color: #9a4a00; border-radius: 999px; padding: 2px 10px; font-size: 11px; cursor: pointer; }
-  .point-btn:focus-visible { position: static; width: auto; height: auto; clip-path: none; }
   .card.dropdown-open { overflow: visible; z-index: 30; }
   .dropdown-wrap { position: relative; }
   .dropdown-btn {

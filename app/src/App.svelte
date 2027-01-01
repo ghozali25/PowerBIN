@@ -51,7 +51,8 @@
   import { appendPqSteps, clearPqSteps, migratePqSteps, removePqSteps, renamePqSteps } from './lib/powerQuery'
   import { editModeUrl, isEditModeSearch, publishedSlugFor, type PublishedLink } from './lib/publish'
   import { viewExportOptions } from './lib/exportOptions'
-  import { dashboardSlug, exportServerFile, isWeb, newDraftDir, publishDashboard, renameDashboard, setEditMode } from './lib/web'
+  import { dashboardSlug, detachDashboardSlug, exportServerFile, isWeb, newDraftDir, publishDashboard, renameDashboard, setEditMode } from './lib/web'
+  import { detachedAppUrl, shouldDetachPublished } from './lib/publishedContext'
   import { swalInfo, swalPrompt, swalToast } from './lib/swal'
   import type {
     BlobMapDto,
@@ -76,7 +77,7 @@
     TmdlViewDto,
     ViewAsResult,
   } from './lib/backend'
-  import { applyProgress, applyReport, newRun, openLoadAction, openLoadSource, runProgress, stopRun, type RefreshRun } from './lib/data'
+  import { applyProgress, applyReport, newRun, openLoadAction, openLoadSource, projectDirOf, runProgress, sourceRecoveryNote, stopRun, type RefreshRun } from './lib/data'
   import * as editing from './lib/editing'
   import * as modeling from './lib/modeling'
   import * as enterData from './lib/enterData'
@@ -154,7 +155,13 @@
   let backstage = $state<BackstageSection | null>(null)
   // Published /d/<slug>: view mode by default (portfolio visitors cannot
   // edit); explicit Edit enables the editor and auto-saves to the server.
-  const publishedSlug = dashboardSlug()
+  // Mutable: opening your own file from a published editor (the
+  // read-only sample included) detaches to /app instead of inheriting
+  // the slug's workspace, title, auto-save target and read-only state.
+  const initialSlug = dashboardSlug()
+  let publishedSlug = $state<string | null>(initialSlug)
+  /** Server path of the published document itself, once fetched. */
+  let publishedPath = $state<string | null>(null)
   /** Per-page-load token scoping bare-name document identities: docIds
    * repeat after a server restart, so `session:d1` alone let a fresh
    * blank report inherit the previous blank's draft slot, folder,
@@ -194,13 +201,42 @@
   const currentPublishedSlug = $derived(
     publishedSlugFor(publishedLink, doc?.summary ?? null, publishedSlug),
   )
-  let viewMode = $state(publishedSlug !== null && !isEditModeSearch(location.search))
+  let viewMode = $state(initialSlug !== null && !isEditModeSearch(location.search))
   // ?edit=1 lands straight in the editor: tell the server too, or every
   // mutating op is refused as "view mode" until Edit is clicked again.
-  setEditMode(!viewMode && publishedSlug !== null)
+  setEditMode(initialSlug !== null && isEditModeSearch(location.search))
   /** The bundled sample is truly read-only in Edit: no edits, save, publish or rename. */
-  const isSample = publishedSlug === 'acme-outfitters'
-  if (publishedSlug) {
+  const isSample = $derived(publishedSlug === 'acme-outfitters')
+  /** Leave the published context: own files run in the default
+   * workspace under their own title, at /app. */
+  function detachPublished() {
+    if (!publishedSlug) return
+    publishedSlug = null
+    publishedPath = null
+    publishedTitle = null
+    pendingTitle = null
+    publishedLink = null
+    viewMode = false
+    detachDashboardSlug()
+    window.history.replaceState(null, '', detachedAppUrl(location.href))
+  }
+  /** Detach before opening anything but the published document itself. */
+  async function detachForOpen(path: string) {
+    if (!publishedSlug) return
+    if (!publishedPath) {
+      try {
+        const info = (await (await fetch(`/api/dashboards/${publishedSlug}`)).json()) as {
+          data?: { path?: string; title?: string }
+        }
+        publishedPath = info.data?.path ?? null
+        if (info.data?.title) publishedTitle = info.data.title
+      } catch {
+        // Unknown published path: detach, the safe side.
+      }
+    }
+    if (shouldDetachPublished({ publishedSlug, publishedPath, openingPath: path })) detachPublished()
+  }
+  if (initialSlug) {
     busy = true
     busyLabel = 'Loading dashboard…'
   }
@@ -221,11 +257,14 @@
   }
   // The registry title (not the file name) heads the published dashboard.
   $effect(() => {
-    if (!publishedSlug) return
-    void fetch(`/api/dashboards/${publishedSlug}`)
+    const slug = publishedSlug
+    if (!slug) return
+    void fetch(`/api/dashboards/${slug}`)
       .then((r) => (r.ok ? r.json() : null))
-      .then((info: { data?: { title?: string } } | null) => {
+      .then((info: { data?: { title?: string; path?: string } } | null) => {
+        if (publishedSlug !== slug) return
         if (info?.data?.title) publishedTitle = info.data.title
+        if (info?.data?.path) publishedPath = info.data.path
       })
       .catch(() => {})
   })
@@ -258,6 +297,13 @@
   let getDataDialog = $state<{ initial: 'file' | 'url' } | null>(null)
   // The data shown comes from the PBIP local data cache (`.pbi/cache.abf`), loaded on open.
   let cacheNote = $state<{ asOf: string | null } | null>(null)
+  // Old PBIP recovery: tables whose source cannot run here, with rows
+  // only in the local cache (migrate) or nowhere (missing). Dismissed
+  // per document path; a different document shows its own note.
+  let recoveryDismissedFor = $state<string | null>(null)
+  const recoveryNote = $derived(
+    doc && recoveryDismissedFor !== doc.summary.path ? sourceRecoveryNote(doc.summary) : null,
+  )
   // A template (PBIT) with parameters was refreshed on open with the values saved in it.
   let templateNote = $state(false)
 
@@ -1370,6 +1416,7 @@
   /** Opens `path`; asks first about unsaved edits unless the caller did (`confirmed`). */
   async function openPath(path: string, confirmed = false) {
     if (!confirmed && !(await confirmDiscard())) return
+    await detachForOpen(path)
     const seq = ++openSeq
     busy = true
     busyLabel = `Opening ${cleanFileName(path)}…`
@@ -1393,6 +1440,7 @@
 
   async function newBlankDocument() {
     if (!(await confirmDiscard())) return
+    detachPublished()
     busy = true
     busyLabel = 'Creating blank report…'
     try {
@@ -1426,12 +1474,15 @@
       fail('Get data needs the PowerBIN backend (desktop app or web server).')
       return
     }
-    if (isSample) {
-      fail('Sample is read-only: open your own file or create a new report to import data.')
-      return
-    }
     // The backstage (z-index above the dialog) must not cover it.
     backstage = null
+    if (isSample) {
+      // Importing your own data leaves the sample: a blank report in
+      // the default workspace, editable and auto-saved as a draft.
+      detachPublished()
+      await newBlankDocument()
+      if (!doc) return
+    }
     if (viewMode) setViewMode(false)
     if (!doc || !localModel) await newBlankDocument()
     if (!doc) return
@@ -3702,6 +3753,56 @@
     return true
   }
 
+  /** Old PBIP migration: store the cache-loaded rows in the project
+   * itself (save-as into its own folder, which materialises tables
+   * whose source cannot run here), so reopening no longer depends on
+   * `.pbi/cache.abf`. Explicit only: it replaces the source query
+   * with a static table, which a silent save must never do. */
+  async function migrateCachedRows() {
+    if (!doc || !canEdit || saving) return
+    const summary = doc.summary
+    const dir = projectDirOf(summary)
+    if (!dir) {
+      fail('This document has no project folder to store the rows in. Use Save as project instead.')
+      return
+    }
+    saving = true
+    status = { message: 'Storing the loaded rows in the project…', isError: false }
+    try {
+      const state = await backend.persistState()
+      if (!state.ok) {
+        fail(state.error)
+        return
+      }
+      const result = await backend.saveAs(dir, true)
+      if (!result.ok) {
+        fail(result.error)
+        return
+      }
+      const saved = result.value
+      if (isWeb && !publishedSlug) {
+        const identity = identityOf(summary)
+        writeDraftSlot(identity, {
+          path: `${saved.projectDir.replace(/[\\/]+$/, '')}/${saved.pbipFile}`,
+          dir,
+        })
+      }
+      cacheNote = null
+      clearExternal()
+      externalUntracked = null
+      saving = false
+      await afterEdit('save')
+      saveError = ''
+      partialSave = false
+      savedAt = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      void refreshRecent()
+      status = { message: `Stored the loaded rows in ${cleanFileName(saved.pbipFile)}`, isError: false }
+      toast(saved.warnings.length > 0 ? 'warning' : 'info', sanitizeMessage(`Stored the loaded rows in ${cleanFileName(saved.pbipFile)}.${saved.warnings.map((w) => ` Note: ${w}.`).join('')}`))
+    } finally {
+      saving = false
+    }
+  }
+
   // ---------------------------------------------------------------------------------------------
   // Row-level security: View as
   // ---------------------------------------------------------------------------------------------
@@ -5185,7 +5286,28 @@
       <span>No semantic model was found next to this report; only the report layout is available.</span>
     </div>
   {/if}
-  {#if cacheNote && doc}
+  {#if recoveryNote && doc}
+    <div class="bar" role="note">
+      <Icon name="info" />
+      <span>
+        <strong>{recoveryNote.title}</strong>
+        {recoveryNote.body}
+      </span>
+      {#if recoveryNote.kind === 'migrate'}
+        <button class="bar-action" onclick={() => void migrateCachedRows()} disabled={!canEdit || saving} title={canEdit ? 'Save the project with the loaded rows stored as static tables, replacing the source query that cannot run here' : 'Edit mode on your own file is needed to store the rows in the project'}>
+          Store rows in project
+        </button>
+      {:else}
+        <button class="bar-action" onclick={() => void openGetData('file')} disabled={!backend.hasBackend} title="Import the source file (Excel, CSV or a Google Sheets link) as a table">
+          Get data
+        </button>
+      {/if}
+      <button class="bar-close" onclick={() => (recoveryDismissedFor = doc?.summary.path ?? null)} title="Hide this note" aria-label="Hide this note">
+        <Icon name="close" size={12} />
+      </button>
+    </div>
+  {/if}
+  {#if cacheNote && doc && !recoveryNote}
     <div class="bar" role="note" title={doc.summary.cache?.entry ?? ''}>
       <Icon name="info" />
       <span>

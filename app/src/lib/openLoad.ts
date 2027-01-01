@@ -48,3 +48,72 @@ export function openLoadAction(
   return refreshing ? 'queue' : 'load'
 }
 
+
+/** A table whose source query cannot run here (backend summary). */
+export interface UnrunnableTable {
+  name: string
+  reason: string
+}
+
+/** The recovery note for a project whose rows are not in the project. */
+export interface SourceRecoveryNote {
+  /** `migrate`: rows exist in the local cache and can be stored in
+   * the project. `missing`: no saved rows anywhere; the tables open
+   * with 0 rows until the original file or source is brought back. */
+  kind: 'migrate' | 'missing'
+  tables: UnrunnableTable[]
+  title: string
+  body: string
+}
+
+const PROJECT_FORMATS = new Set(['pbip', 'semanticModelFolder', 'tmdlFolder', 'bim'])
+
+/**
+ * What to tell the user about a PBIP whose tables read a source that
+ * cannot run here (an old project saved before loaded rows were
+ * stored in it, behind `File.Contents`). With a local cache the rows
+ * load from it and one explicit migration stores them in the project
+ * (the source query is replaced, so it is never done silently on
+ * save). Without a cache there are no saved rows: say that, name the
+ * tables, and give the remedy instead of a silent 0 rows or a Refresh
+ * that can only fail. `null` when every query can run here or the
+ * format carries its data (PBIX) / is a template (PBIT).
+ */
+export function sourceRecoveryNote(summary: {
+  format: string
+  cache?: unknown
+  unrunnableTables?: UnrunnableTable[] | null
+}): SourceRecoveryNote | null {
+  const tables = summary.unrunnableTables ?? []
+  if (tables.length === 0 || !PROJECT_FORMATS.has(summary.format)) return null
+  const names = tables.map((t) => `'${t.name}'`).join(', ')
+  const first = tables[0]
+  if (summary.cache) {
+    return {
+      kind: 'migrate',
+      tables,
+      title: `Rows for ${names} come only from the local data cache.`,
+      body: `The source query cannot run here: ${first.reason} A copy of this project without .pbi/cache.abf opens with 0 rows. Store the loaded rows in the project to keep them; that replaces the source query with a static table.`,
+    }
+  }
+  return {
+    kind: 'missing',
+    tables,
+    title: `No saved rows for ${names}: this project opens with 0 rows.`,
+    body: `The source query cannot run here: ${first.reason} The project has no local data cache (.pbi/cache.abf), so Refresh cannot load it. Open the original PBIX and use Save as project, or import the source file with Get data.`,
+  }
+}
+
+/**
+ * The project folder a migration save-as writes into: the `.pbip`
+ * file's folder, or the parent of a `*.SemanticModel` folder. `null`
+ * for a bare name or a file that is not a project entry.
+ */
+export function projectDirOf(summary: { format: string; path: string }): string | null {
+  const path = summary.path.replace(/\\/g, '/').replace(/\/+$/, '')
+  if (!path.includes('/')) return null
+  if (/\.pbip$/i.test(path)) return path.slice(0, path.lastIndexOf('/')) || null
+  if (/\.(semanticmodel|report)$/i.test(path)) return path.slice(0, path.lastIndexOf('/')) || null
+  if (summary.format === 'tmdlFolder') return path
+  return null
+}

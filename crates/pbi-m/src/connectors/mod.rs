@@ -35,6 +35,16 @@ pub struct BlobEntry {
 
 /// Lists and reads blobs of Azure Storage containers.
 pub trait BlobResolver: Send + Sync + fmt::Debug {
+    /// Whether a blob mapping is actually configured behind this
+    /// resolver, so an `AzureStorage.Blobs` query can run. A host may
+    /// install a switchable resolver before any map is chosen (the
+    /// app does, so `set_blob_map` applies without reopening); that
+    /// resolver delegates here, and until a map is set it must report
+    /// `false` — mere presence of a resolver is not a blob map.
+    fn is_configured(&self) -> bool {
+        true
+    }
+
     /// Lists the blobs of a container (`https://account.blob.core.windows.net/container`).
     fn list(&self, container_url: &str) -> Result<Vec<BlobEntry>, ResolverError>;
 
@@ -74,6 +84,10 @@ impl NoBlobResolver {
 }
 
 impl BlobResolver for NoBlobResolver {
+    fn is_configured(&self) -> bool {
+        false
+    }
+
     fn list(&self, container_url: &str) -> Result<Vec<BlobEntry>, ResolverError> {
         Err(Self::error(container_url))
     }

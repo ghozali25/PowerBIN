@@ -4,6 +4,7 @@
    where upstream has no prop for the effect. */
 import React, { useEffect, useId, useRef, useState } from "react";
 import { compactValue } from "../lib/displayValue";
+import { gaugeReading } from "../lib/gauge";
 import { bottomLegendCols, bottomLegendLayout, legendRowLayout, squareLegendLayout } from "../lib/chartLayout";
 import { PieChart } from "./bklit-src/charts/pie-chart";
 import { PieSlice } from "./bklit-src/charts/pie-slice";
@@ -753,49 +754,28 @@ interface GaugeReal {
   valueSi: number; targetSi: number; label: string; info: string;
 }
 
-/** Value / Minimum / Maximum / Target series (hoverPoints gauge order),
- * matched by series name first so a Value+Target export is not misread
- * positionally. One series: the total against the largest category. */
+/** The shared gauge reading (lib/gauge): island centre, SVG fallback
+ * and the a11y data-point button all name the same value. */
 function gaugeReal(d: Data): GaugeReal | null {
   if (!d.realData || !d.rows?.length) return null;
-  const series = d.series ?? [];
-  if (series.length > 1 && d.rows.length <= 2) {
-    const vals = d.rows[0].values;
-    const find = (re: RegExp) => series.findIndex((s) => re.test(s));
-    let targetSi = find(/target/i);
-    let minSi = find(/\bmin|minimum/i);
-    let maxSi = find(/\bmax|maximum/i);
-    if (targetSi < 0 && minSi < 0 && maxSi < 0) {
-      /* Generic names: positional Value, Minimum, Maximum, Target. */
-      minSi = series.length > 1 ? 1 : -1;
-      maxSi = series.length > 2 ? 2 : -1;
-      targetSi = series.length > 3 ? 3 : -1;
-    }
-    const role = new Set([targetSi, minSi, maxSi].filter((i) => i >= 0));
-    let valueSi = series.findIndex((_, i) => !role.has(i));
-    if (valueSi < 0) valueSi = 0;
-    const value = vals[valueSi] ?? 0;
-    const min = minSi >= 0 ? (vals[minSi] ?? 0) : Math.min(0, value);
-    let max = maxSi >= 0 ? (vals[maxSi] ?? 0) : Math.max(value * 2, 1);
-    if (max <= min) max = min + (Math.abs(min) || 1);
-    const target = targetSi >= 0 ? (vals[targetSi] ?? 0) : null;
+  const series = (d.series ?? []).map((name, si) => ({
+    name,
+    values: d.rows!.map((r) => r.values[si] ?? 0),
+  }));
+  const g = gaugeReading(series, d.rows.length, d.totals);
+  if (!g) return null;
+  let info = "";
+  if (g.wells) {
     const parts: string[] = [];
-    if (minSi >= 0) parts.push(`Min ${fmtReal(d, minSi, min)}`);
-    if (maxSi >= 0) parts.push(`Max ${fmtReal(d, maxSi, max)}`);
-    if (target !== null) parts.push(`Target ${fmtReal(d, targetSi, target)}`);
-    return { value, min, max, target, valueSi, targetSi, label: series[valueSi] || "Value", info: parts.join(" · ") };
+    if (g.minSi >= 0) parts.push(`Min ${fmtReal(d, g.minSi, g.min)}`);
+    if (g.maxSi >= 0) parts.push(`Max ${fmtReal(d, g.maxSi, g.max)}`);
+    if (g.target !== null) parts.push(`Target ${fmtReal(d, g.targetSi, g.target)}`);
+    info = parts.join(" \u00b7 ");
+  } else if (d.rows.length > 1) {
+    const share = g.value !== 0 ? ` (${((g.topValue / g.value) * 100).toFixed(1)}%)` : "";
+    info = `Largest ${d.rows[g.topIndex].label} ${fmtReal(d, 0, g.topValue)}${share} \u00b7 ${d.rows.length} categories`;
   }
-  const values = d.rows.map((r) => r.values[0] ?? 0);
-  const total = values.reduce((a, v) => a + v, 0);
-  const topIdx = values.reduce((best, v, i) => (v > values[best] ? i : best), 0);
-  const top = values[topIdx] ?? 0;
-  const min = Math.min(0, total);
-  const max = Math.max(total, top, min + 1);
-  const share = total !== 0 ? ` (${((top / total) * 100).toFixed(1)}%)` : "";
-  const info = d.rows.length > 1
-    ? `Largest ${d.rows[topIdx].label} ${fmtReal(d, 0, top)}${share} · ${d.rows.length} categories`
-    : "";
-  return { value: total, min, max, target: null, valueSi: 0, targetSi: -1, label: series[0] || "Total", info };
+  return { value: g.value, min: g.min, max: g.max, target: g.target, valueSi: g.valueSi, targetSi: g.targetSi, label: g.label, info };
 }
 
 function GaugeRealView({ d, design }: { d: Data; design: string }) {

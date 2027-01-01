@@ -179,6 +179,7 @@ pub use filters::{
 };
 pub use identifiers::{IdentifierGenerator, RandomIdentifiers, SequentialIdentifiers};
 pub use import_table::{ImportedTable, parse_imported_csv, read_import_file};
+pub use materialize::UnrunnableTable;
 pub use options::{
     CsvOptions, CsvSource, ProgressFn, RefreshOptions, RefreshSource, SessionLimits,
     SessionOptions, XlsxOptions, XlsxSource,

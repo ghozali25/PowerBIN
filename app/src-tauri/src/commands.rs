@@ -25,7 +25,7 @@ use crate::{PendingOpen, StartupPath};
 use pbi_views::dto::{
     AutoRecoveryDto, BlobMapDto, CacheInfoDto, DocumentSummary, DocumentViewsDto, EntryKind,
     ModelAvailability, ObjectDetailsDto, ObjectIdDto, OpenLoad, RecentFileDto, TmdlViewDto,
-    VisualFormatDto,
+    UnrunnableTableDto, VisualFormatDto,
 };
 use pbi_views::mapping::{self, PathInfo};
 use pbi_views::views;
@@ -93,6 +93,7 @@ fn open_load(session: &Session, summary: &DocumentSummary) -> OpenLoad {
         summary.cache.is_some(),
         summary.model_status.availability == ModelAvailability::Local,
         summary.counts.tables,
+        summary.unrunnable_tables.is_empty(),
     )
 }
 
@@ -125,6 +126,14 @@ pub async fn document_views(
         let opened = session.opened();
         let mut summary = mapping::summary(&opened, entry.id(), &info);
         summary.cache = session.cache_info().map(cache_info);
+        summary.unrunnable_tables = session
+            .unrunnable_tables()
+            .into_iter()
+            .map(|t| UnrunnableTableDto {
+                name: t.name,
+                reason: t.reason,
+            })
+            .collect();
         summary.on_open = open_load(session, &summary);
         Ok(DocumentViewsDto {
             summary,

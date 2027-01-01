@@ -564,7 +564,10 @@ export function GlobeLabels({ entries }: { entries: GlobeLabelEntry[] }) {
     // roomy tiles, where it overlays instead of sitting in a
     // strip below) the legend bottom-left. The facing zone
     // matches the chrome layout the panel itself uses.
-    const chrome = globeChromeLayout(width, height);
+    // Row count matters: without it panelMaxHeight is the height
+    // cap (~52% of the tile), reserving far more than the actual
+    // four-row panel and dropping labels that would have fit.
+    const chrome = globeChromeLayout(width, height, { rowCount: 4 });
     const facingBox = { x: width - chrome.panelWidth - 8,
       y: height - chrome.panelMaxHeight - 8,
       w: chrome.panelWidth + 8, h: chrome.panelMaxHeight + 8 };

@@ -807,7 +807,12 @@
   // Component reuse across pages/visuals (same card id): per-visual
   // animated state must not carry over — the donut centre counted
   // from the previous visual's total, a brush range and hover
-  // points of the old chart stayed live over the new one.
+  // points of the old chart stayed live over the new one. The drawn
+  // chart itself goes too: it is another page's values, not this
+  // visual's previous reading, and it sat on the new page unbadged
+  // (the fetch key carried no page identity, so the refetch read as
+  // a resize and `updating` stayed false). Skeleton until the new
+  // page's data lands, like a fresh mount.
   let identityKey = ''
   $effect(() => {
     const key = `${reportId}|${pageId}|${visualName}`
@@ -824,6 +829,13 @@
       lastRenderedChart = ''
       lastFetchKey = ''
       lastStyleKey = ''
+      svg = null
+      unmountIsland()
+      clearFx()
+      islandPending = false
+      updating = false
+      loadError = null
+      loading = true
       clearHover()
       host?.classList.remove('morphing')
     }
@@ -943,7 +955,7 @@
     // A pure resize (dragging a visual, rotating the phone) debounces the
     // refetch instead of firing one per pixel; data changes fetch at once.
     const fieldsKey = visualFieldsKey(fields)
-    const fetchKey = animatedRenderKey({ generation, styleVersion, retrySeq, viewportSeq, chart, effect, gaugeVariant: variant, design, theme, utilities: utils, visualName, fieldsKey, preserveOrder: sortChanged })
+    const fetchKey = animatedRenderKey({ generation, styleVersion, retrySeq, viewportSeq, chart, effect, gaugeVariant: variant, design, theme, utilities: utils, visualName, identity: `${reportId}|${pageId}`, fieldsKey, preserveOrder: sortChanged })
     const resizeOnly = fetchKey === lastFetchKey
     lastFetchKey = fetchKey
     updating = !resizeOnly
@@ -956,7 +968,7 @@
     // new look, never replay entrance + count-up from zero (the KPI
     // and donut centre flashed false intermediate values on a mere
     // Glow/Mono switch). Chart/effect changes still animate in.
-    const styleKey = animatedRenderKey({ generation: 0, styleVersion: 0, retrySeq, viewportSeq, chart, effect, gaugeVariant: variant, design: null, theme: null, utilities: [], visualName })
+    const styleKey = animatedRenderKey({ generation: 0, styleVersion: 0, retrySeq, viewportSeq, chart, effect, gaugeVariant: variant, design: null, theme: null, utilities: [], visualName, identity: `${reportId}|${pageId}` })
     const filterOnly = !resizeOnly && lastRenderedChart === chart && styleKey === lastStyleKey
     lastStyleKey = styleKey
     const replayToken = resizeOnly || filterOnly ? lastReplayToken : mine
@@ -1470,7 +1482,7 @@
     {#if points.length}
       <!-- Keyboard access to every datum; pointer-events none so hover,
            clicks, slicers and cross-filter are never blocked by it. -->
-      <div class="point-layer" role="group" aria-label="Chart data points">
+      <div class="point-layer" role="group" aria-label={`Data points of ${title ?? visualName}`}>
         {#each points as pt, i (i)}
           <button
             type="button"

@@ -112,6 +112,21 @@ pub struct DocumentSummary {
     pub cache: Option<CacheInfoDto>,
     /// What the UI loads right after opening, as Power BI Desktop does.
     pub on_open: OpenLoad,
+    /// Regular tables whose source query cannot run here (a
+    /// `File.Contents` partition of an old PBIP, say): their rows only
+    /// exist via embedded data or the local cache, and the UI names
+    /// them instead of showing a silent 0 rows.
+    pub unrunnable_tables: Vec<UnrunnableTableDto>,
+}
+
+/// One table of [`DocumentSummary::unrunnable_tables`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct UnrunnableTableDto {
+    pub name: String,
+    /// Why the query cannot run here (the first blocking diagnostic).
+    pub reason: String,
 }
 
 /// What the UI loads when it opens a document, as Power BI Desktop does.
@@ -133,12 +148,17 @@ pub enum OpenLoad {
 
 impl OpenLoad {
     /// What to load on open, as Power BI Desktop does: a PBIX/ABF its saved
-    /// (embedded) data, a PBIP its local data cache, a PBIT a refresh; a
-    /// PBIP without a cache and a document without a local model stay
-    /// empty. The format decides for embedded files, not only whether the
-    /// model came from the ABF archive: a PBIX whose schema was read from
-    /// another entry still carries its data in the file, and reporting
-    /// `None` for it stranded the UI on "No data" until a manual Refresh.
+    /// (embedded) data, a PBIP its local data cache, a PBIT a refresh. A
+    /// PBIP without a cache refreshes its queries when they can all run
+    /// here (a project whose rows were stored as static tables reloads
+    /// with its data, no blob map or manual Refresh needed); when a
+    /// source cannot run here (an old PBIP behind `File.Contents`) it
+    /// stays empty and the summary names the tables, instead of an
+    /// auto-refresh failing into 0 rows. The format decides for embedded
+    /// files, not only whether the model came from the ABF archive: a
+    /// PBIX whose schema was read from another entry still carries its
+    /// data in the file, and reporting `None` for it stranded the UI on
+    /// "No data" until a manual Refresh.
     #[must_use]
     pub fn for_document(
         format: &pbi_model::SourceFormat,
@@ -146,6 +166,7 @@ impl OpenLoad {
         has_cache: bool,
         local_model: bool,
         tables: u32,
+        queries_runnable: bool,
     ) -> Self {
         use pbi_model::SourceFormat;
         if !local_model || tables == 0 {
@@ -159,7 +180,7 @@ impl OpenLoad {
             Self::Embedded
         } else if has_cache {
             Self::Cache
-        } else if *format == SourceFormat::Pbit {
+        } else if *format == SourceFormat::Pbit || queries_runnable {
             Self::Query
         } else {
             Self::None
@@ -1087,31 +1108,37 @@ mod tests {
     #[test]
     fn open_load_pbix_is_embedded_even_without_abf_model_source() {
         assert_eq!(
-            OpenLoad::for_document(&SourceFormat::Pbix, false, false, true, 3),
+            OpenLoad::for_document(&SourceFormat::Pbix, false, false, true, 3, false),
             OpenLoad::Embedded
         );
         assert_eq!(
-            OpenLoad::for_document(&SourceFormat::Abf, false, false, true, 1),
+            OpenLoad::for_document(&SourceFormat::Abf, false, false, true, 1, false),
             OpenLoad::Embedded
         );
         assert_eq!(
-            OpenLoad::for_document(&SourceFormat::Pbip, false, true, true, 2),
+            OpenLoad::for_document(&SourceFormat::Pbip, false, true, true, 2, false),
             OpenLoad::Cache
         );
         assert_eq!(
-            OpenLoad::for_document(&SourceFormat::Pbip, false, false, true, 2),
-            OpenLoad::None
+            OpenLoad::for_document(&SourceFormat::Pbip, false, false, true, 2, false),
+            OpenLoad::None,
+            "an old PBIP behind File.Contents does not auto-refresh into 0 rows"
         );
         assert_eq!(
-            OpenLoad::for_document(&SourceFormat::Pbit, false, false, true, 2),
+            OpenLoad::for_document(&SourceFormat::Pbip, false, false, true, 2, true),
+            OpenLoad::Query,
+            "a PBIP whose rows are stored in the project reloads them on open"
+        );
+        assert_eq!(
+            OpenLoad::for_document(&SourceFormat::Pbit, false, false, true, 2, false),
             OpenLoad::Query
         );
         assert_eq!(
-            OpenLoad::for_document(&SourceFormat::Pbix, true, false, false, 3),
+            OpenLoad::for_document(&SourceFormat::Pbix, true, false, false, 3, true),
             OpenLoad::None
         );
         assert_eq!(
-            OpenLoad::for_document(&SourceFormat::Pbix, true, false, true, 0),
+            OpenLoad::for_document(&SourceFormat::Pbix, true, false, true, 0, true),
             OpenLoad::None
         );
     }

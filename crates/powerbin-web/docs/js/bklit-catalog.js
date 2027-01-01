@@ -1350,10 +1350,10 @@ function choropleth(el,d){
   /* Legend owns the bottom strip: title row, then scale + No data.
      The old single row squeezed "compressed scale" against the card
      edge and the scale labels into each other. */
-  const lx=14,ly=h-34,lw=Math.max(110,Math.min(260,w-lx-118));
+  const lx=14,ly=h-34,lw=Math.min(260,Math.max(60,w-lx-118));
   ctx.fillStyle=mut(d);ctx.font='600 10px "Segoe UI"';ctx.textAlign='left';
-  ctx.fillText('Destination revenue \u00b7 darker = more',lx,ly-8);
-  ctx.textAlign='right';ctx.fillText('compressed scale',w-14,ly-8);
+  ctx.fillText(w<340?'Destination revenue':'Destination revenue \u00b7 darker = more',lx,ly-8);
+  if(w>=400){ctx.textAlign='right';ctx.fillText('compressed scale',w-14,ly-8)}
   for(let i=0;i<24;i++){const f=i/23;
    ctx.fillStyle=`rgba(${rgb},${0.10+0.90*Math.pow(f,.35)})`;
    ctx.fillRect(lx+lw*i/24,ly,lw/24+1,9)}
@@ -1447,7 +1447,9 @@ function globeDataHome(feats,vals,tb){
 /* Panel column reserved on the right: globe centre/radius fit the
    remaining width so the panel never covers the pins. */
 function globeFrame(w,h,zoom){
- const panelW=Math.min(240,w*.62),avail=Math.max(120,w-panelW);
+ /* Panel (172) + pin-stem clearance: reserving the panel alone
+    let bullet heads slide under it at the lower-right limb. */
+ const panelW=Math.min(216,Math.max(150,w-110)),avail=Math.max(110,w-panelW);
  return{R:Math.max(40,Math.min(avail,h)/2-14)*(zoom||1),cx:avail/2,cy:h/2,avail};
 }
 /* icon-only reset-position button, top-right of the globe card */
@@ -1536,13 +1538,26 @@ function globeLabel(ctx,text,x,y){
 /* Middle-East destinations sit within a few px of each other; label
    by value priority and skip labels that would overlap a placed one. */
 function globeLabels(ctx,marks,w,h){
- const placed=[];
+ /* Measure with the label font (measureText used whatever font
+    the previous draw left, so boxes were wrong), try E/W/N/S
+    anchors, and keep labels off the chrome: toggle top-left,
+    reset top-right, facing panel bottom-right, legend
+    bottom-left. Clamping one fixed anchor pushed labels under
+    the panel and clipped them at the card edge. */
+ ctx.font='700 10px "Segoe UI"';
+ const placed=[
+  {x:0,y:0,w:130,h:44},{x:w-46,y:0,w:46,h:44},
+  {x:w-184,y:h-128,w:184,h:128},
+  {x:0,y:h-56,w:Math.min(320,Math.max(120,w-196)),h:56}];
  [...marks].sort((a,b)=>b.v-a.v).forEach(m=>{
-  const tw=ctx.measureText(m.name||m.code).width+8;
-  const lx=Math.max(2,Math.min(w-tw-2,m.x+8)),ly=Math.max(12,Math.min(h-4,m.y+3));
-  const box={x:lx-2,y:ly-11,w:tw+4,h:14};
-  if(placed.some(q=>box.x<q.x+q.w&&box.x+box.w>q.x&&box.y<q.y+q.h&&box.y+box.h>q.y))return;
-  placed.push(box);globeLabel(ctx,m.name||m.code,lx,ly)});
+  const text=m.name||m.code,tw=ctx.measureText(text).width+6;
+  const tries=[[m.x+8,m.y+3],[m.x-8-tw,m.y+3],[m.x-tw/2,m.y-10],[m.x-tw/2,m.y+16]];
+  for(const[lx,ly]of tries){
+   const box={x:lx-2,y:ly-11,w:tw+4,h:15};
+   if(box.x<4||box.y<4||box.x+box.w>w-4||box.y+box.h>h-4)continue;
+   if(placed.some(q=>box.x<q.x+q.w+2&&box.x+box.w+2>q.x&&box.y<q.y+q.h+2&&box.y+box.h+2>q.y))continue;
+   placed.push(box);globeLabel(ctx,text,lx,ly);break}
+ });
 }
 function globe(el,d){
  const {ctx,size,cv,showTip,hideTip}=setup(el),vals=destMap(d);
@@ -1574,7 +1589,7 @@ function globe(el,d){
  const facing=d.showData===false?null:globeFacingPanel(el,d,vals);
  let faceCode=null;
  const legend=document.createElement('div');legend.className='pba-globe-legend';
- legend.style.cssText='position:absolute;left:10px;bottom:8px;z-index:6;display:flex;flex-wrap:wrap;align-items:center;gap:6px;max-width:calc(54% - 18px);'+
+ legend.style.cssText='position:absolute;left:10px;bottom:8px;z-index:6;display:flex;flex-wrap:wrap;align-items:center;gap:6px;max-width:calc(100% - 202px);'+
   'font:600 10px "Segoe UI";color:'+(dark()?'#d4d4d8':'#40566b')+
   ';background:'+(dark()?'rgba(24,24,27,.88)':'rgba(255,255,255,.88)')+
   ';border-radius:8px;padding:5px 8px';
@@ -1737,7 +1752,7 @@ function globeBklit(el,d){
  el.appendChild(bar);
  /* flat projection switch: Natural Earth / Equal Earth (unroll target) */
  const projBar=document.createElement('div');
- projBar.style.cssText='position:absolute;top:8px;right:46px;display:none;gap:4px;z-index:6';
+ projBar.style.cssText='position:absolute;top:46px;right:8px;display:none;gap:4px;z-index:6';
  const projBtns={};
  [['natural','Natural Earth'],['equal','Equal Earth']].forEach(([mode,label])=>{
   const b=document.createElement('button');b.type='button';b.textContent=label;
@@ -1757,7 +1772,7 @@ function globeBklit(el,d){
  /* Legend and facing panel share the bottom edge: legend gets the
     left 54% minus gutters, panel the right 46%, so they never meet. */
  legend.style.cssText='position:absolute;left:10px;bottom:8px;z-index:6;display:grid;'+
-  'grid-template-columns:1fr 1fr;align-items:center;gap:4px 6px;width:min(300px,calc(54% - 18px));'+
+  'grid-template-columns:1fr 1fr;align-items:center;gap:4px 6px;width:min(300px,calc(100% - 202px));'+
   'font:600 10px "Segoe UI";color:'+(dark()?'#d4d4d8':'#40566b')+
   ';background:'+(dark()?'rgba(24,24,27,.9)':'rgba(255,255,255,.9)')+
   ';border-radius:8px;padding:6px 8px';

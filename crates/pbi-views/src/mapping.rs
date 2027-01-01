@@ -169,6 +169,7 @@ pub fn summary(opened: &OpenedDocument, doc_id: &str, info: &PathInfo) -> Docume
         diagnostics: diagnostic_counts(&doc.diagnostics),
         cache: None,
         on_open: OpenLoad::None,
+        unrunnable_tables: Vec::new(),
     }
 }
 

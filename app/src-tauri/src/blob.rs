@@ -46,6 +46,10 @@ impl SwitchableResolver {
 }
 
 impl BlobResolver for SwitchableResolver {
+    fn is_configured(&self) -> bool {
+        self.current().is_configured()
+    }
+
     fn list(&self, container_url: &str) -> Result<Vec<BlobEntry>, ResolverError> {
         self.current().list(container_url)
     }
