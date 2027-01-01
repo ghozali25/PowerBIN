@@ -96,7 +96,7 @@
     publishTitle?: string
     /** A publish request is in flight: the form stays, disabled. */
     publishing?: boolean
-    /** Bundled sample: New/Save/Publish are disabled, no auto-save claim. */
+    /** Bundled sample: Save/Publish are disabled, no auto-save claim. New/Open leave the sample. */
     readOnlySample?: boolean
   } = $props()
 
@@ -104,7 +104,7 @@
 
   const nav = $derived<Array<Nav | null>>([
     { id: 'home', label: 'Home', icon: 'home', section: 'home', enabled: true },
-    { id: 'new', label: 'New', icon: 'document', enabled: hasBackend && !readOnlySample, onclick: () => onnew?.(), title: readOnlySample ? 'Sample is read-only: open your own file first' : 'Blank report: empty model, one page' },
+    { id: 'new', label: 'New', icon: 'document', enabled: hasBackend, onclick: () => onnew?.(), title: readOnlySample ? 'Blank report in the app: leaves the read-only sample' : 'Blank report: empty model, one page' },
     { id: 'open', label: 'Open', icon: 'open', section: 'open', enabled: true },
     { id: 'save', label: 'Save', icon: 'save', enabled: !!onsave && !readOnlySample, onclick: () => onsave?.(), title: readOnlySample ? 'Sample is read-only: Save is disabled' : 'Save the edits into the project (Ctrl+S)' },
     { id: 'saveas', label: 'Save as', icon: 'save', enabled: !!onsaveas && !readOnlySample, onclick: () => onsaveas?.(), title: readOnlySample ? 'Sample is read-only: Save as is disabled' : 'Save as a new Power BI project (PBIP) folder (Ctrl+Shift+S)' },
@@ -235,7 +235,7 @@
           <Icon name="folder" size={28} />
           <span>Open folder</span>
         </button>
-        <button class="tile" onclick={() => onnew?.()} disabled={!hasBackend || readOnlySample} title={readOnlySample ? 'Sample is read-only: open your own file first' : 'Blank report: empty model, one page'}>
+        <button class="tile" onclick={() => onnew?.()} disabled={!hasBackend} title={readOnlySample ? 'Blank report in the app: leaves the read-only sample' : 'Blank report: empty model, one page'}>
           <Icon name="document" size={28} />
           <span>Blank report</span>
         </button>
