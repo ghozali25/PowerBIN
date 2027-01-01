@@ -1534,16 +1534,20 @@ function topMarkers(geo: any, d: Data, vals: Record<string, number>, limit: numb
     });
 }
 
-function QuantileLegend({ buckets, hatch, inline, format = compact, noData = NO_DATA }: {
+function QuantileLegend({ buckets, hatch, inline, format = compact, noData = NO_DATA, maxWidth }: {
   buckets: QuantileBucket[]; hatch?: boolean; inline?: boolean;
   format?: (v: number) => string;
   /** No-data swatch colour, matching the land it stands for. */
   noData?: string;
+  /** Overlay width cap from the globe chrome layout: the legend
+   * shares the bottom edge with the facing panel, so a plain
+   * 100%-20px cap ran it underneath the panel. */
+  maxWidth?: number;
 }) {
   return (
     <div style={inline ? {
       flex: "none", display: "flex", flexWrap: "wrap", gap: "2px 7px",
-      alignItems: "center", padding: "4px 8px 2px", boxSizing: "border-box",
+      alignItems: "center", padding: "5px 10px 6px", boxSizing: "border-box",
       maxWidth: "100%", minWidth: 0, overflowWrap: "anywhere",
       fontSize: 9.5, fontWeight: 600, color: "var(--chart-label)",
     } : {
@@ -1553,7 +1557,8 @@ function QuantileLegend({ buckets, hatch, inline, format = compact, noData = NO_
       // Inside the card edge even when a bucket label is wide:
       // the 52% cap plus nowrap spans clipped at the card edge.
       display: "flex", flexWrap: "wrap", gap: "2px 7px", boxSizing: "border-box",
-      maxWidth: "min(280px, calc(100% - 20px))", minWidth: 0, overflowWrap: "anywhere",
+      maxWidth: maxWidth ? `${maxWidth}px` : "min(280px, calc(100% - 202px))",
+      minWidth: 0, overflowWrap: "anywhere",
       fontSize: 9.5, fontWeight: 600, color: "var(--chart-label)",
       background: "color-mix(in oklch, var(--background) 82%, transparent)",
       borderRadius: 8, padding: "6px 8px",
@@ -2445,7 +2450,7 @@ function GlobeReal({ d, design, variant = "bklit" }: {
           // trigger a marker tooltip underneath it.
           <div style={{
             position: "absolute", left: 10, bottom: 8, zIndex: 6,
-            maxWidth: "min(340px, calc(100% - 20px))", maxHeight: "44%", overflowY: "auto", overflowX: "hidden", boxSizing: "border-box",
+            maxWidth: chrome.legendMaxWidth, maxHeight: "44%", overflowY: "auto", overflowX: "hidden", boxSizing: "border-box",
             overscrollBehavior: "contain",
             fontSize: 10, fontWeight: 600, color: "var(--chart-label)",
             background: "color-mix(in oklch, var(--background) 82%, transparent)",
@@ -2466,7 +2471,7 @@ function GlobeReal({ d, design, variant = "bklit" }: {
         ) : powerba && small ? null : powerba ? (
           <div style={{
             position: "absolute", left: 10, bottom: 8, zIndex: 6, pointerEvents: "none",
-            display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, maxWidth: "calc(100% - 20px)", minWidth: 0, overflowWrap: "anywhere", boxSizing: "border-box",
+            display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, maxWidth: chrome.legendMaxWidth, minWidth: 0, overflowWrap: "anywhere", boxSizing: "border-box",
             fontSize: 10, fontWeight: 600, color: "var(--chart-label)",
             background: "color-mix(in oklch, var(--background) 82%, transparent)",
             borderRadius: 8, padding: "6px 8px", lineHeight: 1.35,
@@ -2479,7 +2484,7 @@ function GlobeReal({ d, design, variant = "bklit" }: {
             <span>{fmtShort(d, 0, placeRows.length ? Math.max(...placeRows.map((r) => Math.abs(r.value)), 0) : Math.max(...Object.values(vals).map(Math.abs), 0))} {seriesName(d, 0)} · darker = more</span>
           </div>
         ) : small ? null : (
-          <QuantileLegend buckets={buckets} format={(v: number) => fmtShort(d, 0, v)} />
+          <QuantileLegend buckets={buckets} maxWidth={chrome.legendMaxWidth} format={(v: number) => fmtShort(d, 0, v)} />
         )}
       </div>
       {small && placeRows.length && !powerba ? (
@@ -2489,7 +2494,7 @@ function GlobeReal({ d, design, variant = "bklit" }: {
         <div style={{
           flex: "none", maxHeight: placeRows.length > 6 ? 50 : 38,
           overflowY: "auto", overflowX: "hidden", overscrollBehavior: "contain",
-          padding: "3px 8px 4px", fontSize: 9.5, fontWeight: 600,
+          padding: "4px 10px 6px", fontSize: 9.5, fontWeight: 600,
           color: "var(--chart-label)", lineHeight: 1.5,
         }}>
           <span style={{ fontWeight: 700, marginRight: 8 }}>{seriesName(d, 0)}</span>
@@ -2506,7 +2511,7 @@ function GlobeReal({ d, design, variant = "bklit" }: {
       ) : small && powerba ? (
         <div style={{
           flex: "none", display: "flex", flexWrap: "wrap", alignItems: "center", gap: "2px 6px",
-          padding: "3px 8px 4px", fontSize: 9.5, fontWeight: 600,
+          padding: "4px 10px 6px", fontSize: 9.5, fontWeight: 600,
           color: "var(--chart-label)", lineHeight: 1.35,
         }}>
           <span>0</span>
@@ -2649,7 +2654,7 @@ function GlobeView({ d, design, variant = "bklit" }: {
       {!small && (powerba ? (
         <div style={{
           position: "absolute", left: 10, bottom: 8, zIndex: 6, pointerEvents: "none",
-          display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, maxWidth: "calc(100% - 20px)", minWidth: 0, overflowWrap: "anywhere", boxSizing: "border-box",
+          display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, maxWidth: chrome.legendMaxWidth, minWidth: 0, overflowWrap: "anywhere", boxSizing: "border-box",
           fontSize: 10, fontWeight: 600, color: "var(--chart-label)",
           background: "color-mix(in oklch, var(--background) 82%, transparent)",
           borderRadius: 8, padding: "6px 8px", lineHeight: 1.35,
@@ -2662,13 +2667,13 @@ function GlobeView({ d, design, variant = "bklit" }: {
           <span>{compact(Math.max(...Object.values(vals).map(Math.abs), 0))} revenue · darker = more</span>
         </div>
       ) : (
-        <QuantileLegend buckets={buckets} />
+        <QuantileLegend buckets={buckets} maxWidth={chrome.legendMaxWidth} />
       ))}
       </div>
       {small && (powerba ? (
         <div style={{
           flex: "none", display: "flex", flexWrap: "wrap", alignItems: "center", gap: "2px 6px",
-          padding: "3px 8px 4px", fontSize: 9.5, fontWeight: 600, boxSizing: "border-box",
+          padding: "4px 10px 6px", fontSize: 9.5, fontWeight: 600, boxSizing: "border-box",
           color: "var(--chart-label)", lineHeight: 1.35, maxWidth: "100%",
         }}>
           <span>0</span>
