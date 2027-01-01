@@ -1128,13 +1128,12 @@ async fn save_as_stores_rows_behind_file_contents_and_reload_keeps_them() {
     }
 }
 
-/// Round 29C: a PBIX whose embedded rows were never loaded cannot be
-/// converted by writing the model alone — that project would reload
-/// empty. The conversion is refused before anything is written, the
-/// editor document stays on the PBIX, and after a refresh (which loads
-/// the embedded rows) the same Save As succeeds.
+/// Round 29C/CI fix: a PBIX whose embedded rows were never loaded is
+/// loaded by Save As itself before materialising, so the project
+/// reloads with its rows instead of the conversion being refused
+/// (the app's File -> Save as on a freshly opened PBIX).
 #[tokio::test(flavor = "multi_thread")]
-async fn save_as_refuses_an_unloaded_pbix_and_leaves_the_document_intact() {
+async fn save_as_loads_an_unloaded_pbix_and_stores_its_rows() {
     let Some(pbix) = fixture(MS_PBIX) else {
         return;
     };
@@ -1142,23 +1141,6 @@ async fn save_as_refuses_an_unloaded_pbix_and_leaves_the_document_intact() {
     let doc = r.open(json!({"path": pbix, "autoRefresh": false})).await;
     let dir = tmp_dir("save-as-unloaded-");
     let project = dir.path().join("project");
-    let err = r
-        .try_run("doc.saveAs", json!({"docId": doc, "outDir": project}))
-        .await
-        .unwrap_err();
-    assert!(
-        err.message.contains("has not been loaded")
-            && err.message.contains("document is unchanged"),
-        "{err:?}"
-    );
-    assert!(
-        !project.join("Revenue Opportunities.pbip").exists(),
-        "nothing was written"
-    );
-    let list = r.run("doc.list", json!({})).await;
-    assert_eq!(list["documents"][0]["format"], json!("pbix"), "{list}");
-
-    r.run("data.refresh", json!({"docId": doc})).await;
     let out = r
         .run("doc.saveAs", json!({"docId": doc, "outDir": project}))
         .await;
@@ -1169,6 +1151,12 @@ async fn save_as_refuses_an_unloaded_pbix_and_leaves_the_document_intact() {
             .contains("stored in the project as static tables"),
         "{out}"
     );
+    assert!(
+        project.join("Revenue Opportunities.pbip").exists(),
+        "the project was written"
+    );
+    let list = r.run("doc.list", json!({})).await;
+    assert_eq!(list["documents"][0]["format"], json!("pbip"), "{list}");
 }
 
 /// The lineage tag of the measure `name` in the document's model.
