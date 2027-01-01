@@ -36,7 +36,10 @@ import {
 import { ChoroplethDotGrid as ChoroplethDotGridLayer } from "./choropleth-dot-grid";
 import { ChoroplethFeature as ChoroplethFeatureLayer } from "./choropleth-feature";
 import { ChoroplethGraticule as ChoroplethGraticuleLayer } from "./choropleth-graticule";
-import { ChoroplethMarker as ChoroplethMarkerLayer } from "./choropleth-marker";
+import {
+  ChoroplethLabels as ChoroplethLabelsLayer,
+  ChoroplethMarker as ChoroplethMarkerLayer,
+} from "./choropleth-marker";
 import {
   type ChoroplethMercator,
   createChoroplethMercator,
@@ -92,6 +95,8 @@ export interface ChoroplethChartProps {
   perspective?: ChoroplethPerspective;
   /** Additional class name for the container */
   className?: string;
+  /** Accessible label for the map group. Default: "Map" */
+  ariaLabel?: string;
   /** Child components (ChoroplethFeature, ChoroplethGraticule, ChoroplethTooltip) */
   children: ReactNode;
 }
@@ -105,6 +110,10 @@ const SVG_COMPONENT_NAMES = new Set([
   "ChoroplethTooltip",
   "ChoroplethDotGrid",
   "ChoroplethMarker",
+  // ChoroplethLabels draws SVG <text>: missing here it would render
+  // in the HTML overlay, where x/y are ignored and every label
+  // paints inline across the top (the GlobeLabels bug).
+  "ChoroplethLabels",
 ]);
 
 const SVG_COMPONENT_TYPES = new Set<unknown>([
@@ -113,6 +122,7 @@ const SVG_COMPONENT_TYPES = new Set<unknown>([
   ChoroplethTooltipLayer,
   ChoroplethDotGridLayer,
   ChoroplethMarkerLayer,
+  ChoroplethLabelsLayer,
 ]);
 
 // Static layers drawn behind the map: they don't zoom or tilt.
@@ -242,6 +252,7 @@ interface ChoroplethMercatorContentProps {
   overlayChildren: React.ReactNode[];
   zoom?: ZoomInstance<SVGSVGElement>;
   cameraOptions: CameraOptions;
+  ariaLabel?: string;
 }
 
 interface CameraOptions {
@@ -328,12 +339,14 @@ const ChoroplethSvg = memo(function ChoroplethSvg({
   svgChildren,
   zoom,
   camera,
+  ariaLabel = "Map",
 }: {
   height: number;
   width: number;
   svgChildren: React.ReactNode[];
   zoom?: ZoomInstance<SVGSVGElement>;
   camera: ChoroplethCameraController;
+  ariaLabel?: string;
 }) {
   const { setHoveredFeatureIndex, setTooltipData, setMarkerTooltip } =
     useChoroplethInteraction();
@@ -378,10 +391,15 @@ const ChoroplethSvg = memo(function ChoroplethSvg({
   }
 
   return (
+    // Not aria-hidden: the markers inside are focusable buttons
+    // ("Zoom to …"), and focusable content inside aria-hidden is
+    // unreachable/invisible to assistive tech. A named group keeps
+    // the map and its marker labels in the accessibility tree.
     <svg
-      aria-hidden="true"
+      aria-label={ariaLabel}
       height={height}
       onClick={handleClick}
+      role="group"
       onMouseLeave={handleMouseLeave}
       ref={setSvgRef}
       style={{
@@ -441,6 +459,7 @@ const ChoroplethMercatorContent = memo(function ChoroplethMercatorContent({
   overlayChildren,
   zoom,
   cameraOptions,
+  ariaLabel,
 }: ChoroplethMercatorContentProps) {
   const camera = useChoroplethCameraController({
     ...cameraOptions,
@@ -557,6 +576,7 @@ const ChoroplethMercatorContent = memo(function ChoroplethMercatorContent({
                   }}
                 >
                   <ChoroplethSvg
+                    ariaLabel={ariaLabel}
                     camera={camera}
                     height={height}
                     svgChildren={svgChildren}
@@ -619,8 +639,10 @@ function ChoroplethChartInner({
   zoomMax,
   initialZoom,
   cameraOptions,
+  ariaLabel,
   children,
 }: {
+  ariaLabel?: string;
   cameraOptions: CameraOptions;
   data: FeatureCollection<Geometry, ChoroplethFeatureProperties>;
   width: number;
@@ -728,6 +750,7 @@ function ChoroplethChartInner({
     revealEpoch,
     svgChildren,
     width,
+    ariaLabel,
   };
 
   const content = (zoom?: ZoomInstance<SVGSVGElement>) => (
@@ -775,6 +798,7 @@ export function ChoroplethChart({
   zoomTransition,
   perspective,
   className = "",
+  ariaLabel,
   children,
 }: ChoroplethChartProps) {
   const margin = { ...DEFAULT_MARGIN, ...marginProp };
@@ -794,6 +818,7 @@ export function ChoroplethChart({
           {({ width, height }) =>
             width > 0 && height > 0 ? (
               <ChoroplethChartInner
+                ariaLabel={ariaLabel}
                 animationDuration={animationDuration}
                 cameraOptions={cameraOptions}
                 center={center}
