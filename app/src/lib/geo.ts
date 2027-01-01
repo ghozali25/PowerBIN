@@ -731,6 +731,59 @@ export function globeScreenLabels(
   return out
 }
 
+/** One flat-map (choropleth) label candidate in projected map
+ * coordinates. `value` is the declutter priority. */
+export interface MapLabelCandidate {
+  key: string
+  text: string
+  value: number
+  x: number
+  y: number
+}
+
+/**
+ * Flat-map label declutter, the choropleth counterpart of
+ * globeScreenLabels. Marker labels used to be placed by rank alone
+ * (labelDy 0/-13/+13, always right-anchored), so clustered top
+ * countries (Germany/France/Netherlands, Malaysia/Singapore/
+ * Indonesia) printed over each other and a selected country's label
+ * had no offset at all. This runs the same screen-space box
+ * collision as the globe: candidates are scaled by the current
+ * zoom (marker text is counter-scaled to a constant screen size,
+ * so zooming out shrinks the spacing between labels, not the
+ * labels), placed E/W/NE/NW/SE/SW/N/S by |value|, and a label with
+ * no free anchor is dropped instead of overlapping. Placements are
+ * returned in map coordinates; the camera focus zoom only grows
+ * screen spacing from there, so a placement that is clean at the
+ * overview stays clean focused.
+ */
+export function mapLabelPlacements(
+  candidates: MapLabelCandidate[],
+  width: number,
+  height: number,
+  opts: { zoomScale?: number; fontSize?: number } = {},
+): Map<string, PlacedGlobeLabel> {
+  const zoom = opts.zoomScale && Number.isFinite(opts.zoomScale) && opts.zoomScale > 0
+    ? opts.zoomScale : 1
+  const placed = globeScreenLabels(
+    candidates.map((c) => ({
+      key: c.key, text: c.text, value: c.value,
+      x: c.x * zoom, y: c.y * zoom, visible: true,
+    })),
+    width * zoom,
+    height * zoom,
+    { max: candidates.length, fontSize: opts.fontSize ?? 11 },
+  )
+  const out = new Map<string, PlacedGlobeLabel>()
+  for (const [key, p] of placed) {
+    out.set(key, {
+      x: p.x / zoom, y: p.y / zoom, anchor: p.anchor,
+      box: { x: p.box.x / zoom, y: p.box.y / zoom, w: p.box.w / zoom, h: p.box.h / zoom },
+    })
+  }
+  return out
+}
+
 export interface QuantileBucket {
   color: string
   /** Exclusive lower bound; null = open (≤ hi). Equal to hi for a

@@ -295,6 +295,99 @@ export function tableGeometry(
   return best!
 }
 
+export interface TableTotalGeometry {
+  headerHeight: number
+  rowStart: number
+  rowHeight: number
+  /** Body rows drawn above the total band / footer. */
+  bodyShown: number
+  /** Body rows behind the "+N more rows" footer (never the total). */
+  hiddenRows: number
+  /** Top of the grand-total band, or null when totals are off. */
+  totalTop: number | null
+  totalHeight: number
+  /** Reserved "+N more rows" footer height (0 when nothing hidden). */
+  footerHeight: number
+  /** Total reserved as a pinned band at the card bottom. */
+  pinned: boolean
+}
+
+/**
+ * Table/matrix geometry with a grand-total row. Counting the total
+ * as one more compressible body row (tableGeometry(body + 1)) made
+ * a dense matrix squeeze every row to ~6-9px and park the Total
+ * baseline 1-2px above the card edge, where the card clipped it —
+ * and past the compression floor the Total dropped behind the
+ * "+N more rows" footer entirely, grand total gone, behind a fake
+ * scrollbar in an SVG that cannot scroll (mobile and desktop).
+ * A comfortable matrix (every row at a readable height with bottom
+ * margin) is unchanged: the total follows the body. Otherwise the
+ * total is a reserved pinned band at the bottom — readable height,
+ * clear of the edge, above the footer — and body rows compress or
+ * drop behind the footer, never the total. Totals switched off in
+ * the Format pane keep the plain body geometry.
+ */
+export function tableTotalGeometry(
+  bodyCount: number,
+  hasTotal: boolean,
+  height: number,
+  top: number,
+  diagonalBand?: number,
+): TableTotalGeometry {
+  const geo = tableGeometry(bodyCount + (hasTotal ? 1 : 0), height, top, diagonalBand)
+  const footerFor = (hidden: number) =>
+    hidden > 0 ? Math.min(16, Math.max(13, height * 0.07 + 6)) : 0
+  if (!hasTotal) {
+    const bodyShown = Math.min(geo.shown, bodyCount)
+    const hiddenRows = bodyCount - bodyShown
+    return {
+      ...geo, bodyShown, hiddenRows, totalTop: null,
+      totalHeight: geo.rowHeight, footerHeight: footerFor(hiddenRows),
+      pinned: false,
+    }
+  }
+  const bottomMargin = height - (geo.rowStart + (bodyCount + 1) * geo.rowHeight)
+  if (geo.shown > bodyCount && geo.rowHeight >= 10.5 && bottomMargin >= 6) {
+    return {
+      ...geo, bodyShown: bodyCount, hiddenRows: 0,
+      totalTop: geo.rowStart + bodyCount * geo.rowHeight,
+      totalHeight: geo.rowHeight, footerHeight: 0, pinned: false,
+    }
+  }
+  // Pinned band: readable total height and a real bottom reserve
+  // (footer when body rows hide, plain margin when they all fit).
+  const totalHeight = Math.min(
+    height >= 180 ? 16 : height >= 120 ? 14 : 13,
+    Math.max(10, height - geo.rowStart - 13),
+  )
+  const margin = 6
+  const bodyAvail = height - margin - totalHeight - geo.rowStart
+  if (bodyCount > 0 && bodyAvail / bodyCount >= 5) {
+    // Every body row still fits above the band, compressed a touch
+    // more than the total-as-body-row fit instead of dropping any
+    // (5px floor: a diagonal-header micro card kept all 10 rows at
+    // ~6.5px before; dropping 4 for the band lost more than the
+    // extra compression costs).
+    return {
+      headerHeight: geo.headerHeight, rowStart: geo.rowStart,
+      rowHeight: Math.min(24, bodyAvail / bodyCount),
+      bodyShown: bodyCount, hiddenRows: 0,
+      totalTop: height - margin - totalHeight, totalHeight,
+      footerHeight: 0, pinned: true,
+    }
+  }
+  const footerHeight = footerFor(1)
+  const totalTop = height - footerHeight - totalHeight
+  const rowHeight = Math.max(6, geo.rowHeight)
+  const bodyShown = Math.max(0, Math.min(bodyCount,
+    Math.floor((totalTop - geo.rowStart) / rowHeight)))
+  return {
+    headerHeight: geo.headerHeight, rowStart: geo.rowStart, rowHeight,
+    bodyShown, hiddenRows: bodyCount - bodyShown,
+    totalTop, totalHeight, footerHeight, pinned: true,
+  }
+}
+
 export interface DiagonalHeader {
   /** Rotation in degrees (labels rise to the left of their column). */
   angle: number

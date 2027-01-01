@@ -7,7 +7,7 @@
 import { axisCompactFormatter, compactValue } from './displayValue.ts'
 import { countryName, detectGeo, geoFallbackRows, isCountryLabel, quantileBuckets, wrapGeoNote } from './geo.ts'
 import { barEnd, barPath } from './barGeometry.ts'
-import { axisAssignment, axisBandHeight, axisLabelIndices, bottomLegendCols, bottomLegendLayout, clampLabelCentre, columnWidths, declutterLabels, diagonalHeaderLayout, donutGeometry, horizontalBarRows, squareLegendLayout, tableGeometry, tableRows, tableTextBaseline, textWidth, treemapTiles, uniformLabelOrientation, usesSecondaryAxis, type DiagonalHeader } from './chartLayout.ts'
+import { axisAssignment, axisBandHeight, axisLabelIndices, bottomLegendCols, bottomLegendLayout, clampLabelCentre, columnWidths, declutterLabels, diagonalHeaderLayout, donutGeometry, horizontalBarRows, squareLegendLayout, tableGeometry, tableRows, tableTextBaseline, tableTotalGeometry, textWidth, treemapTiles, uniformLabelOrientation, usesSecondaryAxis, type DiagonalHeader } from './chartLayout.ts'
 
 export { isCountryLabel }
 
@@ -469,9 +469,17 @@ export function resolveStyle(
   pageDefault: VisualStyle | undefined,
   defaultFidelity = false,
 ): VisualStyle {
-  if (own) return { ...own }
+  // Fidelity carries no animated picks: a stored fidelity entry
+  // that retained utilities/theme/chart (legacy entries, undo
+  // restores) painted the old Background utility / theme background
+  // and left its chip pressed over the fidelity visual. Back to
+  // Fidelity stores FIDELITY (all picks cleared); resolving any
+  // fidelity entry to that same shape keeps every surface honest.
+  if (own) return own.mode === 'fidelity' ? { ...FIDELITY, utilities: [] } : { ...own }
   if (pageDefault)
-    return { ...pageDefault, chart: null, design: null, effect: null, gaugeVariant: null }
+    return pageDefault.mode === 'fidelity'
+      ? { ...FIDELITY, utilities: [] }
+      : { ...pageDefault, chart: null, design: null, effect: null, gaugeVariant: null }
   return { ...(defaultFidelity ? FIDELITY : AUTO_ANIMATED) }
 }
 
@@ -2285,6 +2293,19 @@ export function tableHasTotalRow(
       && !/^(year|id|code|rank)$/i.test(d.headers![c].trim()))
 }
 
+/** Drawn body-row count of a table/matrix (pivot rows, else flat
+ * rows), for crosshair geometry: the pinned total band's position
+ * depends on how many body rows compete for the card, which the
+ * hover-point count alone cannot say. Null for other charts. */
+export function tableBodyRowCount(chart: string, d: ChartData): number | null {
+  if (chart === 'matrix') {
+    const pivot = matrixPivot(d)
+    if (pivot) return pivot.rows.length
+  }
+  if ((chart === 'table' || chart === 'matrix') && d.rows?.length) return d.rows.length
+  return null
+}
+
 /** Scatter geometry shared by render + hover: pure x/y from the first two
  * measures (third measure = bubble size), domains from the data with
  * padding, never forced through zero and never a time/index axis when
@@ -3730,9 +3751,10 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
       // Table grand-total row (Desktop parity): the backend totals
       // are the measure evaluated with grouping dropped, so an
       // average/distinct-count totals as the KPI reads, never as a
-      // row sum invented here. Only a flat table with every row on
-      // screen and a text column to carry the label; a truncated
-      // table keeps its "+N more" footer instead. A pivot never
+      // row sum invented here. A flat table needs a text column to
+      // carry the label; when body rows overflow, the total pins
+      // above the "+N more" footer instead of dropping with them.
+      // A pivot never
       // falls through to the flat row: Row subtotals off (or a
       // non-additive measure) means no bottom row at all.
       const alignedTotals = pivot
@@ -3756,12 +3778,15 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
       const diagonal = id === 'matrix'
         ? diagonalHeaderLayout(headers, colW, colX, h, top, rows.length + (hasTotalRow ? 1 : 0))
         : null
-      const geo = tableGeometry(rows.length + (hasTotalRow ? 1 : 0), h, top, diagonal?.bandHeight)
+      // Pinned total band (tableTotalGeometry): a dense matrix used
+      // to squeeze the Total row to the card's bottom edge or drop
+      // it behind the footer — grand total clipped/gone on mobile
+      // and desktop. Body rows compress/drop, the total stays.
+      const geo = tableTotalGeometry(rows.length, hasTotalRow, h, top, diagonal?.bandHeight)
       const headerH = geo.headerHeight
       const rowStart = geo.rowStart
-      const fit = geo
-      const shown = fit.shown
-      const rh = fit.rowHeight
+      const shown = geo.bodyShown
+      const rh = geo.rowHeight
       const colMax = headers.map((_, c) => Math.max(...rows.map((r) => Math.abs(num(r[c] ?? '')) || 0), 1e-9))
       // One heat scale for the whole matrix (like the heatmap's
       // global vmax): per-column maxima made every month column
@@ -3874,10 +3899,18 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
           return `${heat}<text x="${cellX(c)}" y="${tableTextBaseline(rowTop, rh, cellFs).toFixed(1)}"${anchor(c)} class="${counts ? 'bar-label' : 'l'}"${counts ? ` data-index="${i}" data-pos="${i}" data-src-index="${rowSrc[i] ?? i}" data-value="${num(cell)}" data-format="${esc(fmtStringFor(valueNameOf(c), num(cell)))}"` : ''}${cellStyle.replace('style="', `style="font-size:${cellFs.toFixed(1)}px;`)}><title>${esc(String(titleCell))}</title>${esc(displayCell)}</text>`
         }).join('')
       }).join('')
-      if (hasTotalRow && shown > rows.length) {
-        const rowTop = rowStart + rows.length * rh
-        const baseFs = Math.max(5, Math.min(10, rh - 1))
-        s += `<rect x="${padX - 4}" y="${rowTop + 1}" width="${contentWidth + 8}" height="${Math.max(2, rh - 3)}" rx="4" fill="${PAL[0]}" opacity=".14"/>`
+      if (hasTotalRow && geo.totalTop !== null) {
+        const rowTop = geo.totalTop
+        const totalH = geo.totalHeight
+        // Font from the reserved band, not the compressed body row:
+        // at the old rh-1 the grand total read at ~5px on the card
+        // edge. A readable size also forces the compact unit
+        // (1.56T) instead of an exact string spilling its column.
+        const baseFs = Math.max(6, Math.min(11, totalH - 4))
+        s += (geo.pinned
+          ? `<line x1="${padX - 4}" y1="${rowTop}" x2="${padX + contentWidth + 4}" y2="${rowTop}" stroke="${PAL[0]}" stroke-width="1.5" opacity=".55"/>`
+          : '')
+          + `<rect${geo.pinned ? ' data-pinned-total="1"' : ''} x="${padX - 4}" y="${rowTop + 1}" width="${contentWidth + 8}" height="${Math.max(2, totalH - 3)}" rx="4" fill="${PAL[0]}" opacity="${geo.pinned ? '.22' : '.14'}"/>`
           + headers.map((hd, c) => {
             const v = alignedTotals[c]
             const text = c === totalLabelCol
@@ -3897,16 +3930,28 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
             // Same column shrink as body cells: the fixed 5px floor
             // let a compact total spill over its neighbours.
             const cellFs = Math.max(2.8, Math.min(baseFs, (colW[c] - 4) / Math.max(1, display.length * 0.58)))
-            return `<text x="${cellX(c)}" y="${tableTextBaseline(rowTop, rh, cellFs).toFixed(1)}"${anchor(c)} class="v" style="font-size:${cellFs.toFixed(1)}px;font-weight:700;fill:${heatInk(0)}"><title>${esc(text)}</title>${esc(fitText(display, colW[c] - 4, cellFs))}</text>`
+            return `<text x="${cellX(c)}" y="${tableTextBaseline(rowTop, totalH, cellFs).toFixed(1)}"${anchor(c)} class="v" style="font-size:${cellFs.toFixed(1)}px;font-weight:700;fill:${heatInk(0)}"><title>${esc(text)}</title>${esc(fitText(display, colW[c] - 4, cellFs))}</text>`
           }).join('')
       }
-      // Footer font scales with the card: fixed 10px covered the
-      // last row of a fit-shrunken matrix and its fake scrollbar
-      // sat over the last column's values.
-      const footFs = Math.max(7, Math.min(10, h * 0.07))
-      const hiddenRows = rows.length - Math.min(shown, rows.length)
-        + (hasTotalRow && shown <= rows.length ? 1 : 0)
-      return s + (hiddenRows > 0 ? `<rect x="0" y="${h - footFs - 6}" width="${w}" height="${footFs + 6}" fill="${BG}"/><rect x="${w - 4}" y="${rowStart}" width="3" height="${Math.max(10, (h - rowStart - footFs - 10) * shown / (rows.length + (hasTotalRow ? 1 : 0)))}" rx="1.5" fill="${PAL[0]}" opacity=".45"/><text x="${w - padX}" y="${h - 4}" text-anchor="end" class="l" style="font-size:${footFs.toFixed(1)}px">+${hiddenRows} more rows</text>` : '')
+      // Footer below the pinned total band, counting hidden BODY
+      // rows only — the total is drawn, never part of "+N more".
+      // A visible track + thumb beside the body rows (ending above
+      // the total band) says more rows exist; the footer names how
+      // many. Footer height is the geometry's reserve, so neither
+      // covers the total nor the last body row.
+      const hiddenRows = geo.hiddenRows
+      if (hiddenRows <= 0) return s
+      const footFs = Math.max(7, geo.footerHeight - 6)
+      const trackTop = rowStart
+      const trackBottom = geo.pinned && geo.totalTop !== null
+        ? geo.totalTop : h - geo.footerHeight
+      const trackH = Math.max(10, trackBottom - trackTop)
+      const thumbH = Math.max(10, trackH * shown / Math.max(1, rows.length))
+      return s
+        + `<rect x="0" y="${h - geo.footerHeight}" width="${w}" height="${geo.footerHeight}" fill="${BG}"/>`
+        + `<rect data-scrollbar-track="1" x="${w - 5}" y="${trackTop}" width="4" height="${trackH.toFixed(1)}" rx="2" fill="${PAL[0]}" opacity=".14"/>`
+        + `<rect data-scrollbar-thumb="1" x="${w - 5}" y="${trackTop}" width="4" height="${thumbH.toFixed(1)}" rx="2" fill="${PAL[0]}" opacity=".55"/>`
+        + `<text x="${w - padX - 4}" y="${h - 4}" text-anchor="end" class="l" style="font-size:${footFs.toFixed(1)}px">+${hiddenRows} more rows</text>`
     }
     case 'treemap': {
       // Squarified tiles (largest first): the old two-row strips
@@ -4865,6 +4910,9 @@ export function plotSlotGeometry(
     diagonalBand?: number
     /** Geometry rows below the body rows (a drawn grand-total row). */
     extraRows?: number
+    /** Total drawn body rows of a table/matrix (tableBodyRowCount):
+     * the pinned total band's slot depends on it. */
+    bodyRows?: number
   },
 ): PlotSlot | null {
   const { width: w, height: h } = opts
@@ -4916,6 +4964,15 @@ export function plotSlotGeometry(
       // the card evenly put the crosshair a header band above the
       // row it marked. A diagonal matrix header band shifts the
       // rows down by the same amount the SVG drew.
+      if (opts.bodyRows !== undefined) {
+        const geo = tableTotalGeometry(opts.bodyRows, (opts.extraRows ?? 0) > 0, h, top,
+          chart === 'matrix' ? opts.diagonalBand : undefined)
+        // The total point sits on its pinned band, not one body row
+        // below the last drawn row (which overflowed the card).
+        if ((opts.extraRows ?? 0) > 0 && pos >= geo.bodyShown && geo.totalTop !== null)
+          return { left: 12, top: geo.totalTop, width: Math.max(1, w - 24), height: geo.totalHeight }
+        return { left: 12, top: geo.rowStart + geo.rowHeight * pos, width: Math.max(1, w - 24), height: geo.rowHeight }
+      }
       const geo = tableGeometry(count + (opts.extraRows ?? 0), h, top, chart === 'matrix' ? opts.diagonalBand : undefined)
       return { left: 12, top: geo.rowStart + geo.rowHeight * pos, width: Math.max(1, w - 24), height: geo.rowHeight }
     }
@@ -5028,7 +5085,7 @@ export function hoverPoints(
     if (pivot) {
       const totalRowOn = pivotTotalRow(data, opts.totalsVisibility)
       const totalColOn = pivotTotalCol(data, opts.totalsVisibility)
-      const geo = tableGeometry(pivot.rows.length + (totalRowOn ? 1 : 0), height, top,
+      const geo = tableTotalGeometry(pivot.rows.length, totalRowOn, height, top,
         matrixDiagonalHeader(data, width, height, top, opts.totalsVisibility)?.bandHeight)
       // The point index is the drawn row (the editor matrix's row
       // category), not the first summarized cell row: a Year x Month
@@ -5036,7 +5093,7 @@ export function hoverPoints(
       // button highlighted/cross-filtered a month cell while naming
       // the year. The detail names the row dimension and each column
       // dimension member, so Year rows and Month columns cannot swap.
-      const points = pivot.rows.slice(0, Math.min(geo.shown, pivot.rows.length)).map((row, pos) => ({
+      const points = pivot.rows.slice(0, geo.bodyShown).map((row, pos) => ({
         ...make(row, [...pivot.cols.map((c, ci) => ({
           name: `${pivot.colName} ${c}`,
           value: pivot.cells.has(cellKey(row, c))
@@ -5063,7 +5120,12 @@ export function hoverPoints(
             value: fmtHover(pivot.valueName, grand, formats, opts.title),
             color: pal[0],
           }], null, null, points.length),
-          at: { x: 0.5, y: Math.min(0.98, (geo.rowStart + geo.shown * geo.rowHeight) / height) },
+          at: {
+            x: 0.5,
+            y: geo.totalTop !== null
+              ? (geo.totalTop + geo.totalHeight / 2) / height
+              : Math.min(0.98, (geo.rowStart + geo.bodyShown * geo.rowHeight) / height),
+          },
         })
       return points
     }
@@ -5098,13 +5160,11 @@ export function hoverPoints(
         && !/^(year|id|code|rank)$/i.test(hd.trim()))
       && aligned.some((v, c) => v !== null && numericCol[c]
         && !/^(year|id|code|rank)$/i.test(headers[c].trim()))
-    const geo = tableGeometry(order.length + (hasTotalRow ? 1 : 0), height, top,
+    const geo = tableTotalGeometry(order.length, hasTotalRow, height, top,
       chart === 'matrix' ? matrixDiagonalHeader(data, width, height, top, opts.totalsVisibility)?.bandHeight : undefined)
     const rowStart = geo.rowStart
-    const fit = geo
-    const shown = fit.shown
-    const rh = fit.rowHeight
-    const points = order.slice(0, shown).map((ri, pos) => {
+    const rh = geo.rowHeight
+    const points = order.slice(0, geo.bodyShown).map((ri, pos) => {
       const row = data.rows![ri]
       const rows = headers.slice(1).map((hd, c) => {
         const cell = row[c + 1] ?? ''
@@ -5123,7 +5183,7 @@ export function hoverPoints(
     // The drawn grand-total row gets its own a11y point (engine
     // totals per measure): keyboard/screen-reader users could read
     // every row except the total the card prints last.
-    if (hasTotalRow && shown > order.length)
+    if (hasTotalRow && geo.totalTop !== null)
       points.push({
         ...make('Total', headers.map((hd, c) => ({ hd, v: aligned[c] }))
           .filter(({ hd, v }) => v !== null && !/^(year|id|code|rank)$/i.test(hd.trim()))
@@ -5132,7 +5192,7 @@ export function hoverPoints(
             value: fmtHover(hd, v ?? 0, formats, opts.title),
             color: pal[ci % pal.length],
           })), null, null, points.length),
-        at: { x: 0.5, y: (rowStart - 4 + order.length * rh + (rh - 3) / 2 + 5) / height },
+        at: { x: 0.5, y: (geo.totalTop + geo.totalHeight / 2) / height },
       })
     return points
   }

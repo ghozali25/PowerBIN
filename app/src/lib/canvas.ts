@@ -231,6 +231,81 @@ export function dropdownToggleHit(hit: Hit | null, slicerMode: string | null | u
   return { id, visual: hit.visual, kind: 'button' }
 }
 
+/** A rendered visual's container rectangle, in page (paint) order. */
+export interface VisualRectLike {
+  name: string
+  visualType?: string
+  rect: RectDto | null
+  hidden: boolean
+}
+
+/**
+ * The topmost visual container at (`x`, `y`): visuals are in paint
+ * order, so the last containing rectangle is the one the reader sees
+ * on top. Group containers are skipped (their children paint above
+ * them). DOM hit-testing cannot answer this in the editor: animated
+ * chart layers are opaque and take pointer events over the fidelity
+ * SVG, so a chart painted *below* a slicer still swallowed the
+ * slicer's card clicks whenever their rectangles overlapped.
+ */
+export function topmostVisualAt(visuals: VisualRectLike[], x: number, y: number): VisualRectLike | null {
+  let top: VisualRectLike | null = null
+  for (const v of visuals) {
+    if (v.hidden || v.visualType === 'group' || !contains(v.rect, x, y)) continue
+    top = v
+  }
+  return top
+}
+
+/**
+ * The dropdown toggle for a click at (`x`, `y`), by geometry: when
+ * the topmost visual container there is a dropdown slicer, its whole
+ * card is the trigger — even when the DOM target was an animated
+ * chart layer or a fidelity datum painted below the card, and even
+ * when other visuals' rectangles share the point below it. A visual
+ * painted above the slicer keeps the click (it is what the reader
+ * sees), as do list/tile/range/relative slicers.
+ */
+export function dropdownCardToggleHit(
+  visuals: VisualRectLike[],
+  interactions: Array<{ visual: string; slicerMode?: string | null }>,
+  x: number,
+  y: number,
+): Hit | null {
+  const top = topmostVisualAt(visuals, x, y)
+  if (!top) return null
+  const mode = interactions.find((i) => i.visual === top.name)?.slicerMode
+  return dropdownToggleHit({ id: '', visual: top.name, kind: 'visual' }, mode)
+}
+
+/**
+ * A click inside an open dropdown popup, by geometry: the popup
+ * rectangle (and its overlay hit regions) sit above every visual, so
+ * a click there belongs to the popup even when the DOM target fell
+ * through its padding/search/scrollbar paint to an animated chart
+ * below (the December bar cross-filtered instead of the slicer item
+ * being picked). `hit` is the item row, or `null` for popup
+ * background — which the canvas swallows, keeping the popup open,
+ * instead of closing it as an outside click.
+ */
+export function popupClickAt(
+  interactions: Array<{
+    visual: string
+    slicerMode?: string | null
+    dropdownOpen: boolean
+    popup: RectDto | null
+  }>,
+  overlayRegions: HitRegionDto[],
+  x: number,
+  y: number,
+): { visual: string; hit: Hit | null } | null {
+  const item = regionAt(overlayRegions, x, y, ['slicerItem'])
+  const open = interactions.filter((i) => i.dropdownOpen && i.slicerMode === 'dropdown')
+  if (item && open.some((i) => i.visual === item.visual)) return { visual: item.visual, hit: item }
+  const owner = open.find((i) => contains(i.popup, x, y))
+  return owner ? { visual: owner.visual, hit: null } : null
+}
+
 /**
  * Editor click gate: a data point or legend click cross-filters on the
  * first click, in the editor as in view mode (the click also selects
