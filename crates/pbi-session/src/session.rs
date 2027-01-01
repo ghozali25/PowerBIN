@@ -128,7 +128,6 @@ struct Inner {
     opened: RwLock<Arc<OpenedState>>,
     history: Mutex<History>,
     resolver: Arc<dyn BlobResolver>,
-    blob_map: bool,
     clock: Arc<dyn Clock>,
     identifiers: Arc<dyn IdentifierGenerator>,
     limits: SessionLimits,
@@ -218,7 +217,7 @@ impl fmt::Debug for Session {
             .field("source", &self.opened().document.source.path)
             .field("model", &self.base_model().name)
             .field("tables", &self.base_model().tables.len())
-            .field("blob_map", &self.inner.blob_map)
+            .field("blob_map", &self.has_blob_map())
             .finish_non_exhaustive()
     }
 }
@@ -405,20 +404,18 @@ impl Session {
         opened: OpenedDocument,
         options: SessionOptions,
     ) -> Result<Session, SessionError> {
-        let (resolver, blob_map): (Arc<dyn BlobResolver>, bool) =
-            match (options.resolver, &options.blob_map) {
-                (Some(r), _) => (r, true),
-                (None, Some(path)) => {
-                    let map = MapBlobResolver::from_map_file(path).map_err(|e| {
-                        SessionError::BlobMap {
-                            path: path.clone(),
-                            message: e.to_string(),
-                        }
+        let resolver: Arc<dyn BlobResolver> = match (options.resolver, &options.blob_map) {
+            (Some(r), _) => r,
+            (None, Some(path)) => {
+                let map =
+                    MapBlobResolver::from_map_file(path).map_err(|e| SessionError::BlobMap {
+                        path: path.clone(),
+                        message: e.to_string(),
                     })?;
-                    (Arc::new(map), true)
-                }
-                (None, None) => (Arc::new(NoBlobResolver), false),
-            };
+                Arc::new(map)
+            }
+            (None, None) => Arc::new(NoBlobResolver),
+        };
         let model = Arc::new(opened.document.model.clone().unwrap_or_default());
         let document = Arc::new(opened.document.clone());
         let fingerprint = project_fingerprint(&opened);
@@ -432,7 +429,6 @@ impl Session {
                 opened: RwLock::new(Arc::new(OpenedState { opened, document })),
                 history: Mutex::new(History::new()),
                 resolver,
-                blob_map,
                 clock: options.clock.unwrap_or_else(|| Arc::new(SystemClock)),
                 identifiers: options
                     .identifiers
@@ -606,10 +602,15 @@ impl Session {
         matches!(self.opened().model_source, Some(ModelSource::Abf { .. }))
     }
 
-    /// `true` if a blob map or custom resolver is configured.
+    /// `true` if a blob map is configured behind the session's
+    /// resolver right now. Read live from the resolver: a host may
+    /// install a switchable resolver before any map is chosen (the
+    /// app does), and choosing one later must flip this without
+    /// reopening — while no map is chosen, `AzureStorage.Blobs`
+    /// queries cannot run and must not be treated as runnable.
     #[must_use]
     pub fn has_blob_map(&self) -> bool {
-        self.inner.blob_map
+        self.inner.resolver.is_configured()
     }
 
     /// The model culture (`en-US` when unset); used to format values.
