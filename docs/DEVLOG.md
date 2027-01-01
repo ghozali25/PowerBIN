@@ -7,6 +7,30 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 
 ## 2027-01-01
 
+### Round 30 integrator: slices A-D merged
+- Gauge/KPI a11y, map chrome, old-PBIP recovery + sample detach, slicer paint-order first click. See CHANGELOG round 30 entries.
+
+### Round 30 slice C: old PBIP recovery, sample-editor detach
+- **What**: `Session::unrunnable_tables` (the materialise
+  classification, blob-map aware) rides the document summary
+  (`unrunnableTables`); `OpenLoad` refreshes a cache-less PBIP only
+  when every query can run here, and the web blob-map Query override
+  is gone. The app shows a recovery banner: cache rows can be
+  migrated into the project (explicit save-as into its own folder),
+  no cache means a plain no-saved-rows note with the remedy.
+  Opening a file / New / Get data from a published editor detaches
+  the slug first (default workspace, own title, /app address); the
+  web server refuses own-file opens and `doc.new` in the sample
+  workspace.
+- **Why**: live retest — the old FMCG PBIP opened with 0 rows behind
+  `File.Contents` with no explanation, and a PBIP opened from the
+  sample editor stayed read-only under the sample's title.
+- **Numbers**: 7 frontend tests in `round30c`, Rust tests in
+  `pbi-views` (open-load), `powerbin-web` (sample workspace refusal)
+  and `pbi-ops` save (unrunnable naming; cache migration survives
+  deleting `cache.abf`); screenshot in
+  `~/workspace/powerbin-r30-c-shots/after.png`.
+
 ### Round 29 CI fix: blob-map queries preserved, unloaded PBIX save-as loads first
 - **What**: `materialize.rs` takes the session's blob-map state —
   `AzureStorage.Blobs` is external only with no blob map configured;
