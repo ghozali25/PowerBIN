@@ -7,6 +7,22 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 
 ## 2027-01-01
 
+### Round 30 CI fix: switchable resolver is not a blob map
+- **What**: `BlobResolver::is_configured` (default true,
+  `NoBlobResolver` false, app `SwitchableResolver` delegates);
+  `Session::has_blob_map` reads the resolver live instead of a
+  bool frozen at open (any custom resolver counted as a map).
+- **Why**: PR #63 App ubuntu — `opens_the_example_project` and
+  `on_open_loads_what_desktop_loads` expected on-open `none` for
+  the cache-less Acme PBIP and got `query`: the app's switchable
+  resolver is installed before any map is chosen, so the Azure
+  tables looked runnable. Same root would skip materialising
+  their rows on Save As in the app.
+- **Numbers**: regression test
+  `switchable_resolver_without_a_map_is_not_a_blob_map`
+  (pbi-session acceptance: offline names Orders, choosing the
+  Acme map flips the same session to runnable).
+
 ### Round 30 integrator: slices A-D merged
 - Gauge/KPI a11y, map chrome, old-PBIP recovery + sample detach, slicer paint-order first click. See CHANGELOG round 30 entries.
 
