@@ -1,6 +1,6 @@
 [package]
 name = "powerbin-cli"
-description = "DashCraft command-line interface (`dashcraft`)"
+description = "PowerBIN command-line interface (`powerbin`)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -7,7 +7,7 @@
 //!   [`pbip_files`](crate::pbip_files): as it was opened or last saved (the
 //!   baseline) and as it is now. Only files whose bytes differ are written,
 //!   and files the baseline produced that the current state no longer does
-//!   (the `.tmdl` file of a renamed table) are deleted. Files DashCraft does
+//!   (the `.tmdl` file of a renamed table) are deleted. Files PowerBIN does
 //!   not produce (`.pbi/` settings and caches, unknown files) are never
 //!   touched.
 //! - **Report references follow renames.** Net table, column and measure
@@ -29,7 +29,7 @@
 //!   project files is taken at open and updated by every save; if the files
 //!   changed on disk since, the save is refused with the changed paths
 //!   ([`CoreError::Conflict`]) unless `overwrite` is set. With `overwrite`,
-//!   files DashCraft writes get the document's version; files it does not
+//!   files PowerBIN writes get the document's version; files it does not
 //!   know are left alone.
 //! - **Atomic files.** Each file is written to a temporary file in its
 //!   folder and renamed into place. A failure part-way returns
@@ -380,7 +380,7 @@ pub struct SaveAsOutcome {
 /// readable source) as a new PBIP project in `out_dir` (created if
 /// missing), then reads the project back as the baseline of later
 /// in-place saves ([`save_in_place`]). Each file is written atomically;
-/// data caches and files DashCraft does not produce are not written (a
+/// data caches and files PowerBIN does not produce are not written (a
 /// PBIX's imported data is not carried over).
 ///
 /// # Errors
@@ -682,7 +682,7 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut attempt = 0u32;
     let (temp, mut file) = loop {
         let temp = dir.join(format!(
-            ".{prefix}.dashcraft-{}-{attempt}.tmp",
+            ".{prefix}.powerbin-{}-{attempt}.tmp",
             std::process::id()
         ));
         match fs::OpenOptions::new()
@@ -947,7 +947,7 @@ fn net_renames(
     let mut n = 0usize;
     let mut placeholder = || {
         n += 1;
-        format!("\u{1}dashcraft-rename-{n}\u{1}")
+        format!("\u{1}powerbin-rename-{n}\u{1}")
     };
     let column_slots: Vec<String> = columns.iter().map(|_| placeholder()).collect();
     let measure_slots: Vec<String> = measures.iter().map(|_| placeholder()).collect();

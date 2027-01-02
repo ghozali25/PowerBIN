@@ -1,7 +1,7 @@
 //! Model settings (M11.10): the model-level options Power BI Desktop shows in
 //! Options → Current file and the model's Properties pane. Validation that
 //! needs more than the document (known compatibility levels, the features a
-//! level must cover, the cultures DashCraft can format) is the caller's.
+//! level must cover, the cultures PowerBIN can format) is the caller's.
 
 use super::{Applied, ChangeEvent, Command, CommandError, model_mut};
 use crate::document::Document;

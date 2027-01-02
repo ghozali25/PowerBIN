@@ -110,17 +110,25 @@
     flex: none;
     align-items: center;
     justify-content: space-between;
+    gap: 4px;
     padding: 8px 6px 4px 12px;
   }
 
+  /* A shrunk pane (120px floor) ellipsises its title instead of
+     pushing the close/collapse actions off the right edge. */
   h2 {
+    min-width: 0;
     margin: 0;
+    overflow: hidden;
     font-size: 16px;
     font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .actions {
     display: flex;
+    flex: none;
     gap: 2px;
   }
 
@@ -171,17 +179,22 @@
     align-items: center;
     gap: 6px;
     width: var(--pane-strip-width);
+    min-height: 0;
     padding-top: 8px;
+    overflow: hidden;
     border-left: 1px solid var(--color-border);
     background: var(--color-pane-strip);
   }
 
   .vertical {
     display: flex;
+    flex: 1;
     flex-direction: column;
     align-items: center;
     gap: 8px;
+    min-height: 0;
     padding: 6px 0;
+    overflow: hidden;
     border: none;
     border-radius: 4px;
     background: transparent;
@@ -195,8 +208,12 @@
   }
 
   .vertical-text {
+    max-height: 100%;
+    overflow: hidden;
     font-size: 15px;
     font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     writing-mode: vertical-rl;
   }
 </style>

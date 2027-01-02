@@ -248,7 +248,7 @@ impl<W: Write> Write for CountingWriter<W> {
 
 fn create_ambient_temp(dir: &Path) -> Result<tempfile::NamedTempFile, OpError> {
     let mut builder = tempfile::Builder::new();
-    builder.prefix(".dashcraft-").suffix(".tmp");
+    builder.prefix(".powerbin-").suffix(".tmp");
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -404,7 +404,7 @@ fn create_confined_temp(
     for _ in 0..64 {
         let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
         let rand_bits = RandomState::new().hash_one(seq);
-        let name = format!(".dashcraft-{pid}-{seq:x}-{rand_bits:08x}.tmp");
+        let name = format!(".powerbin-{pid}-{seq:x}-{rand_bits:08x}.tmp");
         match dir.open_with(&name, &opts) {
             Ok(file) => return Ok((name, file)),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,

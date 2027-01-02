@@ -443,7 +443,7 @@ async fn api_keys_are_only_taken_from_the_app_and_never_written_to_settings() {
         .await
         .unwrap();
     assert_eq!(out["account"], "ai:azure");
-    assert_eq!(out["service"], "dashcraft");
+    assert_eq!(out["service"], "powerbin");
     assert!(!out.to_string().contains("sk-from-app-123"));
     assert_eq!(
         host.secrets()
@@ -624,7 +624,7 @@ async fn a_missing_key_stops_remote_requests() {
         .await
         .unwrap_err();
     assert_eq!(reason(&e), "apiKeyMissing");
-    assert!(e.message.contains("DASHCRAFT_AI_API_KEY"), "{}", e.message);
+    assert!(e.message.contains("POWERBIN_AI_API_KEY"), "{}", e.message);
     assert_eq!(mock.calls(), 0);
 }
 

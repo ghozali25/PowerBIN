@@ -215,7 +215,7 @@ inventory and SBOMs) are in [packaging.md](packaging.md). In short:
      `ubuntu-22.04-arm` for an older glibc baseline. rpm versions can't contain `-`, so
      pre-releases ship AppImage and deb only.
 4. `cli` builds `dashcraft` (`crates/powerbin-cli`) for the same six
-   targets and smoke-tests the native ones. It uploads `dashcraft-<tag>-<target>.tar.gz`
+   targets and smoke-tests the native ones. It uploads `powerbin-<tag>-<target>.tar.gz`
    (`.zip` on Windows, with README, `NOTICE`, notices and license texts) and a `.sha256` file
    for each. The Windows CLI is
    statically linked against the CRT.
@@ -418,7 +418,7 @@ its script; Mondays at 05:23 UTC; **Run workflow**.
 
 Each job builds the debug app (`npx tauri build --debug --no-bundle`), installs
 [Guidepup](https://github.com/guidepup/guidepup) (MIT; CI only, never bundled or installed by
-DashCraft) into `target/tmp/screen-reader/tools`, runs `guidepup setup --ci` (macOS, Linux) and
+PowerBIN) into `target/tmp/screen-reader/tools`, runs `guidepup setup --ci` (macOS, Linux) and
 `guidepup install` (the reader's assets in Guidepup's cache), then runs
 `scripts/app-checks/screen-reader.mjs`. The script opens a copy of the Acme Outfitters example,
 brings the window to the front and walks the M6 editing journey (search, measure formula, commit,

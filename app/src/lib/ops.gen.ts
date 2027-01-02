@@ -479,7 +479,7 @@ export type CanvasAction = {
   displayName: string
   page?: string | null
   pageDisplayName?: string | null
-  /** Parts of the bookmark DashCraft does not apply yet. */
+  /** Parts of the bookmark PowerBIN does not apply yet. */
   notApplied?: string[]
 } | {
   kind: 'drillthrough'
@@ -520,7 +520,7 @@ export interface CanvasBookmarkOut {
    */
   changedPages: string[]
   /**
-   * Parts of the bookmark DashCraft does not apply yet (Top N filter
+   * Parts of the bookmark PowerBIN does not apply yet (Top N filter
    * changes, focus mode, matrix expansion, cross-highlights,
    * formatting, …).
    */
@@ -2056,7 +2056,7 @@ export type DaxCompletionKind = 'function' | 'table' | 'column' | 'measure' | 'v
 
 /** One problem in the text. */
 export interface DaxDiagnosticOut {
-  /** `error` or `warning` (a function DashCraft cannot evaluate yet). */
+  /** `error` or `warning` (a function PowerBIN cannot evaluate yet). */
   severity: string
   /**
    * `syntax`, `unknownTable`, `unknownColumn`, `unknownMeasure`,
@@ -2164,7 +2164,7 @@ export interface DaxHoverInfo {
   returns?: string | null
   /** A function's or keyword's description, or the model description. */
   description?: string | null
-  /** For a function: whether DashCraft can evaluate it. */
+  /** For a function: whether PowerBIN can evaluate it. */
   supported?: boolean | null
   /** A column's data type (`string`, `int64`, `dateTime`, …). */
   dataType?: string | null
@@ -2327,7 +2327,7 @@ export interface DaxSignatureOut {
   category: string
   /** One sentence. */
   description: string
-  /** Whether DashCraft can evaluate it. */
+  /** Whether PowerBIN can evaluate it. */
   supported: boolean
   minArgs: number
   /** Absent when unlimited. */
@@ -3138,7 +3138,7 @@ export interface DocumentSaveParams {
   docId: string
   /**
    * Save even if project files changed on disk since the open or last
-   * save: files DashCraft writes get the document's version, other
+   * save: files PowerBIN writes get the document's version, other
    * files are kept. Without it such a save fails with `conflict`.
    */
   overwrite?: boolean
@@ -4605,7 +4605,7 @@ export interface KpiOut {
   targetDescription?: string | null
   statusExpression?: string | null
   /**
-   * The thresholds when the status expression is the one DashCraft
+   * The thresholds when the status expression is the one PowerBIN
    * writes for them.
    */
   statusThresholds?: KpiThresholdsOut | null
@@ -4655,7 +4655,7 @@ export interface KpiSetParams {
 
 /**
  * The KPI's status: a DAX `expression` returning -1, 0 or 1, or
- * `thresholds` that DashCraft writes the expression of.
+ * `thresholds` that PowerBIN writes the expression of.
  */
 export interface KpiStatusParam {
   /**
@@ -4684,7 +4684,7 @@ export interface KpiTargetParam {
   expression?: string | null
 }
 
-/** A KPI's thresholds, read back from a status expression DashCraft wrote. */
+/** A KPI's thresholds, read back from a status expression PowerBIN wrote. */
 export interface KpiThresholdsOut {
   low: number
   high: number
@@ -4802,7 +4802,7 @@ export interface MCompletionItemOut {
   detail: string
   /** What a keyword or primitive type is, or the model's description. */
   description?: string | null
-  /** Whether DashCraft evaluates the name. */
+  /** Whether PowerBIN evaluates the name. */
   supported: boolean
 }
 
@@ -4810,7 +4810,7 @@ export interface MCompletionItemOut {
 export interface MDiagnosticOut {
   /**
    * `error` (Power BI Desktop rejects the query) or `warning` (valid M
-   * that DashCraft cannot evaluate).
+   * that PowerBIN cannot evaluate).
    */
   severity: string
   /**
@@ -4909,9 +4909,9 @@ export interface MHoverInfo {
   expression?: string | null
   /** What a keyword or primitive type is, or the model's description. */
   description?: string | null
-  /** Whether DashCraft evaluates the name. */
+  /** Whether PowerBIN evaluates the name. */
   supported: boolean
-  /** Why DashCraft cannot evaluate it. */
+  /** Why PowerBIN cannot evaluate it. */
   unsupported?: string | null
 }
 
@@ -5061,7 +5061,7 @@ export interface MSignatureOut {
   label: string
   /** The return type. */
   returns: string
-  /** Whether DashCraft evaluates the function. */
+  /** Whether PowerBIN evaluates the function. */
   supported: boolean
   parameters: MParameterOut[]
   /** 0-based index of the argument the cursor is in. */
@@ -5247,7 +5247,7 @@ export interface MeasureValueOut {
   formatString?: string | null
   /** Why the measure could not be evaluated. */
   error?: string | null
-  /** The error is a DAX feature DashCraft does not implement yet. */
+  /** The error is a DAX feature PowerBIN does not implement yet. */
   unsupported: boolean
   /** The measure's DAX expression. */
   dax: string
@@ -5316,7 +5316,7 @@ export interface ModelDiagramOut {
   exists: boolean
   /**
    * Layout edits are possible: the document has a local model and no
-   * layout file DashCraft could not read.
+   * layout file PowerBIN could not read.
    */
   editable: boolean
   /** Why an existing layout file could not be read (it is kept as is). */
@@ -5435,7 +5435,7 @@ export interface ModelSettingsOut {
   compatibilityLevel?: number | null
   /**
    * The lowest level the model's features need (absent when none of the
-   * features DashCraft checks is in use).
+   * features PowerBIN checks is in use).
    */
   requiredCompatibilityLevel?: number | null
   /** The features that set `requiredCompatibilityLevel`. */
@@ -5713,7 +5713,7 @@ export interface ObjectDiffOut {
   /** Where the object is in the document's source files. */
   after?: OriginOut | null
   /**
-   * The object as text on each side: TMDL for model objects (as DashCraft
+   * The object as text on each side: TMDL for model objects (as PowerBIN
    * writes them, so only content differs); for report objects of a PBIR
    * report its file (`report.json`, `page.json`, `visual.json`) as a save
    * writes it, else the JSON of its properties; a changed table, report or
@@ -6251,7 +6251,7 @@ export interface RecoveryIdParams {
 
 /**
  * A recovery journal: the unsaved edits of a document that was not saved,
- * reloaded or closed (DashCraft stopped unexpectedly).
+ * reloaded or closed (PowerBIN stopped unexpectedly).
  */
 export interface RecoveryJournalOut {
   /** The id to pass to `doc.recovery.restore` and `doc.recovery.discard`. */
@@ -6268,7 +6268,7 @@ export interface RecoveryJournalOut {
   edits: number
   /** What the last edit did (its undo label). */
   lastEdit?: string | null
-  /** Why it cannot be restored (unreadable, written by a newer DashCraft). */
+  /** Why it cannot be restored (unreadable, written by a newer PowerBIN). */
   problem?: string | null
 }
 
@@ -7276,7 +7276,7 @@ export interface StatusOut {
   state: string
   /** Error message or skip reason. */
   message?: string | null
-  /** Errors: an M or DAX feature DashCraft does not implement. */
+  /** Errors: an M or DAX feature PowerBIN does not implement. */
   unsupported?: boolean | null
   /** Errors: what to do about it. */
   hint?: string | null
@@ -8761,13 +8761,13 @@ export interface OpsCommands {
   'security.role.setTablePermission': { params: SetTablePermissionParams; output: RoleEditOut }
   /** Hides a table or columns from a role's users (object-level security, metadataPermission none) or shows them again (read or default); the table's row filter is kept. */
   'security.role.setObjectPermission': { params: SetObjectPermissionParams; output: RoleEditOut }
-  /** Adds a perspective: tables with all or selected columns, measures and hierarchies (a DashCraft addition; Desktop has no perspective editor). */
+  /** Adds a perspective: tables with all or selected columns, measures and hierarchies (a PowerBIN addition; Desktop has no perspective editor). */
   'model.perspective.create': { params: PerspectiveCreateParams; output: PerspectiveEditOut }
   /** Renames a perspective, changes its description or sets its tables, columns, measures and hierarchies in one undo step; "View as" follows a rename. */
   'model.perspective.update': { params: PerspectiveUpdateParams; output: PerspectiveEditOut }
   /** Deletes a perspective (undoable); it leaves an active "View as". */
   'model.perspective.delete': { params: PerspectiveDeleteParams; output: PerspectiveEditOut }
-  /** Adds a culture (a language such as pt-PT) to translate captions, descriptions and display folders into (a DashCraft addition; Desktop has no translation editor). */
+  /** Adds a culture (a language such as pt-PT) to translate captions, descriptions and display folders into (a PowerBIN addition; Desktop has no translation editor). */
   'model.culture.create': { params: CultureCreateParams; output: CultureEditOut }
   /** Deletes a culture with its translations (undoable); it leaves an active "View as". */
   'model.culture.delete': { params: CultureDeleteParams; output: CultureEditOut }
@@ -8885,7 +8885,7 @@ export interface OpsCommands {
   'dax.evaluateMeasure': { params: EvaluateMeasureParams; output: EvaluateMeasureOut }
   /** Every measure's formatted value under optional report/page filters; failed measures show ⚠ and their DAX. */
   'measures.values': { params: MeasuresValuesParams; output: MeasuresValuesOut }
-  /** Syntax errors, unknown tables, columns and measures (with a did-you-mean suggestion), wrong argument counts and functions DashCraft cannot evaluate, for a DAX expression or query; no data is loaded. */
+  /** Syntax errors, unknown tables, columns and measures (with a did-you-mean suggestion), wrong argument counts and functions PowerBIN cannot evaluate, for a DAX expression or query; no data is loaded. */
   'dax.diagnostics': { params: DaxDiagnosticsParams; output: DaxDiagnosticsOut }
   /** The DAX function call around a cursor: its signature, parameters, return type, description and the parameter the cursor is in; works on text that does not parse yet. */
   'dax.signatureHelp': { params: DaxSignatureHelpParams; output: DaxSignatureHelpOut }
@@ -9003,7 +9003,7 @@ export interface OpsCommands {
   'ai.settings.set': { params: SettingsSetParams; output: SettingsSetOut }
   /** Stores a provider's API key in the OS keychain. Desktop app only (the key travels in the parameters); use `powerbin ai login` on the command line. */
   'ai.apiKey.set': { params: ApiKeySetParams; output: ApiKeyOut }
-  /** Deletes a provider's API key from the OS keychain (DASHCRAFT_AI_API_KEY is not affected). Not available to agents. */
+  /** Deletes a provider's API key from the OS keychain (POWERBIN_AI_API_KEY is not affected). Not available to agents. */
   'ai.apiKey.clear': { params: ApiKeyClearParams; output: ApiKeyOut }
 }
 
@@ -9392,13 +9392,13 @@ export function makeOps<O = undefined>(run: OpsRunner<O>) {
     securityRoleSetTablePermission: (params: SetTablePermissionParams, options?: O) => run('security.role.setTablePermission', params, options),
     /** Hides a table or columns from a role's users (object-level security, metadataPermission none) or shows them again (read or default); the table's row filter is kept. */
     securityRoleSetObjectPermission: (params: SetObjectPermissionParams, options?: O) => run('security.role.setObjectPermission', params, options),
-    /** Adds a perspective: tables with all or selected columns, measures and hierarchies (a DashCraft addition; Desktop has no perspective editor). */
+    /** Adds a perspective: tables with all or selected columns, measures and hierarchies (a PowerBIN addition; Desktop has no perspective editor). */
     modelPerspectiveCreate: (params: PerspectiveCreateParams, options?: O) => run('model.perspective.create', params, options),
     /** Renames a perspective, changes its description or sets its tables, columns, measures and hierarchies in one undo step; "View as" follows a rename. */
     modelPerspectiveUpdate: (params: PerspectiveUpdateParams, options?: O) => run('model.perspective.update', params, options),
     /** Deletes a perspective (undoable); it leaves an active "View as". */
     modelPerspectiveDelete: (params: PerspectiveDeleteParams, options?: O) => run('model.perspective.delete', params, options),
-    /** Adds a culture (a language such as pt-PT) to translate captions, descriptions and display folders into (a DashCraft addition; Desktop has no translation editor). */
+    /** Adds a culture (a language such as pt-PT) to translate captions, descriptions and display folders into (a PowerBIN addition; Desktop has no translation editor). */
     modelCultureCreate: (params: CultureCreateParams, options?: O) => run('model.culture.create', params, options),
     /** Deletes a culture with its translations (undoable); it leaves an active "View as". */
     modelCultureDelete: (params: CultureDeleteParams, options?: O) => run('model.culture.delete', params, options),
@@ -9516,7 +9516,7 @@ export function makeOps<O = undefined>(run: OpsRunner<O>) {
     daxEvaluateMeasure: (params: EvaluateMeasureParams, options?: O) => run('dax.evaluateMeasure', params, options),
     /** Every measure's formatted value under optional report/page filters; failed measures show ⚠ and their DAX. */
     measuresValues: (params: MeasuresValuesParams, options?: O) => run('measures.values', params, options),
-    /** Syntax errors, unknown tables, columns and measures (with a did-you-mean suggestion), wrong argument counts and functions DashCraft cannot evaluate, for a DAX expression or query; no data is loaded. */
+    /** Syntax errors, unknown tables, columns and measures (with a did-you-mean suggestion), wrong argument counts and functions PowerBIN cannot evaluate, for a DAX expression or query; no data is loaded. */
     daxDiagnostics: (params: DaxDiagnosticsParams, options?: O) => run('dax.diagnostics', params, options),
     /** The DAX function call around a cursor: its signature, parameters, return type, description and the parameter the cursor is in; works on text that does not parse yet. */
     daxSignatureHelp: (params: DaxSignatureHelpParams, options?: O) => run('dax.signatureHelp', params, options),
@@ -9634,7 +9634,7 @@ export function makeOps<O = undefined>(run: OpsRunner<O>) {
     aiSettingsSet: (params: SettingsSetParams = {}, options?: O) => run('ai.settings.set', params, options),
     /** Stores a provider's API key in the OS keychain. Desktop app only (the key travels in the parameters); use `powerbin ai login` on the command line. */
     aiApiKeySet: (params: ApiKeySetParams, options?: O) => run('ai.apiKey.set', params, options),
-    /** Deletes a provider's API key from the OS keychain (DASHCRAFT_AI_API_KEY is not affected). Not available to agents. */
+    /** Deletes a provider's API key from the OS keychain (POWERBIN_AI_API_KEY is not affected). Not available to agents. */
     aiApiKeyClear: (params: ApiKeyClearParams, options?: O) => run('ai.apiKey.clear', params, options),
   }
 }

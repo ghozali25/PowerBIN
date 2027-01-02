@@ -4,12 +4,12 @@
   "seed": 20251231,
   "dataAsOf": "2025-12-31",
   "notes": [
-    "Values are computed by the generator in plain Python over the generated rows, not by DashCraft.",
+    "Values are computed by the generator in plain Python over the generated rows, not by PowerBIN.",
     "'formatted' applies the measure's format string (display units None), as Power BI shows it.",
     "Card contexts: report filters + page filters + saved slicer selections (honouring visualInteractions) + visual filters.",
     "Relative date filters ('last 10 years') keep every row: the data ends 2025-12-31.",
     "A Not In filter (inverted slicer) keeps the blank member of unmatched keys, as Power BI does.",
-    "'knownEngineGap' marks an expectation DashCraft does not meet yet (see EXPECTED.md)."
+    "'knownEngineGap' marks an expectation PowerBIN does not meet yet (see EXPECTED.md)."
   ],
   "pbip": "AcmeOutfitters.pbip",
   "blobMap": "blob-map.json",

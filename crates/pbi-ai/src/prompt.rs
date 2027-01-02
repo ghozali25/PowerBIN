@@ -51,12 +51,13 @@ impl PromptTemplate {
         }
     }
 
-    /// `(id, version)` from the header `<!-- dashcraft-prompt id=… version=… -->`.
+    /// `(id, version)` from the header `<!-- powerbin-prompt id=… version=… -->`.
     fn header(&self) -> Option<(&'static str, &'static str)> {
         let first = self.source.lines().next()?;
         let inner = first
             .trim()
-            .strip_prefix("<!-- dashcraft-prompt ")?
+            .strip_prefix("<!-- powerbin-prompt ")
+            .or_else(|| first.trim().strip_prefix("<!-- dashcraft-prompt "))?
             .strip_suffix("-->")?;
         let mut id = None;
         let mut version = None;
@@ -185,7 +186,7 @@ mod tests {
                     ("request", "\"r\""),
                 ])
                 .unwrap();
-            assert!(!out.contains("{{") && !out.contains("dashcraft-prompt"));
+            assert!(!out.contains("{{") && !out.contains("powerbin-prompt"));
         }
         assert_eq!(DAX_EXPLAIN.version(), "dax.explain@1");
         for c in Capability::ALL {

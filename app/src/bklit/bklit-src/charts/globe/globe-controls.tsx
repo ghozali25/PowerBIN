@@ -104,6 +104,9 @@ export function GlobeZoomControls({
 }: GlobeZoomControlsProps) {
   const { zoom, zoomMin, zoomMax, zoomIn, zoomOut, resetZoom, isZoomed } =
     useGlobe();
+  // A step of 0/negative/NaN zoomed straight to the minimum (or
+  // NaN, which stuck the camera); fall back to the default.
+  const safeStep = Number.isFinite(step) && step > 1 ? step : 1.5;
   return (
     <fieldset
       aria-label="Zoom"
@@ -130,7 +133,7 @@ export function GlobeZoomControls({
           "px-0 text-muted-foreground hover:text-foreground"
         )}
         disabled={zoom <= zoomMin + 0.001 && !isZoomed}
-        onClick={() => zoomOut(step)}
+        onClick={() => zoomOut(safeStep)}
         type="button"
       >
         <ZoomIcon kind="out" />
@@ -142,7 +145,7 @@ export function GlobeZoomControls({
           "px-0 text-muted-foreground hover:text-foreground"
         )}
         disabled={zoom >= zoomMax - 0.001}
-        onClick={() => zoomIn(step)}
+        onClick={() => zoomIn(safeStep)}
         type="button"
       >
         <ZoomIcon kind="in" />

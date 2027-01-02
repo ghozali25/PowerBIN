@@ -423,7 +423,7 @@ impl TextPositionOut {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DaxDiagnosticOut {
-    /// `error` or `warning` (a function DashCraft cannot evaluate yet).
+    /// `error` or `warning` (a function PowerBIN cannot evaluate yet).
     pub severity: String,
     /// `syntax`, `unknownTable`, `unknownColumn`, `unknownMeasure`,
     /// `argumentCount` or `unsupportedFunction`.
@@ -460,7 +460,7 @@ impl Command for DaxDiagnostics {
         CommandMeta {
             id: "dax.diagnostics",
             title: "Check DAX",
-            summary: "Syntax errors, unknown tables, columns and measures (with a did-you-mean suggestion), wrong argument counts and functions DashCraft cannot evaluate, for a DAX expression or query; no data is loaded.",
+            summary: "Syntax errors, unknown tables, columns and measures (with a did-you-mean suggestion), wrong argument counts and functions PowerBIN cannot evaluate, for a DAX expression or query; no data is loaded.",
             category: Category::Dax,
             examples: &[
                 (
@@ -700,7 +700,7 @@ pub struct DaxSignatureOut {
     pub category: String,
     /// One sentence.
     pub description: String,
-    /// Whether DashCraft can evaluate it.
+    /// Whether PowerBIN can evaluate it.
     pub supported: bool,
     pub min_args: usize,
     /// Absent when unlimited.
@@ -841,7 +841,7 @@ pub struct DaxHoverInfo {
     /// A function's or keyword's description, or the model description.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    /// For a function: whether DashCraft can evaluate it.
+    /// For a function: whether PowerBIN can evaluate it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub supported: Option<bool>,
     /// A column's data type (`string`, `int64`, `dateTime`, …).

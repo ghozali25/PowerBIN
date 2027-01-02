@@ -2,6 +2,7 @@
   import Icon from '../Icon.svelte'
   import type { PageDto, VisualDto } from '../../lib/bindings'
   import { visualKind } from '../../lib/visuals'
+  import { paneIndentPx } from '../../lib/shell'
 
   // Selection pane (read-only): the page's visuals and groups in layer order (top first), with
   // their visibility; click to select. "Tab order" lists them in reading order instead.
@@ -49,7 +50,7 @@
   <ul>
     {#each rows as { visual: v, depth } (v.id)}
       <li>
-        <button class="row" class:selected={selectedId === v.id} class:hidden-row={v.hidden} style:padding-left={`${8 + depth * 16}px`} onclick={() => onselect(v.id)} title={`${label(v)} (${v.visualType})`}>
+        <button class="row" class:selected={selectedId === v.id} class:hidden-row={v.hidden} style:padding-left={`${paneIndentPx(depth)}px`} onclick={() => onselect(v.id)} title={`${label(v)} (${v.visualType})`}>
           <Icon name={visualKind(v.visualType).icon} size={16} />
           <span class="name">{label(v)}</span>
           <span class="eye" title={v.hidden ? 'Hidden' : 'Visible'}><Icon name={v.hidden ? 'hidden' : 'eye'} size={14} /></span>
@@ -73,7 +74,11 @@
 
   .subtabs button {
     position: relative;
+    min-width: 0;
     padding: 4px 8px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     border: none;
     background: transparent;
     cursor: pointer;
@@ -134,6 +139,7 @@
 
   .eye {
     display: inline-flex;
+    flex: none;
     color: var(--color-text-muted);
   }
 </style>

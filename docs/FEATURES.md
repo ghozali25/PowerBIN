@@ -1,6 +1,6 @@
 # Features
 
-What DashCraft does today, by area, with the format and visual matrices. The [README](../README.md)
+What PowerBIN does today, by area, with the format and visual matrices. The [README](../README.md)
 has the short version; the gaps against Power BI Desktop are scored in [GAPS.md](GAPS.md) and the
 plan to close them is in [DESKTOP-PLAN.md](DESKTOP-PLAN.md).
 
@@ -10,7 +10,7 @@ plan to close them is in [DESKTOP-PLAN.md](DESKTOP-PLAN.md).
 
 - Content-based format detection; safe readers for PBIP (TMDL or `model.bim`, PBIR or PBIR-Legacy), PBIX (PBIR or legacy `Layout`, embedded VertiPaq data), PBIT and the other formats below.
 - Model tree: tables, columns (display and source names), measures, calculated columns and tables, relationships, M partitions and parameters, hierarchies, roles, calculation groups, `///` descriptions.
-- Data offline: M partitions run in DashCraft's own M engine (`AzureStorage.Blobs` through a local blob map); PBIX, ABF and Power Pivot data is decoded from VertiPaq; a PBIP's `.pbi/cache.abf` loads without M; "Load CSV manually…" as a fallback.
+- Data offline: M partitions run in PowerBIN's own M engine (`AzureStorage.Blobs` through a local blob map); PBIX, ABF and Power Pivot data is decoded from VertiPaq; a PBIP's `.pbi/cache.abf` loads without M; "Load CSV manually…" as a fallback.
 - DAX engine for measures, calculated columns and tables, and `EVALUATE` queries, with calculation groups, many-to-many relationships and row-level security ("View as" roles and a user).
 - Virtualized data grid with sort, SQL filter and column statistics; session-derived columns ("Parse people field", DAX expressions).
 - Exports: table to CSV (optional formula-injection guard) or Parquet; model to JSON or a Markdown data dictionary. Conversion to a PBIP project or PBIT template.
@@ -26,20 +26,20 @@ plan to close them is in [DESKTOP-PLAN.md](DESKTOP-PLAN.md).
 **Command registry, automation and MCP**
 
 - Every capability is a registry command with a dotted id (`doc.open`, `measures.values`, `dax.query`, `render.page`, `canvas.click`, `security.viewAs`, `export.table`, …), typed parameters and results with JSON Schemas, and metadata (agent-safe, mutates the document, long-running, writes files).
-- Front ends are thin adapters: `dashcraft run` (and `--batch` with `${step.field}` references), `dashcraft serve` (JSON-RPC 2.0 over stdio with progress and `$/cancel`), `dashcraft mcp` and the app.
-- `dashcraft mcp` serves the agent-safe commands as MCP tools (PNG renders as images), with read/write roots, `--allow`/`--deny` filters and protocol revisions 2024-11-05 to 2025-11-25 plus the stateless 2026-07-28 ([docs/MCP.md](MCP.md)).
-- `dashcraft lsp` is a Language Server Protocol server for `.dax`, `.m` and `.tmdl` files in external editors (Neovim, Helix, VS Code through a generic client): diagnostics with quick fixes, completion, hover, signature help, navigation, semantic tokens and formatting from the same language commands as the app's formula bar, TMDL checked across its `definition` folder, names checked against `--model` ([docs/CLI.md](CLI.md#lsp)).
+- Front ends are thin adapters: `powerbin run` (and `--batch` with `${step.field}` references), `powerbin serve` (JSON-RPC 2.0 over stdio with progress and `$/cancel`), `powerbin mcp` and the app.
+- `powerbin mcp` serves the agent-safe commands as MCP tools (PNG renders as images), with read/write roots, `--allow`/`--deny` filters and protocol revisions 2024-11-05 to 2025-11-25 plus the stateless 2026-07-28 ([docs/MCP.md](MCP.md)).
+- `powerbin lsp` is a Language Server Protocol server for `.dax`, `.m` and `.tmdl` files in external editors (Neovim, Helix, VS Code through a generic client): diagnostics with quick fixes, completion, hover, signature help, navigation, semantic tokens and formatting from the same language commands as the app's formula bar, TMDL checked across its `definition` folder, names checked against `--model` ([docs/CLI.md](CLI.md#lsp)).
 - Editing (M6, through the registry): create, update and delete measures, rename tables, columns, measures and M queries (DAX, M, report fields and report-level measures follow, data is kept), set descriptions, move and resize visuals, grouped edits, undo/redo with document revisions and dirty tracking, `model.dependencies` (what refers to an object), `doc.save` into the opened PBIP project (only changed files, untouched bytes kept, external changes reported as conflicts) and `doc.saveAs` to a new PBIP project from any source — through `run`, `serve` and MCP ([docs/CLI.md](CLI.md#commands-run-serve)).
 
 **AI (opt-in)**
 
-- Off by default; with AI off DashCraft makes no network requests at all ([docs/AI.md](AI.md)).
+- Off by default; with AI off PowerBIN makes no network requests at all ([docs/AI.md](AI.md)).
 - `ai.explainMeasure` and `ai.generateMeasure` (suggestions are parsed, checked against the model and optionally evaluated locally, never written to it); `ai.preview` shows the exact request with keys redacted; consents per provider, capability and data class (model metadata by default, never whole tables).
-- Providers: OpenAI-compatible, Azure OpenAI, Ollama (local). Keys live only in the OS keychain (`dashcraft ai login`) or `DASHCRAFT_AI_API_KEY`; settings files never hold keys.
+- Providers: OpenAI-compatible, Azure OpenAI, Ollama (local). Keys live only in the OS keychain (`powerbin ai login`) or `POWERBIN_AI_API_KEY`; settings files never hold keys.
 
 **Desktop app** ([app/README.md](../app/README.md))
 
-- Power BI Desktop's layout: ribbon, view rail (Report, Table, Model, DAX query, TMDL), Filters / Visualizations / Data / Selection / Properties panes, page tabs, status bar, recent files. Commands DashCraft does not support yet are shown disabled.
+- Power BI Desktop's layout: ribbon, view rail (Report, Table, Model, DAX query, TMDL), Filters / Visualizations / Data / Selection / Properties panes, page tabs, status bar, recent files. Commands PowerBIN does not support yet are shown disabled.
 - Interactive report canvas: slicers (single and multi-select, dropdowns, search), cross-filtering per `visualInteractions`, tooltips, table and matrix scrolling, matrix expand/collapse, Back and page-navigation buttons.
 - Modeling (M10): new calculated tables, columns and measures, Enter data tables, column and measure properties (data type with the loaded data converted, format presets and dynamic format strings, KPIs, sort by column, summarize by, display folders), hierarchies, the relationships editor with ambiguity checks, groups and bins, auto date/time, Model view editing (drag to relate, layout tabs) and Table view editing, all undoable and saved to PBIP.
 - DAX query view, Transform data editor (basic transforms for imported/Enter data tables; M queries read-only), Get data Excel/CSV and Google Sheets/Excel online links, Model view diagram, local data cache banner with Refresh from source, Modeling → View as, File → Export (PBIP or PBIT), Options → AI.

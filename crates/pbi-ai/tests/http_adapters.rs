@@ -60,7 +60,7 @@ async fn openai_compatible_posts_chat_completions_with_a_bearer_key() {
     assert_eq!(rec.header("content-type"), Some("application/json"));
     assert!(
         rec.header("user-agent")
-            .is_some_and(|u| u.starts_with("dashcraft/"))
+            .is_some_and(|u| u.starts_with("powerbin/"))
     );
     let b = &rec.body;
     assert_eq!(b["model"], "gpt-test");

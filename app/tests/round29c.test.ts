@@ -20,7 +20,7 @@ test('materialized-rows note survives sanitising intact', () => {
   assert.ok(shown.includes("'Sales'"), shown)
   assert.ok(shown.includes('stored in the project as static tables'), shown)
   assert.ok(shown.includes('reloading the project shows the same rows'), shown)
-  assert.doesNotMatch(shown, /doc\.saveAs|File\.Contents|DashCraft/)
+  assert.doesNotMatch(shown, /doc\.saveAs|File\.Contents|PowerBIN/)
 })
 
 test('refusal wording names the remedy and that nothing changed', () => {

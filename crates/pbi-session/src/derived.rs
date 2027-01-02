@@ -42,18 +42,22 @@ use crate::session::Session;
 use crate::transforms::people::people_array;
 
 /// Annotation (`"true"`) on the synthetic model column of a derived column.
-pub const DERIVED_ANNOTATION: &str = "dashcraft.derived";
+pub const DERIVED_ANNOTATION: &str = "powerbin.derived";
 /// Annotation with the [`DerivedKind`] of a derived column (`people`,
 /// `expression`, `array`).
-pub const DERIVED_KIND_ANNOTATION: &str = "dashcraft.derivedKind";
+pub const DERIVED_KIND_ANNOTATION: &str = "powerbin.derivedKind";
 
 /// `true` if `column` is the synthetic model entry of a session derived
 /// column (annotation [`DERIVED_ANNOTATION`]` = true`). Such columns must not
 /// be written to model files.
 #[must_use]
 pub fn is_derived(column: &Column) -> bool {
-    find_annotation(&column.annotations, DERIVED_ANNOTATION)
-        .is_some_and(|v| v.trim().eq_ignore_ascii_case("true"))
+    [DERIVED_ANNOTATION, "dashcraft.derived"]
+        .into_iter()
+        .any(|name| {
+            find_annotation(&column.annotations, name)
+                .is_some_and(|v| v.trim().eq_ignore_ascii_case("true"))
+        })
 }
 
 /// How a derived column is computed.
@@ -191,7 +195,7 @@ pub(crate) fn data_type_of(t: &ArrowType) -> DataType {
 /// The synthetic model column of a computed derived column.
 pub(crate) fn synthetic_column(info: &DerivedColumnInfo, column: &DerivedColumn) -> Column {
     let mut c = Column::calculated(&info.name, info.data_type.clone(), column.description());
-    c.description = Some("Session-only derived column (DashCraft); never saved.".to_owned());
+    c.description = Some("Session-only derived column (PowerBIN); never saved.".to_owned());
     c.annotations = vec![
         Annotation::new(DERIVED_ANNOTATION, "true"),
         Annotation::new(DERIVED_KIND_ANNOTATION, info.kind.as_str()),

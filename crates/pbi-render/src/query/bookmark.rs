@@ -62,7 +62,7 @@
 //! Top N filters, `byType` and transient filters, filter containers not
 //! in the report, the elevation display mode,
 //! matrix expansion state (`expansionStates`), a changed
-//! `drillFilterOtherVisuals`, drill filters DashCraft cannot read,
+//! `drillFilterOtherVisuals`, drill filters PowerBIN cannot read,
 //! projection changes, cross-highlights and formatting of other visuals.
 
 use indexmap::IndexMap;

@@ -6223,7 +6223,7 @@ pub struct DocumentSaveParams {
     /// The document id from `doc.open` (`d1`, …).
     pub doc_id: String,
     /// Save even if project files changed on disk since the open or last
-    /// save: files DashCraft writes get the document's version, other
+    /// save: files PowerBIN writes get the document's version, other
     /// files are kept. Without it such a save fails with `conflict`.
     #[serde(default)]
     pub overwrite: bool,

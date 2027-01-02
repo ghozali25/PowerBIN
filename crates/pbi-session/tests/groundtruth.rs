@@ -5,7 +5,7 @@
 //! `reference/groundtruth/recordings/<suite>.json` holds what Power BI
 //! Desktop's engine returned for them (recorded on Windows with
 //! `scripts/groundtruth/Record-GroundTruth.ps1`). Each test runs a suite's
-//! queries through DashCraft on the same fixture and compares the results
+//! queries through PowerBIN on the same fixture and compares the results
 //! value by value. A mismatch fails the test unless
 //! `reference/groundtruth/deviations.json` lists it with a reason; a listed
 //! case that now matches fails too (the ledger only shrinks).
@@ -17,7 +17,7 @@
 //! Volatile cases compare the columns and the row count only.
 //! `model-edits` (`"language": "edit"`) holds model edits instead of
 //! queries: whether Desktop's engine accepted each one
-//! (`Record-ModelEdits.ps1`) against whether DashCraft's edit check refuses it.
+//! (`Record-ModelEdits.ps1`) against whether PowerBIN's edit check refuses it.
 //!
 //! A report per suite is written to `target/tmp/groundtruth/<suite>.md`,
 //! and new mismatches as proposed ledger entries to
@@ -237,7 +237,7 @@ enum Outcome {
     Error(String),
 }
 
-/// Compares DashCraft's result with Desktop's recorded case; `None` when
+/// Compares PowerBIN's result with Desktop's recorded case; `None` when
 /// they agree, else `(kind, detail)`.
 fn compare(case: &Json, recorded: &Json, ours: &Outcome) -> Option<(&'static str, String)> {
     let query = case["query"].as_str().unwrap_or_default();
@@ -247,7 +247,7 @@ fn compare(case: &Json, recorded: &Json, ours: &Outcome) -> Option<(&'static str
             Outcome::Rows(t) => Some((
                 "desktop-error",
                 format!(
-                    "Desktop fails ({}) but DashCraft returns {} row(s){}",
+                    "Desktop fails ({}) but PowerBIN returns {} row(s){}",
                     clip(err, 160),
                     t.rows.len(),
                     t.rows
@@ -281,7 +281,7 @@ fn compare(case: &Json, recorded: &Json, ours: &Outcome) -> Option<(&'static str
         _ => {
             return Some((
                 "columns",
-                format!("Desktop {want_cols:?}, DashCraft {:?}", ours.columns),
+                format!("Desktop {want_cols:?}, PowerBIN {:?}", ours.columns),
             ));
         }
     };
@@ -297,7 +297,7 @@ fn compare(case: &Json, recorded: &Json, ours: &Outcome) -> Option<(&'static str
         return (n != ours.rows.len()).then(|| {
             (
                 "row-count",
-                format!("Desktop {n} row(s), DashCraft {}", ours.rows.len()),
+                format!("Desktop {n} row(s), PowerBIN {}", ours.rows.len()),
             )
         });
     }
@@ -328,7 +328,7 @@ fn compare(case: &Json, recorded: &Json, ours: &Outcome) -> Option<(&'static str
         return Some((
             "row-count",
             format!(
-                "Desktop {} row(s), DashCraft {}",
+                "Desktop {} row(s), PowerBIN {}",
                 want_rows.len(),
                 got_rows.len()
             ),
@@ -350,7 +350,7 @@ fn compare(case: &Json, recorded: &Json, ours: &Outcome) -> Option<(&'static str
                 count += 1;
                 if diffs.len() < 3 {
                     diffs.push(format!(
-                        "{} = {} (Desktop) vs {} (DashCraft) in row {}",
+                        "{} = {} (Desktop) vs {} (PowerBIN) in row {}",
                         want_cols[c],
                         w.show(),
                         g.show(),
@@ -383,7 +383,7 @@ fn clip(s: &str, max: usize) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// Metadata (the INFO.VIEW functions) from DashCraft's model
+// Metadata (the INFO.VIEW functions) from PowerBIN's model
 // ---------------------------------------------------------------------------
 
 fn data_type_name(t: &DataType) -> String {
@@ -979,7 +979,7 @@ async fn samples_regional_sales() {
 }
 
 /// `model-edits` (`"language": "edit"`, recorded by `Record-ModelEdits.ps1`):
-/// DashCraft refuses exactly the edits Desktop's engine refused (M11.11:
+/// PowerBIN refuses exactly the edits Desktop's engine refused (M11.11:
 /// a relationship from a table to itself).
 #[tokio::test(flavor = "multi_thread")]
 async fn model_edits_match_power_bi_desktop() {
@@ -1026,7 +1026,7 @@ async fn model_edits_match_power_bi_desktop() {
         assert_eq!(
             !check.errors.is_empty(),
             desktop_refused,
-            "{id}: Desktop {} it ({}); DashCraft: {check:?}",
+            "{id}: Desktop {} it ({}); PowerBIN: {check:?}",
             rec["verdict"],
             rec["error"]
         );

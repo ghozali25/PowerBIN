@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "description": "Stable facts about the Microsoft Power BI Desktop sample files (MIT) used as DashCraft test fixtures. See README.md in this folder.",
+  "description": "Stable facts about the Microsoft Power BI Desktop sample files (MIT) used as PowerBIN test fixtures. See README.md in this folder.",
   "fixtureRoot": "Paths in `file` are relative to the fixture root: $DASHCRAFT_REFERENCE, else <workspace>/reference. Files with committed=false are fetched by scripts/fetch-samples.sh; tests must SKIP when they are missing.",
   "upstream": {
     "repository": "https://github.com/microsoft/powerbi-desktop-samples",
@@ -12,9 +12,9 @@
   "valueTolerance": 0.01,
   "crossCheck": {
     "pbixray": "pbixray 0.15.5 (MIT), used as an external oracle in a throwaway venv: table names, row counts per table, column counts per table and measure names of every PBIX; measure values recomputed with pandas from its decoded tables (simple SUM/COUNT/DISTINCTCOUNT measures only)",
-    "rawParse": "Python zipfile + json over the raw package entries (no DashCraft code): report flavour, page names, sizes, visibility, visual counts by type; for the PBIT, DataModelSchema table names, measure and relationship counts and compatibility level",
+    "rawParse": "Python zipfile + json over the raw package entries (no PowerBIN code): report flavour, page names, sizes, visibility, visual counts by type; for the PBIT, DataModelSchema table names, measure and relationship counts and compatibility level",
     "notes": [
-      "pbixray lists fewer relationships than DashCraft for Revenue Opportunities (5 vs 6), Regional Sales (7 vs 8) and Store Sales (4 vs 5): it omits the relationships whose one side is a calculated table (Calendar, Opportunity Calendar, Date). model.counts.relationships is DashCraft's count (it matches the model).",
+      "pbixray lists fewer relationships than PowerBIN for Revenue Opportunities (5 vs 6), Regional Sales (7 vs 8) and Store Sales (4 vs 5): it omits the relationships whose one side is a calculated table (Calendar, Opportunity Calendar, Date). model.counts.relationships is PowerBIN's count (it matches the model).",
       "Lint findings in knownBrokenReferences were checked by hand: the `Page Details` table and the `Opportunities[Opportunity Owner Name]` column do not exist in the model (pbixray schema)."
     ]
   },

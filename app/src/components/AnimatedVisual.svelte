@@ -8,6 +8,9 @@
     animatedRenderKey,
     dataPointsKey,
     pointsAreStale,
+    pointsLayerVisible,
+    isVisualFetchCancelled,
+    visualFetchFailureAction,
     baseDatumFilter,
     bklitFits,
     bklitHasTooltip,
@@ -205,6 +208,11 @@
    * Updating badge shows for this state; a pure resize refetch is
    * not stale data and shows no badge. */
   let updating = $state(false)
+  /** KPI count-up still running toward the published value: the
+   * a11y points already name the true (final) reading, so the
+   * host stays aria-busy until the card settles on it instead
+   * of announcing a value the card has not reached yet. */
+  let counting = $state(false)
   let points = $state<HoverPoint[]>([])
   let pointsChart = $state('')
   let pointsDesign = $state<string | null>(null)
@@ -857,6 +865,7 @@
       clearFx()
       islandPending = false
       updating = false
+      counting = false
       loadError = null
       loading = true
       clearHover()
@@ -939,6 +948,7 @@
       svg = null
       islandPending = false
       updating = false
+      counting = false
       unmountIsland()
       clearFx()
       loading = false
@@ -954,6 +964,11 @@
     // screen (dimmed) so the new data morphs from it, bklit-style.
     loading = true
     loadError = null
+    // Pending/counting state belongs to the run that set it: a
+    // superseded island import returns without clearing either,
+    // and this run must not inherit its skeleton/aria-busy.
+    islandPending = false
+    counting = false
     const mine = ++seq
     const chart = chartId
     // A catalog pick (style.chart) is an explicit conversion: it may
@@ -1005,6 +1020,18 @@
     const retryDelay = (attempt: number) =>
       visualDataRetryDelayAt(attempt, performance.now() - fetchStarted)
     const dataKey = `${reportId}|${pageId}|${visualName}|${generation}|${fieldsKey}|${sortChanged ? 'sorted' : ''}`
+    /** Every terminal outcome settles all busy flags together.
+     * Terminal branches used to clear only `loading`, leaving
+     * `updating`/`islandPending` from this (or a cancelled) run
+     * set with no later run guaranteed to clear them: skeleton,
+     * Updating badge and aria-busy stuck over the fidelity
+     * visual / failure card. */
+    const settleBusy = () => {
+      loading = false
+      updating = false
+      islandPending = false
+      counting = false
+    }
     const process = (attempt: number, r: Awaited<ReturnType<typeof backend.visualData>>) => {
       if (mine !== seq) return
       // Labels without the bound measure are not ready: hold the skeleton
@@ -1021,7 +1048,7 @@
           // bar chart that never swaps). Editor falls back to the
           // fidelity visual, dashboard to its failure card; the
           // next generation/fetch re-renders Animated.
-          loading = false
+          settleBusy()
           unmountIsland()
           clearFx()
           points = []
@@ -1041,18 +1068,33 @@
         // raced it) keeps the previous true chart while it retries;
         // only a failure that persists swaps to fidelity (editor) or
         // the failure card with Retry (dashboard), never stale forever.
+        // A deliberate cancellation with a chart drawn settles on
+        // that chart instead (visualFetchFailureAction): retrying
+        // re-queued the pre-mutation query, and the error swap
+        // replaced a true chart with a "Cancelled" card while its
+        // busy flags stayed set.
         const retryIn = retryDelay(attempt)
-        if ((svg || reactMode) && retryIn !== null) {
+        const action = visualFetchFailureAction({
+          error: r.error, hasChart: !!(svg || reactMode), retryDelay: retryIn,
+        })
+        if (action === 'settle-cancelled') { settleBusy(); return }
+        if (action === 'retry' && retryIn !== null) {
           loading = true
           timer = setTimeout(() => { if (mine === seq) start(attempt + 1) }, retryIn)
           return
         }
+        settleBusy()
         unmountIsland()
         clearFx()
         svg = shownAfterFetch(null, { kind: 'error' })
-        loadError = forceAnimated ? r.error : null
+        loadError = forceAnimated
+          ? (isVisualFetchCancelled(r.error) ? 'Values have not loaded yet.' : r.error)
+          : null
         points = []
         pointsKey = ''
+        pointsChart = ''
+        lastRenderedChart = ''
+        clearHover()
         return
       }
       // Tooltips-well fields ride along for hover rows only; they
@@ -1080,10 +1122,14 @@
           timer = setTimeout(() => { if (mine === seq) start(attempt + 1) }, retryIn)
           return
         }
+        settleBusy()
         unmountIsland()
         clearFx()
         points = []
         pointsKey = ''
+        pointsChart = ''
+        lastRenderedChart = ''
+        clearHover()
         svg = forceAnimated
           ? renderAnimated('card', { labels: [title ?? 'No data'], series: [], headers: [title ?? 'No data'], rows: [[title ?? 'No data']] }, { width, height, title: null, effect: null, gaugeVariant: null, design, theme })
           : shownAfterFetch(null, { kind: 'empty' })
@@ -1091,7 +1137,6 @@
         return
       }
       const pal = (ANIMATED_THEMES[theme ?? 'Default'] ?? ANIMATED_THEMES.Default).pal
-      dataCache = { key: dataKey, csv: r.value.csv, totals: r.value.totals, totalsVisibility: r.value.totalsVisibility }
       // Points publish when the matching chart draws (drawSvg /
       // island render), not when data lands: publishing here named
       // the new values — labelled "previous value" — over the old
@@ -1113,6 +1158,14 @@
         pointsKey = nextPointsKey
         pointsChart = chart
         pointsDesign = design
+        // Publishing is the settle point: this chart drew, so no
+        // busy flag from the fetch/island import may outlive it,
+        // and only now is it the last rendered chart (recording
+        // it before the island import made a cancelled import
+        // read as drawn: the next run kept the old points and
+        // suppressed the entrance as a filter-only update).
+        lastRenderedChart = chart
+        settleBusy()
         clearHover()
       }
       const prevBoxes = captureBoxes()
@@ -1121,6 +1174,7 @@
       try {
         svgStr = renderAnimated(chart, data, { width, height, title, effect, gaugeVariant: variant, design, theme, formats: fmtMap, utilities: utils, brushRange: untrack(() => brushRange), expectSeries: !visualDataReady(chart, fields, { labels: data.labels, series: [], headers: data.headers, rows: data.rows }), preserveOrder: sortChanged, legendSeries, totals: r.value.totals, totalsVisibility: r.value.totalsVisibility })
       } catch {
+        settleBusy()
         unmountIsland()
         clearFx()
         // The failure card replaces the chart: its a11y points must
@@ -1128,6 +1182,7 @@
         points = []
         pointsKey = ''
         pointsChart = ''
+        lastRenderedChart = ''
         clearHover()
         svg = forceAnimated
           ? renderAnimated('card', { labels: [title ?? 'No data'], series: [], headers: [title ?? 'No data'], rows: [[title ?? 'No data']] }, { width, height, title: null, effect: null, gaugeVariant: null, design, theme })
@@ -1135,22 +1190,28 @@
         if (forceAnimated) loadError = 'This visual could not be drawn.'
         return
       }
-      lastRenderedChart = chart
+      // Cache only a payload that actually rendered: caching
+      // before renderAnimated poisoned the style-only path with
+      // a payload that throws, so every later restyle replayed
+      // the failure from cache instead of refetching.
+      dataCache = { key: dataKey, csv: r.value.csv, totals: r.value.totals, totalsVisibility: r.value.totalsVisibility }
       // Real bklit React island first (PowerBA stack: React + motion + d3 +
       // Tailwind CSS), exactly as PowerBA renders its catalog — but only
       // when the island draws every category and measure (bklitFits);
       // truncated/fabricated catalog compositions stay in SVG.
       const fxChart = (FX_IDS as readonly string[]).includes(chart)
       const drawSvg = () => {
-        publishPoints()
-        islandPending = false
         unmountIsland()
         clearFx()
         if (!resizeOnly && !filterOnly) svgSeq = replayToken
         // A real entrance draw lifts the morph suppression before
         // the new SVG lands; filter/resize draws keep it (above).
         if (!filterOnly && !resizeOnly) host?.classList.remove('morphing')
+        // Surface first, points over it: publishing first put the
+        // new a11y values over the previous chart/skeleton for
+        // any flush between the two writes.
         svg = svgStr
+        publishPoints()
         requestAnimationFrame(() => {
           if (mine !== seq || !host) return
           // Entrance + count-up on first load / style change only;
@@ -1165,6 +1226,15 @@
           } else {
             playEntrance(host, !!design?.includes('Horizontal'))
             playCountUp(host, mine)
+            // Points already name the final KPI reading while the
+            // card counts toward it: aria-busy until it lands
+            // (playCountUp's own safety timer forces the final
+            // text at 1200ms). A superseding run resets counting
+            // at its start, so this timer only clears its own.
+            if (!reduced() && host.querySelector('.countup')) {
+              counting = true
+              setTimeout(() => { if (mine === seq) counting = false }, 1250)
+            }
           }
           // Live effect loop: the chosen effect, or the chart itself when
           // it is an effect chart (particle / fx-*), as PowerBA renders.
@@ -1383,6 +1453,12 @@
       if (islandWatch) clearTimeout(islandWatch)
       geoWatch.forEach(clearTimeout)
       geoWatch = []
+      // This run is cancelled (superseded or unmounting): its
+      // in-flight fetch/island import will return without
+      // touching state, so settle its busy flags here. The
+      // next run re-raises loading/updating synchronously in
+      // the same flush, before any paint.
+      settleBusy()
       // Supersede: invalidate in-flight work and stop the effect loop.
       // The React island root stays mounted so the next generation
       // morphs through motion instead of remounting (draw-in replay);
@@ -1408,7 +1484,7 @@
     style:--chart-3={themeDef.pal[2]}
     style:--chart-4={themeDef.pal[3]}
     style:--chart-5={themeDef.pal[4]}
-    aria-busy={loading || islandPending || pointsStale}
+    aria-busy={loading || islandPending || pointsStale || counting}
     onpointermove={updateHover}
     onpointerdown={updateHover}
     onpointerleave={clearHover}
@@ -1470,11 +1546,15 @@
     {#if reactMode && utilities.length && lastData}
       <!-- Bklit Utility layers over the island (SVG mode embeds them). -->
       <div class="utility-layer" aria-hidden="true">
-        {@html stripNativeTooltips(utilityOverlaySvg(chartId, lastData, {
+        <!-- Overlay geometry follows the drawn data's chart
+             (pointsChart), not the incoming pick: during a
+             conversion the old island is still on screen and
+             new-chart utilities over its data desynced. -->
+        {@html stripNativeTooltips(utilityOverlaySvg(pointsChart || chartId, lastData, {
           width: renderW, height: renderH, title, utilities,
           palette: themeDef.pal, ink: themeDef.bg === '#09090b' ? '#e4e4e7' : '#173f5f',
           dark: themeDef.bg === '#09090b', brushRange,
-          geoChromeBottom: chartId === 'choropleth' ? 44 : 72, legendSeries,
+          geoChromeBottom: (pointsChart || chartId) === 'choropleth' ? 44 : 72, legendSeries,
         }))}
       </div>
     {/if}
@@ -1542,9 +1622,13 @@
       ></div>
     {/if}
 
-    {#if points.length}
+    {#if pointsLayerVisible({ hasPoints: points.length > 0, hasSurface: !!(svg || reactMode), loadError })}
       <!-- Keyboard access to every datum; pointer-events none so hover,
-           clicks, slicers and cross-filter are never blocked by it. -->
+           clicks, slicers and cross-filter are never blocked by it.
+           Gated on a drawn surface: points outlive it across
+           identity/chart switches and terminal failures, and
+           announcing them over the skeleton/error card named
+           values no chart on screen was showing. -->
       <div class="point-layer" role="group" aria-label={`Data points of ${title ?? visualName}`}>
         {#each points as pt, i (i)}
           <button

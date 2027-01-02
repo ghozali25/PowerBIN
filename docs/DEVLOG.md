@@ -7,6 +7,17 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 
 ## 2027-01-02
 
+### PR #65 CI fix: fmt + globe transition types
+- **What**: `cargo fmt` on the LSP signature-help closure; globe morph/zoom durations read `transition?.duration ?? fallback` instead of casting a possibly-undefined `transition.duration` (svelte-check errors on every OS).
+- **Why**: PR #65 CI failed `cargo fmt --all --check` and App ubuntu/macos/windows at `npm run check` (2 errors, globe-chart.tsx:376/391).
+- **Numbers**: `cargo fmt --all --check` clean; `npm run check` exit 0 (996/996 tests); `npm run build` exit 0.
+
+### Branding: DashCraft user-visible text renamed to PowerBIN
+- **What**: sample visual/model text, UI/errors, CLI/MCP/LSP, docs, packaging mime types, theme name, derived annotations and user env vars (`POWERBIN_*`) renamed; legacy env/keychain/recovery/annotation/parquet names still read, new writes PowerBIN. NOTICE/LICENSE attribution untouched.
+- **Why**: king saw DashCraft written in the sample PBIX and asked for PowerBIN everywhere user-visible.
+- **Numbers**: see commit; tests in the commit message.
+
+
 ### Round 31 integrator: slices A-D merged
 - Detach rollback/restore + Get data + slicer sample identity; gauge role/non-additive + pointsStale/prefix/aria; map flat/zoom/narrow/label; banner dismiss/unrunnable. App tests 977/977, `npm run check` clean. See CHANGELOG round 31 entry.
 

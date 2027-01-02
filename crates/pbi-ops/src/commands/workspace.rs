@@ -805,7 +805,7 @@ pub struct ObjectDiffOut {
     /// Where the object is in the document's source files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after: Option<OriginOut>,
-    /// The object as text on each side: TMDL for model objects (as DashCraft
+    /// The object as text on each side: TMDL for model objects (as PowerBIN
     /// writes them, so only content differs); for report objects of a PBIR
     /// report its file (`report.json`, `page.json`, `visual.json`) as a save
     /// writes it, else the JSON of its properties; a changed table, report or

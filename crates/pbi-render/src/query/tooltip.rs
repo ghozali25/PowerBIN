@@ -10,7 +10,7 @@
 //!   (`visualContainerObjects`, else `objects`): `show`, `type`
 //!   (`ReportPage` or `Default`) and `section` (the page name).
 //!
-//! # What DashCraft does
+//! # What PowerBIN does
 //!
 //! - [`visual_tooltip_page`] finds the page: none when `show` is false or
 //!   `type` is `Default`; the `section` page when set; otherwise (Desktop's

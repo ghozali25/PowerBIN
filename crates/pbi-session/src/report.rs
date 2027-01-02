@@ -9,10 +9,10 @@ use crate::derived::DerivedColumnInfo;
 /// offline (no blob map).
 pub const OFFLINE_HINT: &str = "offline: configure a blob map or Load CSV manually…";
 
-/// Hint shown when an M partition uses something DashCraft does not evaluate.
+/// Hint shown when an M partition uses something PowerBIN does not evaluate.
 pub const LOAD_MANUALLY_HINT: &str = pbi_m::merror::LOAD_MANUALLY_HINT;
 
-/// Hint shown when a DAX calculation uses something DashCraft does not
+/// Hint shown when a DAX calculation uses something PowerBIN does not
 /// implement.
 pub(crate) const DAX_UNSUPPORTED_HINT: &str =
     "This DAX feature is not implemented in PowerBIN yet.";
@@ -53,7 +53,7 @@ pub enum TableStatus {
     Error {
         /// User-facing message (M or DAX error text).
         message: String,
-        /// The source uses an M or DAX feature DashCraft does not implement.
+        /// The source uses an M or DAX feature PowerBIN does not implement.
         unsupported: bool,
         /// What the user can do about it.
         #[serde(skip_serializing_if = "Option::is_none")]

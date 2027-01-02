@@ -1,4 +1,4 @@
-//! Opt-in AI layer for DashCraft: a capability contract,
+//! Opt-in AI layer for PowerBIN: a capability contract,
 //! provider adapters, settings, consent and key handling, exposed as
 //! registry commands (`ai.*`). See ADR-0008 (`docs/adr/0008-ai-layer.md`)
 //! and the user guide `docs/AI.md`.
@@ -17,8 +17,8 @@
 //! - **Providers** ([`Provider`]): [`OpenAiCompatible`], [`AzureOpenAi`],
 //!   [`Ollama`] (blocking `ureq` + rustls off the async runtime, cancellable) and
 //!   [`MockProvider`].
-//! - **Keys** only in the OS keychain (service `dashcraft`, account
-//!   `ai:<provider-id>`, [`store_api_key`]) or `DASHCRAFT_AI_API_KEY`;
+//! - **Keys** only in the OS keychain (service `powerbin`, account
+//!   `ai:<provider-id>`, [`store_api_key`]) or `POWERBIN_AI_API_KEY`;
 //!   never in settings, logs, errors, previews or
 //!   outputs ([`Redactor`]).
 //! - **Untrusted metadata.** Prompts are versioned templates

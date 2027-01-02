@@ -6,7 +6,7 @@ expression: md
 
 Data dictionary of the semantic model **Model** (culture en-US, compatibility level 1601).
 
-Acme Outfitters: a synthetic outdoor-gear retailer (fictional data, DashCraft example).
+Acme Outfitters: a synthetic outdoor-gear retailer (fictional data, PowerBIN example).
 
 ## Summary
 
@@ -837,7 +837,7 @@ in
 
 | Parameter | Type | Required | Value | Description |
 |---|---|---|---|---|
-| StorageContainerUrl | Text | yes | `"https://acmeoutfittersdemo.blob.core.windows.net/sample-data"` | Fictional Azure Blob container with the sample CSVs. Never contacted: DashCraft resolves it<br>offline through blob-map.json. |
+| StorageContainerUrl | Text | yes | `"https://acmeoutfittersdemo.blob.core.windows.net/sample-data"` | Fictional Azure Blob container with the sample CSVs. Never contacted: PowerBIN resolves it<br>offline through blob-map.json. |
 
 ## Shared expressions
 

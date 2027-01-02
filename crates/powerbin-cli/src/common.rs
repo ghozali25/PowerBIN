@@ -163,7 +163,7 @@ pub fn write_file<T>(
         .unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
     let mut builder = tempfile::Builder::new();
-    builder.prefix(".dashcraft-").suffix(".tmp");
+    builder.prefix(".powerbin-").suffix(".tmp");
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

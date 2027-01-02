@@ -43,7 +43,7 @@ pub struct MDiagnosticsParams {
 #[serde(rename_all = "camelCase")]
 pub struct MDiagnosticOut {
     /// `error` (Power BI Desktop rejects the query) or `warning` (valid M
-    /// that DashCraft cannot evaluate).
+    /// that PowerBIN cannot evaluate).
     pub severity: String,
     /// `syntax`, `unknownName`, `argumentCount`, `unsupported` or
     /// `extensionName`.
@@ -241,7 +241,7 @@ pub struct MSignatureOut {
     pub label: String,
     /// The return type.
     pub returns: String,
-    /// Whether DashCraft evaluates the function.
+    /// Whether PowerBIN evaluates the function.
     pub supported: bool,
     pub parameters: Vec<MParameterOut>,
     /// 0-based index of the argument the cursor is in.
@@ -376,9 +376,9 @@ pub struct MHoverInfo {
     /// What a keyword or primitive type is, or the model's description.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    /// Whether DashCraft evaluates the name.
+    /// Whether PowerBIN evaluates the name.
     pub supported: bool,
-    /// Why DashCraft cannot evaluate it.
+    /// Why PowerBIN cannot evaluate it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unsupported: Option<String>,
 }
@@ -481,7 +481,7 @@ pub struct MCompletionItemOut {
     /// What a keyword or primitive type is, or the model's description.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    /// Whether DashCraft evaluates the name.
+    /// Whether PowerBIN evaluates the name.
     pub supported: bool,
 }
 

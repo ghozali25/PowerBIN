@@ -246,7 +246,7 @@ function Invoke-GtMCases {
        deleted). Returns a hashtable id -> @{ Ok; Result } (Result: JSON text, or
        "Reason: message"). #>
     param([int]$Port, [object[]]$Cases)
-    $table = 'DashCraft GT M Probe'
+    $table = 'PowerBIN GT M Probe'
     $list = ($Cases | ForEach-Object { '{' + (ConvertTo-GtMString $_.id) + ', ' + (ConvertTo-GtMString $_.query) + '}' }) -join ",`n"
     $m = "let`nCases = {`n$list`n},`nProbe = $($script:MProbe)`nin`nProbe"
     $c = Open-GtConnection -Port $Port

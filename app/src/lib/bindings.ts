@@ -26,7 +26,7 @@ export const commands = {
 	/**  Version of the running app (the workspace version). */
 	appVersion: () => __TAURI_INVOKE<string>("app_version"),
 	/**
-	 *  AI requests are answered by the debug-only demo provider (`DASHCRAFT_AI_MOCK=1` in a debug
+	 *  AI requests are answered by the debug-only demo provider (`POWERBIN_AI_MOCK=1` in a debug
 	 *  build): previews show the real request, answers are canned and nothing is sent. Always
 	 *  `false` in release builds.
 	 */
@@ -62,7 +62,7 @@ export const commands = {
 	 */
 	visualFormat: (docId: string, id: number) => typedError<VisualFormatDto, AppError>(__TAURI_INVOKE("visual_format", { docId, id })),
 	/**
-	 *  The blob map used by `AzureStorage.Blobs` sources (`DASHCRAFT_BLOB_MAP` at startup, then
+	 *  The blob map used by `AzureStorage.Blobs` sources (`POWERBIN_BLOB_MAP` at startup, then
 	 *  whatever `set_blob_map` chose). Applies to every document of the workspace.
 	 */
 	blobMap: () => typedError<BlobMapDto, AppError>(__TAURI_INVOKE("blob_map")),
@@ -110,7 +110,7 @@ export type AppError =
 { kind: "notFound"; message: string } | 
 /**  The OS refused access to the path. */
 { kind: "permissionDenied"; message: string } | 
-/**  The path exists but is not something DashCraft can open (unknown format, socket, ...). */
+/**  The path exists but is not something PowerBIN can open (unknown format, socket, ...). */
 { kind: "unsupported"; message: string } | 
 /**  The folder or archive was refused: unsafe entry names, size limits, corrupt ZIP. */
 { kind: "invalidFile"; message: string } | 
@@ -139,7 +139,7 @@ export type AutoRecoveryDto = {
 export type BlobMapDto = {
 	/**  Absolute path of the active `blob-map.json`; `null` when offline. */
 	path: string | null,
-	/**  The map was named by the environment variable `DASHCRAFT_BLOB_MAP`. */
+	/**  The map was named by the environment variable `POWERBIN_BLOB_MAP`. */
 	fromEnvironment: boolean,
 	/**  The environment variable that named the map; `null` when it was chosen in the app. */
 	environmentVariable: string | null,
@@ -623,7 +623,7 @@ export type ObjectDetailsDto = {
 	code: CodeBlockDto[],
 	/**  Annotations (`name = value`), verbatim. */
 	annotations: PropertyDto[],
-	/**  Properties DashCraft does not model yet (kept for round-tripping), as JSON text. */
+	/**  Properties PowerBIN does not model yet (kept for round-tripping), as JSON text. */
 	extra: PropertyDto[],
 	/**  Source file (and line or JSON pointer) in the opened container. */
 	origin: string | null,

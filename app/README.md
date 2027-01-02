@@ -1,4 +1,4 @@
-# DashCraft desktop app
+# PowerBIN desktop app
 
 Tauri 2 + Svelte 5 + TypeScript + Vite. The Rust side is the `powerbin-app` crate (binary
 `powerbin-app`; the crate keeps its internal name, [ADR-0009](../docs/adr/0009-naming-dashcraft.md)) in
@@ -12,12 +12,12 @@ every domain operation — open / close, refresh, grid pages, statistics, CSV lo
 columns, DAX queries, measures, report filters, the interactive canvas, edits, undo and redo,
 save, exports — is a registry
 command run by the one generic IPC command `ops_execute` → `Registry::execute`, exactly as
-`dashcraft run`, `dashcraft serve` and AI agents run it (see [Architecture](#architecture-an-adapter-over-the-command-registry)).
+`powerbin run`, `powerbin serve` and AI agents run it (see [Architecture](#architecture-an-adapter-over-the-command-registry)).
 
 ```
 app/
   index.html, vite.config.ts, svelte.config.js, tsconfig*.json
-  docs/desktop-ui-reference.md   Desktop element → Desktop location → DashCraft status, with sources
+  docs/desktop-ui-reference.md   Desktop element → Desktop location → PowerBIN status, with sources
   src/                 Svelte UI
     App.svelte         the Desktop-style shell: title bar, ribbon, view rail, the five views, right
                        panes, page tabs, status bar; document, refresh, CSV and selection state
@@ -59,14 +59,14 @@ app/
   src-tauri/           Rust crate `powerbin-app` (lib `powerbin_app_lib` + bin `powerbin-app`)
     src/ops.rs         `ops_execute` / `ops_cancel` / `ops_catalog`: the bridge to `pbi_ops::Registry`
     src/ai.rs          installs the AI host (`<app config dir>/ai.json`, OS keychain); ai/demo.rs: the
-                       debug-only demo provider (`DASHCRAFT_AI_MOCK=1`, `cfg(debug_assertions)`)
+                       debug-only demo provider (`POWERBIN_AI_MOCK=1`, `cfg(debug_assertions)`)
     src/commands.rs    app-only IPC commands: document views by `docId`, blob map, recent files
     src/events.rs      typed events (`ops://progress`, `open-file-requested`)
     src/dto.rs         DTOs of the app-only views (`#[derive(Serialize, specta::Type)]`)
     src/mapping.rs     pbi-core / pbi-model → DTO mapping (pure, panic-free)
     src/views.rs       TMDL view, Format pane cards, report theme (pure, capped)
     src/recent.rs      File → Recent (newest first, persisted in the app config folder)
-    src/blob.rs        swappable offline blob map (`blob-map.json`, `DASHCRAFT_BLOB_MAP`)
+    src/blob.rs        swappable offline blob map (`blob-map.json`, `POWERBIN_BLOB_MAP`)
     src/state.rs       AppState: the registry (`pbi_ai::catalog()`), the workspace, blob map, recent
                        files, running requests (cancel tokens), progress sink
     tauri.conf.json    window, CSP, bundle targets (app/dmg/msi/appimage/deb)
@@ -80,10 +80,10 @@ The window follows Power BI Desktop's layout, button names and locations. It edi
 calculated columns and tables and object properties, with undo, redo and save (see *Editing*);
 everything else is read-only.
 [`docs/desktop-ui-reference.md`](docs/desktop-ui-reference.md) lists every element with its
-Desktop location (sources: Microsoft Learn) and what DashCraft does with it. In short:
+Desktop location (sources: Microsoft Learn) and what PowerBIN does with it. In short:
 
-- **Title bar**: DashCraft mark, Quick Access Toolbar (**Save**, **Undo**, **Redo**), centred
-  `<file> - DashCraft` (also the native window title; `*` in front while there are unsaved edits),
+- **Title bar**: PowerBIN mark, Quick Access Toolbar (**Save**, **Undo**, **Redo**), centred
+  `<file> - PowerBIN` (also the native window title; `*` in front while there are unsaved edits),
   and **Search** (Alt+Q) over the current ribbon's commands, the views and the model's tables,
   columns and measures.
 - **Ribbon**: **File** opens the backstage (Home, Open with **Recent**, Export, Options and
@@ -92,14 +92,14 @@ Desktop location (sources: Microsoft Learn) and what DashCraft does with it. In 
   tabs depend on the view, as in Desktop: Report view **Home, Insert, Modeling, Design, View,
   Optimize, Help** (+ Measure / Column / Table tools for a selected field); Table view Home, Help,
   Table tools, Column tools; Model view Home, Help; DAX query and TMDL views Home (Clipboard,
-  Editing), Help. Commands DashCraft does not implement are greyed with the tooltip "Not available
-  in DashCraft (yet)". Collapse with the chevron, Ctrl+F1 or a tab double-click.
+  Editing), Help. Commands PowerBIN does not implement are greyed with the tooltip "Not available
+  in PowerBIN (yet)". Collapse with the chevron, Ctrl+F1 or a tab double-click.
 - **Enabled commands**: Home → **Transform data** (read-only Power Query Editor: M queries,
   parameters, DAX — the former Queries tab) with its menu (**Data source settings → Blob map…**,
   **Edit parameters**, **Load CSV manually…** per table), **Refresh**; **Manage relationships**
   (Home in Model view, Modeling); Design → Themes gallery (the report theme, read-only); View →
   **Page view** (Fit to page / Fit to width / Actual size), **Filters** and **Selection** panes,
-  DashCraft's **Properties** pane, **Reset to default** and **Outline**; DAX query view **Comment / Uncomment**; Table
+  PowerBIN's **Properties** pane, **Reset to default** and **Outline**; DAX query view **Comment / Uncomment**; Table
   tools **Refresh table**, **Load CSV…**, **Rows / Schema**; Column tools **Column statistics**,
   **Parse people field…**; Help → **About**; the opt-in **AI** group (Home, Modeling, Measure
   tools: **Suggest a measure**, **Explain measure**, **AI options**; disabled until AI is on).
@@ -187,7 +187,7 @@ results and DTOs. Locations below refer to the Desktop shell above.
 - **Blob map…** (Transform data ▾ → Data source settings, or File → Options and settings): pick
   the `blob-map.json` that maps `AzureStorage.Blobs` URLs to local
   CSV files (no network). It applies to the next refresh without reopening the document; × goes
-  back offline ("Stop using the blob map"). `DASHCRAFT_BLOB_MAP=<path>` sets it at startup. Without a map, blob tables fail with
+  back offline ("Stop using the blob map"). `POWERBIN_BLOB_MAP=<path>` sets it at startup. Without a map, blob tables fail with
   the offline hint and offer the CSV fallback.
 - **Load CSV manually…** (refresh panel, Transform data ▾, Data pane menu, Table tools, Table view
   error banner): file picker (csv/tsv/txt),
@@ -234,11 +234,11 @@ results and DTOs. Locations below refer to the Desktop shell above.
   visuals show its captions, `lib/translations.ts`), OK runs `security.viewAs` (a bad filter's error stays
   in the dialog). While active a yellow *Now viewing as: …* bar offers **Stop viewing**; the
   canvas, grid, Measures panel and Data pane re-query (`dataVersion`). Never saved.
-- **Perspectives** (Modeling → Security; a DashCraft addition, Desktop has no perspective editor):
+- **Perspectives** (Modeling → Security; a PowerBIN addition, Desktop has no perspective editor):
   `components/PerspectivesDialog.svelte` lists, creates, renames and deletes perspectives and sets
   their tables (all objects) or single columns, measures and hierarchies through
   `model.perspective.*`, one undo step per change (`scripts/app-checks/perspectives.mjs`).
-- **Translations** (Modeling → Security; a DashCraft addition, Desktop has no translation editor):
+- **Translations** (Modeling → Security; a PowerBIN addition, Desktop has no translation editor):
   `components/TranslationsDialog.svelte` lists, adds and deletes cultures and edits the caption,
   description and display folder of every object in a grid through `model.culture.*` and
   `model.translation.set`, one undo step per change (`scripts/app-checks/translations.mjs`).
@@ -298,8 +298,8 @@ results and DTOs. Locations below refer to the Desktop shell above.
   - The TMDL view shows a project's files with the unsaved edits, as Save would write them.
   - **Auto recovery** (on by default; File → Options and settings → Options → Auto recovery):
     every edit of an unsaved document is journaled in the per-user data folder
-    (`DASHCRAFT_DATA_DIR`, else `%LOCALAPPDATA%\dashcraft\recovery` and its macOS and Linux
-    equivalents), never in the project. When DashCraft stops before a save, the next start shows
+    (`POWERBIN_DATA_DIR`, else `%LOCALAPPDATA%\powerbin\recovery` and its macOS and Linux
+    equivalents), never in the project. When PowerBIN stops before a save, the next start shows
     *Document recovery*: Restore reopens the file with the edits (unsaved, undoable), Discard
     deletes them, Decide later asks again next time. The choice is kept in the app config
     folder's `auto-recovery.json`.
@@ -335,7 +335,7 @@ results and DTOs. Locations below refer to the Desktop shell above.
 `components/views/ReportCanvas.svelte` shows the page rendered by the Rust renderer (pbi-render:
 semantic query → DataView → built-in visuals → scene → SVG) and makes it interactive like Power
 BI's reading view. Every interaction is a `canvas.*` registry command (the same commands as
-`dashcraft run canvas.click …` and agents); the registry's canvas (`crates/pbi-ops/src/canvas.rs`)
+`powerbin run canvas.click …` and agents); the registry's canvas (`crates/pbi-ops/src/canvas.rs`)
 keeps, per open document and per (report, page), an `InteractionState` (slicer selections and selected data points, seeded from the
 selections saved in the report by `InteractionState::from_page`) and a view state (table / matrix
 scroll and expansion, the open slicer dropdown with its search text and scroll); going back to a
@@ -391,7 +391,7 @@ page keeps them.
   slicers* clears them, *Apply all slicers* applies the pending slicer selections (while it is
   visible, slicer selections wait for it; a report with an Apply button on every slicer shows
   **Apply** at the bottom right of a slicer with a pending selection, `canvas.applySlicers`). **Web URL**
-  opens a dialog that shows the URL with **Copy link**: DashCraft never opens links. **Bookmark**
+  opens a dialog that shows the URL with **Copy link**: PowerBIN never opens links. **Bookmark**
   buttons apply their bookmark (`canvas.click` → `canvas.applyBookmark`: page, slicer
   selections, cross-filter) and the status bar names the parts not applied yet; **Drillthrough**
   buttons and right-click **Drill through** go to the target page (`canvas.drillthrough`), also
@@ -405,7 +405,7 @@ page keeps them.
   Filters ("Filters on this visual") and Properties panes, with a thin Desktop-like outline.
   Visuals are keyboard-focusable too (Tab, Enter selects), with a focus ring on keyboard focus
   only.
-- **Reset to default** (View → DashCraft group, enabled when the page differs from the report's
+- **Reset to default** (View → PowerBIN group, enabled when the page differs from the report's
   saved state): the saved slicer selections, no cross-filter, scroll and dropdowns reset.
 - **Consistency.** Every render returns, from the state its visuals were queried with, the page's
   `selections` (slicer selections and the cross-filter, shown as Filters pane cards) and
@@ -589,13 +589,13 @@ Run it after changing any command signature or IPC type, and commit the regenera
 | `ops_cancel(requestId)` | `boolean` | cancels a running request (`false` if none) |
 | `ops_catalog()` | `OpsCommandDto[]` | ids, titles, summaries, categories and flags of every command |
 | `app_version()` | `string` | |
-| `ai_demo_mode()` | `boolean` | the debug-only AI demo provider is active (`DASHCRAFT_AI_MOCK=1`); always `false` in release builds |
+| `ai_demo_mode()` | `boolean` | the debug-only AI demo provider is active (`POWERBIN_AI_MOCK=1`); always `false` in release builds |
 | `startup_path()` | `string \| null` | a document macOS asked to open (handed out once), else the `powerbin-app <path>` argument |
 | `document_views(docId)` | `DocumentViewsDto` | `{ summary, tree, reports, diagnostics, detection }` of an open document: `summary` (`docId`, path, file name, entry kind, size, format, model status, counts, diagnostics by severity, `cache { entry, sizeBytes, modified }` of a PBIP local data cache); `tree` (tables → columns / measures / partitions / hierarchies, relationships, named expressions; empty with `status.availability = remote \| missing`); `reports` (pages → visuals with type, position, title, fields, filters with a DAX-like summary, `theme`); reader `diagnostics`; `detection` (format, confidence, signals, items, parts) |
 | `object_details(docId, id)` | `ObjectDetailsDto` | property sheet + code blocks + annotations + `extra` + origin for any object ID |
 | `tmdl_view(docId)` | `TmdlViewDto` | `source: files` (the opened `.tmdl` files verbatim, paths relative to `definition/`) or `generated` (`pbi_tmdl::write_model` for TMSL / PBIX models); `files[{path, text, table}]` in Desktop folder order; `unsupported` without a local model |
 | `visual_format(docId, id)` | `VisualFormatDto` | Format pane: `visual` / `general` cards with readable values, plus `layout`; `unknownObject` for non-visual IDs |
-| `blob_map()` | `BlobMapDto` | active `blob-map.json` (`path`, `fromEnvironment`, `environmentVariable` (`DASHCRAFT_BLOB_MAP`), `error`) |
+| `blob_map()` | `BlobMapDto` | active `blob-map.json` (`path`, `fromEnvironment`, `environmentVariable` (`POWERBIN_BLOB_MAP`), `error`) |
 | `set_blob_map(path \| null)` | `BlobMapDto` | reads and activates a map (local files only) or goes offline; keeps loaded data; `busy` while a `data.refresh` runs |
 | `recent_files()` | `RecentFileDto[]` | File → Recent, newest first (`path`, `fileName`, `openedAtMs`, `exists`) |
 | `add_recent_file(path)` | `RecentFileDto[]` | after a successful open |
@@ -675,17 +675,17 @@ Internal dependencies: `pbi-ops` (the command registry and workspace: every doma
 cache info), `pbi-m` (the `BlobResolver` trait for the swappable blob map) and `pbi-tmdl` (TMDL view:
 TMDL generated from TMSL / PBIX models), all through `[workspace.dependencies]`.
 
-File → Recent is the only state DashCraft writes on its own: `recent-files.json` (paths and open
+File → Recent is the only state PowerBIN writes on its own: `recent-files.json` (paths and open
 times, at most 20) in the OS app config folder (named after the bundle identifier
-`io.github.jxck-s.dashcraft`), written atomically; tests keep it in memory. File → Export writes
+`io.github.ghozali25.powerbin`), written atomically; tests keep it in memory. File → Export writes
 only where the user chose in the dialog.
 
 ## AI features (opt-in)
 
 The registry is `pbi_ai::catalog()` and `run()` installs the AI host (`src-tauri/src/ai.rs`):
-settings in `<app config dir>/ai.json` (`io.github.jxck-s.dashcraft`; `DASHCRAFT_CONFIG_DIR`
-shares one file with the CLI), keys in the OS keychain (service `dashcraft`,
-shared with `dashcraft ai login`). AI is **off by default**; the UI ([docs/AI.md](../docs/AI.md#in-the-desktop-app)):
+settings in `<app config dir>/ai.json` (`io.github.ghozali25.powerbin`; `POWERBIN_CONFIG_DIR`
+shares one file with the CLI), keys in the OS keychain (service `powerbin`,
+shared with `powerbin ai login`). AI is **off by default**; the UI ([docs/AI.md](../docs/AI.md#in-the-desktop-app)):
 
 - **Options → AI** (File → Options and settings → Options, or Home → AI → AI options): turn on,
   providers (OpenAI-compatible, Azure OpenAI, Ollama), write-only API keys (`ai.apiKey.set` /
@@ -702,7 +702,7 @@ shared with `dashcraft ai login`). AI is **off by default**; the UI ([docs/AI.md
   (Fluent "Sparkle" icon); the Microsoft Copilot name and logo are not used.
 - Answers are rendered by `lib/markdown.ts`: every character escaped, only its own tags, links as
   text; the one `{@html}` of `components/ai/Markdown.svelte` receives only that output.
-- Developers: `DASHCRAFT_AI_MOCK=1 npm run tauri dev` (debug builds only) answers every request
+- Developers: `POWERBIN_AI_MOCK=1 npm run tauri dev` (debug builds only) answers every request
   with canned text after 1.5 s; previews and consents work as with a real provider. The code is
   `#[cfg(debug_assertions)]`, so release builds do not contain it.
 
@@ -714,7 +714,7 @@ shared with `dashcraft ai login`). AI is **off by default**; the UI ([docs/AI.md
   backend-rendered SVG use inline styles. For the same reason, Tauri's nonce injection is turned
   off for `style-src` only (`dangerousDisableAssetCspModification: ["style-src"]`). `devCsp`
   additionally allows the Vite HMR websocket.
-- Capabilities: `core:default`, `core:window:allow-set-title` (the `<file> - DashCraft` window title),
+- Capabilities: `core:default`, `core:window:allow-set-title` (the `<file> - PowerBIN` window title),
   `core:window:allow-destroy` (closing the window after the unsaved-changes prompt),
   `dialog:allow-open` and `dialog:allow-save` (File → Export, Save as). There is no fs, shell or
   http plugin. File access happens only in Rust commands (documents, `blob-map.json`, CSVs: read
@@ -739,7 +739,7 @@ shared with `dashcraft ai login`). AI is **off by default**; the UI ([docs/AI.md
 
 The `.deb` package is named **`dash-craft`** (the binary is `powerbin-app`): Tauri 2.13 derives
 it from `productName` by kebab-casing it and has no package-name option. Install it with
-`sudo apt install ./DashCraft_<version>_amd64.deb` and remove it with `sudo apt remove dash-craft`.
+`sudo apt install ./PowerBIN_<version>_amd64.deb` and remove it with `sudo apt remove dash-craft`.
 The name is kept on purpose (a Linux-only `productName` override would also lowercase the app
 name and menu entry); see [Linux package name](../docs/packaging.md#linux-package-name-dash-craft-decided).
 

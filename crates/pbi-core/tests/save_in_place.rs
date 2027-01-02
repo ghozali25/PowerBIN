@@ -708,7 +708,7 @@ fn model_view_layouts_are_created_edited_in_place_and_removed_on_undo() {
 fn moving_a_table_card_rewrites_only_its_location() {
     const LAYOUT: &str = "AcmeOutfitters.SemanticModel/diagramLayout.json";
     // Synthetic layout in the shape Power BI Desktop writes, with LF line
-    // breaks, a final line break and a property DashCraft does not model.
+    // breaks, a final line break and a property PowerBIN does not model.
     let source = concat!(
         "{\n  \"version\": \"1.1.0\",\n  \"diagrams\": [\n    {\n      \"ordinal\": 0,\n",
         "      \"scrollPosition\": {\n        \"x\": 0,\n        \"y\": 0\n      },\n",
@@ -983,7 +983,7 @@ fn report_changes_it_cannot_write_are_refused() {
     report.pages[0].width = 999.0;
     let err = save_in_place(&opened, &mut fingerprint, &edited, false).unwrap_err();
     assert!(
-        matches!(&err, CoreError::Save(m) if m.contains("can't be saved yet") && !m.contains("DashCraft")),
+        matches!(&err, CoreError::Save(m) if m.contains("can't be saved yet") && !m.contains("PowerBIN")),
         "{err}"
     );
     assert_eq!(changed(&original, &files(&root)), Vec::<String>::new());

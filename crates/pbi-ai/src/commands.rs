@@ -930,7 +930,7 @@ fn check_references(
             }
             pbi_dax::Reference::Function(f) if !pbi_dax::is_supported_function(&f) => {
                 out.push(warn(format!(
-                    "{f} is not supported by DashCraft's DAX engine yet (it may still be valid DAX)"
+                    "{f} is not supported by PowerBIN's DAX engine yet (it may still be valid DAX)"
                 )));
             }
             _ => {}
@@ -938,7 +938,7 @@ fn check_references(
     }
 }
 
-const SUGGESTION_MEASURE: &str = "__DashCraftAiSuggestion";
+const SUGGESTION_MEASURE: &str = "__PowerBINAiSuggestion";
 
 async fn evaluate_suggestion(
     entry: &DocEntry,
@@ -1405,7 +1405,7 @@ impl Command for AiApiKeySet {
         if ctx.caller() != CallerKind::App {
             return Err(AiError::Forbidden(
                 "ai.apiKey.set only accepts keys from the desktop app; on the command line use \
-                 `powerbin ai login` (reads the key without echo) or DASHCRAFT_AI_API_KEY. If you \
+                 `powerbin ai login` (reads the key without echo) or POWERBIN_AI_API_KEY. If you \
                  typed a real key on a command line, it may be in your shell history: rotate it"
                     .into(),
             )
@@ -1442,7 +1442,7 @@ impl Command for AiApiKeyClear {
         CommandMeta {
             id: "ai.apiKey.clear",
             title: "Remove an AI API key",
-            summary: "Deletes a provider's API key from the OS keychain (DASHCRAFT_AI_API_KEY is not affected). Not available to agents.",
+            summary: "Deletes a provider's API key from the OS keychain (POWERBIN_AI_API_KEY is not affected). Not available to agents.",
             examples: &[("Remove the OpenAI key", r#"{"provider": "openai"}"#)],
             ..ADMIN
         }

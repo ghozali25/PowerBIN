@@ -101,7 +101,7 @@ pub struct MeasureOut {
     /// Why the measure could not be evaluated.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
-    /// The error is a DAX feature DashCraft does not implement yet.
+    /// The error is a DAX feature PowerBIN does not implement yet.
     pub unsupported: bool,
     /// The measure's DAX expression.
     pub dax: String,

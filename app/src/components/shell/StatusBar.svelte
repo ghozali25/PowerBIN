@@ -141,10 +141,15 @@
     color: var(--color-text);
     font-size: 12px;
     white-space: nowrap;
+    overflow: hidden;
   }
 
   .text {
-    flex: none;
+    /* Shrinkable: flex:none at 50% plus the zoom cluster and
+       version overflowed a narrow desktop bar and clipped the
+       fit button off the right edge. */
+    flex: 0 1 auto;
+    min-width: 0;
     max-width: 50%;
     margin-right: 14px;
     overflow: hidden;
@@ -240,6 +245,7 @@
 
   .zoom {
     display: inline-flex;
+    flex: none;
     align-items: center;
     gap: 4px;
     margin-left: 12px;
@@ -278,8 +284,15 @@
   }
 
   .version {
+    flex: none;
     margin-left: 10px;
     color: var(--color-text-subtle);
+  }
+
+  @media (max-width: 1100px) {
+    .version { display: none; }
+    .cell { max-width: 160px; }
+    .zoom input { width: 72px; }
   }
 
   /* Mobile (390px): shrink the zoom slider and cells so the bar fits

@@ -150,7 +150,7 @@ mod tests {
         let scratch = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp");
         fs::create_dir_all(&scratch).unwrap();
         let dir = tempfile::Builder::new()
-            .prefix("dashcraft-lsp-files-")
+            .prefix("powerbin-lsp-files-")
             .tempdir_in(scratch)
             .unwrap();
         let def = dir.path().join("M.SemanticModel").join("definition");

@@ -971,7 +971,7 @@ function viewTab(ctx: RibbonContext): RibbonTab {
         }),
       ),
       group(
-        'dashcraft-canvas',
+        'powerbin-canvas',
         'PowerBIN',
         button('pane-properties', 'Properties', 'settings', {
           enabled: ctx.hasDoc,
@@ -1130,7 +1130,7 @@ function measureTools(ctx: RibbonContext, m: MeasureDto, t: TableDto): RibbonTab
       group('formatting', 'Formatting', ...formatControls(ctx, { kind: 'measure', measure: m }, state, reason), field('display-folder', 'Display folder', m.displayFolder ?? '', { width: 150, title: reason ?? 'Display folder (edit it in the Properties pane)' })),
       group('calculations', 'Calculations', newMeasure(ctx, t), quickMeasure(ctx)),
       group(
-        'dashcraft-kpi',
+        'powerbin-kpi',
         'PowerBIN',
         button('kpi', 'KPI', 'kpi', {
           enabled: reason === undefined,
@@ -1222,7 +1222,7 @@ function columnTools(ctx: RibbonContext, c: ColumnInfo, model: ColumnDto | null,
     const text = c.dataType === 'string' && !c.derived
     groups.push(
       group(
-        'dashcraft-analyze',
+        'powerbin-analyze',
         'PowerBIN',
         button('column-stats', 'Column statistics', 'stats', { enabled: true, title: 'Rows, blanks, distinct values, min and max of this column', onclick: () => ctx.act.columnStats(c.name) }),
         button('parse-people', 'Parse people field', 'people', {
@@ -1267,7 +1267,7 @@ function tableTools(ctx: RibbonContext, t: TableDto): RibbonTab {
     const remote = t.kind === 'remote'
     groups.push(
       group(
-        'dashcraft-data',
+        'powerbin-data',
         'PowerBIN',
         button('refresh-table', 'Refresh table', 'refresh', {
           enabled: !remote && ctx.canRefresh && !ctx.refreshing && !ctx.readOnlyReason,

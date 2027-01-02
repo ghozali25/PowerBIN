@@ -171,7 +171,7 @@ impl Session {
 
     /// Evaluates every model measure (model order) in `filter`. A measure
     /// that fails is returned with `error` set (and `unsupported` for DAX
-    /// features DashCraft does not implement); it never aborts the call.
+    /// features PowerBIN does not implement); it never aborts the call.
     ///
     /// # Errors
     /// An invalid `filter` ([`FilterSpec::to_filter_context`]),

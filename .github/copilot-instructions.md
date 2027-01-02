@@ -1,4 +1,4 @@
-# Copilot instructions for DashCraft
+# Copilot instructions for PowerBIN
 
 **Read [`AGENTS.md`](../AGENTS.md) first in every session.** It is the canonical guide for every
 agent (Copilot, Claude, Codex, …) and for people: project overview, layer map, golden rules,
@@ -72,7 +72,7 @@ documented coverage/catalog update requirements in `AGENTS.md` §8 and `docs/ARC
   Acme Outfitters data or committed/licensed fixtures; optional golden and downloaded files may
   print `SKIP: <file> missing` and must not be committed.
 - When changing an operation or DTO, regenerate
-  `docs/COMMANDS.md` with `dashcraft commands --markdown`, app registry bindings with
+  `docs/COMMANDS.md` with `powerbin commands --markdown`, app registry bindings with
   `cd app && npm run gen:ops`, and app IPC bindings with `cd app && npm run bindings` when IPC
   changed. A registry/DTO change must have a test through `Registry::execute`.
 
@@ -85,7 +85,7 @@ real report data.
 
 | Topic | Section |
 |---|---|
-| What DashCraft is (library crates are named `pbi-*`), phases and status | [AGENTS.md §1](../AGENTS.md#1-what-this-is), [docs/ROADMAP.md](../docs/ROADMAP.md) |
+| What PowerBIN is (library crates are named `pbi-*`), phases and status | [AGENTS.md §1](../AGENTS.md#1-what-this-is), [docs/ROADMAP.md](../docs/ROADMAP.md) |
 | Crates, layers (`cargo xtask layers`), dependency edges, where files live | [AGENTS.md §2](../AGENTS.md#2-layer-map-and-where-things-live) |
 | Golden rules (clean-room, no real or internal report data, private data, credentials, offline, no execution, no panics, registry-first, layers, workspace deps, goldens, perf, determinism) | [AGENTS.md §3](../AGENTS.md#3-golden-rules) |
 | Architecture decisions (ADR-0001 … 0015, 0017, 0021, 0029, 0030), crate layers and dependency edges | [AGENTS.md §4](../AGENTS.md#4-architecture-decisions-summary), [docs/adr/](../docs/adr/README.md) |
@@ -94,7 +94,7 @@ real report data.
 | Validation commands, required test kinds, fixtures and expected values | [AGENTS.md §7](../AGENTS.md#7-build-test-validate) |
 | Picking work, definition of done, staged-file scan | [AGENTS.md §8](../AGENTS.md#8-picking-work-and-definition-of-done), [docs/GAPS.md](../docs/GAPS.md) |
 | Dev log | [AGENTS.md §9](../AGENTS.md#9-dev-log), [docs/DEVLOG.md](../docs/DEVLOG.md) |
-| Naming (DashCraft) and trademarks | [AGENTS.md §10](../AGENTS.md#10-naming-and-trademark-policy) |
+| Naming (PowerBIN) and trademarks | [AGENTS.md §10](../AGENTS.md#10-naming-and-trademark-policy) |
 | Commits and the trailer | [AGENTS.md §11](../AGENTS.md#11-commits) |
 
 ## Copilot-specific notes

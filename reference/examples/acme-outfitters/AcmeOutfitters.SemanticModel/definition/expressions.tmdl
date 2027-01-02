@@ -1,4 +1,4 @@
-/// Fictional Azure Blob container with the sample CSVs. Never contacted: DashCraft resolves it
+/// Fictional Azure Blob container with the sample CSVs. Never contacted: PowerBIN resolves it
 /// offline through blob-map.json.
 expression StorageContainerUrl = "https://acmeoutfittersdemo.blob.core.windows.net/sample-data" meta [IsParameterQuery=true, Type="Text", IsParameterQueryRequired=true]
 	lineageTag: ceb1bed5-a7d6-569a-9f5f-d58ee132c214

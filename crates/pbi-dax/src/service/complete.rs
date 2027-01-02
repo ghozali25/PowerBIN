@@ -58,7 +58,7 @@ pub struct CompletionItem {
     pub detail: String,
     /// The home table of a column or measure.
     pub table: Option<String>,
-    /// A function's or keyword's description (DashCraft's words), or the
+    /// A function's or keyword's description (PowerBIN's words), or the
     /// model description of a table, column or measure.
     pub description: Option<String>,
 }

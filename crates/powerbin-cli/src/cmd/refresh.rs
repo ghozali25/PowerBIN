@@ -84,7 +84,7 @@ pub struct StatusOut {
     /// Error message or skip reason.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
-    /// Errors: an M or DAX feature DashCraft does not implement.
+    /// Errors: an M or DAX feature PowerBIN does not implement.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unsupported: Option<bool>,
     /// Errors: what to do about it.

@@ -41,9 +41,9 @@ use serde_json::json;
 pub const PARAMETER_METADATA: &str = "ParameterMetadata";
 /// Most values Power BI Desktop shows in a what-if slicer; it samples a
 /// parameter with more evenly (Microsoft Learn, "Create and use what-if
-/// parameters"). DashCraft creates such a parameter with a warning.
+/// parameters"). PowerBIN creates such a parameter with a warning.
 pub const DESKTOP_VALUE_LIMIT: usize = 1_000;
-/// Most values DashCraft creates in one parameter.
+/// Most values PowerBIN creates in one parameter.
 pub const MAX_VALUES: usize = 100_000;
 /// Largest magnitude of a minimum, maximum, increment or default.
 pub const MAX_MAGNITUDE: f64 = 1e15;

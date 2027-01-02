@@ -49,7 +49,7 @@ fn read_json(path: &Path) -> Value {
 }
 
 /// The example's `expected.json` (values computed by its generator,
-/// independently of DashCraft), or `None` (after `SKIP:`).
+/// independently of PowerBIN), or `None` (after `SKIP:`).
 pub fn expected() -> Option<Expected> {
     fixture(EXPECTED).map(|p| Expected(read_json(&p)))
 }

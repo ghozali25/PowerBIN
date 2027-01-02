@@ -1,4 +1,4 @@
-<!-- dashcraft-prompt id=dax.generate version=1 -->
+<!-- powerbin-prompt id=dax.generate version=1 -->
 Task: write one DAX measure that answers the user request below, for the semantic model described in the metadata.
 
 Requirements:

@@ -1,7 +1,7 @@
 # Rencana: ambil fitur BIcraft yang belum ada di PowerBIN
 
 Riset 21 Des 2026 dari clone BIcraft (`digorpeptra/BIcraft`, fork
-`ghozali25/BIcraft`) vs PowerBIN/DashCraft saat ini. Belum ada kode diubah;
+`ghozali25/BIcraft`) vs PowerBIN/PowerBIN saat ini. Belum ada kode diubah;
 dokumen ini daftar + penilaian port + urutan prioritas untuk keputusan ali.
 
 ## Lisensi dan atribusi (wajib)
@@ -9,9 +9,9 @@ dokumen ini daftar + penilaian port + urutan prioritas untuk keputusan ali.
 - BIcraft: **MIT OR Apache-2.0** (`LICENSE-MIT`, `LICENSE-APACHE`), copyright
   "the BIcraft contributors". Kompatibel dengan lisensi PowerBIN yang sama.
 - Setiap kode yang diport wajib membawa baris copyright BIcraft di
-  `NOTICE`/`THIRD_PARTY_NOTICES.md` PowerBIN, sama seperti baris DashCraft
+  `NOTICE`/`THIRD_PARTY_NOTICES.md` PowerBIN, sama seperti baris PowerBIN
   yang dipertahankan. BIcraft sendiri mencontohkan ini: `NOTICE`-nya mencatat
-  port dari DashCraft (xpress8, powerpivot), Microsoft ESE (xpress9, MIT),
+  port dari PowerBIN (xpress8, powerpivot), Microsoft ESE (xpress9, MIT),
   d3 (BSD), font OFL, dll.
 - Hati-hati komponen pihak ketiga di dalam BIcraft: font (OFL, nama
   terdaftar), skema PBIR Microsoft (MIT), BPA rules Microsoft (MIT). Port
@@ -62,7 +62,7 @@ dokumen ini daftar + penilaian port + urutan prioritas untuk keputusan ali.
 5. **Power Query editor** — UI tulis M di atas evaluator yang ada; konektor
    PostgreSQL pertama (nyambung Odoo ali).
 6. **DAX fungsi tambahan** per kelompok dari katalog 472 (target fungsi yang
-   sering dipakai dulu, dites lawan hasil Desktop seperti pola DashCraft).
+   sering dipakai dulu, dites lawan hasil Desktop seperti pola PowerBIN).
 7. **Tulis PBIX** — dampak besar (file hasil edit dibuka Desktop), usaha
    terbesar: port `xpress9` + VertiPaq encoder + `pbixwriter`, adaptasi ke
    model `pbi-model`. Lakukan sebagai fase sendiri dengan tes round-trip

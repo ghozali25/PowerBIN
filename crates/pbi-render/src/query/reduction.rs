@@ -1,7 +1,7 @@
 //! A report's query-reduction options (`slowDataSourceSettings` in PBIR
 //! `report.json`, `config.slowDataSourceSettings` in a PBIX `Layout`).
 //!
-//! | Setting | Desktop option | DashCraft |
+//! | Setting | Desktop option | PowerBIN |
 //! |---|---|---|
 //! | `isCrossHighlightingDisabled` | Disable cross highlighting/filtering by default | Selected data points filter or highlight only the visuals whose interaction the page sets explicitly |
 //! | `isSlicerSelectionsButtonEnabled` | Add an Apply button to each slicer | Slicer selections stay pending until applied (`canvas.applySlicers`, the app's Apply button) |

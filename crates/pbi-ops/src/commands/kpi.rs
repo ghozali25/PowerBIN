@@ -4,7 +4,7 @@
 //! optionally a trend.
 //!
 //! Power BI Desktop reads KPIs (they come from Analysis Services and
-//! Visual Studio models) but has no KPI editor; DashCraft's follows Visual
+//! Visual Studio models) but has no KPI editor; PowerBIN's follows Visual
 //! Studio's KPI dialog: a target (a measure or an absolute value), two
 //! thresholds of the value-to-target ratio and a status graphic.
 
@@ -77,7 +77,7 @@ pub struct KpiTargetParam {
 }
 
 /// The KPI's status: a DAX `expression` returning -1, 0 or 1, or
-/// `thresholds` that DashCraft writes the expression of.
+/// `thresholds` that PowerBIN writes the expression of.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct KpiStatusParam {
@@ -108,7 +108,7 @@ pub struct KpiTrendParam {
     pub expression: String,
 }
 
-/// A KPI's thresholds, read back from a status expression DashCraft wrote.
+/// A KPI's thresholds, read back from a status expression PowerBIN wrote.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct KpiThresholdsOut {
@@ -138,7 +138,7 @@ pub struct KpiOut {
     pub target_description: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status_expression: Option<String>,
-    /// The thresholds when the status expression is the one DashCraft
+    /// The thresholds when the status expression is the one PowerBIN
     /// writes for them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status_thresholds: Option<KpiThresholdsOut>,

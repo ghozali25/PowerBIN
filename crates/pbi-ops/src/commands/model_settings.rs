@@ -3,7 +3,7 @@
 //! for import) and the model's Properties pane (discourage implicit
 //! measures, compatibility level).
 //!
-//! The compatibility level can only be raised, to a level DashCraft knows
+//! The compatibility level can only be raised, to a level PowerBIN knows
 //! ([`KNOWN_COMPATIBILITY_LEVELS`]) and not below what the model's features
 //! need ([`features_in_use`]). Default summarization has no model-level
 //! property in TOM: it is each column's `summarizeBy`
@@ -55,7 +55,7 @@ pub struct ModelSettingsOut {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compatibility_level: Option<i64>,
     /// The lowest level the model's features need (absent when none of the
-    /// features DashCraft checks is in use).
+    /// features PowerBIN checks is in use).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub required_compatibility_level: Option<i64>,
     /// The features that set `requiredCompatibilityLevel`.

@@ -1,6 +1,6 @@
 //! Visual formatting property catalog (M19 slice 1, the Format pane).
 //!
-//! One [`PropertyDescriptor`] per formatting property DashCraft can edit:
+//! One [`PropertyDescriptor`] per formatting property PowerBIN can edit:
 //! where it is stored (`visual.objects` or `visual.visualContainerObjects`,
 //! object and property name), its value type, its built-in default, its
 //! selector and which visual types it applies to. The catalog is the
@@ -15,7 +15,7 @@
 //! (`visualHeader`) is drawn by the app's canvas, not by static renders;
 //! `pbi-ops` tests that the canvas page reports it.
 //!
-//! The descriptors are DashCraft's own, written by hand from the PBIR
+//! The descriptors are PowerBIN's own, written by hand from the PBIR
 //! formatting object names (clean-room rule): no generated or copied
 //! capability schema.
 

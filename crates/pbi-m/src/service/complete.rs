@@ -29,7 +29,7 @@ pub struct CompletionItem {
     pub detail: String,
     /// What a keyword or primitive type is, or the model's description of a query.
     pub description: Option<String>,
-    /// Whether DashCraft evaluates a library name.
+    /// Whether PowerBIN evaluates a library name.
     pub supported: bool,
 }
 

@@ -27,7 +27,7 @@ fn mcp_initializes_and_lists_tools_over_stdio() {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .expect("spawn dashcraft mcp");
+        .expect("spawn powerbin mcp");
     let mut stdin = child.stdin.take().unwrap();
     let mut out = BufReader::new(child.stdout.take().unwrap());
     let mut send = |msg: Value| {

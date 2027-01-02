@@ -1,4 +1,4 @@
-//! Compatibility levels (M11.10): the levels DashCraft knows and the lowest
+//! Compatibility levels (M11.10): the levels PowerBIN knows and the lowest
 //! level each modeled feature needs, used to refuse a compatibility level a
 //! model's content cannot load at.
 //!
@@ -12,7 +12,7 @@ use crate::names::names_eq;
 use crate::props::{PropertyBag, json_extended_property};
 use crate::semantic::{Model, TableKind};
 
-/// The compatibility levels DashCraft accepts as a new level, ascending:
+/// The compatibility levels PowerBIN accepts as a new level, ascending:
 /// the documented Analysis Services levels and the Power BI levels the TMDL
 /// ground truth probes.
 pub const KNOWN_COMPATIBILITY_LEVELS: &[i64] = &[

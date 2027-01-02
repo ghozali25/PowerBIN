@@ -5,7 +5,7 @@ expression: "serde_json::to_string_pretty(&json).unwrap()"
 {
   "schemaVersion": 1,
   "name": "Model",
-  "description": "Acme Outfitters: a synthetic outdoor-gear retailer (fictional data, DashCraft example).",
+  "description": "Acme Outfitters: a synthetic outdoor-gear retailer (fictional data, PowerBIN example).",
   "culture": "en-US",
   "compatibilityLevel": 1601,
   "includesExpressions": true,
@@ -1438,7 +1438,7 @@ expression: "serde_json::to_string_pretty(&json).unwrap()"
       "name": "StorageContainerUrl",
       "type": "Text",
       "required": true,
-      "description": "Fictional Azure Blob container with the sample CSVs. Never contacted: DashCraft resolves it\noffline through blob-map.json.",
+      "description": "Fictional Azure Blob container with the sample CSVs. Never contacted: PowerBIN resolves it\noffline through blob-map.json.",
       "queryGroup": "Parameters",
       "value": "\"https://acmeoutfittersdemo.blob.core.windows.net/sample-data\""
     }

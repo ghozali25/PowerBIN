@@ -1,7 +1,7 @@
 // The command registry from the UI: typed wrappers (`ops.dataPage(params)`, generated into
 // ops.gen.ts from the registry's JSON Schemas by `npm run gen:ops`) over the one generic IPC
 // command `ops_execute`, which runs `pbi_ops::Registry::execute` — the same commands as
-// `dashcraft run`, `dashcraft serve` and agents. Progress arrives as `ops://progress` events of the
+// `powerbin run`, `powerbin serve` and agents. Progress arrives as `ops://progress` events of the
 // request; `cancel` / `latest` cancel a running request.
 
 import { isTauri } from '@tauri-apps/api/core'

@@ -2,7 +2,7 @@
 """Write a Power BI Desktop-ready copy of the Acme Outfitters PBIP under target/.
 
 The committed example reads its CSVs with `AzureStorage.Blobs(StorageContainerUrl)` from a
-placeholder URL that DashCraft resolves offline through `blob-map.json`. Desktop cannot refresh
+placeholder URL that PowerBIN resolves offline through `blob-map.json`. Desktop cannot refresh
 that, so the copy adds two shared expressions:
 
 - `DataFolder`: the absolute path of the example's `data/` folder (a text parameter);

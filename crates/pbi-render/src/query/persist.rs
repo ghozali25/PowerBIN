@@ -15,7 +15,7 @@
 //! - [`filter_with`] returns a filter card with another condition (its
 //!   `filter` definition rewritten; `None` removes it).
 //!
-//! Expressions DashCraft keeps verbatim (`Unknown`) are written as they are
+//! Expressions PowerBIN keeps verbatim (`Unknown`) are written as they are
 //! unless they name a source alias, which would not exist in the new
 //! `From`: such a condition is refused with a reason.
 
@@ -295,7 +295,7 @@ fn verbatim(j: &Json) -> Result<Json, String> {
         }
     }
     if names_source(j) {
-        Err("the condition has an expression DashCraft cannot write".into())
+        Err("the condition has an expression PowerBIN cannot write".into())
     } else {
         Ok(j.clone())
     }

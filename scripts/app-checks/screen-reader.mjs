@@ -190,7 +190,7 @@ function uia(controls) {
 function startApp() {
   const log = openSync(join(out, 'app.log'), 'a')
   // A fresh data folder: no Auto recovery journals of an earlier run (Document recovery dialog).
-  const env = { ...process.env, DASHCRAFT_BLOB_MAP: join(copy, 'blob-map.json'), DASHCRAFT_DATA_DIR: join(out, 'data') }
+  const env = { ...process.env, POWERBIN_BLOB_MAP: join(copy, 'blob-map.json'), POWERBIN_DATA_DIR: join(out, 'data') }
   if (platform === 'linux') Object.assign(env, { WEBKIT_DISABLE_DMABUF_RENDERER: '1', WEBKIT_DISABLE_COMPOSITING_MODE: '1' })
   app = spawn(exe, [join(copy, 'AcmeOutfitters.pbip')], { env, stdio: ['ignore', log, log] })
 }
@@ -219,7 +219,7 @@ function editOnDisk(table, from, to) {
 
 async function journey() {
   await waitForDocument()
-  await step('S1', 'A1 the window title names the document and DashCraft', 'title', title, TITLE)
+  await step('S1', 'A1 the window title names the document and PowerBIN', 'title', title, TITLE)
 
   // M6: find the measure, edit its formula, hear the edit, undo and redo it.
   await step('S2', 'A2 Alt+Q focuses the search and says its name', SEARCH, () => press(SEARCH), /Search commands and fields/)

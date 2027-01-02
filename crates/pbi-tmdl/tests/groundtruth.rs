@@ -507,7 +507,7 @@ impl Outcome {
         if tom_ok != errors.is_empty() {
             self.mismatches.push((
                 id,
-                format!("TOM: {verdict}; DashCraft: {}", codes_of(errors)),
+                format!("TOM: {verdict}; PowerBIN: {}", codes_of(errors)),
             ));
         }
     }
@@ -808,7 +808,7 @@ fn check_edited_models(suite: &str) {
             {
                 outcome.mismatches.push((
                     format!("{id}@line"),
-                    format!("TOM: {doc}:{line}; DashCraft: {}", codes_of(&errors)),
+                    format!("TOM: {doc}:{line}; PowerBIN: {}", codes_of(&errors)),
                 ));
             }
         }

@@ -103,7 +103,7 @@
       case 'keychain':
         return `Key stored in ${keychain}`
       case 'environment':
-        return 'Key from DASHCRAFT_AI_API_KEY'
+        return 'Key from POWERBIN_AI_API_KEY'
       case 'missing':
         return p.local ? 'No key (not needed for a server on this computer)' : 'No key stored'
       case 'notRequired':
@@ -251,7 +251,7 @@
   {#if demo}
     <div class="demo" role="note">
       <Icon name="info" size={14} />
-      <span><strong>Demo mode</strong> (<code>DASHCRAFT_AI_MOCK=1</code>, debug build): requests are previewed as configured, but answered with canned text. Nothing is sent.</span>
+      <span><strong>Demo mode</strong> (<code>POWERBIN_AI_MOCK=1</code>, debug build): requests are previewed as configured, but answered with canned text. Nothing is sent.</span>
     </div>
   {/if}
   {#if !hasBackend}
@@ -351,7 +351,7 @@
                     <button class="small-btn primary" type="submit" disabled={busy || keyValue.trim() === ''}>Save key</button>
                     <button class="small-btn" type="button" onclick={() => ((keyFor = null), (keyValue = ''))}>Cancel</button>
                   </form>
-                  <p class="muted small">Stored only in {keychain} (service <code>dashcraft</code>, account <code>ai:{p.id}</code>), shared with <code>dashcraft ai login</code>. It is write-only: PowerBIN never shows it again and never writes it to the settings file.</p>
+                  <p class="muted small">Stored only in {keychain} (service <code>powerbin</code>, account <code>ai:{p.id}</code>), shared with <code>powerbin ai login</code>. It is write-only: PowerBIN never shows it again and never writes it to the settings file.</p>
                 </td>
               </tr>
             {/if}

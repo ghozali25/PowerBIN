@@ -34,8 +34,8 @@ export async function launch(port, exe = process.argv[2] ?? join(root, 'target',
   const app = spawn(exe, [join(copy, 'AcmeOutfitters.pbip')], {
     env: {
       ...process.env,
-      DASHCRAFT_BLOB_MAP: join(copy, 'blob-map.json'),
-      DASHCRAFT_DATA_DIR: data,
+      POWERBIN_BLOB_MAP: join(copy, 'blob-map.json'),
+      POWERBIN_DATA_DIR: data,
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
     },
     stdio: 'ignore',
@@ -118,8 +118,8 @@ export async function selectTotalSales({ evaluate, waitFor }) {
 export async function openProperties({ evaluate, waitFor }) {
   if (await evaluate(`!!document.querySelector('#prop-description')`)) return true
   await evaluate(`[...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent.trim() === 'View')?.click(), true`)
-  await waitFor(`!!document.querySelector('button[title^="DashCraft: show the Properties pane"]')`, 5000)
-  await evaluate(`document.querySelector('button[title^="DashCraft: show the Properties pane"]')?.click(), true`)
+  await waitFor(`!!document.querySelector('button[title^="PowerBIN: show the Properties pane"]')`, 5000)
+  await evaluate(`document.querySelector('button[title^="PowerBIN: show the Properties pane"]')?.click(), true`)
   return waitFor(`!!document.querySelector('#prop-description')`, 5000)
 }
 

@@ -369,7 +369,7 @@
             <strong>Data source settings — Blob map…</strong>
             <span class="muted">
               {blobMap?.path
-                ? `Azure blob URLs resolve to local files through ${cleanFileName(blobMap.path)}${blobMap.fromEnvironment ? ` (${blobMap.environmentVariable ?? 'DASHCRAFT_BLOB_MAP'})` : ''}.`
+                ? `Azure blob URLs resolve to local files through ${cleanFileName(blobMap.path)}${blobMap.fromEnvironment ? ` (${blobMap.environmentVariable ?? 'POWERBIN_BLOB_MAP'})` : ''}.`
                 : 'Choose a blob-map.json: AzureStorage.Blobs URLs → local CSV files (no network).'}
             </span>
           </span>

@@ -1,6 +1,6 @@
 # Architecture
 
-How DashCraft turns a Power BI file into a model, data and rendered pages, which crate owns what, which design choices keep the door open for a Power BI Desktop-style editor, and where to extend it. Decisions and their alternatives are in the [ADRs](adr/README.md); this document describes the code as it is.
+How PowerBIN turns a Power BI file into a model, data and rendered pages, which crate owns what, which design choices keep the door open for a Power BI Desktop-style editor, and where to extend it. Decisions and their alternatives are in the [ADRs](adr/README.md); this document describes the code as it is.
 
 ## Pipeline
 
@@ -26,7 +26,7 @@ flowchart LR
   scene --> png[PNG]
   scene --> pdf[PDF]
   svg --> app[App canvas]
-  png --> cli[dashcraft render]
+  png --> cli[powerbin render]
   pdf --> cli
 ```
 
@@ -43,13 +43,13 @@ flowchart LR
 6. **Layout, theme and text** (`pbi-render::layout`, `theme`, `text`). Page scaling, paint order, groups and container chrome from `visualContainerObjects`; theme resolution with Power BI's precedence; text shaped and measured with `cosmic-text` over the bundled Selawik faces only.
 7. **Visuals → scene** (`pbi-render::visuals`, `scene`). `render_visual` dispatches on `visualType`; each built-in visual draws its content into a retained scene graph (groups with transforms, clips, opacity and hit ids; rects, paths, lines, laid-out text lines, data-URI images). Unknown types draw a placeholder. Nothing panics.
 8. **Output** (`pbi-render::svg`, `png`, `pdf`). The scene serializes to deterministic SVG (sorted attributes, rounded numbers, sequential clip ids, XML-escaped text, `data-hit` attributes), rasterizes to PNG through `usvg`/`resvg`/`tiny-skia` with only the bundled fonts and `data:` images, and exports to deterministic searchable PDF 1.7 (`pbi-render::pdf`, vector paths, `ExtGState` opacity, Transparency Form XObjects, `Type0`/`CIDFontType2` TrueType subsets with `ToUnicode` maps, and Flate-compressed images with `/SMask`), so the same inputs give the same bytes on every OS.
-9. **Front ends.** Every front end is an adapter over the command registry (`pbi-ops`, below). The CLI (`powerbin-cli`, binary `dashcraft`) drives the session and renderer on a blocking Tokio runtime for its classic subcommands and runs registry commands for `run`, `serve`, `mcp` and `lsp` (a Language Server Protocol server in `src/lsp/` that maps LSP requests onto the `dax.*`, `m.*` and `tmdl.*` language commands). The app (`powerbin-app`, binary `powerbin-app`, Tauri 2) holds one `pbi_ops::Workspace`; documents, refresh, grid pages, DAX, measures and the interactive canvas (per page `InteractionState` and view state, [ADR-0006](adr/0006-interaction-state.md)) run through one generic `ops_execute` IPC command → `Registry::execute`. Canvas renders return SVG, which the Svelte front end sanitizes with `DOMParser` before inserting it, then maps pointer events on `data-hit` groups back to `canvas.click`, `canvas.scroll` and `canvas.tooltip` commands.
+9. **Front ends.** Every front end is an adapter over the command registry (`pbi-ops`, below). The CLI (`powerbin-cli`, binary `powerbin`) drives the session and renderer on a blocking Tokio runtime for its classic subcommands and runs registry commands for `run`, `serve`, `mcp` and `lsp` (a Language Server Protocol server in `src/lsp/` that maps LSP requests onto the `dax.*`, `m.*` and `tmdl.*` language commands). The app (`powerbin-app`, binary `powerbin-app`, Tauri 2) holds one `pbi_ops::Workspace`; documents, refresh, grid pages, DAX, measures and the interactive canvas (per page `InteractionState` and view state, [ADR-0006](adr/0006-interaction-state.md)) run through one generic `ops_execute` IPC command → `Registry::execute`. Canvas renders return SVG, which the Svelte front end sanitizes with `DOMParser` before inserting it, then maps pointer events on `data-hit` groups back to `canvas.click`, `canvas.scroll` and `canvas.tooltip` commands.
 
 ## Crate graph
 
 ```mermaid
 graph TD
-  cli["powerbin-cli (dashcraft)"] --> ops[pbi-ops]
+  cli["powerbin-cli (powerbin)"] --> ops[pbi-ops]
   cli --> ai["pbi-ai (opt-in AI; the only HTTP/TLS and keychain user)"]
   cli --> core[pbi-core]
   cli --> session[pbi-session]
@@ -115,7 +115,7 @@ Taken from the crates' `Cargo.toml` files (normal dependencies). Every crate exc
 | `pbi-render` | Theme, layout, text, visual queries, DataView, built-in visuals, scene, SVG, PNG, golden-image comparison | `query_page_data`, `render_report_page`, `render_interactive_page`, `svg::to_svg`, `png`, `golden` |
 | `pbi-ops` | Command registry: every capability as a typed, JSON-Schema-described command (`doc.open`, `measures.values`, `render.page`, `canvas.click`, …) shared by the CLI, the RPC server, the app and agents; workspace of open documents, path policy, batches, JSON-lines RPC; the shared `inspect`/`detect` JSON schemas | `Registry`, `Command`, `Workspace`, `Ctx`, `OpError`, `PathPolicy`, `rpc::serve` |
 | `pbi-ai` | Opt-in AI layer ([ADR-0008](adr/0008-ai-layer.md)): `ai.*` registry commands, provider adapters (OpenAI-compatible, Azure OpenAI, Ollama), settings, per-provider consent, keychain-only keys; the only crate with network and keychain access | `register`, `ai_catalog`, `store_api_key` |
-| `powerbin-cli` | The `dashcraft` binary and its stable JSON schemas; `src/lib.rs` holds the program (`run_main`), `src/bin/dashcraft.rs` the entry point; `detect`, `inspect` and `lint` run registry commands through `src/ops.rs` | `inspect`, `lint`, `refresh`, `measures`, `export`, `render`, `commands`, `run`, `serve`, `mcp`, `lsp`, `ai`, … |
+| `powerbin-cli` | The `powerbin` binary and its stable JSON schemas; `src/lib.rs` holds the program (`run_main`), `src/bin/powerbin.rs` the entry point; `detect`, `inspect` and `lint` run registry commands through `src/ops.rs` | `inspect`, `lint`, `refresh`, `measures`, `export`, `render`, `commands`, `run`, `serve`, `mcp`, `lsp`, `ai`, … |
 | `pbi-views` | UI projections shared by both front ends: DTOs, model/report mapping, Properties/Format/TMDL panes (extracted from the Tauri shell; optional `specta` feature for TS bindings) | `dto`, `mapping`, `views` |
 | `powerbin-app` | Tauri back end (`powerbin-app`): the `ops_execute` / `ops_cancel` bridge to the registry, app-only commands, recent files, blob map | `ops.rs`, `commands.rs` |
 | `powerbin-web` | Web server (Axum): the same Svelte UI in a browser, registry over HTTP (`/api/ops`), published dashboards at `/d/<slug>` with a gallery at `/`, uploads confined to a data dir | `main.rs` |
@@ -126,10 +126,10 @@ Every capability is also a **command** of the `pbi-ops` registry ([ADR-0007](adr
 
 ```mermaid
 flowchart LR
-  cliRun["dashcraft run / --batch"] --> exec
-  serve["dashcraft serve<br/>JSON-lines RPC"] --> exec
+  cliRun["powerbin run / --batch"] --> exec
+  serve["powerbin serve<br/>JSON-lines RPC"] --> exec
   app["App (ops_execute)"] --> exec
-  mcp["dashcraft mcp<br/>MCP server"] --> exec
+  mcp["powerbin mcp<br/>MCP server"] --> exec
   exec["Registry::execute<br/>validate · caller policy · per-doc order<br/>cancel · panic guard"] --> cmd["Command::run"]
   cmd --> ws[("Workspace<br/>docId → Session + canvas state<br/>PathPolicy")]
   ws --> libs["pbi-session / pbi-render / pbi-core"]
@@ -137,16 +137,16 @@ flowchart LR
 
 - `Registry::execute(&Workspace, id, params, &Ctx)` is the single entry point: parameters are validated before anything runs, `Agent` callers only reach `agent_safe` commands, commands that mutate a document run one at a time per `docId`, cancellation of the `Ctx` token ends the run with `cancelled`, and a panic becomes an `internal` error.
 - The `Workspace` keeps open documents by `docId` with their `Session`, a data generation and the canvas state of each page (ADR-0006 semantics, adapted from the app). Data commands load a document's data on first use.
-- Every file path goes through the workspace's `PathPolicy` (unrestricted for the CLI; read/write roots with symlink and `..` escape checks for agents and `dashcraft serve --read-root/--write-root`).
+- Every file path goes through the workspace's `PathPolicy` (unrestricted for the CLI; read/write roots with symlink and `..` escape checks for agents and `powerbin serve --read-root/--write-root`).
 - Errors are `OpError { code, message, data }` with stable string codes mapped to JSON-RPC codes and CLI exit codes.
-- Surfaces: `dashcraft commands`, `dashcraft run` (single commands and batches with `${name.field}` interpolation, `--save` after edits), `dashcraft serve` (JSON-RPC 2.0 over stdin/stdout with progress notifications and `$/cancel`), `dashcraft mcp` (the agent-safe commands as MCP tools, [MCP.md](MCP.md)), the app (`ops_execute`, with a TypeScript client generated from the schemas) and the `detect`, `inspect` and `lint` subcommands (byte-identical to their output before the registry). All are thin adapters (ADR-0007).
+- Surfaces: `powerbin commands`, `powerbin run` (single commands and batches with `${name.field}` interpolation, `--save` after edits), `powerbin serve` (JSON-RPC 2.0 over stdin/stdout with progress notifications and `$/cancel`), `powerbin mcp` (the agent-safe commands as MCP tools, [MCP.md](MCP.md)), the app (`ops_execute`, with a TypeScript client generated from the schemas) and the `detect`, `inspect` and `lint` subcommands (byte-identical to their output before the registry). All are thin adapters (ADR-0007).
 - Metadata drives the adapters: for example `invokes_other_commands` (set on `commands.batch`) makes the MCP server give a command the union of the reachable tools' hints instead of its own.
 
 ## Desktop-ready design points
 
-DashCraft is read-only, but the core types are built for an editor ([ADR-0004](adr/0004-desktop-ready-architecture.md)):
+PowerBIN is read-only, but the core types are built for an editor ([ADR-0004](adr/0004-desktop-ready-architecture.md)):
 
-- **Lossless readers and writers.** TMDL re-emits byte-for-byte from its CST; PBIR files re-serialize JSON-identical (key order and number spellings included); TMSL preserves its layout. Unknown properties live in `extra` bags and are written back. `save_as_pbip` and `export_pbit` already write PBIP and PBIT (`dashcraft convert`). PBIX is never written: it would need XPress9 and ABF encoders.
+- **Lossless readers and writers.** TMDL re-emits byte-for-byte from its CST; PBIR files re-serialize JSON-identical (key order and number spellings included); TMSL preserves its layout. Unknown properties live in `extra` bags and are written back. `save_as_pbip` and `export_pbit` already write PBIP and PBIT (`powerbin convert`). PBIX is never written: it would need XPress9 and ABF encoders.
 - **Stable identity.** Every object has an `ObjectId` assigned on load that survives renames; the app, diagnostics and commands use it.
 - **Command layer.** Edits are `Command`s whose `apply` validates first and returns the exact inverse; `History` provides undo, redo and dirty tracking; `ChangeEvent`s tell a UI what changed. Implemented: `SetMeasureExpression`, `SetDescription`, `SetVisualPosition`, `RenameTable`/`RenameColumn`/`RenameMeasure`/`RenameExpression` (rewriting structured references: relationships, role permissions, report fields, `queryRef`s, filters and formatting selectors, partition expression sources and `PBI_QueryOrder`; `pbi-session` adds the DAX and M text rewrites at token level), `CommandGroup` and `ReplaceObjects`. The CLI and app do not mutate model structs directly.
 - **Async, cancellable engines.** Refresh, DAX queries and visual queries take cancellation tokens; the app cancels superseded renders and refreshes.
@@ -172,7 +172,7 @@ DashCraft is read-only, but the core types are built for an editor ([ADR-0004](a
 | A data source for M | `pbi_m::BlobResolver` / connectors | Real Azure access (SAS or az token from the OS keychain) is planned behind the same trait |
 | An editing feature | a `Command` in `pbi-model::command` | Must return its exact inverse and emit `ChangeEvent`s; save through the PBIP writers |
 | A lint rule | `pbi-core::lint` | Document it in `RULES.md`; findings carry an origin and an optional suggestion |
-| A capability (CLI `run`/`serve`/`mcp`, app, agents) | a `Command` in `pbi-ops/src/commands/<category>.rs`, registered in `commands::catalog()` | Typed params (`deny_unknown_fields`, camelCase) and output deriving `JsonSchema`, metadata with at least one example, a test through `Registry::execute`; regenerate `docs/COMMANDS.md` (`dashcraft commands --markdown`) and the app's `ops.gen.ts` (`npm run gen:ops`) |
+| A capability (CLI `run`/`serve`/`mcp`, app, agents) | a `Command` in `pbi-ops/src/commands/<category>.rs`, registered in `commands::catalog()` | Typed params (`deny_unknown_fields`, camelCase) and output deriving `JsonSchema`, metadata with at least one example, a test through `Registry::execute`; regenerate `docs/COMMANDS.md` (`powerbin commands --markdown`) and the app's `ops.gen.ts` (`npm run gen:ops`) |
 | A CLI command | `powerbin-cli/src/cmd/<name>.rs`, registered in `cmd::Command` | JSON outputs carry `schemaVersion`; within a version fields are only added |
 | An app-only command (UI projections the registry does not model) | `app/src-tauri/src/commands.rs` + `specta_builder()` | Prefer a registry command; regenerate `app/src/lib/bindings.ts` with `npm run bindings` |
 | Custom visuals (future) | a sandboxed host fed by the same `DataView`s | v1 reads `.pbiviz` metadata only and never executes it ([ADR-0005](adr/0005-rust-svg-renderer.md)) |

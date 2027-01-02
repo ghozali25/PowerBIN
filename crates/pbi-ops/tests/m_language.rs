@@ -122,7 +122,7 @@ async fn no_false_errors_on_any_fixture_query() {
         );
         warnings.sort();
         warnings.dedup();
-        // The example refreshes in DashCraft: nothing it uses is unsupported.
+        // The example refreshes in PowerBIN: nothing it uses is unsupported.
         if path.ends_with("AcmeOutfitters.pbip") {
             assert!(warnings.is_empty(), "{warnings:?}");
             assert!(texts.len() >= 10, "only {} queries", texts.len());
@@ -205,7 +205,7 @@ async fn unknown_names_and_argument_counts_against_the_model() {
     assert_eq!(ok["ok"], true, "{ok}");
     assert_eq!(ok["diagnostics"], json!([]));
 
-    // A query DashCraft cannot refresh is valid M: warnings, still ok.
+    // A query PowerBIN cannot refresh is valid M: warnings, still ok.
     let web = r
         .run(
             "m.diagnostics",
@@ -375,7 +375,7 @@ async fn hover_signature_help_and_completion_against_the_model() {
     assert_eq!(h["name"], "Table.RowCount");
     assert_eq!(h["supported"], true);
     assert_eq!(h["signature"], "Table.RowCount(table as table) as number");
-    // A cursor just after a name is on it; a function DashCraft does not evaluate says so.
+    // A cursor just after a name is on it; a function PowerBIN does not evaluate says so.
     let h = hover(at(text, "(", 0, 0)).await;
     assert_eq!(h["name"], "Web.Contents", "{h}");
     assert_eq!(h["supported"], false);

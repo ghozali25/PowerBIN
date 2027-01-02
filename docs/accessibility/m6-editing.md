@@ -90,7 +90,7 @@ Each run's report, with everything the reader said, is in the job summary and th
 
 Steps (Ctrl and Alt are ⌘ and ⌥ on macOS; End is ⌘→):
 
-1. Open `AcmeOutfitters.pbip`. Expected: the window title, "AcmeOutfitters.pbip - DashCraft"
+1. Open `AcmeOutfitters.pbip`. Expected: the window title, "AcmeOutfitters.pbip - PowerBIN"
    (S1).
 2. Press Alt+Q, type `Total Sales`, press Enter and Tab to the formula bar. Expected: "Search
    commands and fields", then "Measure formula, edit" and the formula (S2–S5).

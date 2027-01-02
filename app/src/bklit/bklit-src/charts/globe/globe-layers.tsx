@@ -552,7 +552,7 @@ export function GlobeLabels({ entries }: { entries: GlobeLabelEntry[] }) {
   const { width, height } = useGlobeStable();
   const refs = useRef(new Map<string, SVGTextElement>());
   const shownRef = useRef<ReadonlySet<string>>(new Set());
-  const fontSize = width > 0 && width < 480 ? 10 : 11;
+  const fontSize = width > 0 && width < 240 ? 9 : width > 0 && width < 480 ? 10 : 11;
   useGlobeDrawer(({ projection, clipAngle, centre, centrePx }) => {
     const candidates = entries.map((e) => {
       const point = projection(e.coordinates);
@@ -581,7 +581,7 @@ export function GlobeLabels({ entries }: { entries: GlobeLabelEntry[] }) {
     const chrome = globeChromeLayout(width, height, { rowCount: 4 });
     const reserved = globeLabelReservedBoxes(width, height, chrome);
     const placed = globeScreenLabels(candidates, width, height, {
-      fontSize, previous: shownRef.current, reserved,
+      fontSize, previous: shownRef.current, reserved, truncate: true,
     });
     shownRef.current = new Set(placed.keys());
     for (const c of candidates) {
@@ -593,6 +593,9 @@ export function GlobeLabels({ entries }: { entries: GlobeLabelEntry[] }) {
         continue;
       }
       el.setAttribute("visibility", "visible");
+      // Truncated on tiny tiles (declutter ellipsised it to fit
+      // the free zone); full name returns when the card grows.
+      if (el.textContent !== at.text) el.textContent = at.text;
       el.setAttribute("x", at.x.toFixed(1));
       el.setAttribute("y", at.y.toFixed(1));
       el.setAttribute("text-anchor", at.anchor);

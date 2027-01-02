@@ -2,7 +2,7 @@
 //!
 //! `src/service/library.txt` is generated from `reference/groundtruth/recordings/m-library.json`
 //! (`DASHCRAFT_BLESS=1 cargo test -p pbi-m --test library` rewrites it), and every library name
-//! DashCraft implements must exist in Desktop's library with the same kind, parameter names and
+//! PowerBIN implements must exist in Desktop's library with the same kind, parameter names and
 //! counts, type and constant value. The suite `m-arity` holds the error Desktop raises when each
 //! library function gets one argument too few or too many: the language service reports the same
 //! message from the catalog's counts, and the evaluator raises it for the implemented functions.
@@ -278,7 +278,7 @@ fn catalog_lookup_and_signatures() {
     );
 }
 
-/// What DashCraft raises for `name` called with `n` null arguments, as the recording writes it.
+/// What PowerBIN raises for `name` called with `n` null arguments, as the recording writes it.
 fn invoke_with_nulls(engine: &Engine, name: &str, n: usize) -> String {
     let args = vec!["null"; n].join(", ");
     let query = format!(

@@ -1,6 +1,6 @@
 // The UI's gateway to the Rust backend. Domain operations run through the command registry
 // (`ops`, typed wrappers generated from `pbi-ops` into ops.gen.ts): the same commands as
-// `dashcraft run`, `dashcraft serve` and agents. App-only commands (bindings.ts) cover the UI
+// `powerbin run`, `powerbin serve` and agents. App-only commands (bindings.ts) cover the UI
 // projections of a document with object ids (model tree, report outline, Properties / Format
 // panes, TMDL and Model views), settings (blob map, File → Recent) and window plumbing.
 //

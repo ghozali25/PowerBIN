@@ -1,4 +1,4 @@
-# DashCraft lint rules
+# PowerBIN lint rules
 
 `pbi_core::lint::lint` (an opened document) and `pbi_core::lint_document` (a bare `Document`) return a `LintReport`: findings with a rule id, severity, message, origin (container-relative file plus a JSON pointer for PBIR/TMSL or a line for TMDL), the object id, and an optional suggestion.
 
@@ -185,7 +185,7 @@ Origin: `r.origin` (the relationship declaration). Suggestion: deactivate the fl
 
 ## LINT021: ambiguous active relationship paths
 
-Filters flow over each active relationship from its one side to its many side, and back as well when it filters both directions (always for one-to-one). The model is ambiguous when one table can filter another along two different active paths, for example `Date → Orders` directly and `Date → Targets → Orders`. Power BI Desktop refuses to make such a relationship active ("an active set of indirect relationships already exists"), and DashCraft's relationship edits refuse it too (`REL002`, `model.relationship.validate`).
+Filters flow over each active relationship from its one side to its many side, and back as well when it filters both directions (always for one-to-one). The model is ambiguous when one table can filter another along two different active paths, for example `Date → Orders` directly and `Date → Targets → Orders`. Power BI Desktop refuses to make such a relationship active ("an active set of indirect relationships already exists"), and PowerBIN's relationship edits refuse it too (`REL002`, `model.relationship.validate`).
 
 The check takes the active relationships in model order and flags the first one that closes a second path. That relationship then counts as inactive for the ones after it. Relationships already flagged by LINT020, and ones that name a missing table, are skipped. The message names both paths. Suggestion: deactivate the flagged relationship or one on the other path; `USERELATIONSHIP` can still use an inactive relationship in a measure.
 
@@ -195,7 +195,7 @@ Origin: `r.origin` (the relationship declaration).
 
 Power BI Desktop only lets `T[C]` sort by `T[S]` when the loaded data has at most one value of `S` for each value of `C`. Otherwise it refuses with "There can't be more than one value in 'S' for the same value in 'C'". A model edited elsewhere, or data that changed since the sort was set, can break this.
 
-This rule needs the loaded data, so `pbi_core::lint` does not run it. `pbi_session::Session::lint` (used by `doc.lint`, the app and `dashcraft lint`) adds it for every table with data loaded; tables without data are skipped. The message names a value of `C` and two of its `S` values. Suggestion: sort by a column with one value per value, or remove `sortByColumn`.
+This rule needs the loaded data, so `pbi_core::lint` does not run it. `pbi_session::Session::lint` (used by `doc.lint`, the app and `powerbin lint`) adds it for every table with data loaded; tables without data are skipped. The message names a value of `C` and two of its `S` values. Suggestion: sort by a column with one value per value, or remove `sortByColumn`.
 
 Sort-by cycles are LINT019, and a missing sort-by column is LINT017.
 

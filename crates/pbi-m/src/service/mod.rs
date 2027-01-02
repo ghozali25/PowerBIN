@@ -2,9 +2,9 @@
 //!
 //! * [`catalog`] / [`catalog_entry`]: Power BI Desktop's standard library (every function with
 //!   its parameters and types, type and value constants), recorded from Desktop and marked
-//!   [`LibraryEntry::implemented`] where DashCraft evaluates the name.
+//!   [`LibraryEntry::implemented`] where PowerBIN evaluates the name.
 //! * [`diagnostics`]: syntax errors, unknown names (with a suggestion), wrong argument counts of
-//!   library functions, and names DashCraft cannot evaluate, with Power BI Desktop's messages.
+//!   library functions, and names PowerBIN cannot evaluate, with Power BI Desktop's messages.
 //! * [`hover`], [`signature_help`] and [`complete`]: what a name is, the signature of the call
 //!   at a cursor, and the names that fit there. They bind names as Desktop does (the text's
 //!   steps, parameters and fields, then the model's queries in [`Environment`], then the

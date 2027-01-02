@@ -120,7 +120,7 @@ pub fn wells_for_visual_type(visual_type: &str) -> &'static [WellSpec] {
     known_wells(visual_type).unwrap_or(DEFAULT_WELLS)
 }
 
-/// The wells of a visual type DashCraft knows, `None` for other types.
+/// The wells of a visual type PowerBIN knows, `None` for other types.
 fn known_wells(visual_type: &str) -> Option<&'static [WellSpec]> {
     Some(match visual_type {
         "barChart"

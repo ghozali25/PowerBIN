@@ -858,7 +858,7 @@ pub fn read(column: &Column) -> Result<Option<GroupDefinition>, GroupingError> {
                     .and_then(BinUnit::from_metadata_code)
             });
         let Some(unit) = unit else {
-            return err("the bin's unit is not one DashCraft knows");
+            return err("the bin's unit is not one PowerBIN knows");
         };
         return Ok(Some(GroupDefinition {
             source_column,
@@ -873,7 +873,7 @@ pub fn read(column: &Column) -> Result<Option<GroupDefinition>, GroupingError> {
             source_column,
             grouping: Grouping::List { groups, other },
         })),
-        None => err("the group's expression is not a list of groups DashCraft can edit"),
+        None => err("the group's expression is not a list of groups PowerBIN can edit"),
     }
 }
 

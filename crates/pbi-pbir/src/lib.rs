@@ -1,4 +1,4 @@
-//! PBIR / PBIR-Legacy / PBIX `Layout` report definitions for DashCraft.
+//! PBIR / PBIR-Legacy / PBIX `Layout` report definitions for PowerBIN.
 //!
 //! # Formats
 //!

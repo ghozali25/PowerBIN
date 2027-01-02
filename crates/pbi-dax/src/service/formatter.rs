@@ -163,7 +163,7 @@ pub fn format(src: &str, kind: SourceKind, opts: &FormatOptions) -> Result<Strin
     Ok(out)
 }
 
-/// Whether DashCraft knows `name` as a built-in DAX function (any case).
+/// Whether PowerBIN knows `name` as a built-in DAX function (any case).
 fn is_builtin(name: &str) -> bool {
     catalog::function(name).is_some()
         || catalog::is_info_function(name)

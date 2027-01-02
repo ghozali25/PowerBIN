@@ -1,6 +1,6 @@
 //! A measure's KPI (TOM `KPI`), kept in the measure's untyped `kpi`
 //! property: a TMDL `kpi` object (`targetExpression = …`,
-//! `statusGraphic: …`) or TMSL JSON. [`Kpi`] reads the members DashCraft
+//! `statusGraphic: …`) or TMSL JSON. [`Kpi`] reads the members PowerBIN
 //! edits; [`Kpi::to_prop`] writes them back into the stored value and keeps
 //! everything else (annotations, extended properties, unknown members).
 

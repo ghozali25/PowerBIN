@@ -1,4 +1,4 @@
-//! End-to-end tests of the `dashcraft` binary over
+//! End-to-end tests of the `powerbin` binary over
 //! the committed fixtures: the synthetic Acme Outfitters example and the
 //! Microsoft samples.
 //!
@@ -51,7 +51,7 @@ fn dashcraft_cmd(args: &[&str]) -> Command {
     cmd.args(args)
         .current_dir(reference_root())
         .env_remove("RUST_LOG")
-        .env_remove("DASHCRAFT_APP");
+        .env_remove("POWERBIN_APP");
     cmd
 }
 
@@ -893,12 +893,12 @@ fn convert_to_pbip_writes_an_equivalent_project() {
 #[test]
 fn open_reports_a_missing_app_or_input() {
     let o = dashcraft_cmd(&["open", PBIP])
-        .env("DASHCRAFT_APP", "/nonexistent/powerbin-app")
+        .env("POWERBIN_APP", "/nonexistent/powerbin-app")
         .output()
         .unwrap();
     assert_exit(&o, 1);
     let err = stderr(&o);
-    assert!(err.starts_with("powerbin: error: DASHCRAFT_APP"), "{err}");
+    assert!(err.starts_with("powerbin: error: POWERBIN_APP"), "{err}");
 
     let o = dashcraft(&["open", "examples/does-not-exist.pbix"]);
     assert_exit(&o, 1);
@@ -922,7 +922,7 @@ fn open_passes_the_path_as_one_argument() {
 
     let (_, report) = REPORTS[1];
     let o = dashcraft_cmd(&["open", report])
-        .env("DASHCRAFT_APP", &app)
+        .env("POWERBIN_APP", &app)
         .env("DASHCRAFT_TEST_RECORD", &record)
         .output()
         .unwrap();

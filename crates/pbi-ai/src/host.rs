@@ -284,7 +284,7 @@ fn check_provider_id(id: &str) -> Result<(), AiError> {
 }
 
 /// Stores the API key of `provider_id` in the current host's secret store
-/// (the OS keychain: service `dashcraft`, account `ai:<provider-id>`). For
+/// (the OS keychain: service `powerbin`, account `ai:<provider-id>`). For
 /// `powerbin ai login` and the app's settings page; never exposed to agents.
 ///
 /// # Errors

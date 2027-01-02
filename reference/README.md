@@ -19,12 +19,12 @@ outputs go under `target/` (e.g. `target/tmp/`), never into this folder.
 ## Acme Outfitters (`examples/acme-outfitters/`)
 
 Regenerate with `python3 scripts/examples/gen_acme.py` (deterministic, standard library only) and
-check DashCraft against it with `python3 scripts/examples/check_acme.py`. Paths for tests:
+check PowerBIN against it with `python3 scripts/examples/check_acme.py`. Paths for tests:
 
 | Path | Use |
 |---|---|
 | `examples/acme-outfitters/AcmeOutfitters.pbip` | The project: open, inspect, lint, refresh, measures, render, convert, security |
-| `examples/acme-outfitters/blob-map.json` | `--blob-map` / `DASHCRAFT_BLOB_MAP`: maps the placeholder container `https://acmeoutfittersdemo.blob.core.windows.net/sample-data` to `data/*.csv` |
+| `examples/acme-outfitters/blob-map.json` | `--blob-map` / `POWERBIN_BLOB_MAP`: maps the placeholder container `https://acmeoutfittersdemo.blob.core.windows.net/sample-data` to `data/*.csv` |
 | `examples/acme-outfitters/expected.json` | Expected values (schema below); `EXPECTED.md` is the readable form |
 | `examples/acme-outfitters/AcmeOutfitters.SemanticModel/definition/` | TMDL files for round-trip tests (`tables/`, `roles/`, `expressions.tmdl`, `relationships.tmdl`, …) |
 | `examples/acme-outfitters/Acme Outfitters - Overview.Report/` | PBIR report (`--report Overview`): Executive Summary, Product Detail, Time Intelligence |
@@ -39,7 +39,7 @@ raw `value` and `formatted`), `calculationGroup`, `fieldParameter` (values per s
 Customers[Email] fail, the other values are unchanged), `culture` (the de-DE captions),
 `unrelatedReportFilter`, and `reports[].pages[]` with `cards[]` (one per card value: `visual` id,
 `visualKey`, `visualType`, `measure`, `value`, `formatted`) and `visuals[]` (table/matrix totals and
-rows, KPI, gauge, pie). An entry with `knownEngineGap` is an expectation DashCraft does not meet yet.
+rows, KPI, gauge, pie). An entry with `knownEngineGap` is an expectation PowerBIN does not meet yet.
 
 ### Expected KPIs
 

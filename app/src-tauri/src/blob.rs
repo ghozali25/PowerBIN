@@ -11,13 +11,19 @@ use pbi_m::{BlobEntry, BlobResolver, MError, MapBlobResolver, NoBlobResolver, Re
 use crate::error::AppError;
 
 /// Environment variable naming a blob map to use from startup.
-pub const BLOB_MAP_ENV: &str = "DASHCRAFT_BLOB_MAP";
+pub const BLOB_MAP_ENV: &str = "POWERBIN_BLOB_MAP";
+/// Pre-rename name, still accepted.
+const LEGACY_BLOB_MAP_ENV: &str = "DASHCRAFT_BLOB_MAP";
 
 /// The blob map named by [`BLOB_MAP_ENV`]; an empty value is ignored.
-fn env_blob_map(var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
-    var(BLOB_MAP_ENV)
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
+fn env_blob_map(var: impl Fn(&str) -> Option<OsString>) -> Option<(&'static str, PathBuf)> {
+    [BLOB_MAP_ENV, LEGACY_BLOB_MAP_ENV]
+        .into_iter()
+        .find_map(|name| {
+            var(name)
+                .filter(|v| !v.is_empty())
+                .map(|v| (name, PathBuf::from(v)))
+        })
 }
 
 /// A [`BlobResolver`] that delegates to a replaceable inner resolver (a [`MapBlobResolver`] or
@@ -88,17 +94,17 @@ pub struct BlobMap {
 }
 
 impl BlobMap {
-    /// Starts with the map named by `DASHCRAFT_BLOB_MAP`, if set and readable (otherwise offline,
+    /// Starts with the map named by `POWERBIN_BLOB_MAP`, if set and readable (otherwise offline,
     /// with the reason kept in [`BlobMapSetting::error`]).
     pub fn from_env() -> Self {
         let map = Self::default();
-        if let Some(path) = env_blob_map(|n| std::env::var_os(n)) {
+        if let Some((name, path)) = env_blob_map(|n| std::env::var_os(n)) {
             match map.set(Some(&path)) {
                 Ok(_) => {
-                    map.write().env_var = Some(BLOB_MAP_ENV);
+                    map.write().env_var = Some(name);
                 }
                 Err(e) => {
-                    map.write().error = Some(format!("{BLOB_MAP_ENV}={}: {e}", path.display()));
+                    map.write().error = Some(format!("{name}={}: {e}", path.display()));
                 }
             }
         }
@@ -159,8 +165,16 @@ mod tests {
 
     #[test]
     fn the_blob_map_variable_is_read_unless_empty() {
-        let set = |n: &str| (n == "DASHCRAFT_BLOB_MAP").then(|| OsString::from("map.json"));
-        assert_eq!(env_blob_map(set), Some(PathBuf::from("map.json")));
+        let set = |n: &str| (n == "POWERBIN_BLOB_MAP").then(|| OsString::from("map.json"));
+        assert_eq!(
+            env_blob_map(set),
+            Some((BLOB_MAP_ENV, PathBuf::from("map.json")))
+        );
+        let legacy = |n: &str| (n == "DASHCRAFT_BLOB_MAP").then(|| OsString::from("old.json"));
+        assert_eq!(
+            env_blob_map(legacy),
+            Some((LEGACY_BLOB_MAP_ENV, PathBuf::from("old.json")))
+        );
         let empty = |_: &str| Some(OsString::new());
         assert_eq!(env_blob_map(empty), None);
         assert_eq!(env_blob_map(|_| None), None);

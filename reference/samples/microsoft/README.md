@@ -2,11 +2,11 @@
 
 Sample reports published by Microsoft in
 [microsoft/powerbi-desktop-samples](https://github.com/microsoft/powerbi-desktop-samples) under the
-MIT licence. DashCraft uses them as **public test fixtures only**: they are not read at runtime, not
+MIT licence. PowerBIN uses them as **public test fixtures only**: they are not read at runtime, not
 embedded in any binary and not shipped in the app bundles or installers
 (`app/src-tauri/tauri.conf.json` bundles only `NOTICE`, `THIRD_PARTY_NOTICES.md` and font/icon
 licences). "Microsoft" and "Power BI" are trademarks of Microsoft, named here only to say where the
-files come from; DashCraft is not affiliated with or endorsed by Microsoft (see [`NOTICE`](../../../NOTICE)).
+files come from; PowerBIN is not affiliated with or endorsed by Microsoft (see [`NOTICE`](../../../NOTICE)).
 
 - **Source:** https://github.com/microsoft/powerbi-desktop-samples, pinned at commit
   [`d5ec562d24b1890c2fd2976da625dd0920d35871`](https://github.com/microsoft/powerbi-desktop-samples/tree/d5ec562d24b1890c2fd2976da625dd0920d35871)
@@ -70,7 +70,7 @@ cores), so they are upper bounds; the debug build is 4–10× slower (`render` o
 | Store Sales (fetched) | PBIX, PBIR report | 7 / 69 / 32 / 5 | 7 tables, 1,289,872 rows | 32 / 32 | 3 / 14 | 14 / 2 / 4 | 0 / 13 / 4 | 0.19 s · 0.41 s · 5.32 s |
 
 "Drawn" counts visuals with status `ok` or `warning` in `render --json` (groups included);
-placeholders are the types DashCraft draws as a labelled box ([docs/VISUALS.md](../../../docs/VISUALS.md#placeholders)).
+placeholders are the types PowerBIN draws as a labelled box ([docs/VISUALS.md](../../../docs/VISUALS.md#placeholders)).
 Every PBIX row count and measure name above matches an independent decoder, and the report
 structure matches a raw parse of the package (see [Cross-checks](#cross-checks)).
 
@@ -193,10 +193,10 @@ Reported, not fixed here (the crates belong to other owners).
    fiscal-month line charts and waterfall show only "(Blank)"; Corporate Spend `Cost Element` filters
    nothing.
    ```sh
-   dashcraft run dax.query --doc "reference/samples/microsoft/Regional Sales Sample.pbix" \
+   powerbin run dax.query --doc "reference/samples/microsoft/Regional Sales Sample.pbix" \
      -p 'query=EVALUATE SUMMARIZECOLUMNS(Territories[Territory], "Rev", [Revenue Won])'
    # one row: [null, 26435925]; expected one row per territory
-   dashcraft run dax.query --doc "reference/samples/downloads/Store Sales.pbix" \
+   powerbin run dax.query --doc "reference/samples/downloads/Store Sales.pbix" \
      -p 'query=EVALUATE SUMMARIZECOLUMNS('"'"'Date'"'"'[Year], "S", [Sales])'
    # one row: [null, 45184553.69]
    ```
@@ -210,18 +210,18 @@ Reported, not fixed here (the crates belong to other owners).
    CustomTheme) the cause is not yet found (`report_theme_values` / `read_theme_resource` in
    `crates/pbi-ops/src/canvas.rs`).
    ```sh
-   dashcraft render "reference/samples/microsoft/Regional Sales Sample.pbix" --page 1 \
+   powerbin render "reference/samples/microsoft/Regional Sales Sample.pbix" --page 1 \
      --svg target/tmp/regional-p1.svg --force   # page background fill="#D64550"
    ```
 3. **Matrix column headers ignore the column's sort-by column.** Corporate Spend "Trends details"
    (`Date[Month]`, sorted by `Period`) shows Apr, Aug, Dec, Feb, … alphabetically; the line chart on
    the same page orders Jan … Dec correctly. The visual has no `sortDefinition`.
-   `dashcraft render "reference/samples/microsoft/Corporate Spend.pbix" --page 2 --png target/tmp/cs2.png --force`
+   `powerbin render "reference/samples/microsoft/Corporate Spend.pbix" --page 2 --png target/tmp/cs2.png --force`
 4. **Banded table/matrix rows ignore the theme.** The alternate-row background is the fixed
    `BAND_COLOR` (`#EEEDED`, `crates/pbi-render/src/visuals/table/grid.rs`) while the text colour comes
    from the theme, so with `SoftDark` (AdventureWorks "Product details") the Clothing and Bikes rows
    are white on light grey and unreadable.
-   `dashcraft render "reference/samples/downloads/AdventureWorks Sales.pbix" --page 1 --png target/tmp/aw.png --force`
+   `powerbin render "reference/samples/downloads/AdventureWorks Sales.pbix" --page 1 --png target/tmp/aw.png --force`
 
 Known gaps seen (not bugs): the placeholder types above; conditional formatting on objects listed in
 the render warnings; the relative-date slicer (AdventureWorks, `mode: 'RelativeDatePicker'`) is drawn
@@ -236,7 +236,7 @@ Stable facts per file, for tests to assert (`schemaVersion` 1). Each entry of `f
 - `file` (relative to the fixture root), `committed`, `bytes`, `sha256`, `upstream.path`,
   `upstream.gitBlobSha1`;
 - `detect`: `format` (`pbix`/`pbit`), `label`, `confidence`, `reportFlavour` (`pbir`/`legacyLayout`),
-  as printed by `dashcraft detect --json`;
+  as printed by `powerbin detect --json`;
 - `model`: `source` (`abf`/`tmsl`), `culture`, `compatibilityLevel`, `embeddedData`, `counts` (the
   `inspect --json` counts), `tables[]` (`name`, `kind`, `hidden`, `columns`, `measures`, `data`:
   `embedded`/`dax`/`m`, `rows`: the loaded row count, `null` when the table cannot load offline),
@@ -248,24 +248,24 @@ Stable facts per file, for tests to assert (`schemaVersion` 1). Each entry of `f
 - `crossChecked`: which of these facts were confirmed independently.
 
 Render warnings, lint warning counts and timings are deliberately left out: they change as
-DashCraft improves.
+PowerBIN improves.
 
 ### Cross-checks
 
 - **pbixray 0.15.5** (MIT, [Hugoberry/pbixray](https://github.com/Hugoberry/pbixray)), installed in a
   throwaway venv under `target/tmp/venv` and used only as an external oracle (no code copied): for
   all five PBIX files the table names, per-table row counts, per-table column counts and measure
-  names equal DashCraft's. Measure values recomputed with pandas from pbixray's decoded tables (simple
-  `SUM`/`COUNT`/`DISTINCTCOUNT`/filtered sums) equal DashCraft's within floating-point rounding; they
+  names equal PowerBIN's. Measure values recomputed with pandas from pbixray's decoded tables (simple
+  `SUM`/`COUNT`/`DISTINCTCOUNT`/filtered sums) equal PowerBIN's within floating-point rounding; they
   are the `measures.values` entries. pbixray lists fewer relationships (5/7/4 instead of 6/8/5 for
   Revenue Opportunities, Regional Sales and Store Sales) because it omits relationships to
-  calculated tables; `counts.relationships` is DashCraft's count, which matches the model.
-- **Raw package parse** (Python `zipfile` + `json`, no DashCraft code): report flavour, page names,
+  calculated tables; `counts.relationships` is PowerBIN's count, which matches the model.
+- **Raw package parse** (Python `zipfile` + `json`, no PowerBIN code): report flavour, page names,
   sizes, visibility and visual counts by type for all six files; for the PBIT also the
   `DataModelSchema` table names, per-table column counts, measure and relationship counts and the
   compatibility level.
 - **By hand:** the `knownBrokenReferences` (the table and column do not exist in the model).
 
-To refresh the facts after a DashCraft change, re-run the commands of [Summary](#summary) with
+To refresh the facts after a PowerBIN change, re-run the commands of [Summary](#summary) with
 `--json` on each file and compare with `expected.json`; any difference in a cross-checked field is a
-regression in DashCraft, not in the sample.
+regression in PowerBIN, not in the sample.

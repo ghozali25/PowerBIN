@@ -2,7 +2,7 @@
   "name": "AcmeOutfitters",
   "compatibilityLevel": 1601,
   "model": {
-    "description": "Acme Outfitters: a synthetic outdoor-gear retailer (fictional data, DashCraft example).",
+    "description": "Acme Outfitters: a synthetic outdoor-gear retailer (fictional data, PowerBIN example).",
     "culture": "en-US",
     "discourageImplicitMeasures": true,
     "dataAccessOptions": {
@@ -2020,7 +2020,7 @@
       {
         "name": "StorageContainerUrl",
         "description": [
-          "Fictional Azure Blob container with the sample CSVs. Never contacted: DashCraft resolves it",
+          "Fictional Azure Blob container with the sample CSVs. Never contacted: PowerBIN resolves it",
           "offline through blob-map.json."
         ],
         "kind": "m",

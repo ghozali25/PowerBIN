@@ -129,7 +129,7 @@ ed03ff7722a2eaf64065 clusteredBarChart 600×208 at (340, 496): svg def7ad392473f
 b8b18fd95a6ed3ba97a1 textbox 300×144 at (956, 560): svg 8d9dc464b6e23110, 0 data points
   | About this report
   | •
-  | Synthetic data, generated for DashCraft tests.
+  | Synthetic data, generated for PowerBIN tests.
   | •
   | Cancelled orders are filtered out at report
   | level.

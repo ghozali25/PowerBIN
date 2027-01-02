@@ -12,8 +12,8 @@ use crate::command::{Category, CommandMeta, CommandSpec};
 use crate::error::OpError;
 use crate::registry::Registry;
 
-/// Prefix of the `_meta` keys DashCraft adds to tool definitions.
-pub const META_PREFIX: &str = "dashcraft";
+/// Prefix of the `_meta` keys PowerBIN adds to tool definitions.
+pub const META_PREFIX: &str = "powerbin";
 
 /// Field of render results holding a base64 PNG; it becomes `image`
 /// content.

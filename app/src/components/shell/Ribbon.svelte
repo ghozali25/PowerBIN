@@ -2,7 +2,7 @@
   import Icon from '../Icon.svelte'
   import Menu from './Menu.svelte'
   import { tick } from 'svelte'
-  import type { MenuItem, RibbonButton, RibbonGroup, RibbonTab } from '../../lib/shell'
+  import { ribbonCompactGroups, ribbonTabScrollLeft, type MenuItem, type RibbonButton, type RibbonGroup, type RibbonTab } from '../../lib/shell'
 
   // Desktop-style ribbon: File (opens the backstage) + view-dependent tabs (contextual tabs in
   // the accent color), groups of large / small buttons with their label underneath, and the
@@ -51,21 +51,30 @@
   let body = $state<HTMLDivElement | null>(null)
   let bodyWidth = $state(0)
   let natural = $state<Record<string, number>>({})
-  const key = (g: RibbonGroup) => `${tab?.id}:${g.id}:${g.controls.length}`
+  // The measured-width key carries what decides a group's width
+  // (button labels/sizes, field label/width, theme name), not just
+  // the control count: a contextual tab whose labels changed at
+  // the same count kept the old group's width, so the body either
+  // clipped its right groups or compacted ones that now fit.
+  const controlSig = (g: RibbonGroup) =>
+    g.controls.map((c) =>
+      c.kind === 'button' ? `b:${c.label}:${c.size}:${c.iconOnly ? 1 : 0}:${c.split ? 1 : 0}`
+      : c.kind === 'stack' ? `s:${c.row ? 1 : 0}:${c.items.map((b) => `${b.label}:${b.size}:${b.iconOnly ? 1 : 0}`).join(',')}`
+      : c.kind === 'field' ? `f:${c.label}:${c.width ?? 150}`
+      : `t:${c.theme?.customTheme ?? c.theme?.name ?? c.theme?.baseTheme ?? ''}`,
+    ).join('|')
+  const key = (g: RibbonGroup) => `${tab?.id}:${g.id}:${controlSig(g)}`
   const compact = $derived.by(() => {
-    const set = new Set<string>()
-    if (!tab || bodyWidth <= 0) return set
+    if (!tab || bodyWidth <= 0) return new Set<string>()
     const groups = tab.groups
-    if (groups.some((g) => natural[key(g)] === undefined)) return set
-    let total = groups.reduce((sum, g) => sum + natural[key(g)], 0)
-    for (let i = groups.length - 1; i >= 0 && total > bodyWidth - RESERVED; i--) {
-      // Convert Style and Back to view stay directly clickable: compacting
-      // them hid both behind an ambiguous group menu at normal widths.
-      if (groups[i].id === 'style' || groups[i].id === 'backToView') continue
-      total += COMPACT_WIDTH - natural[key(groups[i])]
-      set.add(groups[i].id)
-    }
-    return set
+    if (groups.some((g) => natural[key(g)] === undefined)) return new Set<string>()
+    // Convert Style and Back to view stay directly clickable: compacting
+    // them hid both behind an ambiguous group menu at normal widths.
+    return ribbonCompactGroups(
+      groups.map((g) => ({ id: g.id, natural: natural[key(g)] })),
+      bodyWidth,
+      { compactWidth: COMPACT_WIDTH, reserved: RESERVED, keep: ['style', 'backToView'] },
+    )
   })
 
   // Measure the groups rendered expanded (after each render of the body).
@@ -189,9 +198,29 @@
   $effect(() => {
     if (!collapsed) floating = false
   })
+
+  // The tab strip scrolls at narrow widths (contextual tabs): keep
+  // the selected tab inside it instead of clipped off the right.
+  let tabsEl = $state<HTMLDivElement | null>(null)
+  function revealSelectedTab() {
+    const el = tabsEl
+    const sel = el?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
+    if (!el || !sel) return
+    el.scrollLeft = ribbonTabScrollLeft({
+      scrollLeft: el.scrollLeft,
+      clientWidth: el.clientWidth,
+      tabLeft: sel.offsetLeft - el.offsetLeft,
+      tabWidth: sel.offsetWidth,
+    })
+  }
+  $effect(() => {
+    void active
+    void tabs
+    void tick().then(revealSelectedTab)
+  })
 </script>
 
-<svelte:window onmousedown={closeFloating} />
+<svelte:window onmousedown={closeFloating} onresize={revealSelectedTab} />
 
 {#snippet ribbonButton(b: RibbonButton)}
   {@const menuEnabled = !!b.menu && b.menu.some((m) => m.enabled !== false && !m.header && !m.separator)}
@@ -247,7 +276,7 @@
 {/snippet}
 
 <div class="ribbon" class:collapsed bind:this={root}>
-  <div class="tabs" role="tablist" aria-label="Ribbon" tabindex="-1" onkeydown={tabKeydown}>
+  <div class="tabs" role="tablist" aria-label="Ribbon" tabindex="-1" onkeydown={tabKeydown} bind:this={tabsEl}>
     <button class="tab file" onclick={onfile} title="File: open, recent files, options and about (backstage)">File</button>
     {#each tabs as t (t.id)}
       <button
@@ -394,12 +423,20 @@
     gap: 2px;
     height: var(--ribbon-tabs-height);
     padding: 0 8px;
+    /* Contextual tabs overflow a narrow window: scroll the strip
+       (selected tab revealed by revealSelectedTab) instead of
+       wrapping labels to two lines or clipping the last tabs. */
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
     background: var(--color-ribbon-deep);
   }
 
   .tab {
     position: relative;
+    flex: none;
     padding: 0 12px;
+    white-space: nowrap;
     border: none;
     background: transparent;
     color: var(--color-ribbon-text);
@@ -411,8 +448,9 @@
     background: var(--color-ribbon-hover);
   }
 
-  .tab.active::after,
-  .collapsed .tab.selected.active::after {
+  /* Selected, not only active: collapsed, .active is off (no body
+     shown) and the selected tab lost its underline entirely. */
+  .tab.selected::after {
     content: '';
     position: absolute;
     right: 12px;
@@ -440,8 +478,13 @@
     display: flex;
     align-items: stretch;
     height: var(--ribbon-body-height);
-    padding: 4px 32px 0 6px;
-    overflow: hidden;
+    padding: 4px 6px 0 6px;
+    /* Last resort when even every compactable group collapsed
+       still overflows (very narrow): scroll to the right groups
+       instead of clipping them unreachable. */
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
     border-top: 1px solid var(--color-ribbon-border);
     border-bottom: 1px solid var(--color-ribbon-border);
     background: var(--color-ribbon);
@@ -474,10 +517,24 @@
 
   .group-label {
     padding: 2px 0 4px;
+    overflow: hidden;
     color: var(--color-ribbon-muted);
     font-size: 11px;
     text-align: center;
+    text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  /* A compacted group is exactly the width the compaction maths
+     reserves (COMPACT_WIDTH): a long group label ("Visualizations")
+     or two-line button label used to widen it past 74px, so the
+     body still overflowed and clipped its right groups. */
+  .group[data-compact='true'] {
+    width: 74px;
+  }
+
+  .group[data-compact='true'] .btn.large {
+    max-width: 62px;
   }
 
   .stack {
@@ -715,16 +772,22 @@
   }
 
   .collapse {
-    position: absolute;
+    /* Sticky, not absolute: the body can scroll horizontally at
+       very narrow widths, and an absolute chevron scrolled away
+       with the groups instead of staying at the right edge. */
+    position: sticky;
     right: 6px;
-    bottom: 4px;
+    align-self: flex-end;
+    flex: none;
+    margin: 0 0 4px auto;
     display: grid;
     place-items: center;
     width: 22px;
     height: 22px;
     border: none;
     border-radius: 3px;
-    background: transparent;
+    /* Opaque: groups scroll under the sticky chevron. */
+    background: var(--color-ribbon);
     color: var(--color-ribbon-muted);
     cursor: pointer;
   }

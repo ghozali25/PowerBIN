@@ -123,8 +123,8 @@ try {
   await evaluate(`${fieldRow('Orders', 'Gross Margin')}.click(), true`)
   if (!(await evaluate(`!!document.querySelector('section.properties')`))) {
     await evaluate(`${tab('View')}?.click(), true`)
-    await waitFor(`!!document.querySelector('button[title^="DashCraft: show the Properties pane"]')`, 5000)
-    await evaluate(`document.querySelector('button[title^="DashCraft: show the Properties pane"]')?.click(), true`)
+    await waitFor(`!!document.querySelector('button[title^="PowerBIN: show the Properties pane"]')`, 5000)
+    await evaluate(`document.querySelector('button[title^="PowerBIN: show the Properties pane"]')?.click(), true`)
   }
   const remove = `document.querySelector('section.properties button.remove')`
   check('the Properties pane has Delete from model', await waitFor(`!!${remove} && !${remove}.disabled && ${remove}.title.includes("'Gross Margin'")`, 10000), await evaluate(`${remove}?.title ?? 'no button'`))

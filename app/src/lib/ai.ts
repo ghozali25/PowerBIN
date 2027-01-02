@@ -38,7 +38,7 @@ export async function loadStatus(): Promise<AiStatusOut | null> {
   return result.ok ? result.value : null
 }
 
-/** The debug-only demo provider answers (`DASHCRAFT_AI_MOCK=1`). */
+/** The debug-only demo provider answers (`POWERBIN_AI_MOCK=1`). */
 export async function demoMode(): Promise<boolean> {
   if (!hasBackend || isWeb) return false
   try {

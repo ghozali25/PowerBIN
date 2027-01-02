@@ -1,4 +1,4 @@
-<!-- dashcraft-prompt id=dax.explain version=1 -->
+<!-- powerbin-prompt id=dax.explain version=1 -->
 Task: explain the DAX measure described by "measure" in the metadata below to a Power BI report author.
 
 Cover:

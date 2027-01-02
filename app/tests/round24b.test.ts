@@ -39,7 +39,7 @@ test('Queries tab previews loaded rows and keeps steps on source errors', () => 
     '../../crates/pbi-m/src/stdlib/mod.rs',
   ]) {
     const text = src(rel)
-    assert.doesNotMatch(text, /"DashCraft (?:evaluates|never|does not|cannot)/, rel)
+    assert.doesNotMatch(text, /DashCraft/, rel)
   }
 })
 

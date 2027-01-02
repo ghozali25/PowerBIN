@@ -77,7 +77,7 @@ pub struct ModelDiagramOut {
     /// `DiagramLayout` part, or layouts created by edits).
     pub exists: bool,
     /// Layout edits are possible: the document has a local model and no
-    /// layout file DashCraft could not read.
+    /// layout file PowerBIN could not read.
     pub editable: bool,
     /// Why an existing layout file could not be read (it is kept as is).
     #[serde(default, skip_serializing_if = "Option::is_none")]

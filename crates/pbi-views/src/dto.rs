@@ -943,7 +943,7 @@ pub struct ObjectDetailsDto {
     pub code: Vec<CodeBlockDto>,
     /// Annotations (`name = value`), verbatim.
     pub annotations: Vec<PropertyDto>,
-    /// Properties DashCraft does not model yet (kept for round-tripping), as JSON text.
+    /// Properties PowerBIN does not model yet (kept for round-tripping), as JSON text.
     pub extra: Vec<PropertyDto>,
     /// Source file (and line or JSON pointer) in the opened container.
     pub origin: Option<String>,
@@ -960,7 +960,7 @@ pub struct ObjectDetailsDto {
 pub struct BlobMapDto {
     /// Absolute path of the active `blob-map.json`; `null` when offline.
     pub path: Option<String>,
-    /// The map was named by the environment variable `DASHCRAFT_BLOB_MAP`.
+    /// The map was named by the environment variable `POWERBIN_BLOB_MAP`.
     pub from_environment: bool,
     /// The environment variable that named the map; `null` when it was chosen in the app.
     pub environment_variable: Option<String>,

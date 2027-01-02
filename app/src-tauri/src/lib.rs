@@ -1,4 +1,4 @@
-//! DashCraft desktop app (`powerbin-app`): Tauri 2 shell (Rust backend for the Svelte UI in
+//! PowerBIN desktop app (`powerbin-app`): Tauri 2 shell (Rust backend for the Svelte UI in
 //! `app/src`).
 //!
 //! The app is a thin front end over the command registry (`pbi-ops`, ADR-0007): documents live
@@ -649,7 +649,7 @@ mod tests {
     }
 
     /// The example's `expected.json` (values computed by its generator, independently of
-    /// DashCraft), or `None` (after printing `SKIP`).
+    /// PowerBIN), or `None` (after printing `SKIP`).
     fn expected() -> Option<Value> {
         let path = fixture(&format!("{ACME}/expected.json"))?;
         Some(serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap())

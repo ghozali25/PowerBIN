@@ -179,7 +179,7 @@ async fn no_false_errors_on_any_fixture_expression() {
                 .await;
             for d in out["diagnostics"].as_array().unwrap() {
                 if d["severity"] == "warning" {
-                    // A function DashCraft cannot evaluate yet: true, not a
+                    // A function PowerBIN cannot evaluate yet: true, not a
                     // false error.
                     assert_eq!(d["code"], "unsupportedFunction", "{at}: {d}");
                     warnings.push(d["message"].as_str().unwrap().to_owned());

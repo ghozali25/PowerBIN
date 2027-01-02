@@ -130,7 +130,7 @@ try {
   await waitFor(`${title}.includes('AcmeOutfitters')`, 60000)
   await installChecker(session)
   // The first UI Automation walk of a fresh window can miss it; warm it up.
-  uia(['DashCraft'])
+  uia(['PowerBIN'])
   await sleep(1500)
   check('reduced motion is emulated', await evaluate(`matchMedia('(prefers-reduced-motion: reduce)').matches`))
 
