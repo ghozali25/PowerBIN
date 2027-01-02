@@ -6,7 +6,7 @@ The DAX function tests (`crates/pbi-dax/tests/functions.rs`) run on two small ha
 calculated column `Line`) and `dates_fx()` (`Date` 2023-2024, `Orders` with an active and an
 inactive date relationship, the parent-child table `Emp`). This script writes the same tables,
 columns, measures and relationships as one PBIP with M `#table` partitions, so Power BI Desktop
-and DashCraft evaluate the extracted cases (reference/groundtruth/corpus/dax-functions.json)
+and PowerBIN evaluate the extracted cases (reference/groundtruth/corpus/dax-functions.json)
 on identical data. The intentionally broken test measures (cycles, depth, syntax errors) are left
 out: Desktop would refuse to load them.
 

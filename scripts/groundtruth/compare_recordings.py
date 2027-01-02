@@ -1,7 +1,7 @@
 """Compare two sets of ground-truth recordings case by case (suite S9, writer compatibility).
 
 Record the same corpora on two Desktop models: the source fixture (the committed recordings) and a
-file DashCraft wrote (`dashcraft convert --to pbip|pbit`, opened in Desktop), then:
+file PowerBIN wrote (`powerbin convert --to pbip|pbit`, opened in Desktop), then:
 
     python scripts/groundtruth/compare_recordings.py reference/groundtruth/recordings \
         target/groundtruth/s9/recordings

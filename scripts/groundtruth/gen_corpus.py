@@ -2,7 +2,7 @@
 """Generate the ground-truth query corpora (reference/groundtruth/corpus/*.json; ADR-0011).
 
 Each corpus is a list of DAX queries that the recorder (Record-GroundTruth.ps1) runs against
-Power BI Desktop and that `crates/pbi-session/tests/groundtruth.rs` runs against DashCraft. The
+Power BI Desktop and that `crates/pbi-session/tests/groundtruth.rs` runs against PowerBIN. The
 inputs are committed files only: the Acme Outfitters model (TMDL), its `expected.json` (report,
 page and slicer filters), the DAX function cases of `crates/pbi-dax/tests/functions.rs` and the
 function catalog of the DAX language service (`crates/pbi-dax/src/service/catalog.txt`; the
@@ -497,7 +497,7 @@ def metadata_cases() -> list[dict]:
 def acme_metadata_suite() -> dict:
     return suite(
         "acme-metadata",
-        "The Acme Outfitters model as Desktop sees it (INFO.VIEW functions) vs the model DashCraft reads",
+        "The Acme Outfitters model as Desktop sees it (INFO.VIEW functions) vs the model PowerBIN reads",
         "acme",
         ACME_TABLES,
         metadata_cases(),
@@ -517,10 +517,10 @@ SAMPLE_DUMP_MAX_ROWS = 500
 
 
 def sample_model(file: str) -> dict:
-    """The sample's model as DashCraft reads it (`dashcraft inspect --json`): the corpus lists its
+    """The sample's model as PowerBIN reads it (`powerbin inspect --json`): the corpus lists its
     tables, columns and measures; Desktop's own metadata is checked by the metadata cases."""
     out = subprocess.run(
-        ["cargo", "run", "-q", "-p", "powerbin-cli", "--bin", "dashcraft", "--", "inspect",
+        ["cargo", "run", "-q", "-p", "powerbin-cli", "--bin", "powerbin", "--", "inspect",
          str(ROOT / "reference" / "samples" / "microsoft" / file), "--json"],
         cwd=ROOT, check=True, capture_output=True,
     )
@@ -530,7 +530,7 @@ def sample_model(file: str) -> dict:
 def sample_volatile(model: dict) -> set[str]:
     """Columns, calculated tables and measures (`table`, `table\\0column`) whose values depend on the
     clock: the expression calls NOW/TODAY/… or refers to something volatile, to a fixpoint. Desktop
-    recalculates them when it opens the file, DashCraft reads the stored values, so they are
+    recalculates them when it opens the file, PowerBIN reads the stored values, so they are
     compared for shape only."""
     exprs: dict[str, str] = {}
     names: dict[str, str] = {}
@@ -563,7 +563,7 @@ def sample_volatile(model: dict) -> set[str]:
 def sample_suite(sample_id: str, file: str, rows: dict[str, int]) -> dict:
     model = sample_model(file)
     volatile = sample_volatile(model)
-    reason = "depends on the clock (Desktop recalculates on open; DashCraft reads the stored values)"
+    reason = "depends on the clock (Desktop recalculates on open; PowerBIN reads the stored values)"
     cases = metadata_cases()
     tables = []
     for t in model["tables"]:
@@ -606,7 +606,7 @@ def sample_suite(sample_id: str, file: str, rows: dict[str, int]) -> dict:
     return suite(
         f"samples-{sample_id}",
         f"Microsoft sample {file} (MIT): metadata, row counts, column aggregates, small tables and "
-        "every measure, Desktop's engine vs DashCraft's VertiPaq decoder and DAX engine",
+        "every measure, Desktop's engine vs PowerBIN's VertiPaq decoder and DAX engine",
         f"sample:{file}",
         tables,
         cases,
@@ -1071,7 +1071,7 @@ M_FUNCTIONS = [
     ("format/index-spacing", 'Error.Record("P", "#{ 0}|#{+1}|#{00}", null, {"a", "b"})[Message]'),
     ("format/literal-hashes", 'Error.Record("P", "##{0}|#{0}}|# { } #", null, {1})[Message]'),
     ("format/numbers", 'Error.Record("P", "#{0}|#{1}|#{2}|#{3}|#{4}|#{5}|#{6}", null, {null, true, 1.5, -0.5, 0.1 + 0.2, 1e20, 1.2345678901234568e23 + 0})[Message]'),
-    # Desktop keeps number literals as System.Decimal until arithmetic; DashCraft numbers are f64.
+    # Desktop keeps number literals as System.Decimal until arithmetic; PowerBIN numbers are f64.
     ("literals/decimal-precision", '{Text.From(9007199254740993), Text.From(123456789.123456789), Text.From(123456789.123456789 + 0)}'),
     ("format/small-numbers", 'Error.Record("P", "#{0}|#{1}|#{2}|#{3}", null, {1e-7, 2.5e-5, 0.0001, 0.00012})[Message]'),
     ("format/special-numbers", 'Error.Record("P", "#{0}|#{1}|#{2}|#{3}", null, {#nan, #infinity, -#infinity, -0})[Message]'),
@@ -1219,7 +1219,7 @@ M_FUNCTIONS = [
     ("Table.Unpivot/basic", 'Table.UnpivotOtherColumns(#table({"id", "q1", "q2"}, {{1, 10, 20}, {2, null, 40}}), {"id"}, "q", "v")'),
     ("Table.Pivot/basic", 'Table.Pivot(#table({"id", "q", "v"}, {{1, "q1", 10}, {1, "q2", 20}, {2, "q1", 30}}), {"q1", "q2"}, "q", "v", List.Sum)'),
     ("Table.TransformColumnTypes/basic", 'Table.TransformColumnTypes(#table({"a", "b"}, {{"1.5", "2024-01-02"}}), {{"a", type number}, {"b", type date}})'),
-    # Desktop's engine-raised errors carry an ErrorCode ("10041") DashCraft does not reproduce.
+    # Desktop's engine-raised errors carry an ErrorCode ("10041") PowerBIN does not reproduce.
     ("Table.TransformColumnTypes/error-cell", 'let t = Table.TransformColumnTypes(#table({"a"}, {{"x35"}}), {{"a", type number}}), r = try t{0}[a] in [HasError = r[HasError], Error = Record.SelectFields(r[Error], {"Reason", "Message", "Detail"})]'),
     ("Table.NestedJoin/basic", 'Table.ExpandTableColumn(Table.NestedJoin(#table({"k", "a"}, {{1, "x"}, {2, "y"}}), {"k"}, #table({"k", "b"}, {{1, "p"}, {1, "q"}}), {"k"}, "j", JoinKind.LeftOuter), "j", {"b"})'),
     ("Table.Join/inner", 'Table.Join(#table({"k", "a"}, {{1, "x"}, {2, "y"}}), "k", #table({"k2", "b"}, {{2, "p"}}), "k2")'),
@@ -1358,7 +1358,7 @@ TMDL_PROBE = "reference/groundtruth/tmdl-probe"
 TMDL_ACME = "reference/examples/acme-outfitters/AcmeOutfitters.SemanticModel/definition"
 
 # Candidate keywords: TOM object and property names from the public TOM/TMSL documentation and
-# the keywords DashCraft's TMDL reader and writer know. The recording keeps the accepted ones.
+# the keywords PowerBIN's TMDL reader and writer know. The recording keeps the accepted ones.
 TMDL_KEYWORDS = """
 name id description annotation extendedProperty changedProperty ref createRef
 compatibilityLevel compatibilityMode language collation readWriteMode storageLocation model database
@@ -1616,7 +1616,7 @@ def tmdl_validity_suite() -> dict:
 
 def tmdl_modeling_suite() -> dict:
     """Column and relationship properties that M10's editors check (issue #115): whether the TMDL
-    reader accepts them. DashCraft's edit commands refuse the sort-by, key and relationship
+    reader accepts them. PowerBIN's edit commands refuse the sort-by, key and relationship
     cases; the reader may load them, in which case Desktop's engine is the one to refuse."""
     month_sort = "\t\tsortByColumn: 'Month Number'"
     month_number = "\t\tsourceColumn: [Month Number]"

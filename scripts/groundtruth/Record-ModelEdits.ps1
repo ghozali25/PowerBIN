@@ -80,7 +80,7 @@ function Get-GtColumn($Model, [string]$Ref) {
 
 function Invoke-GtEdit($Model, $Spec) {
     <# Makes the edit, saves it and returns $null (accepted, then undone) or the engine's message. #>
-    $name = 'DashCraft ground-truth probe'
+    $name = 'PowerBIN ground-truth probe'
     switch ($Spec.edit) {
         'createRelationship' {
             $r = [Microsoft.AnalysisServices.Tabular.SingleColumnRelationship]::new()
