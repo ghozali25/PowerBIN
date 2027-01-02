@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Checks DashCraft against the Acme Outfitters expected values.
+"""Checks PowerBIN against the Acme Outfitters expected values.
 
-Runs the `dashcraft` CLI on reference/examples/acme-outfitters (refresh, measures, lint,
+Runs the `powerbin` CLI on reference/examples/acme-outfitters (refresh, measures, lint,
 render as SVG, the security registry commands, a second culture and a field parameter) and compares the results with
 expected.json. Expectations marked "knownEngineGap" are reported but do not fail.
 
 Usage: python3 scripts/examples/check_acme.py [--bin PATH] [--out DIR]
 
-Without --bin it runs `cargo run -q -p powerbin-cli --bin dashcraft --`. Scratch output goes
+Without --bin it runs `cargo run -q -p powerbin-cli --bin powerbin --`. Scratch output goes
 to target/tmp/acme-check. Python 3 standard library only.
 """
 
@@ -38,7 +38,7 @@ class Checker:
     def run(self, *args: str, ok_codes=(0,)) -> str:
         proc = subprocess.run([*self.cli, *args], cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
         if proc.returncode not in ok_codes:
-            raise SystemExit(f"dashcraft {' '.join(args)} exited {proc.returncode}:\n{proc.stderr}")
+            raise SystemExit(f"powerbin {' '.join(args)} exited {proc.returncode}:\n{proc.stderr}")
         return proc.stdout
 
     def check(self, label: str, got, want, gap: str | None = None) -> None:
@@ -323,10 +323,10 @@ def visual_texts(svg: Path | ET.ElementTree) -> dict[str, list[str]]:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--bin", help="dashcraft binary (default: cargo run)")
+    ap.add_argument("--bin", help="powerbin binary (default: cargo run)")
     ap.add_argument("--out", type=Path, default=ROOT / "target" / "tmp" / "acme-check")
     args = ap.parse_args()
-    cli = [args.bin] if args.bin else ["cargo", "run", "-q", "-p", "powerbin-cli", "--bin", "dashcraft", "--"]
+    cli = [args.bin] if args.bin else ["cargo", "run", "-q", "-p", "powerbin-cli", "--bin", "powerbin", "--"]
     c = Checker(cli, args.out)
     c.refresh()
     c.measures()
