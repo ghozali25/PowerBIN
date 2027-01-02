@@ -1,5 +1,5 @@
 //! Reader/writer tests on the fixtures in `tests/data`: `acme.bim` (the
-//! Acme Outfitters TMDL example converted to TMSL by DashCraft's own
+//! Acme Outfitters TMDL example converted to TMSL by PowerBIN's own
 //! TMDL → TMSL path) and the hand-written `features.bim` (rarer features and
 //! unknown future properties). The Microsoft COVID-19 sample's UTF-16LE
 //! `DataModelSchema` is covered in `pbi-core`'s `readers.rs`, which can open
@@ -290,7 +290,7 @@ fn acme_maps_to_the_model() {
 #[test]
 fn acme_keeps_only_untyped_tom_properties_in_extra_bags() {
     // The file follows TOM conventions (multi-line text as arrays, defaults
-    // omitted); only the properties DashCraft does not model end up in
+    // omitted); only the properties PowerBIN does not model end up in
     // `extra` bags.
     let model = read_bim(&data("acme.bim")).unwrap().model;
     let mut extras: Vec<String> = Vec::new();
