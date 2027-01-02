@@ -68,8 +68,8 @@ impl Default for McpOptions {
             max_line_bytes: rpc.max_line_bytes,
             max_text_bytes: DEFAULT_MAX_TEXT_BYTES,
             page_size: 100,
-            server_name: "dashcraft".to_owned(),
-            server_title: "DashCraft: Power BI files, offline".to_owned(),
+            server_name: "powerbin".to_owned(),
+            server_title: "PowerBIN: Power BI files, offline".to_owned(),
             server_version: env!("CARGO_PKG_VERSION").to_owned(),
             external_poll: Some(DEFAULT_EXTERNAL_POLL),
         }
