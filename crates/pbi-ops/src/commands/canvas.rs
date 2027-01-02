@@ -1043,7 +1043,7 @@ pub struct CanvasBookmarkOut {
     /// Pages whose slicer or cross-filter state the bookmark changed
     /// (internal names).
     pub changed_pages: Vec<String>,
-    /// Parts of the bookmark DashCraft does not apply yet (Top N filter
+    /// Parts of the bookmark PowerBIN does not apply yet (Top N filter
     /// changes, focus mode, matrix expansion, cross-highlights,
     /// formatting, …).
     pub not_applied: Vec<String>,

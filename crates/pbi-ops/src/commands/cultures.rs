@@ -6,7 +6,7 @@
 //! descriptions and display folders of the model, its tables, columns,
 //! measures, hierarchies and levels. Power BI Desktop has no translation
 //! editor (translations are edited with external tools); this one is a
-//! DashCraft addition. Translations are kept in the file's shape (TMDL
+//! PowerBIN addition. Translations are kept in the file's shape (TMDL
 //! `translations` blocks or the TMSL `translations` object); unknown
 //! properties, annotations and linguistic metadata stay untouched.
 //!
@@ -377,7 +377,7 @@ impl Command for ModelCultureCreate {
         CommandMeta {
             id: "model.culture.create",
             title: "Add a culture",
-            summary: "Adds a culture (a language such as pt-PT) to translate captions, descriptions and display folders into (a DashCraft addition; Desktop has no translation editor).",
+            summary: "Adds a culture (a language such as pt-PT) to translate captions, descriptions and display folders into (a PowerBIN addition; Desktop has no translation editor).",
             category: Category::Edit,
             mutates_document: true,
             examples: &[(
