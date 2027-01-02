@@ -28,7 +28,7 @@ use serde_json::Value;
 use crate::error::OpError;
 
 /// The `format` of a journal's first line.
-pub const JOURNAL_FORMAT: &str = "dashcraft.recovery";
+pub const JOURNAL_FORMAT: &str = "powerbin.recovery";
 /// The journal format version this build writes and reads.
 pub const JOURNAL_VERSION: u32 = 1;
 /// Journals larger than this are not read.
@@ -49,8 +49,9 @@ pub struct JournalHeader {
     pub open: Value,
     /// When the journal was started (RFC 3339, UTC).
     pub created: String,
-    /// The DashCraft version that wrote it.
-    pub dashcraft_version: String,
+    /// The PowerBIN version that wrote it.
+    #[serde(alias = "dashcraftVersion")]
+    pub powerbin_version: String,
 }
 
 /// One journaled command.
@@ -107,8 +108,8 @@ impl RecoveryStore {
         Self { dir: dir.into() }
     }
 
-    /// The default folder: `$DASHCRAFT_DATA_DIR/recovery`, else
-    /// `dashcraft/recovery` under the platform's per-user data folder
+    /// The default folder: `$POWERBIN_DATA_DIR/recovery`, else
+    /// `powerbin/recovery` under the platform's per-user data folder
     /// (`%LOCALAPPDATA%` on Windows, `~/Library/Application Support` on
     /// macOS, `$XDG_DATA_HOME` or `~/.local/share` elsewhere). `None` when
     /// no folder can be found.
@@ -125,7 +126,7 @@ impl RecoveryStore {
         os: &str,
     ) -> Option<PathBuf> {
         let var = |name: &str| env(name).filter(|v| !v.is_empty()).map(PathBuf::from);
-        if let Some(dir) = var("DASHCRAFT_DATA_DIR") {
+        if let Some(dir) = var("POWERBIN_DATA_DIR").or_else(|| var("DASHCRAFT_DATA_DIR")) {
             return Some(dir.join("recovery"));
         }
         let base = match os {
@@ -135,7 +136,13 @@ impl RecoveryStore {
                 var("XDG_DATA_HOME").or_else(|| var("HOME").map(|h| h.join(".local").join("share")))
             }
         }?;
-        Some(base.join("dashcraft").join("recovery"))
+        let current = base.join("powerbin").join("recovery");
+        let legacy = base.join("dashcraft").join("recovery");
+        Some(if !current.exists() && legacy.exists() {
+            legacy
+        } else {
+            current
+        })
     }
 
     /// The journal folder.
@@ -374,7 +381,7 @@ fn read_journal(file: fs::File) -> Result<Journal, ReadError> {
         .ok_or_else(|| ReadError::Invalid("empty".into()))?;
     let header: JournalHeader = serde_json::from_str(&first)
         .map_err(|e| ReadError::Invalid(format!("not a recovery journal ({e})")))?;
-    if header.format != JOURNAL_FORMAT {
+    if header.format != JOURNAL_FORMAT && header.format != "dashcraft.recovery" {
         return Err(ReadError::Invalid(format!(
             "format '{}' is not {JOURNAL_FORMAT}",
             header.format
@@ -382,8 +389,8 @@ fn read_journal(file: fs::File) -> Result<Journal, ReadError> {
     }
     if header.format_version > JOURNAL_VERSION {
         return Err(ReadError::Invalid(format!(
-            "written by a newer DashCraft ({}, format version {})",
-            header.dashcraft_version, header.format_version
+            "written by a newer PowerBIN ({}, format version {})",
+            header.powerbin_version, header.format_version
         )));
     }
     let lines: Vec<String> = lines.collect::<Result<_, _>>().map_err(ReadError::Io)?;
@@ -416,7 +423,7 @@ mod tests {
             path: path.into(),
             open: json!({"path": path}),
             created: "2026-11-11T00:00:00Z".into(),
-            dashcraft_version: "0.0.0".into(),
+            powerbin_version: "0.0.0".into(),
         }
     }
 
@@ -512,22 +519,22 @@ mod tests {
             )
         };
         assert_eq!(
-            p(&[("DASHCRAFT_DATA_DIR", "/d"), ("HOME", "/h")], "linux"),
+            p(&[("POWERBIN_DATA_DIR", "/d"), ("HOME", "/h")], "linux"),
             Some(PathBuf::from("/d").join("recovery"))
         );
         assert_eq!(
             p(&[("LOCALAPPDATA", "C:\\L")], "windows"),
-            Some(PathBuf::from("C:\\L").join("dashcraft").join("recovery"))
+            Some(PathBuf::from("C:\\L").join("powerbin").join("recovery"))
         );
         assert_eq!(
             p(&[("HOME", "/h")], "macos"),
             Some(PathBuf::from(
-                "/h/Library/Application Support/dashcraft/recovery"
+                "/h/Library/Application Support/powerbin/recovery"
             ))
         );
         assert_eq!(
             p(&[("HOME", "/h")], "linux"),
-            Some(PathBuf::from("/h/.local/share/dashcraft/recovery"))
+            Some(PathBuf::from("/h/.local/share/powerbin/recovery"))
         );
         assert_eq!(p(&[], "linux"), None);
     }

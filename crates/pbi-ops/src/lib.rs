@@ -1,5 +1,5 @@
-//! Command registry: every DashCraft capability as a named, typed,
-//! schema-described command, shared by the CLI (`powerbin run`, `dashcraft
+//! Command registry: every PowerBIN capability as a named, typed,
+//! schema-described command, shared by the CLI (`powerbin run`, `powerbin
 //! serve`), the desktop app and AI agents (MCP). See ADR-0007
 //! (`docs/adr/0007-command-registry.md`) and the generated catalog in
 //! `docs/COMMANDS.md`.

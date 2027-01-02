@@ -10,24 +10,24 @@ use crate::error::OpErrorCode;
 use crate::registry::Registry;
 
 const HEADER: &str = r#"<!-- Generated from the command registry (crates/pbi-ops). Do not edit by hand:
-     cargo run -q -p powerbin-cli --bin dashcraft -- commands --markdown > docs/COMMANDS.md
+     cargo run -q -p powerbin-cli --bin powerbin -- commands --markdown > docs/COMMANDS.md
      (the pbi-ops test `commands_md_is_up_to_date` fails when this file is stale). -->
 
 # Command catalog
 
-Every DashCraft capability is a **command**: a stable dotted id, typed parameters and a typed result, both described by JSON Schema (draft 2020-12). The CLI (`powerbin run`, `powerbin serve`, `powerbin mcp`), the desktop app and AI agents (MCP) all run the same commands through one registry (`pbi-ops`, [ADR-0007](adr/0007-command-registry.md)).
+Every PowerBIN capability is a **command**: a stable dotted id, typed parameters and a typed result, both described by JSON Schema (draft 2020-12). The CLI (`powerbin run`, `powerbin serve`, `powerbin mcp`), the desktop app and AI agents (MCP) all run the same commands through one registry (`pbi-ops`, [ADR-0007](adr/0007-command-registry.md)).
 
 ## Running commands
 
 ```sh
-dashcraft commands                                   # the catalog (--json, --schemas, --markdown)
-dashcraft run doc.detect -p path=model.pbip          # -p key=value (values parsed as JSON when they are JSON)
-dashcraft run report.pages --doc model.pbip          # --doc opens the file first and passes its docId
-dashcraft run measures.values --doc model.pbip --blob-map blob-map.json -p report=Stores --pretty
-dashcraft run dax.query --doc model.pbip --params '{"query": "EVALUATE ROW(\"n\", [Total Sales])"}'
-dashcraft run --batch steps.json                     # ordered steps sharing one workspace
-dashcraft serve --stdio                              # JSON-lines RPC (below)
-dashcraft mcp                                        # MCP server for AI agents (MCP.md)
+powerbin commands                                   # the catalog (--json, --schemas, --markdown)
+powerbin run doc.detect -p path=model.pbip          # -p key=value (values parsed as JSON when they are JSON)
+powerbin run report.pages --doc model.pbip          # --doc opens the file first and passes its docId
+powerbin run measures.values --doc model.pbip --blob-map blob-map.json -p report=Stores --pretty
+powerbin run dax.query --doc model.pbip --params '{"query": "EVALUATE ROW(\"n\", [Total Sales])"}'
+powerbin run --batch steps.json                     # ordered steps sharing one workspace
+powerbin serve --stdio                              # JSON-lines RPC (below)
+powerbin mcp                                        # MCP server for AI agents (MCP.md)
 ```
 
 - Parameters are camelCase JSON objects; unknown fields are rejected (`invalidParams`).
@@ -92,7 +92,7 @@ fn error_meaning(code: OpErrorCode) -> &'static str {
         }
         OpErrorCode::NoDocument => "The `docId` is not open, or the document has no model / report",
         OpErrorCode::Unsupported => {
-            "Unsupported or refused input, or an operation DashCraft does not implement"
+            "Unsupported or refused input, or an operation PowerBIN does not implement"
         }
         OpErrorCode::PathDenied => {
             "The path policy refused a path (outside the roots, symlink or `..` escape)"

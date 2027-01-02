@@ -251,7 +251,7 @@ impl DocEntry {
                     path: open["path"].as_str().unwrap_or_default().to_owned(),
                     open,
                     created: crate::recovery::rfc3339(chrono::Utc::now()),
-                    dashcraft_version: env!("CARGO_PKG_VERSION").to_owned(),
+                    powerbin_version: env!("CARGO_PKG_VERSION").to_owned(),
                 };
                 match store.create(&header) {
                     Ok(id) => id,

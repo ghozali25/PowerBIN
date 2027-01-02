@@ -85,7 +85,7 @@ pub struct StatusOut {
     /// Error message or skip reason.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
-    /// Errors: an M or DAX feature DashCraft does not implement.
+    /// Errors: an M or DAX feature PowerBIN does not implement.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unsupported: Option<bool>,
     /// Errors: what to do about it.
@@ -430,7 +430,7 @@ pub struct MeasureValueOut {
     /// Why the measure could not be evaluated.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
-    /// The error is a DAX feature DashCraft does not implement yet.
+    /// The error is a DAX feature PowerBIN does not implement yet.
     pub unsupported: bool,
     /// The measure's DAX expression.
     pub dax: String,

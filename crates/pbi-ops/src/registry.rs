@@ -206,7 +206,7 @@ impl Registry {
             .take(5)
             .collect();
         let hint = if close.is_empty() {
-            "; list them with commands.list (dashcraft commands)".to_owned()
+            "; list them with commands.list (powerbin commands)".to_owned()
         } else {
             format!("; did you mean {}?", close.join(", "))
         };

@@ -27,7 +27,7 @@ pub enum OpErrorCode {
     /// needs (a local semantic model, a report).
     NoDocument,
     /// The input or the operation is not supported (unsupported or refused
-    /// file, a feature DashCraft does not implement).
+    /// file, a feature PowerBIN does not implement).
     Unsupported,
     /// The path policy refused a path (outside the read/write roots,
     /// symlink or `..` escape).
@@ -107,7 +107,7 @@ impl OpErrorCode {
         }
     }
 
-    /// `dashcraft` exit code: 2 when the input was read but its data or
+    /// `powerbin` exit code: 2 when the input was read but its data or
     /// expressions have errors ([`OpErrorCode::Query`]), else 1 (fatal or
     /// usage error), as for the other subcommands.
     #[must_use]
@@ -263,7 +263,7 @@ impl From<CoreError> for OpError {
 /// The error of opening or detecting `shown` (the path as given), read at
 /// `path` (after the path policy): `cannot open <shown>: no such file or
 /// directory`, `…: refused: …` or `…: not a supported Power BI format (…):
-/// …`, the messages `dashcraft` has always printed. An I/O error on another
+/// …`, the messages `powerbin` has always printed. An I/O error on another
 /// file (a part of a project) names that file.
 pub(crate) fn open_error(shown: &std::path::Path, path: &std::path::Path, e: CoreError) -> OpError {
     let e = match e {
