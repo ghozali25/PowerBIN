@@ -9,7 +9,7 @@
 //! * values structurally: record fields in order, numbers as doubles within 1e-12 relative
 //!   (Desktop computes some results as decimals), text, dates and times exactly;
 //! * errors by `Reason: Message`; a Desktop syntax error (`[line,col-line,col] …`) only needs a
-//!   DashCraft syntax error;
+//!   PowerBIN syntax error;
 //! * a slot that holds an error makes the whole case that error, as in Desktop's probe.
 //!
 //! A mismatch fails unless `reference/groundtruth/deviations.json` lists it with a reason; a
@@ -45,7 +45,7 @@ fn read_json(path: &Path) -> Json {
         .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
-/// What DashCraft gave for a case.
+/// What PowerBIN gave for a case.
 #[derive(Debug, PartialEq)]
 enum Outcome {
     Value(Json),
@@ -297,7 +297,7 @@ fn without_position(e: &str) -> String {
     }
 }
 
-/// `None` when DashCraft agrees with the recording, else what differs. With `moved`, the case
+/// `None` when PowerBIN agrees with the recording, else what differs. With `moved`, the case
 /// was rewritten, so the source positions in errors are not compared.
 fn compare(recorded: &Json, ours: &Outcome, moved: bool) -> Option<String> {
     if let Some(err) = recorded.get("error").and_then(Json::as_str) {
