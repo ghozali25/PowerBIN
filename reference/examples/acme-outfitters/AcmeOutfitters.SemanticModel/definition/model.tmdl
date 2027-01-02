@@ -1,4 +1,4 @@
-/// Acme Outfitters: a synthetic outdoor-gear retailer (fictional data, DashCraft example).
+/// Acme Outfitters: a synthetic outdoor-gear retailer (fictional data, PowerBIN example).
 model Model
 	culture: en-US
 	defaultPowerBIDataSourceVersion: powerBI_V3
