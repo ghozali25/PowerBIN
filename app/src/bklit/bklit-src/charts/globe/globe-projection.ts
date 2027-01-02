@@ -150,6 +150,45 @@ export interface GlobeFrame {
    */
   offset: [number, number];
   padding: number;
+  /** Frame insets the flat map fits inside (chrome zones: toggle,
+   * zoom, facing panel, legend). Absent = whole frame. The globe
+   * disc keeps using `offset`; the centre slides to the inset
+   * box centre as the map flattens. */
+  flatInsets?: { top: number; right: number; bottom: number; left: number };
+}
+
+/** The box the flat map fits in, and its centre. */
+export function flatBox(frame: GlobeFrame): {
+  left: number; top: number; width: number; height: number;
+  cx: number; cy: number;
+} {
+  const ins = frame.flatInsets ?? { top: 0, right: 0, bottom: 0, left: 0 };
+  const left = Math.max(0, ins.left);
+  const top = Math.max(0, ins.top);
+  const width = Math.max(40, frame.width - left - Math.max(0, ins.right));
+  const height = Math.max(40, frame.height - top - Math.max(0, ins.bottom));
+  return { left, top, width, height, cx: left + width / 2, cy: top + height / 2 };
+}
+
+function flatScaleFor(
+  flat: GlobeFlatProjection, frame: GlobeFrame,
+): number {
+  const box = flatBox(frame);
+  const padding = Math.min(frame.padding, box.width / 8, box.height / 8);
+  return flatFitScale(flat, box.width, box.height, padding);
+}
+
+/** Projection centre in frame pixels at this frame (before the
+ * camera focus shift): globe offset centre sliding to the flat
+ * inset-box centre as the map flattens. */
+export function frameCentrePx(frame: GlobeFrame): [number, number] {
+  const { shape } = phases(frame.progress, frame.straightenFirst);
+  const rest = offsetWeight(frame, shape);
+  const box = flatBox(frame);
+  return [
+    lerp(frame.width * (0.5 + frame.offset[0] * rest), box.cx, shape),
+    lerp(frame.height * (0.5 + frame.offset[1] * rest), box.cy, shape),
+  ];
 }
 
 /** Signed shortest angular distance from a to b in degrees. */
@@ -200,11 +239,7 @@ export function frameScale(frame: GlobeFrame): number {
   const { shape } = phases(frame.progress, frame.straightenFirst);
   const globe = (Math.min(frame.width, frame.height) / 2) * frame.globeSize;
   return (
-    lerp(
-      globe,
-      flatFitScale(frame.flat, frame.width, frame.height, frame.padding),
-      shape
-    ) * frame.camera.zoom
+    lerp(globe, flatScaleFor(frame.flat, frame), shape) * frame.camera.zoom
   );
 }
 
@@ -250,12 +285,7 @@ export function buildProjection(frame: GlobeFrame): GeoProjection {
   const { shape, turn } = phases(frame.progress, frame.straightenFirst);
   const globeScale =
     (Math.min(frame.width, frame.height) / 2) * frame.globeSize;
-  const flatScale = flatFitScale(
-    frame.flat,
-    frame.width,
-    frame.height,
-    frame.padding
-  );
+  const flatScale = flatScaleFor(frame.flat, frame);
   const flatRaw = FLAT_RAW[frame.flat];
 
   let raw: GeoRawProjection;
@@ -273,7 +303,7 @@ export function buildProjection(frame: GlobeFrame): GeoProjection {
     // The curved family ends at equirectangular; fit that end on its own.
     const curvedScale = lerp(
       globeScale,
-      flatFitScale("equirectangular", frame.width, frame.height, frame.padding),
+      flatScaleFor("equirectangular", frame),
       shape
     );
     // Hand over to the target late so the unroll reads first.
@@ -288,9 +318,7 @@ export function buildProjection(frame: GlobeFrame): GeoProjection {
     };
   }
 
-  const rest = offsetWeight(frame, shape);
-  const cx = frame.width * (0.5 + frame.offset[0] * rest);
-  const cy = frame.height * (0.5 + frame.offset[1] * rest);
+  const [cx, cy] = frameCentrePx(frame);
   const projection = geoProjection(raw)
     .scale(frame.camera.zoom)
     .translate([cx, cy])
