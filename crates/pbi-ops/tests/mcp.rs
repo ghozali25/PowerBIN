@@ -242,7 +242,7 @@ async fn initialize_negotiates_the_protocol_version() {
     let r = &init["result"];
     assert_eq!(r["protocolVersion"], "2025-06-18");
     assert_eq!(r["capabilities"]["tools"]["listChanged"], false);
-    assert_eq!(r["serverInfo"]["name"], "dashcraft");
+    assert_eq!(r["serverInfo"]["name"], "powerbin");
     assert!(r["instructions"].as_str().unwrap().contains("doc_open"));
     assert!(
         r["instructions"]
@@ -289,7 +289,7 @@ async fn initialize_negotiates_the_protocol_version() {
     );
     assert_eq!(
         r["_meta"]["io.modelcontextprotocol/serverInfo"]["name"],
-        "dashcraft"
+        "powerbin"
     );
     let list = c.request("tools/list", meta).await;
     assert_eq!(list["result"]["resultType"], "complete");
@@ -351,7 +351,7 @@ async fn tools_list_derives_schemas_names_and_annotations() {
         assert_eq!(t["outputSchema"]["type"], "object", "{name}");
         assert!(!t["description"].as_str().unwrap().is_empty());
         assert_eq!(t["annotations"]["openWorldHint"], false);
-        let id = t["_meta"]["dashcraft/commandId"].as_str().unwrap();
+        let id = t["_meta"]["powerbin/commandId"].as_str().unwrap();
         assert_eq!(id.replace('.', "_"), name);
         assert!(agent.contains(&id));
     }

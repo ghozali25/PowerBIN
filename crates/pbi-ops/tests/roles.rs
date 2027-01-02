@@ -1231,7 +1231,7 @@ async fn object_security_follows_column_renames_and_deletes() {
     r.run("doc.redo", json!({"docId": doc})).await;
     assert_eq!(hidden(&r), ["Manager"]);
 
-    // An entry left behind by an edit outside DashCraft can be cleared,
+    // An entry left behind by an edit outside PowerBIN can be cleared,
     // not set.
     let stale = tmp_dir("pbi-ops-roles-ols-stale-");
     let pbip = roles_pbip(stale.path());

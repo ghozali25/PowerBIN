@@ -36,7 +36,7 @@ fn table<'a>(tables: &'a Value, name: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("no table {name} in {tables}"))
 }
 
-/// `visual.json` files under `dir` (counted on disk, independently of DashCraft).
+/// `visual.json` files under `dir` (counted on disk, independently of PowerBIN).
 fn visual_files(dir: &Path) -> usize {
     std::fs::read_dir(dir)
         .unwrap()

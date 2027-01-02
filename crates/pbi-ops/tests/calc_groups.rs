@@ -636,7 +636,7 @@ async fn items_are_created_changed_moved_and_deleted_without_a_refresh() {
 
 /// A mini model with group `Calc` read from TMDL: items listed out of ordinal
 /// order (Current 0, YTD 2, PY 1) and a no-selection expression carrying an
-/// annotation and a property DashCraft does not type.
+/// annotation and a property PowerBIN does not type.
 async fn mini_with_calc(prefix: &str) -> (tempfile::TempDir, Runner, String) {
     let dir = tmp_dir(prefix);
     let pbip = mini_pbip(dir.path());
