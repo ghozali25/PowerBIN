@@ -2,7 +2,7 @@
 //! changed (their values are computed when the edit is published:
 //! [`crate::recalc`]).
 //!
-//! Power BI Desktop types a formula statically. DashCraft infers the type
+//! Power BI Desktop types a formula statically. PowerBIN infers the type
 //! from the values over the loaded data, and from the formula
 //! ([`pbi_dax::typing`]) where the values cannot decide: no rows are
 //! loaded, or every value is blank. Where both are known, the values win
