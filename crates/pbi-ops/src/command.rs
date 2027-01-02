@@ -152,7 +152,7 @@ pub struct CommandMeta {
     /// are those of any command it may call, so adapters derive its hints
     /// (MCP `readOnlyHint`, …) from the whole catalog it can reach.
     pub invokes_other_commands: bool,
-    /// The DashCraft version that added the command.
+    /// The PowerBIN version that added the command.
     pub since: &'static str,
     /// `(title, params JSON)` examples; each must parse into the command's
     /// parameters (checked by tests).

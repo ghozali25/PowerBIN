@@ -589,7 +589,7 @@ pub enum CanvasAction {
         page: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         page_display_name: Option<String>,
-        /// Parts of the bookmark DashCraft does not apply yet.
+        /// Parts of the bookmark PowerBIN does not apply yet.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         not_applied: Vec<String>,
     },
@@ -604,7 +604,7 @@ pub enum CanvasAction {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         not_applied: Vec<String>,
     },
-    /// An action DashCraft cannot carry out (Q&A, a drillthrough without a
+    /// An action PowerBIN cannot carry out (Q&A, a drillthrough without a
     /// selection, …).
     NotAvailable { message: String },
 }
@@ -3407,7 +3407,7 @@ fn button_action(
 ) -> Option<CanvasAction> {
     let unavailable = |what: &str| {
         Some(CanvasAction::NotAvailable {
-            message: format!("{what} is not available in DashCraft"),
+            message: format!("{what} is not available in PowerBIN"),
         })
     };
     match action {
