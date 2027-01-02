@@ -1,10 +1,10 @@
-# `dashcraft` CLI reference
+# `powerbin` CLI reference
 
-The `dashcraft` binary (crate `powerbin-cli`) works offline: no network access (except the opt-in `ai.*` commands, [AI.md](AI.md)), no telemetry, and embedded scripts, custom visuals and connectors are never run. Inputs are detected by content, so any of these work: a `.pbip` file or project folder, a `*.SemanticModel` or `*.Report` folder, a `.pbix` (or an unzipped PBIX folder), a `.pbit`, a `model.bim`, a TMDL folder, and the other formats in [FORMATS.md](../FORMATS.md).
+The `powerbin` binary (crate `powerbin-cli`) works offline: no network access (except the opt-in `ai.*` commands, [AI.md](AI.md)), no telemetry, and embedded scripts, custom visuals and connectors are never run. Inputs are detected by content, so any of these work: a `.pbip` file or project folder, a `*.SemanticModel` or `*.Report` folder, a `.pbix` (or an unzipped PBIX folder), a `.pbit`, a `model.bim`, a TMDL folder, and the other formats in [FORMATS.md](../FORMATS.md).
 
 ```sh
-cargo build --release -p powerbin-cli      # target/release/dashcraft
-dashcraft --help                          # and dashcraft <command> --help
+cargo build --release -p powerbin-cli      # target/release/powerbin
+powerbin --help                          # and powerbin <command> --help
 ```
 
 For task-oriented recipes (CI checks, golden comparisons, exports), see the [user guide](USER-GUIDE.md#cli-recipes).
@@ -13,24 +13,24 @@ For task-oriented recipes (CI checks, golden comparisons, exports), see the [use
 
 | Command | What it does |
 |---|---|
-| `dashcraft inspect <path> [--json] [--pretty] [--no-expressions]` | Model, reports and reader diagnostics, as a tree or as JSON with a stable schema |
-| `dashcraft detect <path> [--json] [--pretty]` | Format detection only (signals and the items found) |
-| `dashcraft open <path>` | Opens the file in the desktop app (`powerbin-app`) |
-| `dashcraft convert <path> --to pbip --out <dir> [--force]` | Writes a PBIP project (TMDL + PBIR) |
-| `dashcraft convert <path> --to pbit --out <file> [--report <name>] [--force]` | Writes a PBIT template (model schema and one report, no data) |
-| `dashcraft lint <path> [--json] [--pretty] [--deny errors\|warnings\|infos] [--disable <RULE>]… [--no-layout]` | Broken-reference linter: visual fields, `queryRef`s, filters, sorts, interactions, DAX/M references, relationships, query groups, layout ([rules](../crates/pbi-core/src/lint/RULES.md)) |
-| `dashcraft refresh <path> [--source auto\|m\|cache] [--blob-map <file>] [--tables <t1,t2>] [--json] [--pretty]` | Loads the data headlessly (a PBIP's local data cache, M partitions, embedded PBIX data, calculated columns and tables) and prints rows, time and status per table, with hints |
-| `dashcraft measures <path> [--source …] [--blob-map <file>] [--report <name>] [--json] [--pretty]` | Refreshes, then prints every measure's formatted value; `--report` applies that report's filters. Failed measures show ⚠ and their DAX |
-| `dashcraft export <path> --table <name> --format csv\|parquet --out <file> [--source …] [--blob-map <file>] [--formatted] [--bom] [--excel-safe] [--delimiter <c>] [--compression zstd\|snappy\|none] [--force]` | Refreshes, then writes one table's data |
-| `dashcraft export <path> --model --format json\|md --out <file\|-> [--no-expressions] [--no-hidden] [--title <text>] [--force]` | Writes the model documentation: a JSON model doc or a Markdown data dictionary (no refresh needed) |
-| `dashcraft render <path> (--png <file> \| --svg <file> \| --pdf <file> \| --out-dir <dir> [--format png\|svg\|pdf\|both\|all]) [--report <name>] [--page <page> \| --all-pages] [--scale <n>] [--slicer <slicer=values>]… [--now <rfc3339>] [--source …] [--blob-map <file>] [--force] [--json] [--pretty]` | Refreshes, then renders report pages headlessly to PNG (`resvg`), SVG, or vector PDF (bundled fonts), with per-visual status |
-| `dashcraft commands [<id>] [--json] [--schemas] [--markdown] [--agent-safe] [--pretty]` | Lists the command catalog of the registry (`pbi-ops`): ids, summaries, flags; one command's parameters, result and examples; JSON Schemas; or the Markdown of [COMMANDS.md](COMMANDS.md) |
-| `dashcraft run <id> [--params <json>] [-p <key=value>]… [--doc <path>] [--blob-map <file>] [--save] [--pretty]` | Runs one catalog command and prints its JSON result |
-| `dashcraft run --batch <file\|-> [--doc <path>] [--blob-map <file>] [--save] [--stop-on-error true\|false] [--pretty]` | Runs ordered steps on one workspace, with `${name.field}` references to earlier results |
-| `dashcraft serve [--stdio] [--read-root <dir>]… [--write-root <dir>]… [--blob-map <file>] [--max-concurrent <n>] [--agent]` | Serves the catalog as JSON-lines RPC (JSON-RPC 2.0) on stdin/stdout with a persistent workspace |
-| `dashcraft mcp [--read-root <dir>]… [--write-root <dir>]… [--blob-map <file>] [--allow <category\|id>]… [--deny <category\|id>]… [--tool-names underscore\|dotted] [--max-concurrent <n>]` | Model Context Protocol server on stdin/stdout: the agent-safe commands as MCP tools, confined to read/write roots ([MCP.md](MCP.md)) |
-| `dashcraft lsp [--stdio] [--model <path>]` | Language Server Protocol server on stdin/stdout for `.dax`, `.m` and `.tmdl` files in external editors: diagnostics with quick fixes, completion, hover, signature help, navigation, semantic tokens and formatting, over the same language commands as the app ([below](#lsp)) |
-| `dashcraft ai login --provider <id> [--stdin]` / `dashcraft ai logout --provider <id>` | Stores (prompted without echo, or the first line of stdin) or deletes an AI provider's API key in the OS keychain; the `ai.*` commands themselves run through `run`/`serve`/`mcp` ([AI.md](AI.md)) |
+| `powerbin inspect <path> [--json] [--pretty] [--no-expressions]` | Model, reports and reader diagnostics, as a tree or as JSON with a stable schema |
+| `powerbin detect <path> [--json] [--pretty]` | Format detection only (signals and the items found) |
+| `powerbin open <path>` | Opens the file in the desktop app (`powerbin-app`) |
+| `powerbin convert <path> --to pbip --out <dir> [--force]` | Writes a PBIP project (TMDL + PBIR) |
+| `powerbin convert <path> --to pbit --out <file> [--report <name>] [--force]` | Writes a PBIT template (model schema and one report, no data) |
+| `powerbin lint <path> [--json] [--pretty] [--deny errors\|warnings\|infos] [--disable <RULE>]… [--no-layout]` | Broken-reference linter: visual fields, `queryRef`s, filters, sorts, interactions, DAX/M references, relationships, query groups, layout ([rules](../crates/pbi-core/src/lint/RULES.md)) |
+| `powerbin refresh <path> [--source auto\|m\|cache] [--blob-map <file>] [--tables <t1,t2>] [--json] [--pretty]` | Loads the data headlessly (a PBIP's local data cache, M partitions, embedded PBIX data, calculated columns and tables) and prints rows, time and status per table, with hints |
+| `powerbin measures <path> [--source …] [--blob-map <file>] [--report <name>] [--json] [--pretty]` | Refreshes, then prints every measure's formatted value; `--report` applies that report's filters. Failed measures show ⚠ and their DAX |
+| `powerbin export <path> --table <name> --format csv\|parquet --out <file> [--source …] [--blob-map <file>] [--formatted] [--bom] [--excel-safe] [--delimiter <c>] [--compression zstd\|snappy\|none] [--force]` | Refreshes, then writes one table's data |
+| `powerbin export <path> --model --format json\|md --out <file\|-> [--no-expressions] [--no-hidden] [--title <text>] [--force]` | Writes the model documentation: a JSON model doc or a Markdown data dictionary (no refresh needed) |
+| `powerbin render <path> (--png <file> \| --svg <file> \| --pdf <file> \| --out-dir <dir> [--format png\|svg\|pdf\|both\|all]) [--report <name>] [--page <page> \| --all-pages] [--scale <n>] [--slicer <slicer=values>]… [--now <rfc3339>] [--source …] [--blob-map <file>] [--force] [--json] [--pretty]` | Refreshes, then renders report pages headlessly to PNG (`resvg`), SVG, or vector PDF (bundled fonts), with per-visual status |
+| `powerbin commands [<id>] [--json] [--schemas] [--markdown] [--agent-safe] [--pretty]` | Lists the command catalog of the registry (`pbi-ops`): ids, summaries, flags; one command's parameters, result and examples; JSON Schemas; or the Markdown of [COMMANDS.md](COMMANDS.md) |
+| `powerbin run <id> [--params <json>] [-p <key=value>]… [--doc <path>] [--blob-map <file>] [--save] [--pretty]` | Runs one catalog command and prints its JSON result |
+| `powerbin run --batch <file\|-> [--doc <path>] [--blob-map <file>] [--save] [--stop-on-error true\|false] [--pretty]` | Runs ordered steps on one workspace, with `${name.field}` references to earlier results |
+| `powerbin serve [--stdio] [--read-root <dir>]… [--write-root <dir>]… [--blob-map <file>] [--max-concurrent <n>] [--agent]` | Serves the catalog as JSON-lines RPC (JSON-RPC 2.0) on stdin/stdout with a persistent workspace |
+| `powerbin mcp [--read-root <dir>]… [--write-root <dir>]… [--blob-map <file>] [--allow <category\|id>]… [--deny <category\|id>]… [--tool-names underscore\|dotted] [--max-concurrent <n>]` | Model Context Protocol server on stdin/stdout: the agent-safe commands as MCP tools, confined to read/write roots ([MCP.md](MCP.md)) |
+| `powerbin lsp [--stdio] [--model <path>]` | Language Server Protocol server on stdin/stdout for `.dax`, `.m` and `.tmdl` files in external editors: diagnostics with quick fixes, completion, hover, signature help, navigation, semantic tokens and formatting, over the same language commands as the app ([below](#lsp)) |
+| `powerbin ai login --provider <id> [--stdin]` / `powerbin ai logout --provider <id>` | Stores (prompted without echo, or the first line of stdin) or deletes an AI provider's API key in the OS keychain; the `ai.*` commands themselves run through `run`/`serve`/`mcp` ([AI.md](AI.md)) |
 
 Flags shared by every command that reads a model (`inspect`, `convert`, `lint`, `refresh`, `measures`, `export`, `render`):
 
@@ -47,7 +47,7 @@ Global flags:
 | Code | Meaning |
 |---|---|
 | 0 | Success. Warning and Info diagnostics don't change the exit code (`lint --deny` can make them fail). |
-| 1 | Fatal error: missing, unreadable, refused or unsupported input, usage error, output already exists, app not found. The error is printed on stderr as `dashcraft: error: …`. |
+| 1 | Fatal error: missing, unreadable, refused or unsupported input, usage error, output already exists, app not found. The error is printed on stderr as `powerbin: error: …`. |
 | 2 | The input was read, but it has Error diagnostics (or, for `lint`, findings at or above the `--deny` severity). The output is still complete; with `--json` the errors are in `diagnostics`. For `refresh`, `measures`, `export --table` and `render`: a table or calculated column failed to refresh, a measure failed, or (`render`) a visual's query failed. The output is still written. If the exported table itself failed, `export` exits with 1 and writes nothing. |
 
 ## Flag details
@@ -57,7 +57,7 @@ Global flags:
 - `--pretty` implies `--json`.
 - `inspect --no-expressions` leaves out all DAX, M and query text: measures, calculated columns and tables, partitions, parameter values and role filters. Use it when sharing output.
 - `inspect` reports reader diagnostics only. Run `lint` for broken references.
-- `detect`, `inspect` and `lint` run the registry commands `doc.detect`, `doc.open` + `doc.inspect` and `doc.lint` (the same ones as `dashcraft run`, the app and MCP), so their JSON is the command's result (`lint` leaves out `ok`). Their path must be valid Unicode, as every command parameter is JSON; otherwise they fail with `cannot open <path>: the path is not valid Unicode`.
+- `detect`, `inspect` and `lint` run the registry commands `doc.detect`, `doc.open` + `doc.inspect` and `doc.lint` (the same ones as `powerbin run`, the app and MCP), so their JSON is the command's result (`lint` leaves out `ok`). Their path must be valid Unicode, as every command parameter is JSON; otherwise they fail with `cannot open <path>: the path is not valid Unicode`.
 
 ### `convert`
 
@@ -126,34 +126,34 @@ These three expose the **command registry** (`pbi-ops`, [ADR-0007](adr/0007-comm
 - `--doc PATH` opens the file first (`doc.open`, with `--blob-map`) and passes its `docId` to the command if it takes one and none was given; in a batch it is injected into every step that takes a `docId`, and `${doc.docId}` (or any field of the `doc.open` result) is available. `--blob-map` is also the default blob map of `doc.open`.
 - Data commands load the document's data on first use (as `refresh --source auto` would); `data.refresh` reloads it, `doc.open` with `"autoRefresh": false` turns the automatic load off.
 - **Manual data and M step preview.** `data.loadCsv` and `data.loadXlsx` replace a table's data from a CSV, or from a worksheet or Excel table of an `.xlsx` (`options.item`, by default the first visible one; `options.useHeaders`, default `true`), and recompute what depends on it; the loaded data counts against the session's memory cap. `data.inspectXlsx` lists a workbook's worksheets and Excel tables (`items[] { name, item, kind: sheet|table, hidden, columnNames, rowCountHint? }`) without a document. Encrypted and legacy `.xls` workbooks are refused. `m.preview` lists the `let` steps of an M query (`steps[] { index, name, formula }`) and evaluates one (`stepIndex`, by default the last) to a bounded preview (`maxRows` 1 to 1000, default 100): `resultKind` is `table` (`columns`, `rows`, `totalRows`, `truncated`, `cellErrors[] { row, column, reason, message }`), `scalar`, `record`, `list`, `function`, `binary` or `other`; with a `docId` the query sees the model's shared queries, parameters and blob map. It changes nothing.
-- `run` prints the result on stdout as compact JSON (`--pretty` to indent). Errors are printed on stderr as `dashcraft: error: [<code>] <message>` (and `dashcraft: details: <json>`).
+- `run` prints the result on stdout as compact JSON (`--pretty` to indent). Errors are printed on stderr as `powerbin: error: [<code>] <message>` (and `powerbin: details: <json>`).
 - Exit codes: 0 success; 1 for errors with codes `invalidParams`, `unknownCommand`, `notFound`, `noDocument`, `unsupported`, `pathDenied`, `io`, `cancelled`, `busy`, `internal`, `conflict`; 2 for `query` errors (DAX, SQL, M, CSV or XLSX evaluation) and for results with `"ok": false` (failed tables, ⚠ measures, failed visuals, lint findings at the `deny` level).
 - `run --batch FILE` (`-` reads stdin) takes `[{ "id", "params"?, "as"? }]` or `{ "steps": [...], "stopOnError"?: bool }`. A string that is exactly `"${name.path}"` becomes the referenced value of the step named `name` (any JSON type); inside a longer string the value's text is spliced in; `$${` is a literal `${`. The batch stops at the first error unless `--stop-on-error false` (or `"stopOnError": false`); it is not atomic. It prints the JSON array `[{ index, id, as?, ok, result?, error? { code, message, data? } }]` and exits with the code of the first error, else 2 if a result has `"ok": false`.
-- `--save` (needs `--doc`) runs `doc.save` on the `--doc` document after the command, or after a batch in which no step failed, and notes on stderr `dashcraft: saved <project folder>: wrote <files>; deleted <files>` (or `no changes to write`). A failed command or step saves nothing; a result with `"ok": false` is still saved. When the save fails (for example `conflict`, or `unsupported` for a PBIX: use `doc.saveAs` in a batch) its error is printed and sets the exit code.
+- `--save` (needs `--doc`) runs `doc.save` on the `--doc` document after the command, or after a batch in which no step failed, and notes on stderr `powerbin: saved <project folder>: wrote <files>; deleted <files>` (or `no changes to write`). A failed command or step saves nothing; a result with `"ok": false` is still saved. When the save fails (for example `conflict`, or `unsupported` for a PBIX: use `doc.saveAs` in a batch) its error is printed and sets the exit code.
 - `serve` reads one JSON-RPC 2.0 request per line on stdin and writes one response or notification per line on stdout (logs go to stderr) until end of input, then waits for running requests. Methods are command ids; `progress` notifications report long-running requests; `$/cancel {"id": …}` cancels one. Every committed edit (and a save that clears the dirty flag, and a reload, marked `"reloaded": true`: refetch everything, object ids are new) sends a `doc/changed` notification with the document id, command, revision, dirty flag and the added, changed, renamed or removed object ids before its response, and files another program changes under an open PBIP project (scanned every 1.5 seconds) send a `doc/externalChanged` notification with the document id and the changed paths, again with none after a save or reload ([COMMANDS.md](COMMANDS.md#json-lines-rpc-dashcraft-serve)). Requests run concurrently (`--max-concurrent`); mutating commands run in arrival order per document. Errors carry the JSON-RPC code and `data.code` (the string code).
 - `serve --read-root DIR` / `--write-root DIR` (repeatable) confine every path the commands read or write to those folders: paths are resolved (relative ones against the first root), symlink and `..` escapes and writes through symlinks are refused (`pathDenied`), and blob maps may only map files inside the read roots. Without roots, paths are unrestricted (as for the other subcommands). `--agent` serves only the agent-safe commands, as an MCP host would.
 - **Editing (M6 preview).** The `edit` commands (`model.measure.create` / `update` / `delete`, `model.relationship.create` / `update` / `delete`, `model.column.create` / `update` / `delete`, `model.table.create` / `update` / `delete`, `model.hierarchy.create` / `update` / `delete`, `model.setMeasureExpression`, `model.object.rename`, `model.object.setDescription`, `report.visual.move` / `resize`, `doc.applyEdits` for an atomic group) change the open document: each is one undoable step (`doc.undo`, `doc.redo`) that raises the document `revision` and marks it dirty (`doc.history`); query results carry the `documentRevision` they were computed on. Renames rewrite DAX, report fields and report-level measures (listed as `report-level measure 'T'[Name] of report 'R'`) and keep the loaded data; a rename onto the name of a report-level measure is refused; `model.object.rename` with `expression` renames an M query, parameter or function and rewrites the M that refers to it (listed as `mRewrites`), and refuses a name the M cannot follow (one of the referring query's steps, parameters or fields, or a library function); deletes proceed even when something refers to the measure, relationship, column or table (as in Power BI Desktop) and list it, and a deleted table takes its relationships and role filters with it (`model.column.delete` deletes calculated columns only: data columns come from the query); `dryRun` previews renames and deletes, and `model.dependencies` lists what refers to a table, column, measure, hierarchy or relationship (ids from `model.measures`, `model.relationships`). A new relationship without a name gets a GUID name, filters follow a created, updated or deleted relationship at once, and a second active relationship between two tables is refused (deactivate the other one in the same `doc.applyEdits`). A new measure or column gets a random `lineageTag` (as in Power BI Desktop) when the model already uses lineage tags; undo, redo and saves keep it. `model.column.create` computes a calculated column at once over the loaded data and infers its data type from the values; give `dataType` when the table has no rows loaded or every value is blank. Edits recompute the calculated tables and columns they reach over the loaded data, without a refresh, and list them as `recalculated`; one that can no longer be calculated loses its values until an edit or a refresh computes it again. `model.column.update` changes a calculated column's expression (its type is inferred again unless `dataType` is given) or any column's format string, display folder, description and visibility. `model.table.create` takes a DAX table expression: its result's columns become the table's, with names and data types from the result over the loaded data (from the source columns when nothing is loaded; a refresh then computes the table). `model.table.update` changes a calculated table's expression (columns the result still has keep their ids and properties, new ones are added, the others removed) or any table's description and visibility. `model.hierarchy.create` takes levels as `{ column, name? }` in order (a level is named after its column unless `name` is given); deleting a hierarchy lists the report fields on its levels. `model.hierarchy.update` changes a hierarchy's name, description, display folder, visibility and levels in one step: `levels` lists the new levels in order, `{ levelId, name? }` keeping (and optionally renaming) a level and `{ column, name? }` adding one from a column of the same table; levels left out are removed, and an empty list is refused (delete the hierarchy instead).
-- **Saving edits.** `doc.save` writes the edits into the PBIP project the document was opened from and clears the dirty flag (the undo history stays). It writes only files whose content changed, each through a temporary file and a rename, and keeps the bytes of everything it does not change (unknown properties, formatting, untouched numbers). A table rename moves its `.tmdl` file and rewrites the report fields that use it. If a project file changed on disk since the open or the last save, the save fails with `conflict` and lists the files; `"overwrite": true` writes anyway (files DashCraft does not write are kept). The project folder must be inside a write root (`pathDenied` otherwise). Other sources (PBIX, PBIT, `model.bim`, a semantic model folder) have no in-place save (`unsupported`): use `doc.saveAs`. `doc.close` of an edited document needs `"discardChanges": true`.
+- **Saving edits.** `doc.save` writes the edits into the PBIP project the document was opened from and clears the dirty flag (the undo history stays). It writes only files whose content changed, each through a temporary file and a rename, and keeps the bytes of everything it does not change (unknown properties, formatting, untouched numbers). A table rename moves its `.tmdl` file and rewrites the report fields that use it. If a project file changed on disk since the open or the last save, the save fails with `conflict` and lists the files; `"overwrite": true` writes anyway (files PowerBIN does not write are kept). The project folder must be inside a write root (`pathDenied` otherwise). Other sources (PBIX, PBIT, `model.bim`, a semantic model folder) have no in-place save (`unsupported`): use `doc.saveAs`. `doc.close` of an edited document needs `"discardChanges": true`.
 - **Semantic diff.** `doc.diff` compares the document's current revision (`after`) with its files on disk (`before`; `against` is `disk`), with another open document (`againstDocId`, `against` is `document`) or with another file or folder (`againstPath`, `against` is `path`; not both). `objects` lists each object added, removed or changed, sorted by `path` (`Sales`, `Sales[Total]`, `Sales[ProductKey] -> Product[ProductKey]`, `Report/Page`, `Report/Page/visual`, `Report/Sales[Measure]`), with `kind`, `change`, the changed `properties` (`before`/`after` values; added and removed objects list all of theirs) the `before`/`after` origins (file and line) and a `snippet`: the object's text on each side (`language` `tmdl` for model objects, written the same way on both sides so only content differs; `json` for report objects: the PBIR file (`report.json`, `page.json`, `visual.json`) as a save writes it, unsaved edits included, or the JSON of the object's properties for legacy layouts; a changed table, report or page without the children listed on their own; each side cut after 200 lines). Objects match by name, case-insensitively; whitespace, key order, object ids and other formatting do not count. `identical`, `added`, `removed` and `changed` summarise it.
-- **Recovery.** Off unless the host turns it on (`Workspace::set_recovery`; the default folder, `RecoveryStore::default_location`, is `$DASHCRAFT_DATA_DIR/recovery`, else `%LOCALAPPDATA%\dashcraft\recovery`, `~/Library/Application Support/dashcraft/recovery` or `$XDG_DATA_HOME/dashcraft/recovery`). Each command that changes an open document's revision (edits, `doc.undo`, `doc.redo`) is appended to that document's journal, a JSON-lines file (`dashcraft.recovery`, version 1: a header with the `doc.open` parameters, then one line per command); `doc.save`, `doc.saveAs`, `doc.reload` and `doc.close` delete it. A journal always starts from the saved document: edits made while recovery was off, or an undo that reaches an edit from before the journal, stop journaling (and delete the journal) until the next save or reload, and turning recovery off deletes the journals of open documents. `doc.recovery.list` returns `enabled`, `location` and the `journals` no open document holds (`recoveryId`, `path`, `sourceExists`, `created`, `updated`, `edits`, `lastEdit`, `problem` for unreadable or newer journals). `doc.recovery.restore` reopens the document with the journal's `doc.open` parameters and replays the commands: `replayed` of `edits`, `failed` (`index`, `command`, `code`, `message`) when one no longer applies (the document keeps the steps before it and the journal is kept), and the unsaved `revision`. After a full replay later edits extend the same journal. `doc.recovery.discard` deletes a journal (`discarded` is `false` when there was none). All three refuse a journal an open document holds and are not available to agents.
+- **Recovery.** Off unless the host turns it on (`Workspace::set_recovery`; the default folder, `RecoveryStore::default_location`, is `$POWERBIN_DATA_DIR/recovery`, else `%LOCALAPPDATA%\powerbin\recovery`, `~/Library/Application Support/powerbin/recovery` or `$XDG_DATA_HOME/powerbin/recovery`). Each command that changes an open document's revision (edits, `doc.undo`, `doc.redo`) is appended to that document's journal, a JSON-lines file (`powerbin.recovery`, version 1: a header with the `doc.open` parameters, then one line per command); `doc.save`, `doc.saveAs`, `doc.reload` and `doc.close` delete it. A journal always starts from the saved document: edits made while recovery was off, or an undo that reaches an edit from before the journal, stop journaling (and delete the journal) until the next save or reload, and turning recovery off deletes the journals of open documents. `doc.recovery.list` returns `enabled`, `location` and the `journals` no open document holds (`recoveryId`, `path`, `sourceExists`, `created`, `updated`, `edits`, `lastEdit`, `problem` for unreadable or newer journals). `doc.recovery.restore` reopens the document with the journal's `doc.open` parameters and replays the commands: `replayed` of `edits`, `failed` (`index`, `command`, `code`, `message`) when one no longer applies (the document keeps the steps before it and the journal is kept), and the unsaved `revision`. After a full replay later edits extend the same journal. `doc.recovery.discard` deletes a journal (`discarded` is `false` when there was none). All three refuse a journal an open document holds and are not available to agents.
 - **External changes and reload.** `doc.status` reports a document's revision, dirty flag, undo and redo, whether `doc.save` can save in place (`canSave`), and `externalChanges`: the project files added, changed or removed on disk by another program (Git, an editor, Power BI Desktop) since the open or the last save, the files `doc.save` refuses as a `conflict`. `doc.externalChanges` returns just that list (`tracked` is `false` for documents other than PBIP projects). `doc.reload` rereads the document from its path under the same `docId`: the undo history, loaded data (loaded again on first use with `autoRefresh`, else `data.refresh`), derived columns, "View as" and canvas state are dropped, and the revision advances to a clean state. It refuses an edited document unless `"discardChanges": true`, changes nothing when the files cannot be read, and is not available to agents (`--agent`, MCP).
 - **Save As.** `doc.saveAs` (`docId`, `outDir`, `overwrite`) writes the document, edits included, as a new PBIP project from any source and moves the document there: `doc.list` shows the new `.pbip`, later `doc.save` calls write into it, the document is clean and the undo history stays. The folder must be inside a write root and empty unless `"overwrite": true` (files with the same paths are replaced, others kept). The output lists the files written, `pbipFile`, `previousFormat` and `warnings`: a PBIX's imported data and a PBIP's `.pbi/cache.abf` are not carried over (data already loaded stays in memory; a later refresh evaluates the M queries). `convert.pbip` and `convert.pbit` write a copy, edits included, and leave the document where it is. Report-level measures (PBIR `reportExtensions.json`) follow renames: their table, DAX and `references` are rewritten and saved with the report. Limits: a rename or move that touches a report in the legacy layout (`report.json`) refuses the save (`unsupported`), and the report-level measures of legacy layouts are not read.
 
 ```sh
-$ dashcraft run doc.detect -p path=model.pbip --pretty
-$ dashcraft run measures.values --doc model.pbip --blob-map blob-map.json -p report=Overview \
+$ powerbin run doc.detect -p path=model.pbip --pretty
+$ powerbin run measures.values --doc model.pbip --blob-map blob-map.json -p report=Overview \
     | jq -r '.measures[] | "\(.name)\t\(.display)"'
-$ dashcraft run dax.query --doc model.pbip --blob-map blob-map.json \
+$ powerbin run dax.query --doc model.pbip --blob-map blob-map.json \
     --params '{"query": "EVALUATE ROW(\"n\", [Total Sales])"}'
-$ dashcraft run render.page --doc model.pbip -p report=Overview -p format=png -p outputPath=target/tmp/overview.png -p overwrite=true
-$ dashcraft run data.inspectXlsx -p path=sales.xlsx --pretty
-$ dashcraft run data.loadXlsx --doc model.pbip -p table=Orders -p path=sales.xlsx -p options.item=Orders
-$ dashcraft run m.preview -p stepIndex=0 \
+$ powerbin run render.page --doc model.pbip -p report=Overview -p format=png -p outputPath=target/tmp/overview.png -p overwrite=true
+$ powerbin run data.inspectXlsx -p path=sales.xlsx --pretty
+$ powerbin run data.loadXlsx --doc model.pbip -p table=Orders -p path=sales.xlsx -p options.item=Orders
+$ powerbin run m.preview -p stepIndex=0 \
     --params '{"text": "let Source = #table({\"A\"}, {{1}, {2}}), Doubled = Table.AddColumn(Source, \"B\", each [A] * 2) in Doubled"}'
 $ cat steps.json
 [{"id": "doc.open", "params": {"path": "model.pbip"}, "as": "d"},
  {"id": "report.pages", "params": {"docId": "${d.docId}", "report": "Overview"}}]
-$ dashcraft run --batch steps.json --pretty
+$ powerbin run --batch steps.json --pretty
 $ cat edits.json   # M6 preview: in memory only, nothing is written to disk
 [{"id": "model.measure.create", "params": {"table": "Orders", "name": "Avg Line",
    "expression": "DIVIDE([Total Sales], [Order Count])", "formatString": "#,0.00"}},
@@ -162,13 +162,13 @@ $ cat edits.json   # M6 preview: in memory only, nothing is written to disk
    "newName": "Line Total", "dryRun": true}},
  {"id": "doc.undo"},
  {"id": "doc.history"}]
-$ dashcraft run --batch edits.json --doc AcmeOutfitters.pbip --blob-map blob-map.json --pretty
+$ powerbin run --batch edits.json --doc AcmeOutfitters.pbip --blob-map blob-map.json --pretty
 # create: revision 1, dirty; the query runs on documentRevision 1; the dry run lists the
 # 4 DAX rewrites; undo: revision 2, not dirty; history: canRedo true
-$ dashcraft run model.object.setDescription --doc AcmeOutfitters.pbip -p table=Orders \
+$ powerbin run model.object.setDescription --doc AcmeOutfitters.pbip -p table=Orders \
     -p "measure=Total Sales" -p "text=Sum of the order lines." --save
-dashcraft: saved …/AcmeOutfitters: wrote AcmeOutfitters.SemanticModel/definition/tables/Orders.tmdl
-$ printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"doc.open","params":{"path":"model.pbip"}}' | dashcraft serve
+powerbin: saved …/AcmeOutfitters: wrote AcmeOutfitters.SemanticModel/definition/tables/Orders.tmdl
+$ printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"doc.open","params":{"path":"model.pbip"}}' | powerbin serve
 {"jsonrpc":"2.0","id":1,"result":{"docId":"d1",…}}
 ```
 
@@ -183,8 +183,8 @@ A [Model Context Protocol](https://modelcontextprotocol.io/specification) server
 - Protocol revisions `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05` (`initialize`) and the stateless `2026-07-28` (`server/discover`, per-request `_meta`); `ping`, `tools/list` with cursors, `notifications/cancelled`, `notifications/progress` for calls with a `progressToken`, `logging/setLevel`. stdout carries only MCP messages; logs go to stderr. End of input cancels running calls and exits 0.
 
 ```sh
-$ dashcraft mcp --read-root ~/PowerBI --blob-map ~/PowerBI/blob-map.json
-$ dashcraft mcp --read-root . --write-root ./out --allow inspect --allow dax --allow workspace
+$ powerbin mcp --read-root ~/PowerBI --blob-map ~/PowerBI/blob-map.json
+$ powerbin mcp --read-root . --write-root ./out --allow inspect --allow dax --allow workspace
 ```
 
 ### `lsp`
@@ -199,7 +199,7 @@ A [Language Server Protocol](https://microsoft.github.io/language-server-protoco
 - **Protocol.** UTF-16 positions; incremental document sync; diagnostics are pushed (`textDocument/publishDiagnostics`) once the queue of incoming messages is empty; `$/cancelRequest` (answered with `-32800`); requests before `initialize` get `-32002`, after `shutdown` `-32600`, unknown methods `-32601`. Nothing is run, written or sent over the network: formatting and quick fixes are edits the editor applies.
 - **Exit.** `exit` after `shutdown` exits 0; `exit` without `shutdown`, or the end of input, exits 1.
 
-Editor setup (`dashcraft` on `PATH`):
+Editor setup (`powerbin` on `PATH`):
 
 ```lua
 -- Neovim (0.10+)
@@ -208,8 +208,8 @@ vim.api.nvim_create_autocmd('FileType', {
   pattern = { 'dax', 'm', 'tmdl' },
   callback = function()
     vim.lsp.start({
-      name = 'dashcraft',
-      cmd = { 'dashcraft', 'lsp', '--model', 'AcmeOutfitters.pbip' },
+      name = 'powerbin',
+      cmd = { 'powerbin', 'lsp', '--model', 'AcmeOutfitters.pbip' },
       root_dir = vim.fs.root(0, { '.git' }),
     })
   end,
@@ -218,8 +218,8 @@ vim.api.nvim_create_autocmd('FileType', {
 
 ```toml
 # Helix: languages.toml
-[language-server.dashcraft]
-command = "dashcraft"
+[language-server.powerbin]
+command = "powerbin"
 args = ["lsp"]
 config = { model = "AcmeOutfitters.pbip" }   # sent as initializationOptions
 
@@ -227,38 +227,38 @@ config = { model = "AcmeOutfitters.pbip" }   # sent as initializationOptions
 name = "dax"
 scope = "source.dax"
 file-types = ["dax"]
-language-servers = ["dashcraft"]
+language-servers = ["powerbin"]
 
 [[language]]
 name = "tmdl"
 scope = "source.tmdl"
 file-types = ["tmdl"]
 indent = { tab-width = 4, unit = "\t" }
-language-servers = ["dashcraft"]
+language-servers = ["powerbin"]
 ```
 
-VS Code needs an extension to start a language server: a generic LSP client extension pointed at `dashcraft lsp`, for the language ids your DAX, Power Query and TMDL extensions use. DashCraft does not ship a VS Code extension.
+VS Code needs an extension to start a language server: a generic LSP client extension pointed at `powerbin lsp`, for the language ids your DAX, Power Query and TMDL extensions use. PowerBIN does not ship a VS Code extension.
 
 ### `ai`
 
 The opt-in AI layer ([AI.md](AI.md), [ADR-0008](adr/0008-ai-layer.md)) is off by default. Its `ai.*` commands (`ai.status`, `ai.preview`, `ai.explainMeasure`, `ai.generateMeasure`, consent and settings commands) are part of the catalog of `run`, `serve` and `commands`; `mcp` offers only the agent-safe ones (never consent, settings or keys). `commands --markdown` prints the core catalog only (docs/COMMANDS.md); the AI commands are documented in AI.md.
 
-- `dashcraft ai login --provider <id>` prompts for the key without echo; `--stdin` reads the first line of stdin instead (scripts). The key is never accepted as an argument.
-- `dashcraft ai logout --provider <id>` deletes the stored key (`DASHCRAFT_AI_API_KEY` is not affected).
+- `powerbin ai login --provider <id>` prompts for the key without echo; `--stdin` reads the first line of stdin instead (scripts). The key is never accepted as an argument.
+- `powerbin ai logout --provider <id>` deletes the stored key (`POWERBIN_AI_API_KEY` is not affected).
 
 ```sh
-$ dashcraft run ai.status
-$ dashcraft run ai.preview --doc model.pbip -p capability=dax.explain -p "measure=Total Sales"
-$ dashcraft ai login --provider openai
+$ powerbin run ai.status
+$ powerbin run ai.preview --doc model.pbip -p capability=dax.explain -p "measure=Total Sales"
+$ powerbin ai login --provider openai
 ```
 
 ### `open`
 
 The app is looked up in this order:
 
-1. `$DASHCRAFT_APP`;
-2. next to the `dashcraft` executable;
-3. on macOS, in a `DashCraft.app` bundle next to it, in `/Applications` or in `~/Applications`;
+1. `$POWERBIN_APP`;
+2. next to the `powerbin` executable;
+3. on macOS, in a `PowerBIN.app` bundle next to it, in `/Applications` or in `~/Applications`;
 4. on `PATH`.
 
 The path is passed to the app as a single argument, never through a shell.
@@ -271,7 +271,7 @@ generic `model.pbip`. Output is abbreviated (`…`); the example's expected valu
 [EXPECTED.md](../reference/examples/acme-outfitters/EXPECTED.md).
 
 ```text
-$ dashcraft inspect reference/examples/acme-outfitters/AcmeOutfitters.pbip
+$ powerbin inspect reference/examples/acme-outfitters/AcmeOutfitters.pbip
 reference/examples/acme-outfitters/AcmeOutfitters.pbip
   Format: PBIP project (pbip), confidence certain
   Signals:
@@ -313,21 +313,21 @@ Totals: tables 11, columns 81, measures 33, relationships 8, reports 3, pages 8,
 ```
 
 ```sh
-$ dashcraft inspect --json reference/examples/acme-outfitters/AcmeOutfitters.pbip | jq -c .counts
+$ powerbin inspect --json reference/examples/acme-outfitters/AcmeOutfitters.pbip | jq -c .counts
 {"tables":11,"columns":81,"calculatedColumns":11,"calculatedTables":2,"measures":33,"relationships":8,"expressions":3,"parameters":1,"reports":3,"pages":8,"visuals":81,"filters":12,"errors":0,"warnings":0,"infos":2}
 
-$ dashcraft inspect --json --no-expressions model.pbix > model-outline.json   # safe to share: no DAX/M
-$ dashcraft convert reference/examples/acme-outfitters/AcmeOutfitters.pbip --to pbit \
+$ powerbin inspect --json --no-expressions model.pbix > model-outline.json   # safe to share: no DAX/M
+$ powerbin convert reference/examples/acme-outfitters/AcmeOutfitters.pbip --to pbit \
     --out out/AcmeOutfitters.pbit --report "Acme Outfitters - Stores"
-$ dashcraft convert report.pbix --to pbip --out ./report-project
-$ dashcraft open reference/examples/acme-outfitters/AcmeOutfitters.pbip
+$ powerbin convert report.pbix --to pbip --out ./report-project
+$ powerbin open reference/examples/acme-outfitters/AcmeOutfitters.pbip
 ```
 
 ```text
-$ dashcraft lint reference/examples/acme-outfitters/AcmeOutfitters.pbip
+$ powerbin lint reference/examples/acme-outfitters/AcmeOutfitters.pbip
 reference/examples/acme-outfitters/AcmeOutfitters.pbip: no problems found
 
-$ dashcraft lint model.pbip
+$ powerbin lint model.pbip
 Sales.Report/definition/pages/<page>/visuals/<visual>/visual.json
   warning LINT003 #/visual/query/queryState/Data/projections/0/queryRef cardVisual `<visual>` (Data): queryRef `Orders.Total Sale` does not match the field `Orders.Total Sales` (stale queryRef)
       hint: set queryRef to `Orders.Total Sales`
@@ -335,7 +335,7 @@ Sales.Report/definition/pages/<page>/visuals/<visual>/visual.json
 ```
 
 ```text
-$ dashcraft refresh reference/examples/acme-outfitters/AcmeOutfitters.pbip \
+$ powerbin refresh reference/examples/acme-outfitters/AcmeOutfitters.pbip \
     --blob-map reference/examples/acme-outfitters/blob-map.json
 TABLE                    SOURCE            ROWS       TIME  STATUS
 Orders                   m                 3900      82 ms  ok
@@ -352,13 +352,13 @@ Last Refreshed           m                    1       0 ms  ok
 
 11 tables in 474 ms: 11 ok, 0 failed, 0 skipped
 
-$ dashcraft refresh reference/examples/acme-outfitters/AcmeOutfitters.pbip      # no blob map: exit 2
+$ powerbin refresh reference/examples/acme-outfitters/AcmeOutfitters.pbip      # no blob map: exit 2
 TABLE                    SOURCE            ROWS       TIME  STATUS
 Orders                   m                    0       1 ms  ERROR: blob storage: offline: no blob mapping configured for …
     hint: offline: pass --blob-map FILE (blob URLs → local files), or load a CSV in the app
 …
 
-$ dashcraft measures reference/examples/acme-outfitters/AcmeOutfitters.pbip \
+$ powerbin measures reference/examples/acme-outfitters/AcmeOutfitters.pbip \
     --blob-map reference/examples/acme-outfitters/blob-map.json --report Overview
 Report: Acme Outfitters - Overview
 Filter: Orders[Status] NOT IN ("Cancelled")
@@ -371,23 +371,23 @@ Orders
 ```
 
 ```sh
-$ dashcraft export reference/examples/acme-outfitters/AcmeOutfitters.pbip --table Orders --out orders.csv \
+$ powerbin export reference/examples/acme-outfitters/AcmeOutfitters.pbip --table Orders --out orders.csv \
     --blob-map reference/examples/acme-outfitters/blob-map.json
-dashcraft: wrote 3900 rows × 15 columns of 'Orders' to orders.csv
-$ dashcraft export model.pbip --table Orders --out orders-excel.csv --formatted --bom --excel-safe --blob-map blob-map.json
-$ dashcraft export model.pbip --table Returns --format parquet --out returns.parquet --blob-map blob-map.json
-$ dashcraft export model.pbip --model --format md --out - > DATA-DICTIONARY.md
-$ dashcraft refresh saved-in-desktop.pbip                  # has .pbi/cache.abf: loads it, no blob map needed
-$ dashcraft refresh saved-in-desktop.pbip --source m --blob-map blob-map.json   # run the queries instead
+powerbin: wrote 3900 rows × 15 columns of 'Orders' to orders.csv
+$ powerbin export model.pbip --table Orders --out orders-excel.csv --formatted --bom --excel-safe --blob-map blob-map.json
+$ powerbin export model.pbip --table Returns --format parquet --out returns.parquet --blob-map blob-map.json
+$ powerbin export model.pbip --model --format md --out - > DATA-DICTIONARY.md
+$ powerbin refresh saved-in-desktop.pbip                  # has .pbi/cache.abf: loads it, no blob map needed
+$ powerbin refresh saved-in-desktop.pbip --source m --blob-map blob-map.json   # run the queries instead
 ```
 
 ```text
-$ dashcraft render reference/examples/acme-outfitters/AcmeOutfitters.pbip \
+$ powerbin render reference/examples/acme-outfitters/AcmeOutfitters.pbip \
     --blob-map reference/examples/acme-outfitters/blob-map.json \
     --report Overview --png target/tmp/overview.png --now 2026-01-01T00:00:00Z
 Executive Summary: target/tmp/overview.png (2560x1440, 14 visuals, 0 errors)
 
-$ dashcraft render reference/examples/acme-outfitters/AcmeOutfitters.pbip \
+$ powerbin render reference/examples/acme-outfitters/AcmeOutfitters.pbip \
     --blob-map reference/examples/acme-outfitters/blob-map.json \
     --report Stores --all-pages --out-dir target/tmp/stores --format both
 Store Performance: target/tmp/stores/01-Store-Performance.png (2560x1440, 14 visuals, 0 errors)
@@ -397,9 +397,9 @@ Store Detail: target/tmp/stores/02-Store-Detail.png (2560x1800, 6 visuals, 0 err
 ```
 
 ```sh
-$ dashcraft render model.pbip --blob-map blob-map.json --svg target/tmp/west.svg \
+$ powerbin render model.pbip --blob-map blob-map.json --svg target/tmp/west.svg \
     --slicer "Region=West" --slicer "Year=2024"
-$ dashcraft render model.pbip --blob-map blob-map.json --png target/tmp/page.png --page 2 --scale 1 --json \
+$ powerbin render model.pbip --blob-map blob-map.json --png target/tmp/page.png --page 2 --scale 1 --json \
     | jq -r '.pages[].visuals[] | select(.status != "ok") | "\(.name) \(.status) \(.error // "")"'
 ```
 
@@ -458,4 +458,4 @@ Notes:
 - `condition` is a one-line summary, for example `Stores[Region] IN ('West')`. It's omitted when the filter card isn't filtering.
 - `--no-expressions` removes every `expression` and `filterExpression` field (and, for §5 formats, query text and textbox values).
 
-`dashcraft detect --json` prints `{ schemaVersion, path, sourceFormat, detection {…as above}, items { pbipFile?, semanticModels[] { path, flavour, hasCacheAbf, displayName? }, reports[] { path, flavour, dataset, datasetPath?, displayName? }, otherItems[] { path, itemType } } }`.
+`powerbin detect --json` prints `{ schemaVersion, path, sourceFormat, detection {…as above}, items { pbipFile?, semanticModels[] { path, flavour, hasCacheAbf, displayName? }, reports[] { path, flavour, dataset, datasetPath?, displayName? }, otherItems[] { path, itemType } } }`.

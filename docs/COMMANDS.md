@@ -1,22 +1,22 @@
 <!-- Generated from the command registry (crates/pbi-ops). Do not edit by hand:
-     cargo run -q -p powerbin-cli --bin dashcraft -- commands --markdown > docs/COMMANDS.md
+     cargo run -q -p powerbin-cli --bin powerbin -- commands --markdown > docs/COMMANDS.md
      (the pbi-ops test `commands_md_is_up_to_date` fails when this file is stale). -->
 
 # Command catalog
 
-Every DashCraft capability is a **command**: a stable dotted id, typed parameters and a typed result, both described by JSON Schema (draft 2020-12). The CLI (`powerbin run`, `powerbin serve`, `powerbin mcp`), the desktop app and AI agents (MCP) all run the same commands through one registry (`pbi-ops`, [ADR-0007](adr/0007-command-registry.md)).
+Every PowerBIN capability is a **command**: a stable dotted id, typed parameters and a typed result, both described by JSON Schema (draft 2020-12). The CLI (`powerbin run`, `powerbin serve`, `powerbin mcp`), the desktop app and AI agents (MCP) all run the same commands through one registry (`pbi-ops`, [ADR-0007](adr/0007-command-registry.md)).
 
 ## Running commands
 
 ```sh
-dashcraft commands                                   # the catalog (--json, --schemas, --markdown)
-dashcraft run doc.detect -p path=model.pbip          # -p key=value (values parsed as JSON when they are JSON)
-dashcraft run report.pages --doc model.pbip          # --doc opens the file first and passes its docId
-dashcraft run measures.values --doc model.pbip --blob-map blob-map.json -p report=Stores --pretty
-dashcraft run dax.query --doc model.pbip --params '{"query": "EVALUATE ROW(\"n\", [Total Sales])"}'
-dashcraft run --batch steps.json                     # ordered steps sharing one workspace
-dashcraft serve --stdio                              # JSON-lines RPC (below)
-dashcraft mcp                                        # MCP server for AI agents (MCP.md)
+powerbin commands                                   # the catalog (--json, --schemas, --markdown)
+powerbin run doc.detect -p path=model.pbip          # -p key=value (values parsed as JSON when they are JSON)
+powerbin run report.pages --doc model.pbip          # --doc opens the file first and passes its docId
+powerbin run measures.values --doc model.pbip --blob-map blob-map.json -p report=Stores --pretty
+powerbin run dax.query --doc model.pbip --params '{"query": "EVALUATE ROW(\"n\", [Total Sales])"}'
+powerbin run --batch steps.json                     # ordered steps sharing one workspace
+powerbin serve --stdio                              # JSON-lines RPC (below)
+powerbin mcp                                        # MCP server for AI agents (MCP.md)
 ```
 
 - Parameters are camelCase JSON objects; unknown fields are rejected (`invalidParams`).
@@ -66,7 +66,7 @@ One JSON-RPC 2.0 message per line on stdin/stdout (logs go to stderr):
 | `unknownCommand` | -32601 | 1 | No command with that id |
 | `notFound` | -32001 | 1 | A file, table, column, measure, report, page or visual does not exist |
 | `noDocument` | -32002 | 1 | The `docId` is not open, or the document has no model / report |
-| `unsupported` | -32003 | 1 | Unsupported or refused input, or an operation DashCraft does not implement |
+| `unsupported` | -32003 | 1 | Unsupported or refused input, or an operation PowerBIN does not implement |
 | `pathDenied` | -32004 | 1 | The path policy refused a path (outside the roots, symlink or `..` escape) |
 | `io` | -32005 | 1 | A file could not be read or written (or already exists) |
 | `query` | -32006 | 2 | A DAX, SQL, M or CSV evaluation failed |
@@ -167,10 +167,10 @@ Flags: **M** mutates an open document (ordered per document) · **L** long-runni
 | [`security.role.delete`](#securityroledelete) | Deletes a row-level security role with its table filters (undoable); it leaves an active "View as". | M A |
 | [`security.role.setTablePermission`](#securityrolesettablepermission) | Sets or clears a role's DAX row filter on one table, given as DAX or as simple rules (column, operator, values) compiled to DAX; object-level security on the table is kept. | M A |
 | [`security.role.setObjectPermission`](#securityrolesetobjectpermission) | Hides a table or columns from a role's users (object-level security, metadataPermission none) or shows them again (read or default); the table's row filter is kept. | M A |
-| [`model.perspective.create`](#modelperspectivecreate) | Adds a perspective: tables with all or selected columns, measures and hierarchies (a DashCraft addition; Desktop has no perspective editor). | M A |
+| [`model.perspective.create`](#modelperspectivecreate) | Adds a perspective: tables with all or selected columns, measures and hierarchies (a PowerBIN addition; Desktop has no perspective editor). | M A |
 | [`model.perspective.update`](#modelperspectiveupdate) | Renames a perspective, changes its description or sets its tables, columns, measures and hierarchies in one undo step; "View as" follows a rename. | M A |
 | [`model.perspective.delete`](#modelperspectivedelete) | Deletes a perspective (undoable); it leaves an active "View as". | M A |
-| [`model.culture.create`](#modelculturecreate) | Adds a culture (a language such as pt-PT) to translate captions, descriptions and display folders into (a DashCraft addition; Desktop has no translation editor). | M A |
+| [`model.culture.create`](#modelculturecreate) | Adds a culture (a language such as pt-PT) to translate captions, descriptions and display folders into (a PowerBIN addition; Desktop has no translation editor). | M A |
 | [`model.culture.delete`](#modelculturedelete) | Deletes a culture with its translations (undoable); it leaves an active "View as". | M A |
 | [`model.translation.set`](#modeltranslationset) | Sets or clears the translated caption, description and/or display folder of the model, a table, column, measure, hierarchy or level in a culture, in one undo step. | M A |
 | [`model.synonyms.set`](#modelsynonymsset) | Sets the Q&A synonyms of a table, column or measure in a culture's linguistic schema (the default culture when none is named), in one undo step; other terms and the rest of the schema are kept. | M A |
@@ -229,7 +229,7 @@ Flags: **M** mutates an open document (ordered per document) · **L** long-runni
 | [`dax.query`](#daxquery) | Evaluates a DAX query (EVALUATE …) and returns columns and rows per result table; loads the data on first use. | L A |
 | [`dax.evaluateMeasure`](#daxevaluatemeasure) | One measure's value (raw and formatted, or ⚠ error with its DAX) under report/page and column filters. | A |
 | [`measures.values`](#measuresvalues) | Every measure's formatted value under optional report/page filters; failed measures show ⚠ and their DAX. | L A |
-| [`dax.diagnostics`](#daxdiagnostics) | Syntax errors, unknown tables, columns and measures (with a did-you-mean suggestion), wrong argument counts and functions DashCraft cannot evaluate, for a DAX expression or query; no data is loaded. | A |
+| [`dax.diagnostics`](#daxdiagnostics) | Syntax errors, unknown tables, columns and measures (with a did-you-mean suggestion), wrong argument counts and functions PowerBIN cannot evaluate, for a DAX expression or query; no data is loaded. | A |
 | [`dax.signatureHelp`](#daxsignaturehelp) | The DAX function call around a cursor: its signature, parameters, return type, description and the parameter the cursor is in; works on text that does not parse yet. | A |
 | [`dax.hover`](#daxhover) | Describes the DAX function, table, column, measure, variable or keyword at a cursor: signature and description, data type, expression, format string; no data is loaded. | A |
 | [`dax.complete`](#daxcomplete) | The DAX functions, tables, columns, measures, variables and keywords that fit at a cursor, best match first, with the text to insert; works on text that does not parse yet. | A |
@@ -841,7 +841,7 @@ Result:
 | Field | Type | Description |
 |---|---|---|
 | `exists` | boolean | The model has layouts (`diagramLayout.json`, a PBIX/PBIT `DiagramLayout` part, or layouts created by edits). |
-| `editable` | boolean | Layout edits are possible: the document has a local model and no layout file DashCraft could not read. |
+| `editable` | boolean | Layout edits are possible: the document has a local model and no layout file PowerBIN could not read. |
 | `error`? | string \| null | Why an existing layout file could not be read (it is kept as is). |
 | `defaultLayout` | string | The layout that shows every table. |
 | `selectedLayout`? | string \| null | The layout the file selects (absent when it names none). |
@@ -1222,7 +1222,7 @@ Result:
 | `discourageImplicitMeasures` | boolean | `discourageImplicitMeasures`: report authoring refuses to summarize a column (only measures in value wells). |
 | `hasCalculationGroups` | boolean | Whether the model has a calculation group, which needs `discourageImplicitMeasures` on. |
 | `compatibilityLevel`? | integer \| null | The database's `compatibilityLevel` (absent when the file has none). |
-| `requiredCompatibilityLevel`? | integer \| null | The lowest level the model's features need (absent when none of the features DashCraft checks is in use). |
+| `requiredCompatibilityLevel`? | integer \| null | The lowest level the model's features need (absent when none of the features PowerBIN checks is in use). |
 | `compatibilityFeatures` | CompatibilityFeatureOut[] | The features that set `requiredCompatibilityLevel`. |
 | `raisableCompatibilityLevels` | integer[] | The levels `model.settings.update` accepts: known levels above the current one and not below the required one (empty when the model has no database). |
 | `culture`? | string \| null | The model's `culture` (absent when the file has none). |
@@ -1970,7 +1970,7 @@ Examples:
 
 ### `dax.diagnostics`
 
-**Check DAX.** Syntax errors, unknown tables, columns and measures (with a did-you-mean suggestion), wrong argument counts and functions DashCraft cannot evaluate, for a DAX expression or query; no data is loaded.
+**Check DAX.** Syntax errors, unknown tables, columns and measures (with a did-you-mean suggestion), wrong argument counts and functions PowerBIN cannot evaluate, for a DAX expression or query; no data is loaded.
 
 _agent-safe; since 0.3.0._
 
@@ -3268,7 +3268,7 @@ Result:
 | `displayName` | string |  |
 | `navigated` | boolean | The bookmark shows another page than `page` (`rendered.page`). |
 | `changedPages` | string[] | Pages whose slicer or cross-filter state the bookmark changed (internal names). |
-| `notApplied` | string[] | Parts of the bookmark DashCraft does not apply yet (Top N filter changes, focus mode, matrix expansion, cross-highlights, formatting, …). |
+| `notApplied` | string[] | Parts of the bookmark PowerBIN does not apply yet (Top N filter changes, focus mode, matrix expansion, cross-highlights, formatting, …). |
 | `rendered` | CanvasPageOut | The page the bookmark shows (else `page`), rendered. |
 
 Examples:
@@ -5308,7 +5308,7 @@ Examples:
 
 ### `model.perspective.create`
 
-**Create a perspective.** Adds a perspective: tables with all or selected columns, measures and hierarchies (a DashCraft addition; Desktop has no perspective editor).
+**Create a perspective.** Adds a perspective: tables with all or selected columns, measures and hierarchies (a PowerBIN addition; Desktop has no perspective editor).
 
 _mutates the document, agent-safe; since 0.7.0._
 
@@ -5399,7 +5399,7 @@ Examples:
 
 ### `model.culture.create`
 
-**Add a culture.** Adds a culture (a language such as pt-PT) to translate captions, descriptions and display folders into (a DashCraft addition; Desktop has no translation editor).
+**Add a culture.** Adds a culture (a language such as pt-PT) to translate captions, descriptions and display folders into (a PowerBIN addition; Desktop has no translation editor).
 
 _mutates the document, agent-safe; since 0.7.0._
 
@@ -6699,7 +6699,7 @@ Parameters:
 | Field | Type | Description |
 |---|---|---|
 | `docId` | string | The document id from `doc.open` (`d1`, …). |
-| `overwrite` (optional) | boolean | Save even if project files changed on disk since the open or last save: files DashCraft writes get the document's version, other files are kept. Without it such a save fails with `conflict`. |
+| `overwrite` (optional) | boolean | Save even if project files changed on disk since the open or last save: files PowerBIN writes get the document's version, other files are kept. Without it such a save fails with `conflict`. |
 
 Result:
 

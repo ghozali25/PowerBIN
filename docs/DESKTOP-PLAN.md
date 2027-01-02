@@ -1,6 +1,6 @@
 # Desktop plan: from viewer to a Power BI Desktop equivalent
 
-The end-to-end milestone plan that takes DashCraft from the read-only viewer of M0–M5 to a
+The end-to-end milestone plan that takes PowerBIN from the read-only viewer of M0–M5 to a
 clean-room, offline, cross-platform equivalent of Power BI Desktop, as foreseen by
 [ADR-0004](adr/0004-desktop-ready-architecture.md). Milestones continue the numbering of the
 [roadmap](ROADMAP.md) (M6 to M31). Each one builds on the ones it depends on and ends with a
@@ -87,7 +87,7 @@ engine snapshots provide query state for that revision rather than competing edi
 6. **Output follows the [output contract](#output-contract).** A no-op save is byte-identical,
    without exception; unchanged regions of edited files are byte-stable; generated content matches
    Desktop's canonical form; unmodelled content is preserved from the input; every other
-   difference must be on a bounded, approved deviation list; what DashCraft writes, Desktop opens.
+   difference must be on a bounded, approved deviation list; what PowerBIN writes, Desktop opens.
 7. **Never execute embedded content** (scripts, R/Python, custom visuals, connectors) unless an
    accepted ADR defines a sandbox for it (golden rule 6).
 8. **Never commit real data.** Tests, fixtures, docs and examples use only the Acme Outfitters
@@ -143,11 +143,11 @@ them). Every field or file a writer emits belongs to exactly one category:
 
 | Category | Rule | Checked by |
 |---|---|---|
-| **Byte-stable** | Files and regions DashCraft did not change are re-emitted byte for byte. A no-op save is byte-identical for every file of the project, with no deviation entries ever. In an edited file, every byte outside the edited objects' spans is unchanged | Save round-trips on Acme, the samples and every Desktop-saved fixture |
-| **Canonical** | Content DashCraft generates for new or edited objects matches Desktop's form for the same construct (ordering, indentation, quoting, escaping, number spelling, file and folder layout), byte for byte after identifier normalization, once GT-4 has recorded that construct | Cross-writer tests against GT-4 recordings |
+| **Byte-stable** | Files and regions PowerBIN did not change are re-emitted byte for byte. A no-op save is byte-identical for every file of the project, with no deviation entries ever. In an edited file, every byte outside the edited objects' spans is unchanged | Save round-trips on Acme, the samples and every Desktop-saved fixture |
+| **Canonical** | Content PowerBIN generates for new or edited objects matches Desktop's form for the same construct (ordering, indentation, quoting, escaping, number spelling, file and folder layout), byte for byte after identifier normalization, once GT-4 has recorded that construct | Cross-writer tests against GT-4 recordings |
 | **Value-equal** | JSON content whose Desktop form is not recorded yet, compared as JSON values. Temporary: a field stays here only through an entry on the deviation list, and moves to Canonical when its recording exists | Value comparison plus the deviation list |
-| **Identifier-normalized** | Generated identifiers (`lineageTag`, page, visual and bookmark names, folder names derived from them, other GUIDs). Tests inject a fixed identifier sequence into DashCraft's generator; identifiers in Desktop recordings are mapped to the same sequence by object path before comparison. In use, identifiers are random per ADR-0014 | Cross-writer tests with injected identifiers |
-| **Preserved-from-input** | Everything DashCraft does not model: `extra` bags, unknown properties and annotations, unknown files, `.pbi/` content, security bindings, sensitivity-label parts. After any edit, save or conversion that keeps the container kind, they equal the input (bytes for files, values for JSON properties) | Preservation tests with structurally representative synthetic fixtures |
+| **Identifier-normalized** | Generated identifiers (`lineageTag`, page, visual and bookmark names, folder names derived from them, other GUIDs). Tests inject a fixed identifier sequence into PowerBIN's generator; identifiers in Desktop recordings are mapped to the same sequence by object path before comparison. In use, identifiers are random per ADR-0014 | Cross-writer tests with injected identifiers |
+| **Preserved-from-input** | Everything PowerBIN does not model: `extra` bags, unknown properties and annotations, unknown files, `.pbi/` content, security bindings, sensitivity-label parts. After any edit, save or conversion that keeps the container kind, they equal the input (bytes for files, values for JSON properties) | Preservation tests with structurally representative synthetic fixtures |
 
 **Approved deviation list.** A committed, reviewed list of the only differences allowed against
 Desktop's output: each entry names the field path, its category, the reason, the Desktop release it
@@ -267,7 +267,7 @@ graph TD
 ## New ADRs required
 
 Each proposal is written (Status, Context, Decision, Alternatives considered, Consequences) and
-accepted before the step in "Needed by" starts. ADR-0010 is already "DashCraft everywhere";
+accepted before the step in "Needed by" starts. ADR-0010 is already "PowerBIN everywhere";
 ground-truth was accepted as [ADR-0011](adr/0011-desktop-ground-truth.md). M6.1's decisions are
 accepted as ADR-0012 through ADR-0015; the remaining proposals below are renumbered from ADR-0016.
 **Network exceptions** (ADR-0025, ADR-0026, ADR-0028): the change that accepts one also updates
@@ -287,12 +287,12 @@ say.
 | [ADR-0030](adr/0030-screen-readers-in-ci.md) (accepted) | Screen-reader smoke tests in CI | Guidepup drives NVDA (required), VoiceOver and Orca (informational) along each milestone's A6 journey on hosted runners; Narrator's evidence is the UI Automation tree; a person listens with all four before the 1.0 audit; supersedes ADR-0015 decision 3 | M6, M7 (A6) |
 | ADR-0016 | Local file data sources in M | Generalize `BlobResolver` into a data-source resolver that reads local files through the path policy; per-source permissions and privacy levels; still no network; extends golden rule 5 for local files only | M16.1 |
 | [ADR-0017](adr/0017-cultures-and-regional-settings.md) (accepted) | Cultures and regional settings | Culture handling in M parsing and formatting, DAX `FORMAT` and typed conversions; model culture versus UI locale versus regional settings; CLDR-derived data and its licence | M16.8 |
-| ADR-0018 | Columnar storage, compression and the local data cache | In-memory encodings (dictionary, value, bit-packing, run-length, segments) under the Arrow-facing API; threading model; memory budgets; a DashCraft-owned cache for PBIP data (format, location, invalidation), never written as `.pbi/cache.abf` | M17.1 |
+| ADR-0018 | Columnar storage, compression and the local data cache | In-memory encodings (dictionary, value, bit-packing, run-length, segments) under the Arrow-facing API; threading model; memory budgets; a PowerBIN-owned cache for PBIP data (format, location, invalidation), never written as `.pbi/cache.abf` | M17.1 |
 | ADR-0019 | DirectQuery, Direct Lake, composite models and automatic page refresh | Confirm that live execution stays out of scope; how such models open (read-only with a notice, imported partitions usable); automatic page refresh unavailable as a consequence; what would change the decision | M17.8 |
 | ADR-0020 | Report editing model and visual property descriptors | PBIR as the edit target (legacy layouts upgraded on save or kept), per-visual descriptors (roles, objects, properties, defaults) authored clean-room as data, pane-based versus on-object formatting, clipboard format | M18.1 |
 | [ADR-0021](adr/0021-offline-geodata.md) (accepted) | Offline maps and geodata | Bundled public-domain boundaries and basemap, an offline gazetteer and its licence, binary-size limits, the optional geodata crate, behaviour for unknown locations; online tiles only through ADR-0025 | M22.1 |
 | ADR-0022 | UI localization | Message catalogs for the app, codes and arguments for Rust messages, the pilot locale, translation workflow, right-to-left readiness | M25.4 |
-| ADR-0023 | PBIX writing | Whether DashCraft writes PBIX at all (XPress9, ABF, `metadata.sqlitedb` and VertiPaq encoders), drafted from the M27.1 research; outside the default build; enabling and shipping only after affirmative written legal clearance of the ADR-0003 UNVERIFIED rows and of encoding; would supersede ADR-0003 decision 2 for encoders | M27.2 |
+| ADR-0023 | PBIX writing | Whether PowerBIN writes PBIX at all (XPress9, ABF, `metadata.sqlitedb` and VertiPaq encoders), drafted from the M27.1 research; outside the default build; enabling and shipping only after affirmative written legal clearance of the ADR-0003 UNVERIFIED rows and of encoding; would supersede ADR-0003 decision 2 for encoders | M27.2 |
 | ADR-0024 | Custom visuals sandbox | Whether `.pbiviz` code may run: an out-of-process host with OS sandboxing, a minimal message protocol, no inherited file or network handles, memory and CPU limits, kill on timeout, approvals pinned by package hash, headless behaviour; R and Python visuals stay out; amends golden rule 6 for this one opt-in | M29.1 |
 | ADR-0025 | Network data sources and credentials | Network exception for M data sources: an opt-in layer-5 crate, consent per source, keychain-only credentials, privacy levels enforced, no background access, the connector priority list, how ODBC drivers would be isolated or excluded | M30.1 |
 | ADR-0026 | Power BI service and Fabric integration | Network exception for the service: sign-in flow, token storage in the keychain, which APIs (read remote models, publish, download), consent and a preview of what will be uploaded; offline stays the default | M30.1 |
@@ -314,7 +314,7 @@ say.
   | GT-3 | Golden images: exports of every Acme page and of synthetic one-visual pages per visual type, into the gitignored `reference/golden/` | M9, M21, M22, M23, M31 |
   | GT-4 | Canonical output: Desktop-saved PBIP and PBIT after scripted edits on copies of Acme (create a measure, rename a column, add a page, add a visual, …), recorded with their identifiers mapped per the [output contract](#output-contract); Desktop-saved fixtures with synthetic content (a PBIR-Legacy PBIP, a real `.pbi/cache.abf`, a Power Pivot workbook, a VPAX, an RDL, a file with a sensitivity label) | M6, M10, M11, M12, M18, M20, M26, M31 |
   | GT-5 | Power Query differential corpus: M expressions, transforms, culture conversions and privacy-firewall cases over synthetic files | M14, M15, M16, M31 |
-  | GT-6 | Desktop opens DashCraft output: each file DashCraft writes is opened in Desktop; recorded: opens without repair, warnings, values of the Acme cards equal | M6, M10, M18, M19, M20, M26, M27, M31 |
+  | GT-6 | Desktop opens PowerBIN output: each file PowerBIN writes is opened in Desktop; recorded: opens without repair, warnings, values of the Acme cards equal | M6, M10, M18, M19, M20, M26, M27, M31 |
 
 - **Fixture growth.** New behaviour gets new synthetic cases in `scripts/examples/gen_acme.py`
   with expected values computed independently in the generator: highlight values, drill levels,
@@ -329,7 +329,7 @@ say.
   tests (no-op byte identity, byte-stable regions, cross-writer comparisons with injected
   identifiers, preservation); rebuild tests (recreate Acme objects from scratch through commands
   and compare with the committed files); render snapshots for every new page and visual;
-  expected-value asserts; semantic vectors per inventory entry; differential tests (DashCraft
+  expected-value asserts; semantic vectors per inventory entry; differential tests (PowerBIN
   against GT recordings; fast paths against general paths); app tests through the mock runtime;
   the accessibility checklist.
 
@@ -421,7 +421,7 @@ visuals; M31.8 is the independent audit.
 ### W7. Clean-room and data policy
 
 Feature checklists come from Microsoft Learn read for behaviour; Desktop's own output is observed
-only through GT sessions on synthetic inputs; DashCraft's themes, icons, help and hover text and
+only through GT sessions on synthetic inputs; PowerBIN's themes, icons, help and hover text and
 built-in visual descriptors are original. Every milestone runs the staged-file scan of AGENTS.md
 section 8.
 
@@ -435,17 +435,17 @@ section 8.
 | Executing custom connectors (`.mez`, `.pqx`) | Embedded code with network and credential access; listed only |
 | Dataflow authoring | Not part of Desktop; consuming dataflows is a connector (M30.3) |
 | Power Apps, Power Automate and paginated-report visuals | Hosted by online services; placeholders with an explanation |
-| An XMLA endpoint or Desktop's External tools integration through a local Analysis Services port | Implementing that protocol surface is out of scope; `dashcraft serve` and `dashcraft mcp` are the automation surfaces |
+| An XMLA endpoint or Desktop's External tools integration through a local Analysis Services port | Implementing that protocol surface is out of scope; `powerbin serve` and `powerbin mcp` are the automation surfaces |
 | Rendering or authoring paginated reports (RDL) | A different product; RDL stays an outline |
 | Service-only features: dashboards, apps, subscriptions, alerts, scheduled refresh, deployment pipelines, metrics, reviewing questions readers asked Q&A in the service | Not part of Desktop or need service usage data; at most reachable through the optional M30 |
 | Applying or enforcing sensitivity labels | Needs a tenant and Microsoft's protection SDK; labels in files are preserved and shown read-only (M26.8) |
 | Telemetry, usage data, crash uploads | Never (golden rule 5); local logs only |
-| Microsoft branding, the Copilot name, Power BI icons or built-in theme files | Trademark and clean-room policy (AGENTS.md section 10); DashCraft ships its own AI features and themes |
+| Microsoft branding, the Copilot name, Power BI icons or built-in theme files | Trademark and clean-room policy (AGENTS.md section 10); PowerBIN ships its own AI features and themes |
 | Pixel-identical rendering | Text and anti-aliasing differ; the bar is SSIM at least 0.85 per region and page |
 | Query folding and native database queries | No live sources by default |
 | Real-time co-authoring | Single-user desktop design ([ADR-0004](adr/0004-desktop-ready-architecture.md)) |
 | Writing Power Pivot workbooks or `.abf` backups | No user need; data saves as PBIP (and PBIX only through the optional M27) |
-| A web or mobile app | Outside this plan; DashCraft authors mobile layouts but is a desktop app |
+| A web or mobile app | Outside this plan; PowerBIN authors mobile layouts but is a desktop app |
 
 ## M6: Editable document state and save
 
@@ -455,7 +455,7 @@ and every document can be saved as a PBIP under the output contract.
 **User-visible outcome.** Open the Acme project, change a measure's DAX in the formula bar, rename
 a column, move a visual, undo and redo with Ctrl+Z / Ctrl+Y, see the unsaved marker, save (Ctrl+S)
 and find only the touched lines changed in `git diff`; open a sample PBIX and save its model and
-report as a PBIP project. The same edits work from `dashcraft run`, `serve` and MCP agents (inside
+report as a PBIP project. The same edits work from `powerbin run`, `serve` and MCP agents (inside
 their write roots).
 
 **Scope**
@@ -556,7 +556,7 @@ their write roots).
   saving a project that is only under a read root fails with `pathDenied` and writes nothing
   (`agents_edit_and_save_only_inside_write_roots`).
 - [x] **M6.10 CLI as registry wrappers.** `detect`, `inspect` and `lint` become thin wrappers
-  over `Registry::execute` with byte-identical output (ADR-0007 migration plan); `dashcraft run`
+  over `Registry::execute` with byte-identical output (ADR-0007 migration plan); `powerbin run`
   gains `--save` for edit batches.
   Done: the three subcommands run `doc.detect`, `doc.open` + `doc.inspect` and `doc.lint`
   (`crates/powerbin-cli/src/ops.rs`); 374 runs (17 inputs × 22 flag sets: Acme in five shapes,
@@ -648,7 +648,7 @@ a second active relationship between two tables (deactivate the other one in the
 `doc.applyEdits`) and security filtering in both directions with a one-direction cross filter,
 which Desktop refuses to load. A saved update writes only the changed properties
 (`relationship_update_through_the_registry`, `relationship_updates_save_and_reopen`), and on the
-edited example DashCraft matches Desktop on all 643 recorded cases (GT-6, `s14` in
+edited example PowerBIN matches Desktop on all 643 recorded cases (GT-6, `s14` in
 [reference/groundtruth](../reference/groundtruth/README.md#writer-checks-gt-6-desktop-opens-dashcrafts-output)).
 `model.column.delete` and `model.table.delete` (and the `deleteColumn` and `deleteTable` edits)
 delete calculated columns and any table. Data columns (they come from the query), the columns of
@@ -662,7 +662,7 @@ table is left out) and warn about M queries naming a deleted table; a saved dele
 column's TMDL block, or the table's file, `ref table` line, relationships and role filters, and
 undoing saves the original project (`column_and_table_delete_through_the_registry`,
 `column_and_table_deletes_save_and_reopen`); Desktop opens the saved deletes and answers all 643
-recorded cases on the edited model as DashCraft does (GT-6 s16).
+recorded cases on the edited model as PowerBIN does (GT-6 s16).
 `model.column.create` (and the `createColumn` edit) adds a calculated column: `CreateColumn`
 refuses data columns, calculation groups and names taken by a column or measure of the table;
 the session computes a created column at once over the loaded data (`recalc.rs`, in the same
@@ -675,7 +675,7 @@ and the rest not, with the `SummarizationSetBy` annotation, and a saved column i
 the table's columns (`calculated_column_create_through_the_registry`,
 `created_column_saves_and_reopens`); Desktop refreshes three saved columns with the same types and
 summarization and answers all 643 recorded cases on the edited model, the new columns' rows
-included, as DashCraft does (GT-6 s17).
+included, as PowerBIN does (GT-6 s17).
 `model.hierarchy.create` and `model.hierarchy.delete` (and the `createHierarchy` and
 `deleteHierarchy` edits): `CreateHierarchy` refuses names taken by a column, measure or hierarchy
 of the table, hierarchies without levels, missing or row-number columns and a column used twice;
@@ -685,7 +685,7 @@ levels (`hierarchy_dependents`) and undo restores the same ids
 (`hierarchy_create_and_delete_through_the_registry`,
 `created_and_deleted_hierarchies_save_and_reopen`); Desktop opens and refreshes three saved hierarchies (one on a
 table without any, one with a calculated-column level) with the same levels in order and answers
-all 643 recorded cases on the edited model as DashCraft does (GT-6 s18).
+all 643 recorded cases on the edited model as PowerBIN does (GT-6 s18).
 `model.table.create` (and the `createTable` edit): `CreateTable` accepts only a calculated table
 (one calculated partition, no measures or hierarchies yet) with a free name and distinct column
 names; the columns come from the expression's result over the loaded data
@@ -699,7 +699,7 @@ for numeric columns; it is saved as a new table file listed in `model.tmdl`
 (`calculated_table_create_through_the_registry`, `created_table_saves_and_reopens`); Desktop opens and
 refreshes three saved calculated tables keeping every column as written (a spaced table's source
 column unquoted, `Web Sessions[Device]`, as Desktop names it), with the same rows, and answers all
-643 recorded cases on the edited model as DashCraft does (GT-6 s19).
+643 recorded cases on the edited model as PowerBIN does (GT-6 s19).
 Recalculation (M6.4, `pbi-session::recalc`): every edit, undo and redo compares the old and the
 new model and, in the same publication, recomputes over the loaded data, in dependency order, the
 calculated tables and columns it reaches: created ones and those whose expression or data type
@@ -736,7 +736,7 @@ is an M query does the same. A name the M cannot follow (a step, parameter or fi
 the old name is used, or a library function) is refused, M that does not parse is left unchanged
 with a warning, and the preview lists every rewrite as `mRewrites`
 (`query_renames_rewrite_m_and_keep_the_expected_values`, `renamed_queries_save_and_reopen`).
-Checked in Power BI Desktop (GT-6 s21): DashCraft renamed five queries and parameters of the
+Checked in Power BI Desktop (GT-6 s21): PowerBIN renamed five queries and parameters of the
 Desktop copy of Acme (15 references in seven tables and one expression); Desktop opened and
 refreshed the saved project with the renamed expressions and rewritten partitions, and all 643
 recorded cases equal the committed recordings. Report-level measures (`reportExtensions.json`)
@@ -744,15 +744,15 @@ are typed in `pbi-pbir` and kept in the report AST: renames rewrite their table,
 `references`, they count as dependents and as taken names, and the save patches only the changed
 strings (`renames_follow_into_report_level_measures`,
 `renames_rewrite_report_level_measures_and_save_them`). Checked in Power BI Desktop (GT-6 s22):
-three report-level measures on a card of the Desktop copy of Acme, then DashCraft renamed a table,
+three report-level measures on a card of the Desktop copy of Acme, then PowerBIN renamed a table,
 a column and a measure they use; Desktop loaded the saved report, its own card query used the
 rewritten DAX, and the card values equal those before the renames. Moving or resizing a visual
 group takes the visuals in it along: those stored relative to the group keep their offsets when
 it moves and scale with it when it is resized (unless it scrolls), and those stored in page units
 are moved or scaled with it; one `doc.applyEdits` can move and then resize the same group
 (`visual_groups_move_and_resize_with_their_members`). Checked in Power BI Desktop (GT-6 s23): a
-group of four cards resized to half its width and moved, once in Desktop and once in DashCraft,
-saves the same positions in all five files, and Desktop shows DashCraft's saved group and cards
+group of four cards resized to half its width and moved, once in Desktop and once in PowerBIN,
+saves the same positions in all five files, and Desktop shows PowerBIN's saved group and cards
 where they belong, within a pixel. Performance scenarios P09
 (edit a measure, re-render the Executive Summary page), P10 (one edit, save) and P11 (open,
 refresh from the CSVs, first page) run through `Registry::execute`
@@ -858,7 +858,7 @@ optional language server.
 
 - [x] **M7.1 DAX language service.** In `pbi-dax`: completion (functions with signatures, tables,
   columns, measures, variables, keywords, user-defined functions), signature help, hover with
-  DashCraft-written one-line descriptions, diagnostics (syntax, unknown references, unsupported
+  PowerBIN-written one-line descriptions, diagnostics (syntax, unknown references, unsupported
   functions, type hints), semantic tokens, go to definition, find references; incremental and
   cancellable.
   - [x] M7.1a diagnostics (2026-11-07): `pbi_dax::service` (`Schema` from a model or unknown,
@@ -866,7 +866,7 @@ optional language server.
     with "did you mean" suggestions, unsupported functions as warnings. Acceptance 2 met: no false
     errors (and no warnings) on the 136 DAX expressions of Acme and the committed samples.
     `NAMEOF` added to the evaluator on the way (matched against Desktop 2.159).
-  - [x] M7.1b (2026-11-07) a function catalog with DashCraft-written descriptions (all 299
+  - [x] M7.1b (2026-11-07) a function catalog with PowerBIN-written descriptions (all 299
     functions), argument-count diagnostics checked against Desktop (929 probes, suite
     `dax-arity`), signature help and hover; the `dax.signatureHelp` and `dax.hover` commands.
   - [x] M7.1c (2026-11-07) completion (`pbi_dax::service::complete`, the `dax.complete`
@@ -887,10 +887,10 @@ optional language server.
   - [x] M7.3a (2026-11-07) the library catalog and Desktop conformance: Power BI Desktop's whole
     M standard library recorded from its mashup engine (suite `m-library`: 1,142 names, 941
     functions with parameters and types) as `pbi_m::service::catalog`, the data hover, signature
-    help and completion will draw on; every name DashCraft implements matches it (kind,
+    help and completion will draw on; every name PowerBIN implements matches it (kind,
     parameter names and counts, types, constants). 177 M expressions recorded from Desktop
     (suite `m-functions`) and compared by `crates/pbi-m/tests/groundtruth.rs`: 149 match, 27
-    call functions DashCraft lacks (ledgered, next), 1 differs by design (decimal literals).
+    call functions PowerBIN lacks (ledgered, next), 1 differs by design (decimal literals).
     Number text and rounding now follow Desktop.
   - [x] M7.3 library growth, part 1 (2026-11-07): 69 more functions (splitters, `Text.NewGuid`,
     bitwise, list statistics and editing, week/quarter/day dates, month and day names in 18
@@ -910,7 +910,7 @@ optional language server.
     Desktop's message; a step does not see itself; recursion needs `@`), `Expression.Evaluate`,
     and Desktop's argument-count message. `pbi_m::service::diagnostics` and the `m.diagnostics`
     command report syntax errors, unknown names with a suggestion, wrong argument counts of
-    library functions, and warnings for names DashCraft cannot evaluate. Checked against Desktop:
+    library functions, and warnings for names PowerBIN cannot evaluate. Checked against Desktop:
     29 new `m-functions` cases (268, all match but the by-design decimal case) and the
     argument-count errors of all 941 functions (suite `m-arity`); no false errors on the 44
     queries of Acme and the samples.
@@ -1003,9 +1003,9 @@ optional language server.
     ([accessibility/m7-formula-bar.md](accessibility/m7-formula-bar.md)); A6 runs in CI.
     Checked in the app by `scripts/app-checks/formula-keys.mjs` (44 checks on Windows /
     WebView2) and by 10 new tests in `app/tests/daxEditor.test.ts`.
-- [x] **M7.6 Optional `dashcraft lsp`** (2026-11-07). A Language Server Protocol adapter over the
+- [x] **M7.6 Optional `powerbin lsp`** (2026-11-07). A Language Server Protocol adapter over the
   same commands for `.dax`, `.m` and `.tmdl` files in external editors.
-  `dashcraft lsp` (`crates/powerbin-cli/src/lsp/`) speaks LSP 3.17 on stdin/stdout and answers
+  `powerbin lsp` (`crates/powerbin-cli/src/lsp/`) speaks LSP 3.17 on stdin/stdout and answers
   with the registry's `dax.*`, `m.*` and `tmdl.*` commands, so an external editor gets the app's
   answers: pushed diagnostics with quick fixes for their "did you mean" suggestions, completion,
   hover, signature help (DAX, M), go to definition (DAX variables and `DEFINE`s; TMDL references
@@ -1109,7 +1109,7 @@ version; compare two versions of a project.
   another open document or a path; `crates/pbi-core/tests/diff.rs` finds exactly the six scripted
   changes in an Acme copy and ignores a reformatted visual; `crates/pbi-ops/tests/save.rs`).
   Changes carry property values and origins (file, line), and each side's text (`snippet`: TMDL
-  for model objects as DashCraft writes it, so only content differs; for report objects of a PBIR
+  for model objects as PowerBIN writes it, so only content differs; for report objects of a PBIR
   report the `report.json`, `page.json` or `visual.json` a save writes, unsaved edits included,
   through `pbi_core::diff_projects`; the JSON of the properties for legacy layouts).
   The app's Compare (from the external changes bar) shows the diff against disk: per object, the
@@ -1337,7 +1337,7 @@ criterion 7. **Size.** XL.
 
 **Risks and unknowns.** Exact highlight semantics for measures that ignore filters; drill state
 combined with cross-filter; bookmark JSON variations across PBIR versions; cross-report
-drillthrough outside the service (DashCraft extends it to the open workspace).
+drillthrough outside the service (PowerBIN extends it to the open workspace).
 
 ## M10: Modeling core
 
@@ -1465,7 +1465,7 @@ tables in saved layouts; see edits immediately in visuals and the grid.
   graphic, an optional trend expression and graphic, descriptions; `remove`; one undo step,
   journaled, saved in place, a KPI read from TMDL or TMSL keeps its other members, annotations
   and layout). Desktop has no KPI editor (it reads KPIs made elsewhere), so the KPI dialog
-  (Measure tools → DashCraft → **KPI** and the Properties pane) follows Visual Studio's
+  (Measure tools → PowerBIN → **KPI** and the Properties pane) follows Visual Studio's
   (`scripts/app-checks/measure-props.mjs`). Open: a GT-4 comparison of the format strings and
   hints chosen without Desktop evidence (Scientific, non-`$` currencies, date/time list).
 - [x] **M10.5 Hierarchies and folders.** Create, edit, reorder and delete hierarchies and levels;
@@ -1559,7 +1559,7 @@ tables in saved layouts; see edits immediately in visuals and the grid.
   column; Table tools renames the table (Mark as date table: M10.2). With a SQL filter the
   status bar shows `Table: Stores (N of M rows)` and the selected column's distinct values among
   the rows kept (`data.columnStats` `filter`) (`scripts/app-checks/table-view-edit.mjs`). Open:
-  Data groups (M10.8) stays disabled with its reason; DashCraft has one SQL filter, so Clear
+  Data groups (M10.8) stays disabled with its reason; PowerBIN has one SQL filter, so Clear
   filter clears it when it names the column.
 - [x] **M10.11 Linter after edits.** Broken references and new rules (ambiguous relationships,
   sort-by violations, measures in hidden tables) re-run after each edit, shown in the diagnostics
@@ -1692,7 +1692,7 @@ for new objects; validation tests; layout writer round-trips and a fuzz target; 
 7. **Deferred (Open).** The owner deprioritized accessibility; the M10 surfaces have not been
    through the A1–A6 checklist.
 8. **Partly covered.** GT-4 session s24 records Desktop's TMDL for a new measure, calculated
-   column, calculated table, hierarchy and relationship; DashCraft matches it except for the
+   column, calculated table, hierarchy and relationship; PowerBIN matches it except for the
    accepted `isDataTypeInferred` deviation. Groups and bins (M10.8) follow the MIT *Regional
    Sales Sample*'s bin column. **Blocked:**
    - GT-4 recordings for Enter-data tables, list groups, date bins, bins by count (M10.8) and
@@ -1897,7 +1897,7 @@ function and use it in measures.
   TMDL file byte-identical. `security.viewAs` takes a `perspective`: it reports
   `perspectiveObjects` for the Data pane and restricts no query (row counts, measures and DAX
   unchanged; a perspective is not security, as in Analysis Services); it combines with roles.
-  App: Modeling → **Perspectives** (a DashCraft addition: Desktop has no perspective editor;
+  App: Modeling → **Perspectives** (a PowerBIN addition: Desktop has no perspective editor;
   Tabular Editor has one) and a perspective choice in View as (`app/tests/perspectives.test.ts`,
   `scripts/app-checks/perspectives.mjs`). Open against Desktop: GT-4 for the TMDL Desktop's TMDL
   view or TOM writes for a new perspective (member order, blank lines, `includeAll` with listed
@@ -1905,7 +1905,7 @@ function and use it in measures.
   perspective (we only narrow the Data pane). Personalize visuals uses it in M20.10.
 - [x] **M11.7 Translations and cultures.** Editor grid for captions, descriptions and display
   folders per culture; "view as culture" applies translated names in the Data pane and visuals.
-  Desktop has no such editor (it relies on the TMDL view and external tools); this is a DashCraft
+  Desktop has no such editor (it relies on the TMDL view and external tools); this is a PowerBIN
   addition on the same file format.
   *Progress:* a culture's translations are typed in the model (`semantic/translation.rs`: caption,
   description and display folder of the model, tables, columns, measures, hierarchies and levels,
@@ -1994,7 +1994,7 @@ function and use it in measures.
   a feature check, M26.4), model culture, default summarization, auto date/time (M10.9).
   Done: `model.settings.get` reports the settings, the compatibility features in use and the
   levels a raise accepts; `model.settings.update` sets any of discourage implicit measures (not
-  off while a calculation group exists), the compatibility level (raise only, to a level DashCraft
+  off while a calculation group exists), the compatibility level (raise only, to a level PowerBIN
   knows, never below what the model's features need: the table in
   `crates/pbi-model/src/compatibility.rs`, levels from the TOM keyword catalog where verified,
   the rest GT-4 unverified), the model culture and the locale for import (`sourceQueryCulture`),
@@ -2016,11 +2016,11 @@ function and use it in measures.
   itself, active, inactive or on one column (*"The table 'Emp' has a relationship to itself: … This
   is not supported."*; ground-truth suite `model-edits`, recorded from Desktop 2.161 by
   `scripts/groundtruth/Record-ModelEdits.ps1`, GT-4 session s26), and it does not open a project
-  whose TMDL has one. DashCraft keeps refusing the edit (`model.relationship.create`, `REL001`)
+  whose TMDL has one. PowerBIN keeps refusing the edit (`model.relationship.create`, `REL001`)
   and ignoring such a relationship on load (`ENG007` warning); both messages cite Desktop and point
   to `PATH` for parent-child hierarchies. `model_edits_match_power_bi_desktop` in
   `crates/pbi-session/tests/groundtruth.rs` checks the edit check against the recording. Open:
-  DashCraft still opens a file with one (with the warning) where Desktop stops with "Issues were
+  PowerBIN still opens a file with one (with the warning) where Desktop stops with "Issues were
   found"; the dialog's text was not recorded.
 
 **Crates and layers.** `pbi-model` (objects exist; new commands), `pbi-tmdl`, `pbi-tmsl`,
@@ -2101,7 +2101,7 @@ parameter query tests; TMDL writer tests; Data pane and View as app tests.
    and `dax-functions` (574, including the `GENERATESERIES` cases of M11.3) match the recordings
    (`cargo test -p pbi-session --test groundtruth`).
 7. M11.11 was decided from the Desktop recording (#189, suite `model-edits`): Desktop refuses
-   self-referencing relationships, so DashCraft keeps refusing the edit (`REL001`) and ignoring one
+   self-referencing relationships, so PowerBIN keeps refusing the edit (`REL001`) and ignoring one
    on load (`ENG007`).
 
 **Depends on.** M10. **Blocked by.** GT-2 for criterion 6, GT-4 for criterion 7. **Size.** L.
@@ -2470,7 +2470,7 @@ answers summary visuals instantly; see per-column memory use.
   segment with deterministic results and cancellation.
 - [ ] **M17.3 Streaming large imports.** CSV and Parquet stream into segments under a memory
   budget with progress; clear errors when the budget is exceeded.
-- [ ] **M17.4 Local data cache.** Loaded data saved in a DashCraft-owned cache (format and
+- [ ] **M17.4 Local data cache.** Loaded data saved in a PowerBIN-owned cache (format and
   location per ADR-0018, never the project's `.pbi/cache.abf`), invalidated by query text,
   parameters and source file changes; reopen without refresh; a PBIX saved as PBIP (M6.6) keeps
   its decoded data in the cache, linked to the new project.
@@ -2596,7 +2596,7 @@ in the app, render snapshots.
 **Depends on.** M9 (interaction and selection infrastructure; M6 through it); ADR-0020.
 **Blocked by.** GT-4 and GT-6 for criterion 5. **Size.** L.
 
-**Risks and unknowns.** Desktop's clipboard format (copying between DashCraft and Desktop may not
+**Risks and unknowns.** Desktop's clipboard format (copying between PowerBIN and Desktop may not
 be possible); text box rich-text fidelity; keyboard alternatives for every pointer gesture.
 
 ## M19: Format pane and visual property descriptors
@@ -2614,7 +2614,7 @@ canvas), copy formatting with the format painter, and see each change rendered.
   [Coverage inventories](#coverage-inventories)) for every supported visual type, each property
   implemented, planned or non-goal.
 - [ ] **M19.2 Full descriptors** for every supported visual type (objects, properties, types,
-  defaults, selectors), original to DashCraft and checked against the pinned schemas.
+  defaults, selectors), original to PowerBIN and checked against the pinned schemas.
 - [ ] **M19.3 Format pane.** Visual and General tabs generated from the descriptors, typed editors
   for every property (theme colour pickers, fonts, toggles, lists, numbers, text), per-series and
   per-category settings, search, reset to default; page and report-level format (canvas,
@@ -2687,10 +2687,10 @@ personalize visuals.
   Q&A, apply and clear all slicers, web URL shown but never opened), destinations from `fx`, state
   formatting (default, hover, pressed, disabled).
 - [ ] **M20.7 Themes.** Customize current theme (name and colours, text, visuals, page, filter
-  pane), DashCraft's own theme gallery, import and export of theme JSON validated against the theme
+  pane), PowerBIN's own theme gallery, import and export of theme JSON validated against the theme
   schema, save current theme; base themes referenced by reports keep working.
 - [ ] **M20.8 Mobile layout.** Phone canvas, place, resize and remove visuals, mobile format
-  overrides, saved as Desktop saves them (GT-4); `dashcraft render --mobile`.
+  overrides, saved as Desktop saves them (GT-4); `powerbin render --mobile`.
 - [ ] **M20.9 Visual calculations editor.** New visual calculation from a visual, editor with
   IntelliSense and templates (running sum, moving average, percent of parent, versus previous,
   versus first), hidden helper fields, written to the visual's query; evaluated by M13.4.
@@ -2857,7 +2857,7 @@ view-state changes through `canvas.*`.
 ## M23: Statistical visuals, Q&A and insights
 
 **Goal.** The statistical and natural-language visuals and the Analyze insights work offline,
-computed by DashCraft's own local engines, with no language model and no network.
+computed by PowerBIN's own local engines, with no language model and no network.
 
 **User-visible outcome.** Use a decomposition tree, key influencers and a smart narrative on
 Acme; ask "total sales by region" in a Q&A visual and get a bar chart; teach Q&A a term and set
@@ -3057,20 +3057,20 @@ translation effort.
 
 ## M26: File formats and Desktop interoperability
 
-**Goal.** Everything DashCraft writes satisfies the output contract against Desktop's own output,
+**Goal.** Everything PowerBIN writes satisfies the output contract against Desktop's own output,
 Desktop opens it, conversions behave like Desktop's, and unmodelled parts such as sensitivity
 labels survive.
 
-**User-visible outcome.** Edit a project in DashCraft and in Desktop in turn without spurious
+**User-visible outcome.** Edit a project in PowerBIN and in Desktop in turn without spurious
 diffs; export a template that Desktop opens with its parameter prompt; upgrade legacy reports and
 `model.bim` projects; import a Power Pivot workbook; see a file's sensitivity label (read-only)
 and keep it through saves and conversions.
 
 **Scope**
 
-- [ ] **M26.1 Output contract verified.** For every GT-4 edit script, DashCraft's output is
+- [ ] **M26.1 Output contract verified.** For every GT-4 edit script, PowerBIN's output is
   compared field by field under the [output contract](#output-contract): Canonical fields byte-equal
-  after identifier normalization (injected identifiers on DashCraft's side), Byte-stable and
+  after identifier normalization (injected identifiers on PowerBIN's side), Byte-stable and
   Preserved-from-input content equal to the input, Value-equal fields only through entries on the
   approved deviation list; `.platform`, `definition.pbism`, `definition.pbir`, `.pbi/` files and
   `.gitignore` handled as Desktop does.
@@ -3083,7 +3083,7 @@ and keep it through saves and conversions.
   ADR-0014 current per Desktop release.
 - [ ] **M26.5 Interoperability matrix.** Desktop-saved fixtures with synthetic content (GT-4: a
   PBIR-Legacy PBIP, a real `.pbi/cache.abf`, a Power Pivot workbook, a VPAX, an RDL) round-trip in
-  DashCraft; every DashCraft-written file opens in Desktop (GT-6); the matrix is recorded in
+  PowerBIN; every PowerBIN-written file opens in Desktop (GT-6); the matrix is recorded in
   FORMATS.md.
 - [ ] **M26.6 Imports and exports.** Power Pivot workbook to PBIP (Desktop's import of Excel
   workbook contents); save model-only projects as `model.bim`.
@@ -3107,7 +3107,7 @@ contract checks, label parts), `pbi-ops`, `powerbin-cli` (`convert` options), `p
 
 1. For every GT-4 edit script, every field satisfies its output-contract category; the approved
    deviation list has at most 20 entries and no entry for no-op saves or preserved content.
-2. Every DashCraft-written Acme variant and converted sample opens in Desktop without repair and
+2. Every PowerBIN-written Acme variant and converted sample opens in Desktop without repair and
    shows the same card values (GT-6).
 3. Upgrades produce output equal to Desktop's upgrade of the same input under the contract (GT-4).
 4. The sensitivity-label fixture keeps its label parts byte for byte through a no-op save, an
@@ -3125,7 +3125,7 @@ matrix must be refreshed); where Desktop stores label parts in each format.
 
 ## M27: PBIX writing (optional)
 
-**Goal.** Find out, in gated stages, whether DashCraft can write PBIX files Desktop opens; keep it
+**Goal.** Find out, in gated stages, whether PowerBIN can write PBIX files Desktop opens; keep it
 out of the default build and out of 1.0 unless affirmative legal clearance exists.
 
 **User-visible outcome.** None in default builds. In a build with the feature enabled after
@@ -3238,12 +3238,12 @@ review-and-undo tests.
 for criterion 5. **Size.** L.
 
 **Risks and unknowns.** Data exposure of aggregates; quality variance between providers; keeping
-DashCraft's AI clearly distinct from Microsoft's Copilot branding.
+PowerBIN's AI clearly distinct from Microsoft's Copilot branding.
 
 ## M29: Custom visuals sandbox (optional)
 
 **Goal.** If ADR-0024 is accepted, run custom visual packages in an out-of-process, OS-sandboxed
-host fed by DashCraft's DataViews, with the user's explicit approval per package. If this
+host fed by PowerBIN's DataViews, with the user's explicit approval per package. If this
 milestone is skipped, custom visuals stay placeholders.
 
 **User-visible outcome.** A report with a custom visual shows it after the user approves that
@@ -3381,9 +3381,9 @@ problems.
 
 ## M31: Verification and 1.0
 
-**Goal.** Verify DashCraft against Desktop, harden and sign it, and release 1.0.
+**Goal.** Verify PowerBIN against Desktop, harden and sign it, and release 1.0.
 
-**User-visible outcome.** A signed, notarized DashCraft 1.0 on macOS, Windows and Linux (x64 and
+**User-visible outcome.** A signed, notarized PowerBIN 1.0 on macOS, Windows and Linux (x64 and
 ARM64), with opt-in update checks that can install signed updates, whose rendering, DAX and M
 results are checked against Desktop and whose accessibility has been independently audited.
 

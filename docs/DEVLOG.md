@@ -7,6 +7,12 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
 
 ## 2027-01-02
 
+### Branding: DashCraft user-visible text renamed to PowerBIN
+- **What**: sample visual/model text, UI/errors, CLI/MCP/LSP, docs, packaging mime types, theme name, derived annotations and user env vars (`POWERBIN_*`) renamed; legacy env/keychain/recovery/annotation/parquet names still read, new writes PowerBIN. NOTICE/LICENSE attribution untouched.
+- **Why**: king saw DashCraft written in the sample PBIX and asked for PowerBIN everywhere user-visible.
+- **Numbers**: see commit; tests in the commit message.
+
+
 ### Round 31 integrator: slices A-D merged
 - Detach rollback/restore + Get data + slicer sample identity; gauge role/non-additive + pointsStale/prefix/aria; map flat/zoom/narrow/label; banner dismiss/unrunnable. App tests 977/977, `npm run check` clean. See CHANGELOG round 31 entry.
 

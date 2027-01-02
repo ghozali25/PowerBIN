@@ -1,8 +1,8 @@
 # AI features (opt-in)
 
-DashCraft (`dashcraft`) can ask a language model to **explain a measure** or **suggest a new measure**. These features are **off by default**, never send anything without a consent you record, and keep API keys in your operating system's keychain. Design and threat model: [ADR-0008](adr/0008-ai-layer.md).
+PowerBIN (`powerbin`) can ask a language model to **explain a measure** or **suggest a new measure**. These features are **off by default**, never send anything without a consent you record, and keep API keys in your operating system's keychain. Design and threat model: [ADR-0008](adr/0008-ai-layer.md).
 
-> **Privacy statement.** DashCraft works offline. With AI off (the default) it makes no network requests at all. With AI on, a request goes only to the provider endpoint you configured, only for a capability you consented to, and only with the kind of data you consented to (model metadata by default, never whole tables). Nothing is sent in the background, there is no telemetry, and DashCraft operates no server of its own: the provider you choose (a model on your machine, your Azure OpenAI resource, OpenAI, GitHub Models, …) receives the request under its own terms. Use `ai.preview` to see the exact request before anything is sent.
+> **Privacy statement.** PowerBIN works offline. With AI off (the default) it makes no network requests at all. With AI on, a request goes only to the provider endpoint you configured, only for a capability you consented to, and only with the kind of data you consented to (model metadata by default, never whole tables). Nothing is sent in the background, there is no telemetry, and PowerBIN operates no server of its own: the provider you choose (a model on your machine, your Azure OpenAI resource, OpenAI, GitHub Models, …) receives the request under its own terms. Use `ai.preview` to see the exact request before anything is sent.
 
 ## Capabilities
 
@@ -15,7 +15,7 @@ DashCraft (`dashcraft`) can ask a language model to **explain a measure** or **s
 | `chart.suggest` | — | metadata (+ sample rows) | contract only |
 
 - **Explain a measure** returns a summary, a Markdown explanation, filter-context and context-transition notes, a note per dependency and caveats, plus a locally computed list of the measures (transitively), columns (with types), tables and relationships it references.
-- **Suggest a measure** turns a request in plain language into a DAX measure. DashCraft parses the suggestion with its own DAX parser (errors with line and column), warns about unknown tables, columns, measures and unsupported functions, and evaluates it locally only if you ask (`evaluate: true`). Suggestions are **never written to the model**; copy them yourself.
+- **Suggest a measure** turns a request in plain language into a DAX measure. PowerBIN parses the suggestion with its own DAX parser (errors with line and column), warns about unknown tables, columns, measures and unsupported functions, and evaluates it locally only if you ask (`evaluate: true`). Suggestions are **never written to the model**; copy them yourself.
 
 ### What "metadata" means
 
@@ -29,26 +29,26 @@ Power Query (M) partition sources are not sent by v1 capabilities: they can embe
 
 ## Turning it on
 
-All settings live in one JSON file, `ai.json`, in the DashCraft configuration folder:
+All settings live in one JSON file, `ai.json`, in the PowerBIN configuration folder:
 
 | OS | Default location |
 |---|---|
-| macOS | `~/Library/Application Support/dashcraft/ai.json` |
-| Linux | `$XDG_CONFIG_HOME/dashcraft/ai.json` (else `~/.config/dashcraft/ai.json`) |
-| Windows | `%APPDATA%\dashcraft\ai.json` |
+| macOS | `~/Library/Application Support/powerbin/ai.json` |
+| Linux | `$XDG_CONFIG_HOME/powerbin/ai.json` (else `~/.config/powerbin/ai.json`) |
+| Windows | `%APPDATA%\powerbin\ai.json` |
 
-`DASHCRAFT_CONFIG_DIR` overrides the folder. `dashcraft run ai.status` shows the path in use.
+`POWERBIN_CONFIG_DIR` overrides the folder. `powerbin run ai.status` shows the path in use.
 
-The desktop app keeps its own `ai.json` in its configuration folder (macOS `~/Library/Application Support/io.github.jxck-s.dashcraft/`, Linux `$XDG_CONFIG_HOME/io.github.jxck-s.dashcraft/` or `~/.config/io.github.jxck-s.dashcraft/`, Windows `%APPDATA%\io.github.jxck-s.dashcraft\`), next to its recent-files list; with `DASHCRAFT_CONFIG_DIR` set, the app and the CLI share `$DASHCRAFT_CONFIG_DIR/ai.json`. API keys are shared either way: both use the same keychain entries. In the app everything below is done in **Options → AI** ([In the desktop app](#in-the-desktop-app)). The file never contains keys; a file or update that tries to add an `apiKey`, `token`, `secret` or similar field is refused.
+The desktop app keeps its own `ai.json` in its configuration folder (macOS `~/Library/Application Support/io.github.ghozali25.powerbin/`, Linux `$XDG_CONFIG_HOME/io.github.ghozali25.powerbin/` or `~/.config/io.github.ghozali25.powerbin/`, Windows `%APPDATA%\io.github.ghozali25.powerbin\`), next to its recent-files list; with `POWERBIN_CONFIG_DIR` set, the app and the CLI share `$POWERBIN_CONFIG_DIR/ai.json`. API keys are shared either way: both use the same keychain entries. In the app everything below is done in **Options → AI** ([In the desktop app](#in-the-desktop-app)). The file never contains keys; a file or update that tries to add an `apiKey`, `token`, `secret` or similar field is refused.
 
 Change settings with `ai.settings.set` (fields you leave out keep their value), or edit the file:
 
 ```sh
 # A local model with Ollama (https://ollama.com): nothing leaves the machine.
-dashcraft run ai.settings.set --params '{"enabled": true,
+powerbin run ai.settings.set --params '{"enabled": true,
   "providers": [{"id": "ollama", "kind": "ollama", "model": "qwen2.5-coder:7b"}]}'
-dashcraft run ai.consent.grant -p provider=ollama -p capability=dax.explain
-dashcraft run ai.explainMeasure --doc model.pbip -p measure="Total Sales" | jq -r .markdown
+powerbin run ai.consent.grant -p provider=ollama -p capability=dax.explain
+powerbin run ai.explainMeasure --doc model.pbip -p measure="Total Sales" | jq -r .markdown
 ```
 
 ```json
@@ -84,11 +84,11 @@ Per-capability `limits`: `maxTokens` (default 2000), `temperature` (0.2), `timeo
 
 ### API keys
 
-Keys are stored only in the OS keychain (macOS Keychain, Windows Credential Manager, Secret Service on Linux) under service `dashcraft`, account `ai:<provider id>`:
+Keys are stored only in the OS keychain (macOS Keychain, Windows Credential Manager, Secret Service on Linux) under service `powerbin`, account `ai:<provider id>`:
 
 - on the command line: `powerbin ai login` (prompts without echo);
 - in the app: File → Options and settings → Options → **AI** → **Set key…** next to the provider (a password field; the key goes to the keychain through `ai.apiKey.set` and is never shown again; **Clear key** runs `ai.apiKey.clear`);
-- for CI or headless machines without a keychain: the environment variable `DASHCRAFT_AI_API_KEY`, used when the keychain has no key for the provider.
+- for CI or headless machines without a keychain: the environment variable `POWERBIN_AI_API_KEY`, used when the keychain has no key for the provider.
 
 `ai.apiKey.set` accepts a key in its parameters **only from the desktop app**; the CLI and RPC callers are refused so keys don't end up in shell history or logs. `ai.apiKey.clear` removes a stored key. Keys never appear in the settings file, logs, error messages, previews or results; provider error bodies are redacted before they are shown.
 
@@ -97,10 +97,10 @@ Keys are stored only in the OS keychain (macOS Keychain, Windows Credential Mana
 A request is sent only when a recorded consent covers **all** of: the provider id, its endpoint host and port, the capability, and the exposure class (a `sample` consent also covers `metadata`). A consent for a local endpoint is required too; it is recorded with `"local": true`. Changing a provider's endpoint drops its consents.
 
 ```sh
-dashcraft run ai.consent.grant -p provider=openai -p capability=dax.generate            # metadata
-dashcraft run ai.consent.grant -p provider=openai -p capability=dax.generate -p exposure=sample
-dashcraft run ai.consent.revoke -p provider=openai                                      # all of a provider
-dashcraft run ai.status --pretty                                                         # providers, consents, limits
+powerbin run ai.consent.grant -p provider=openai -p capability=dax.generate            # metadata
+powerbin run ai.consent.grant -p provider=openai -p capability=dax.generate -p exposure=sample
+powerbin run ai.consent.revoke -p provider=openai                                      # all of a provider
+powerbin run ai.status --pretty                                                         # providers, consents, limits
 ```
 
 Without a consent the command fails with `unsupported` and `data.reason = "consentRequired"`, describing exactly what would be sent where and the `ai.consent.grant` parameters to allow it.
@@ -109,11 +109,11 @@ Without a consent the command fails with `unsupported` and `data.reason = "conse
 
 The app runs the same `ai.*` commands (its registry is `pbi_ai::catalog()`, called as the desktop app, so `ai.apiKey.set` is accepted). AI stays off until you turn it on; every AI button stays visible but disabled, with the tooltip "Turn on AI in Options (File → Options and settings → Options → AI)" (or "Add an AI provider in Options" when none is configured). Home → AI → **AI options** opens the page at any time.
 
-**Options → AI** (File → Options and settings → **Options**: a Desktop-style dialog with the pages on the left; *AI* is the only page DashCraft implements, the others are listed disabled). From top to bottom:
+**Options → AI** (File → Options and settings → **Options**: a Desktop-style dialog with the pages on the left; *AI* is the only page PowerBIN implements, the others are listed disabled). From top to bottom:
 
-- a privacy note: off by default, nothing leaves the computer unless you allow it, metadata only, no telemetry, no DashCraft server, local providers keep everything on the machine;
+- a privacy note: off by default, nothing leaves the computer unless you allow it, metadata only, no telemetry, no PowerBIN server, local providers keep everything on the machine;
 - **Turn on AI features** (`ai.settings.set {enabled}`); turning it off stops every request and keeps providers and consents;
-- **Providers**: a table with a *Default* radio button (`defaultProvider`), the name and kind, the endpoint with a *local* or *remote* badge, the model or deployment, the key status ("Key stored in Keychain", "Key from DASHCRAFT_AI_API_KEY", "No key stored", "No key needed") and **Edit**, **Set key…** / **Replace key…**, **Clear key**, **Remove** (asks first; optionally clears the key too). **Add provider** opens a form: kind (OpenAI-compatible, Azure OpenAI, Ollama), id, display name, endpoint (placeholder: the kind's default), model — or, for Azure, deployment and API version — and, under *Advanced*, the JSON output mode and "Allow plain http to another computer". The form checks the id, required fields and the URL before **Save provider** sends the whole list with `ai.settings.set`; the backend validates again. Ids cannot be renamed (consents and the keychain entry use them);
+- **Providers**: a table with a *Default* radio button (`defaultProvider`), the name and kind, the endpoint with a *local* or *remote* badge, the model or deployment, the key status ("Key stored in Keychain", "Key from POWERBIN_AI_API_KEY", "No key stored", "No key needed") and **Edit**, **Set key…** / **Replace key…**, **Clear key**, **Remove** (asks first; optionally clears the key too). **Add provider** opens a form: kind (OpenAI-compatible, Azure OpenAI, Ollama), id, display name, endpoint (placeholder: the kind's default), model — or, for Azure, deployment and API version — and, under *Advanced*, the JSON output mode and "Allow plain http to another computer". The form checks the id, required fields and the URL before **Save provider** sends the whole list with `ai.settings.set`; the backend validates again. Ids cannot be renamed (consents and the keychain entry use them);
 - **Set key…** shows a password field (`autocomplete=off`); **Save key** calls `ai.apiKey.set` and clears the field. Keys are write-only: nothing reads them back;
 - **Sample rows** (0–100, default 0) with **Apply**;
 - **Consents**: provider, endpoint (*local* / *remote*), feature, data class, when and from where it was granted, and **Revoke** (`ai.consent.revoke`). Consents are never granted on this page;
@@ -123,19 +123,19 @@ Each change is one command and applies at once (the dialog has a single **Close*
 
 **The consent dialog.** When an AI command fails with `data.reason = "consentRequired"`, the app opens **Allow this AI request?**. It calls `ai.preview` for the same request and shows the provider (kind, model), the endpoint host with a *local* or *remote* badge, the feature (capability id), the data-exposure class with its description, the prompt size, the HTTP method, URL and headers (keys as `[redacted]`) and the exact JSON body in a scrollable monospace block, plus anything else that would still block the request (a missing key: then **Allow and send** stays disabled, so a consent is only ever recorded for a request that is sent). **Allow and send** calls `ai.consent.grant` with the `data.grant.params` of the error and retries the command once; **Cancel**, Esc or a click outside send nothing. No other code path grants a consent.
 
-**Explain with AI** (right-click a measure in the Data pane, the ✦ button of the formula bar, the Properties pane, Home → AI → **Explain measure**, Measure tools → **Explain with AI**) opens a pane beside the Data pane: the measure and its DAX, a spinner with the command's progress message and **Cancel** (`ops_cancel`), then the summary, the explanation, filter-context notes, dependencies, caveats, the references DashCraft computed from the model, who answered (provider, model, host, local or remote, duration) and **Copy as Markdown** / **Explain again**. Answers are Markdown rendered by a small renderer of the app's own (`app/src/lib/markdown.ts`): headings, paragraphs, lists, block quotes, code, tables, bold, italic; every character of the answer is HTML-escaped, it emits only its own tags without attributes from the text, and links and images are shown as text (`label (url)`, `[image: alt]`), never as anchors or requests. Its tests (`app/tests/markdown.test.ts`, part of `npm run check`) check that `<script>`, `<img onerror>`, `javascript:` links and quote tricks stay inert.
+**Explain with AI** (right-click a measure in the Data pane, the ✦ button of the formula bar, the Properties pane, Home → AI → **Explain measure**, Measure tools → **Explain with AI**) opens a pane beside the Data pane: the measure and its DAX, a spinner with the command's progress message and **Cancel** (`ops_cancel`), then the summary, the explanation, filter-context notes, dependencies, caveats, the references PowerBIN computed from the model, who answered (provider, model, host, local or remote, duration) and **Copy as Markdown** / **Explain again**. Answers are Markdown rendered by a small renderer of the app's own (`app/src/lib/markdown.ts`): headings, paragraphs, lists, block quotes, code, tables, bold, italic; every character of the answer is HTML-escaped, it emits only its own tags without attributes from the text, and links and images are shown as text (`label (url)`, `[image: alt]`), never as anchors or requests. Its tests (`app/tests/markdown.test.ts`, part of `npm run check`) check that `<script>`, `<img onerror>`, `javascript:` links and quote tricks stay inert.
 
 **Suggest a measure** (Home or Modeling → AI) opens a dialog: what the measure should compute, the home table, the provider (when there are several) and, if the settings allow sample rows, "Include *n* sample rows". **Suggest** runs `ai.generateMeasure` (with the consent flow above) and shows the name, the DAX in a monospace block with **Copy**, the parse and reference diagnostics, the explanation and assumptions. **Evaluate locally** runs a `DEFINE MEASURE … EVALUATE ROW(…)` query with `dax.query` over the loaded data (no AI call, nothing sent) and **Open in DAX query view** opens that query. The dialog says it plainly: suggestions are never written to the model.
 
-**Demo provider (development).** In debug builds only, `DASHCRAFT_AI_MOCK=1 npm run tauri dev` (or a debug `powerbin-app`) installs a demo provider factory: previews and the consent dialog show the real request for the configured provider, but answers are canned (after 1.5 s, so progress and Cancel can be tried) and nothing is sent; Options → AI shows a *Demo mode* note and also offers the `mock` kind. Enabling AI and consenting are still required. The demo code is behind `cfg(debug_assertions)` and is not compiled into release builds.
+**Demo provider (development).** In debug builds only, `POWERBIN_AI_MOCK=1 npm run tauri dev` (or a debug `powerbin-app`) installs a demo provider factory: previews and the consent dialog show the real request for the configured provider, but answers are canned (after 1.5 s, so progress and Cancel can be tried) and nothing is sent; Options → AI shows a *Demo mode* note and also offers the `mock` kind. Enabling AI and consenting are still required. The demo code is behind `cfg(debug_assertions)` and is not compiled into release builds.
 
 ## Preview: see the exact request
 
 `ai.preview` builds the request a capability would send — URL, headers (keys shown as `[redacted]`), the exact JSON body with the prompt — and reports the exposure class, the consent status and anything that would stop it (`blockers`). It never sends anything and works while AI is off.
 
 ```sh
-dashcraft run ai.preview --doc model.pbip -p capability=dax.explain -p measure="Total Sales" --pretty
-dashcraft run ai.preview --doc model.pbip -p capability=dax.generate \
+powerbin run ai.preview --doc model.pbip -p capability=dax.explain -p measure="Total Sales" --pretty
+powerbin run ai.preview --doc model.pbip -p capability=dax.generate \
   -p prompt="Share of orders shipped late" -p table=Orders --pretty | jq '.request.body.messages[1].content' -r
 ```
 
@@ -143,14 +143,14 @@ dashcraft run ai.preview --doc model.pbip -p capability=dax.generate \
 
 ```sh
 # Explain a measure (Markdown for people, structured fields for tools).
-dashcraft run ai.explainMeasure --doc model.pbip -p measure="Orders[Late %]" | jq -r .markdown
+powerbin run ai.explainMeasure --doc model.pbip -p measure="Orders[Late %]" | jq -r .markdown
 
 # Suggest a measure, parse it and evaluate it locally (unfiltered).
-dashcraft run ai.generateMeasure --doc model.pbip --blob-map blob-map.json \
+powerbin run ai.generateMeasure --doc model.pbip --blob-map blob-map.json \
   -p prompt="Average order value for orders shipped this year" -p table=Orders -p evaluate=true --pretty
 
 # With 5 sample rows of Orders (needs "sampleRows": 5 or more in the settings and a sample consent).
-dashcraft run ai.generateMeasure --doc model.pbip -p prompt="…" -p table=Orders -p sampleRows=5
+powerbin run ai.generateMeasure --doc model.pbip -p prompt="…" -p table=Orders -p sampleRows=5
 ```
 
 Results include `call`: provider, model, endpoint host, whether it was local, the exposure class, the prompt version (`system@1+dax.explain@1`), the duration and token usage.
@@ -440,7 +440,7 @@ Examples:
 
 ### `ai.apiKey.clear`
 
-**Remove an AI API key.** Deletes a provider's API key from the OS keychain (DASHCRAFT_AI_API_KEY is not affected). Not available to agents.
+**Remove an AI API key.** Deletes a provider's API key from the OS keychain (POWERBIN_AI_API_KEY is not affected). Not available to agents.
 
 _not offered to agents, writes files; since 0.3.0._
 
