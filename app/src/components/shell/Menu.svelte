@@ -115,8 +115,11 @@
     z-index: 300;
     display: flex;
     flex-direction: column;
-    min-width: 200px;
-    max-width: 360px;
+    /* Never wider than the window: at a narrow width the 200px
+       floor pushed the menu's right edge (and its labels) off
+       screen, where the clamp in the effect could not pull it back. */
+    min-width: min(200px, calc(100vw - 8px));
+    max-width: min(360px, calc(100vw - 8px));
     max-height: calc(100vh - 8px);
     overflow: auto;
     padding: 4px 0;
@@ -158,11 +161,13 @@
 
   .check {
     display: inline-flex;
+    flex: none;
     width: 14px;
     color: var(--color-brand);
   }
 
   .no-icon {
+    flex: none;
     width: 16px;
   }
 
@@ -174,9 +179,12 @@
 
   .header {
     padding: 6px 14px 2px 44px;
+    overflow: hidden;
     color: var(--color-text-muted);
     font-size: 12px;
     font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   hr {
