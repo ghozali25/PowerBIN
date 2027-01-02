@@ -2514,6 +2514,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Offline blob sources: POWERBIN_BLOB_MAP, else the sample's own
     // blob-map.json so the published sample refreshes with data.
     let blob_map = std::env::var_os("POWERBIN_BLOB_MAP")
+        .or_else(|| std::env::var_os("DASHCRAFT_BLOB_MAP"))
         .map(PathBuf::from)
         .or_else(|| {
             config
