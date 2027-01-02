@@ -1,13 +1,13 @@
-# MCP server (`dashcraft mcp`)
+# MCP server (`powerbin mcp`)
 
-`dashcraft mcp` is a [Model Context Protocol](https://modelcontextprotocol.io/specification) server on stdin/stdout. It lets an AI agent (Claude Desktop, VS Code, GitHub Copilot CLI, any MCP client) open Power BI files offline, explore the model and reports, evaluate measures and DAX, and render report pages as images.
+`powerbin mcp` is a [Model Context Protocol](https://modelcontextprotocol.io/specification) server on stdin/stdout. It lets an AI agent (Claude Desktop, VS Code, GitHub Copilot CLI, any MCP client) open Power BI files offline, explore the model and reports, evaluate measures and DAX, and render report pages as images.
 
-It is a thin adapter over the command registry ([ADR-0007](adr/0007-command-registry.md), [COMMANDS.md](COMMANDS.md)): every **agent-safe** command becomes a tool, with its parameter and result JSON Schemas, and every call runs through `Registry::execute` as an `Agent` caller inside a sandbox of read/write roots. There is no per-tool code, so new commands become tools automatically. The implementation is `pbi_ops::mcp` (hand-rolled JSON-RPC 2.0, the same framing as `dashcraft serve`).
+It is a thin adapter over the command registry ([ADR-0007](adr/0007-command-registry.md), [COMMANDS.md](COMMANDS.md)): every **agent-safe** command becomes a tool, with its parameter and result JSON Schemas, and every call runs through `Registry::execute` as an `Agent` caller inside a sandbox of read/write roots. There is no per-tool code, so new commands become tools automatically. The implementation is `pbi_ops::mcp` (hand-rolled JSON-RPC 2.0, the same framing as `powerbin serve`).
 
 ```sh
-dashcraft mcp --read-root ~/PowerBI                         # read-only, files under ~/PowerBI
-dashcraft mcp --read-root ~/PowerBI --write-root ~/PowerBI/out --blob-map ~/PowerBI/blob-map.json
-dashcraft mcp --read-root . --allow inspect --allow dax --allow workspace   # a smaller tool set
+powerbin mcp --read-root ~/PowerBI                         # read-only, files under ~/PowerBI
+powerbin mcp --read-root ~/PowerBI --write-root ~/PowerBI/out --blob-map ~/PowerBI/blob-map.json
+powerbin mcp --read-root . --allow inspect --allow dax --allow workspace   # a smaller tool set
 ```
 
 ## Flags
@@ -29,7 +29,7 @@ Global `-v`/`-q` control the logs on stderr. stdout carries MCP messages only.
 - **Agent-safe commands only.** Tools are `Registry::agent_catalog()` (the **A** flag in [COMMANDS.md](COMMANDS.md)); calls run with `CallerKind::Agent`, so even `commands_batch` steps can only run exposed tools. `--allow`/`--deny` narrow the set further.
 - **Read and write roots.** Every path a tool receives (documents, blob maps, CSVs, output files) goes through the workspace's `PathPolicy`: the existing part of the path is canonicalized and must stay inside a root, the missing part may only contain plain names, `..` and symlink escapes are refused, writing through a symlink is refused, and blob maps may only map files inside the roots. The server refuses to start without a restricted policy. Limit: the check happens before the file is opened (TOCTOU), so roots should be folders only the user controls.
 - **No network.** No tool talks to the network (`openWorldHint: false` on every tool). Blob URLs resolve through the local blob map only; other M data sources return "unsupported".
-- **No code execution.** Embedded scripts, R/Python visuals, custom visuals (`.pbiviz`) and connectors (`.mez`/`.pqx`) are never executed, only listed. DAX and M are evaluated by DashCraft's own engines.
+- **No code execution.** Embedded scripts, R/Python visuals, custom visuals (`.pbiviz`) and connectors (`.mez`/`.pqx`) are never executed, only listed. DAX and M are evaluated by PowerBIN's own engines.
 - **Bounded resources.** At most 32 open documents per session, a bounded number of concurrent and pending calls (`busy` beyond), 16 MiB per message line, and tool result text capped at 1 MiB.
 - **Session state.** Documents opened with `doc_open` stay open for the life of the process (one workspace per server); `doc_close` frees them. End of input cancels the running calls and exits.
 - **Saving edits.** Edit tools change the document in memory only; `doc_save` writes them into the opened PBIP project, and only when the project folder is inside a `--write-root` (`pathDenied` otherwise, and nothing is written). `doc_saveAs` writes a new PBIP project, again only inside a write root. Files changed on disk since the open are a `conflict` unless the agent passes `"overwrite": true`, so an agent cannot silently replace another editor's work.
@@ -101,7 +101,7 @@ Not offered: resources, prompts, completions, sampling, elicitation, tasks.
 
 ## Client configuration
 
-Use the absolute path of the `dashcraft` binary if it is not on the client's `PATH`. Give the narrowest roots that contain your files.
+Use the absolute path of the `powerbin` binary if it is not on the client's `PATH`. Give the narrowest roots that contain your files.
 
 **Claude Desktop** (`claude_desktop_config.json`; macOS: `~/Library/Application Support/Claude/`, Windows: `%APPDATA%\Claude\`):
 
@@ -153,7 +153,7 @@ Clients that accept dotted names can use `"--tool-names", "dotted"` to see the c
 
 ```text
 → {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"demo","version":"1"}}}
-← {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":false},"logging":{}},"serverInfo":{"name":"dashcraft","version":"0.6.0","title":"DashCraft: Power BI files, offline"},"instructions":"Reads Power BI files (PBIP, PBIX, PBIT, TMDL, …) offline: no network, no script execution. Start with `doc_open` {\"path\": …} … Readable folders: /Users/me/PowerBI. Writable folders: none."}}
+← {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":false},"logging":{}},"serverInfo":{"name":"powerbin","version":"0.6.0","title":"PowerBIN: Power BI files, offline"},"instructions":"Reads Power BI files (PBIP, PBIX, PBIT, TMDL, …) offline: no network, no script execution. Start with `doc_open` {\"path\": …} … Readable folders: /Users/me/PowerBI. Writable folders: none."}}
 → {"jsonrpc":"2.0","method":"notifications/initialized"}
 → {"jsonrpc":"2.0","id":2,"method":"tools/list"}
 ← {"jsonrpc":"2.0","id":2,"result":{"tools":[…,{"name":"measures_values","title":"Measure values","description":"Every measure's formatted value under optional report/page filters; failed measures show ⚠ and their DAX. Example arguments: {\"docId\": \"d1\"}","inputSchema":{"type":"object","additionalProperties":false,"properties":{"docId":{"type":"string",…},"report":{"type":["string","null"],…},"page":{…},"filters":{…}},"required":["docId"],…},"outputSchema":{"type":"object",…},"annotations":{"title":"Measure values","readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false},"_meta":{"dashcraft/commandId":"measures.values","dashcraft/category":"dax"}},…]}}

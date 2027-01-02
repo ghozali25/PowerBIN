@@ -9,7 +9,7 @@ Contents: [pipeline](#pipeline) · [common behaviour](#common-behaviour) · [con
 1. **Query** (`pbi_render::query`): the visual's `queryState` projections, report/page/visual filters, other slicers' selections and another visual's selected data points (per the page's `visualInteractions`) become `EVALUATE SUMMARIZECOLUMNS(…)` (or `ROW(…)`) run by `pbi-dax`. Inputs of [conditional formatting](#conditional-formatting) rules that are not in the visual are added as hidden values. The result is a Power BI-shaped **DataView** (`Single`, `Categorical`, `Table`, `Matrix`) with formatted cells (each with its [effective format string](#dynamic-format-strings)).
 2. **Layout** (`pbi_render::layout`): page scaling (`FitToPage`, `FitToWidth`, `ActualSize`), paint order (z, then tab order), groups, and each visual's container (border, title, padding) → a content box.
 3. **Draw** (`pbi_render::visuals`): `render_visual` dispatches on `visualType` and draws into a scene graph in page units, with theme lookups (`pbi_render::theme`) and text measured with the bundled fonts (`pbi_render::text`).
-4. **Output**: deterministic SVG (`pbi_render::svg`, used by the app) or PNG (`pbi_render::png`, resvg; used by `dashcraft render` and the golden tests). Interactive elements carry hit ids (`data-hit` in SVG).
+4. **Output**: deterministic SVG (`pbi_render::svg`, used by the app) or PNG (`pbi_render::png`, resvg; used by `powerbin render` and the golden tests). Interactive elements carry hit ids (`data-hit` in SVG).
 
 Support levels used below: **Full** — the common formatting objects are honoured and the layout follows the service; **Partial** — the common options render, gaps are listed; **Placeholder** — a light box with the visual type and its bound fields (`Role: field, field`).
 
@@ -59,7 +59,7 @@ Measured with `cargo run --release -p pbi-render --example bench_scroll` on a 25
 
 | State | Drawing |
 |---|---|
-| Query error (unknown field, unsupported DAX function, cancelled, …) | ⚠ icon and "Can't display this visual"; the app tooltip shows the message and the failing measure's DAX. `dashcraft render` reports it and exits 2 |
+| Query error (unknown field, unsupported DAX function, cancelled, …) | ⚠ icon and "Can't display this visual"; the app tooltip shows the message and the failing measure's DAX. `powerbin render` reports it and exits 2 |
 | Filter that cannot be applied (relative date, …) | the visual renders without it; the warning is listed in `render --json` (`warnings[]`) |
 | Data cut at the query limits (30,000 rows; 1,000 categories; 60 series) | charts show a small "i" badge in the top-right corner of the plot; every visual reports `truncated` in `render --json` |
 | BLANK | empty in value cells; `(Blank)` in single-value cards and in category, slicer and matrix header cells |
@@ -383,11 +383,11 @@ Every visual region and the whole page must reach the default threshold, SSIM �
 
 - Text in DIN: no open metric-compatible DIN exists, so DIN text renders in Selawik; glyph shapes, advance widths and line metrics differ, so titles are about 4% narrower and text lands a few pixels off. Segoe UI text (Selawik) and Calibri text (Carlito) use metric-compatible fonts: same metrics, slightly different glyph shapes and stroke weights.
 - Pie labels: truncation can keep one more digit.
-- DashCraft never draws visual headers (the service shows them only on hover).
+- PowerBIN never draws visual headers (the service shows them only on hover).
 
 ## Known gaps
 
-- The lines of combo charts are not highlighted (their data labels and tooltips show the full values). How Desktop sizes a highlighted pie slice and treemap tile (radius or area, which edge) is not documented: DashCraft scales the radius and fills the tile from the bottom.
+- The lines of combo charts are not highlighted (their data labels and tooltips show the full values). How Desktop sizes a highlighted pie slice and treemap tile (radius or area, which edge) is not documented: PowerBIN scales the radius and fills the tile from the bottom.
 - A bookmark's changed Top N filters and cross-highlights, Q&A, and the visual header's and right-click menu's Analyze, Include and Exclude items are not available; focus mode, show as a table, spotlight, sort, copy and export data (CSV) are; drill works on chart axes and matrix rows, not on matrix columns. A bookmark's spotlight fades the other visuals to 20 % opacity (Desktop's exact fade is not documented).
 - Range slicers have no date-picker calendar popup.
 - Conditional formatting: web URLs and image icons, conditional colors of charts with a legend field and of line, area, combo, waterfall and gauge charts, conditional formats of headers, titles and cards ([details](#conditional-formatting)); Analytics pane lines, small multiples.

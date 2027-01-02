@@ -1,6 +1,6 @@
 # Security posture
 
-How DashCraft treats untrusted files, agents and network access. The rules contributors follow
+How PowerBIN treats untrusted files, agents and network access. The rules contributors follow
 are the [golden rules in AGENTS.md](../AGENTS.md#3-golden-rules); fuzzing is described in
 [ci.md](ci.md#fuzz-targets).
 
