@@ -1,4 +1,4 @@
-//! DashCraft's DAX function catalog: signature, parameters, argument count,
+//! PowerBIN's DAX function catalog: signature, parameters, argument count,
 //! return type, category and a one-line description for every function the
 //! evaluator supports. The data is `catalog.txt` (its header explains the
 //! line format); it is parsed once, on first use.
@@ -81,7 +81,7 @@ pub struct FunctionInfo {
     pub returns: ReturnType,
     /// The function family (`Text`, `Time intelligence`, …).
     pub category: &'static str,
-    /// One sentence, in DashCraft's words.
+    /// One sentence, in PowerBIN's words.
     pub description: &'static str,
 }
 

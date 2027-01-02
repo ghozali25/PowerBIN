@@ -1,7 +1,7 @@
-# DashCraft's DAX function catalog: signatures and one-line descriptions for
+# PowerBIN's DAX function catalog: signatures and one-line descriptions for
 # completion, signature help, hover and argument-count diagnostics.
 #
-# The descriptions are DashCraft's own words. Line format:
+# The descriptions are PowerBIN's own words. Line format:
 #
 #   NAME(param, [optional], [repeated]..., [name, expression]...) {min..max} -> returns | Description.
 #
