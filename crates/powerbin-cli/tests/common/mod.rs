@@ -1,4 +1,4 @@
-//! Shared helpers of the `dashcraft` end-to-end tests: the synthetic Acme
+//! Shared helpers of the `powerbin` end-to-end tests: the synthetic Acme
 //! Outfitters example (`reference/examples/acme-outfitters/`), its
 //! `expected.json` and patched copies of it.
 
@@ -30,7 +30,7 @@ fn read_json(path: &Path) -> Value {
 }
 
 /// The example's `expected.json` (computed by its generator, independently
-/// of DashCraft), or `None` after printing `SKIP:`.
+/// of PowerBIN), or `None` after printing `SKIP:`.
 pub fn expected() -> Option<Expected> {
     let path = fixture_root().join(EXPECTED);
     if path.exists() {
