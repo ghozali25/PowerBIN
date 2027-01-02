@@ -1,5 +1,5 @@
 // M11.6 perspectives check of the desktop app (Windows, WebView2): Modeling → Perspectives opens
-// the Perspectives dialog (a DashCraft addition: Desktop has none); New creates 'Perspective'
+// the Perspectives dialog (a PowerBIN addition: Desktop has none); New creates 'Perspective'
 // (one undo step), the Name field renames it, a table's checkbox includes all its objects and,
 // expanded, member checkboxes (also with the keyboard) pick single ones; a duplicate name is
 // refused in place. View as the perspective lists only its objects in the Data pane while the

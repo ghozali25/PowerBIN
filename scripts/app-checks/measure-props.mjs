@@ -164,7 +164,7 @@ try {
   // KPI: set, edit, remove, undo.
   check('Total Sales is selected again', await select('Total Sales'))
   await evaluate(`${tab('Measure tools')}?.click(), true`)
-  check('Measure tools → KPI is enabled', await ribbonCommand('dashcraft-kpi', 'KPI'))
+  check('Measure tools → KPI is enabled', await ribbonCommand('powerbin-kpi', 'KPI'))
   check('the KPI dialog opens', await waitFor(`!!document.querySelector(${js(kpiDialog)})`, 10000))
   check('no Remove KPI without a KPI', !(await evaluate(`!!${footerButton('Remove KPI')}`)))
   await choose(`document.querySelector('#kpi-target-measure')`, 'Target')

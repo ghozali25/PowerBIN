@@ -3,7 +3,7 @@ param([int]$ProcessId, [string]$Title, [string]$Path)
 # Automation, writes the path into its file name / folder box and clicks Open / Select Folder
 # (Win32 messages: those classic controls expose no UI Automation patterns here).
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-Add-Type -Namespace DashCraftChecks -Name Win32 -MemberDefinition @'
+Add-Type -Namespace PowerBINChecks -Name Win32 -MemberDefinition @'
 [DllImport("user32.dll", CharSet = CharSet.Unicode)]
 public static extern System.IntPtr SendMessage(System.IntPtr hWnd, uint msg, System.IntPtr wParam, string lParam);
 [DllImport("user32.dll")]
@@ -52,10 +52,10 @@ if (-not $dialog) { 'NO DIALOG'; exit 1 }
 $edit = Find-Control '1152'
 $ok = Find-Control '1'
 if ($edit -eq [System.IntPtr]::Zero -or $ok -eq [System.IntPtr]::Zero) { 'NO CONTROLS'; exit 1 }
-[void][DashCraftChecks.Win32]::SendMessage($edit, $WM_SETTEXT, [System.IntPtr]::Zero, $Path)
+[void][PowerBINChecks.Win32]::SendMessage($edit, $WM_SETTEXT, [System.IntPtr]::Zero, $Path)
 for ($attempt = 0; $attempt -lt 3; $attempt++) {
   # A typed folder may first be navigated into; the next click then selects it.
-  [void][DashCraftChecks.Win32]::PostMessage($ok, $BM_CLICK, [System.IntPtr]::Zero, [System.IntPtr]::Zero)
+  [void][PowerBINChecks.Win32]::PostMessage($ok, $BM_CLICK, [System.IntPtr]::Zero, [System.IntPtr]::Zero)
   Start-Sleep -Milliseconds 700
   if (-not (Find-Dialog)) { 'PICKED'; exit 0 }
 }

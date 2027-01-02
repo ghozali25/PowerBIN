@@ -1,5 +1,5 @@
 // M11.7 translations check of the desktop app (Windows, WebView2): Modeling → Translations opens
-// the Translations dialog (a DashCraft addition: Desktop has no translation editor) with Acme's
+// the Translations dialog (a PowerBIN addition: Desktop has no translation editor) with Acme's
 // de-DE culture and its captions; Add creates the culture pt-PT (one undo step), an invalid or duplicate language tag is refused in place, and
 // the caption cell of a measure translates it (Enter commits; one undo step). View as the culture
 // shows the caption in the Data pane (the name stays in the tooltip) and in the visuals; Stop

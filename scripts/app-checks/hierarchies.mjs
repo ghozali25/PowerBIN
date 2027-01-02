@@ -51,8 +51,8 @@ try {
   const openPropertiesPane = async (ready) => {
     if (!(await evaluate(`!!document.querySelector('section.properties')`))) {
       await evaluate(`[...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent.trim() === 'View')?.click(), true`)
-      await waitFor(`!!document.querySelector('button[title^="DashCraft: show the Properties pane"]')`, 5000)
-      await evaluate(`document.querySelector('button[title^="DashCraft: show the Properties pane"]')?.click(), true`)
+      await waitFor(`!!document.querySelector('button[title^="PowerBIN: show the Properties pane"]')`, 5000)
+      await evaluate(`document.querySelector('button[title^="PowerBIN: show the Properties pane"]')?.click(), true`)
     }
     return waitFor(`!!(${ready})`, 15000)
   }
