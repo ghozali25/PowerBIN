@@ -1,4 +1,4 @@
-//! DashCraft command-line interface: the program behind the `dashcraft`
+//! PowerBIN command-line interface: the program behind the `powerbin`
 //! binary ([`run_main`]); help, usage and messages name it [`common::prog`].
 //!
 //! Layout: one module per subcommand under [`cmd`] (`cmd/<name>.rs`, each
@@ -12,7 +12,7 @@
 //! Exit codes: 0 success (warnings allowed), 1 fatal error (unreadable,
 //! refused or unsupported input, usage errors, I/O failures), 2 the input
 //! was read but has Error diagnostics. Fatal errors are printed on stderr
-//! as `dashcraft: error: …`.
+//! as `powerbin: error: …`.
 //!
 //! No telemetry and no network access: every command works offline (the
 //! opt-in `ai.*` commands excepted, docs/AI.md).
@@ -31,7 +31,7 @@ use clap::{ArgAction, CommandFactory as _, FromArgMatches as _, Parser};
 
 use crate::common::{Context, EXIT_FATAL, prog};
 
-/// DashCraft opens Power BI files offline (PBIP, PBIX, PBIT, TMDL, TMSL,
+/// PowerBIN opens Power BI files offline (PBIP, PBIX, PBIT, TMDL, TMSL,
 /// PBIR): inspect, lint, refresh, export, render, and the command registry.
 #[derive(Debug, Parser)]
 #[command(name = "powerbin", version, propagate_version = true)]
@@ -47,7 +47,7 @@ struct Cli {
 }
 
 /// Runs the CLI with the process arguments: the whole program behind the
-/// `dashcraft` binary.
+/// `powerbin` binary.
 #[must_use]
 pub fn run_main() -> ExitCode {
     let name = prog();

@@ -138,7 +138,7 @@ pub fn require_model(session: &Session, path: &Path) -> anyhow::Result<()> {
 pub fn runtime() -> anyhow::Result<Runtime> {
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
-        .thread_name("dashcraft-worker")
+        .thread_name("powerbin-worker")
         .build()
         .context("cannot start the async runtime")
 }
