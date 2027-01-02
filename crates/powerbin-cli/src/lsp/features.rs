@@ -641,9 +641,8 @@ impl Server {
                     json!({"docId": self.doc_id(), "text": doc.text, "position": position}),
                 )?;
                 out.signature.map(|s| {
-                    let documentation = (!s.supported).then(|| {
-                        "\u{26a0} PowerBIN cannot evaluate this function yet.".to_owned()
-                    });
+                    let documentation = (!s.supported)
+                        .then(|| "\u{26a0} PowerBIN cannot evaluate this function yet.".to_owned());
                     let parameters: Vec<Value> = s
                         .parameters
                         .iter()
