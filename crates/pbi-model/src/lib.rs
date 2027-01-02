@@ -1,5 +1,5 @@
 //! Canonical TOM-like semantic model, report AST, document and command
-//! (undo) layer for DashCraft.
+//! (undo) layer for PowerBIN.
 //!
 //! # Design
 //!

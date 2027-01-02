@@ -210,7 +210,7 @@ pub fn renames_between(old: &Model, new: &Model) -> Vec<Rename> {
             }
         }
     }
-    let slot = |n: usize| format!("\u{1}dashcraft-rename-{n}\u{1}");
+    let slot = |n: usize| format!("\u{1}powerbin-rename-{n}\u{1}");
     let table_slot = |n: usize| slot(fields.len() + n);
     let hierarchy_slot = |n: usize| slot(fields.len() + tables.len() + n);
     let level_slot = |n: usize| slot(fields.len() + tables.len() + hierarchies.len() + n);
