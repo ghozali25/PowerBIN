@@ -24,4 +24,4 @@ SOFTWARE.
 The SVG files in this folder are unmodified copies of icons from Fluent UI
 System Icons (https://github.com/microsoft/fluentui-system-icons), npm package
 @fluentui/svg-icons 1.1.344, licensed under the MIT License above. Only the
-icons DashCraft uses are included (see app/src/lib/icons.ts for the list).
+icons PowerBIN uses are included (see app/src/lib/icons.ts for the list).
