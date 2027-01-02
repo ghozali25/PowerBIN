@@ -1,8 +1,8 @@
 //! `powerbin open`: launches the desktop app (`powerbin-app`) on a file
 //! or folder.
 //!
-//! The app is looked up, in order: `$DASHCRAFT_APP`; next to this executable;
-//! on macOS in a `DashCraft.app` bundle next to this executable, in
+//! The app is looked up, in order: `$POWERBIN_APP`; next to this executable;
+//! on macOS in a `PowerBIN.app` bundle next to this executable, in
 //! `/Applications` and in `~/Applications`; then on `PATH`. The path is passed
 //! as a single argument (never through a shell).
 
@@ -16,11 +16,13 @@ use anyhow::{Context as _, anyhow, bail};
 use crate::common::{Context, Status, prog};
 
 /// Environment variable overriding the app executable.
-const APP_ENV: &str = "DASHCRAFT_APP";
+const APP_ENV: &str = "POWERBIN_APP";
+/// Pre-rename name, still accepted.
+const LEGACY_APP_ENV: &str = "DASHCRAFT_APP";
 /// File name (without extension) of the desktop app executable.
 const APP_BIN: &str = "powerbin-app";
 /// macOS bundle name.
-const BUNDLE: &str = "DashCraft.app";
+const BUNDLE: &str = "PowerBIN.app";
 
 #[derive(Debug, clap::Args)]
 pub struct OpenArgs {
@@ -56,9 +58,12 @@ pub fn run(args: &OpenArgs, ctx: &Context) -> anyhow::Result<Status> {
     Ok(Status::Ok)
 }
 
-/// `$DASHCRAFT_APP`; an empty value is ignored.
+/// `$POWERBIN_APP`; an empty value is ignored.
 fn app_override(var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
-    var(APP_ENV).filter(|v| !v.is_empty()).map(PathBuf::from)
+    var(APP_ENV)
+        .or_else(|| var(LEGACY_APP_ENV))
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
 }
 
 fn find_app() -> anyhow::Result<PathBuf> {
@@ -77,11 +82,11 @@ fn find_app() -> anyhow::Result<PathBuf> {
         .find(|c| is_executable(c) && (this.is_none() || c.canonicalize().ok() != this));
     found.ok_or_else(|| {
         anyhow!(
-            "the DashCraft desktop app ({APP_BIN}) was not found next to this executable{}, \
+            "the PowerBIN desktop app ({APP_BIN}) was not found next to this executable{}, \
              or on PATH. Install the desktop app, or set {APP_ENV} to its executable. \
              `{} inspect <path>` works without it.",
             if cfg!(target_os = "macos") {
-                ", in DashCraft.app (next to it, /Applications or ~/Applications)"
+                ", in PowerBIN.app (next to it, /Applications or ~/Applications)"
             } else {
                 ""
             },
@@ -114,7 +119,7 @@ fn candidates() -> Vec<PathBuf> {
     out
 }
 
-/// The executable inside a `DashCraft.app` bundle in `dir`.
+/// The executable inside a `PowerBIN.app` bundle in `dir`.
 fn bundle_in(dir: &Path) -> PathBuf {
     dir.join(BUNDLE)
         .join("Contents")
@@ -140,7 +145,7 @@ mod tests {
 
     #[test]
     fn powerbin_app_overrides_the_lookup_unless_empty() {
-        let set = |n: &str| (n == "DASHCRAFT_APP").then(|| OsString::from("/opt/powerbin-app"));
+        let set = |n: &str| (n == "POWERBIN_APP").then(|| OsString::from("/opt/powerbin-app"));
         assert_eq!(app_override(set), Some(PathBuf::from("/opt/powerbin-app")));
         assert_eq!(app_override(|_| Some(OsString::new())), None);
         assert_eq!(app_override(|_| None), None);

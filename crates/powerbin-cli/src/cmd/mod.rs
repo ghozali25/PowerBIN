@@ -7,7 +7,7 @@
 //! 2. add `pub mod foo;` below and a `Foo(foo::FooArgs)` variant (its doc
 //!    comment is the one-line help) with a match arm in [`Command::run`].
 //!
-//! Return `Err` for fatal errors (exit 1, printed as `dashcraft: error: …`),
+//! Return `Err` for fatal errors (exit 1, printed as `powerbin: error: …`),
 //! `Status::ErrorDiagnostics` when the input has errors (exit 2), else
 //! `Status::Ok`. Write results to stdout with
 //! [`common::with_stdout`](crate::common::with_stdout) /
@@ -41,7 +41,7 @@ pub enum Command {
     Inspect(inspect::InspectArgs),
     /// Detect the format of a file or folder, without reading it fully.
     Detect(detect::DetectArgs),
-    /// Open a file or folder in the DashCraft desktop app.
+    /// Open a file or folder in the PowerBIN desktop app.
     Open(open::OpenArgs),
     /// Convert to a PBIP project (TMDL + PBIR) or a PBIT template.
     Convert(convert::ConvertArgs),
