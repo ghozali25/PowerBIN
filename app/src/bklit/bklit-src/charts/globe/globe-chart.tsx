@@ -346,8 +346,10 @@ export function GlobeChart({
   children,
 }: GlobeChartProps) {
   const globeSize = globeSizeProp > 0 ? globeSizeProp : 0.9;
-  const zoomMin = Math.max(0.1, zoomMinProp);
-  const zoomMax = Math.max(zoomMin, zoomMaxProp);
+  // NaN bounds poisoned every clamp downstream (zoom stuck at
+  // NaN, buttons neither disabled nor effective).
+  const zoomMin = Math.max(0.1, Number.isFinite(zoomMinProp) ? zoomMinProp : 1);
+  const zoomMax = Math.max(zoomMin, Number.isFinite(zoomMaxProp) ? zoomMaxProp : 8);
   const containerRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const { width, height } = useElementSize(containerRef, 10);
@@ -367,20 +369,26 @@ export function GlobeChart({
   const config = {
     flatProjection,
     morph,
-    morphDuration: reducedMotion ? 0 : (transition?.duration ?? 1400),
+    // A NaN/negative duration made the morph tween progress NaN
+    // and the Globe/Map toggle froze mid-flight forever.
+    morphDuration: reducedMotion ? 0
+      : Number.isFinite(transition?.duration)
+        ? Math.max(0, transition.duration as number) : 1400,
     morphEase: cubicBezier(...(transition?.ease ?? DEFAULT_EASE)),
     recentre,
     straightenFirst,
     draggable,
-    autoRotate: reducedMotion ? 0 : autoRotate || 0,
+    autoRotate: reducedMotion || !Number.isFinite(autoRotate) ? 0 : autoRotate || 0,
     globeSize,
     globeOffset,
     flatInsets,
     clickToZoom,
-    focusMaxZoom,
-    markerZoom,
+    focusMaxZoom: Number.isFinite(focusMaxZoom) ? Math.max(1, focusMaxZoom) : 6,
+    markerZoom: Number.isFinite(markerZoom) ? Math.max(1, markerZoom) : 4,
     focusPadding,
-    zoomDuration: reducedMotion ? 0 : (zoomTransition?.duration ?? 1100),
+    zoomDuration: reducedMotion ? 0
+      : Number.isFinite(zoomTransition?.duration)
+        ? Math.max(0, zoomTransition.duration as number) : 1100,
     zoomEase: cubicBezier(...(zoomTransition?.ease ?? DEFAULT_EASE)),
     flyArc,
     zoomEnabled,
@@ -895,6 +903,7 @@ export function GlobeChart({
 
   const zoomTo = useCallback(
     (target: number) => {
+      if (!Number.isFinite(target)) return;
       const cfg = configRef.current;
       const cam = cameraRef.current;
       const tween = cameraTweenRef.current;
@@ -928,14 +937,14 @@ export function GlobeChart({
   const zoomIn = useCallback(
     (factor = 1.5) => {
       const base = cameraTweenRef.current?.to.zoom ?? cameraRef.current.zoom;
-      zoomTo(base * factor);
+      zoomTo(base * (Number.isFinite(factor) && factor > 1 ? factor : 1.5));
     },
     [zoomTo]
   );
   const zoomOut = useCallback(
     (factor = 1.5) => {
       const base = cameraTweenRef.current?.to.zoom ?? cameraRef.current.zoom;
-      zoomTo(base / factor);
+      zoomTo(base / (Number.isFinite(factor) && factor > 1 ? factor : 1.5));
     },
     [zoomTo]
   );
@@ -943,6 +952,7 @@ export function GlobeChart({
   /** Wheel / pinch: set zoom right away (no tween). */
   const zoomImmediate = useCallback(
     (target: number) => {
+      if (!Number.isFinite(target)) return;
       const cfg = configRef.current;
       const next = clamp(target, cfg.zoomMin, cfg.zoomMax);
       if (next <= 1.001 && cfg.zoomMin >= 1) {
@@ -1004,6 +1014,9 @@ export function GlobeChart({
 
   const setView = useCallback(
     (next: GlobeView) => {
+      // An invalid view (JS caller) left neither toggle pressed
+      // and the morph aimed at the globe while state said other.
+      if (next !== "globe" && next !== "flat") return;
       if (viewProp === undefined) {
         setInnerView(next);
       }

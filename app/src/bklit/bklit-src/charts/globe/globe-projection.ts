@@ -89,10 +89,10 @@ export function flatFitScale(
   padding: number
 ): number {
   const [hx, hy] = HALF_EXTENT[flat];
-  return Math.min(
+  return Math.max(0, Math.min(
     (width - padding * 2) / (2 * hx),
     (height - padding * 2) / (2 * hy)
-  );
+  )) || 0;
 }
 
 /** Sphere of curvature k (1 = unit sphere, → 0 = plane), seen head-on. */
@@ -163,10 +163,17 @@ export function flatBox(frame: GlobeFrame): {
   cx: number; cy: number;
 } {
   const ins = frame.flatInsets ?? { top: 0, right: 0, bottom: 0, left: 0 };
-  const left = Math.max(0, ins.left);
-  const top = Math.max(0, ins.top);
-  const width = Math.max(40, frame.width - left - Math.max(0, ins.right));
-  const height = Math.max(40, frame.height - top - Math.max(0, ins.bottom));
+  // Clamp inside the frame: the old 40px floor widened the box
+  // past the right/bottom insets on tiny cards, so the flat map
+  // slid under the facing panel / off the card edge.
+  const left = Math.min(Math.max(0, ins.left || 0), Math.max(0, frame.width - 12));
+  const top = Math.min(Math.max(0, ins.top || 0), Math.max(0, frame.height - 12));
+  const width = Math.min(
+    Math.max(12, frame.width - left - Math.max(0, ins.right || 0)),
+    Math.max(0, frame.width - left));
+  const height = Math.min(
+    Math.max(12, frame.height - top - Math.max(0, ins.bottom || 0)),
+    Math.max(0, frame.height - top));
   return { left, top, width, height, cx: left + width / 2, cy: top + height / 2 };
 }
 
@@ -198,6 +205,7 @@ export function angleDelta(a: number, b: number): number {
 
 /** Split progress into (rotation, shape) phases. */
 function phases(progress: number, straightenFirst: boolean) {
+  progress = Number.isFinite(progress) ? clamp01(progress) : 0;
   if (!straightenFirst) {
     return { turn: progress, shape: progress };
   }
@@ -367,9 +375,12 @@ export interface GlobeCameraTween {
 /** Camera at eased time `e` (0..1): zoom interpolates geometrically. */
 export function easeCamera(tween: GlobeCameraTween, e: number): GlobeCamera {
   const { from, to } = tween;
+  e = Number.isFinite(e) ? clamp01(e) : 1;
   const zoom =
-    Math.exp(lerp(Math.log(from.zoom), Math.log(to.zoom), e)) *
-    (1 - tween.dip * 4 * e * (1 - e));
+    Math.exp(lerp(
+      Math.log(Math.max(0.01, from.zoom || 1)),
+      Math.log(Math.max(0.01, to.zoom || 1)), e)) *
+    (1 - (Number.isFinite(tween.dip) ? tween.dip : 0) * 4 * e * (1 - e));
   return {
     lon: from.lon + angleDelta(from.lon, to.lon) * e,
     lat: lerp(from.lat, to.lat, e),
