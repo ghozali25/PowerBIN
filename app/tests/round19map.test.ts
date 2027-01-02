@@ -64,7 +64,7 @@ test('choropleth markers show labels, no-data land recedes', () => {
   assert.ok(choro.includes('CHORO_NO_DATA'), 'pale no-data land')
   assert.ok(choro.includes('CHORO_RAMPS'), 'saturated data ramp')
   const marker = src('../src/bklit/bklit-src/charts/choropleth/choropleth-marker.tsx')
-  assert.ok(marker.includes('mapLabelPlacements(candidates, width, height, { zoomScale })'),
+  assert.ok(marker.includes('viewport: {') && marker.includes('tm?.translateX'),
     'labels declutter in screen space (right edge flips inside)')
   const feature = src('../src/bklit/bklit-src/charts/choropleth/choropleth-feature.tsx')
   assert.ok(feature.includes('baseOpacity: 1'), 'land not washed out')
@@ -81,6 +81,6 @@ test('geo header counts the engine grand total, not the grouped sum', () => {
     'visualData carries engine totals')
   const visual = src('../src/components/AnimatedVisual.svelte')
   assert.ok(visual.includes('backend.visualData('), 'editor/view fetch totals')
-  assert.ok(visual.includes('totals: alignTotals(seriesNames, r.value.totals)'),
+  assert.ok(visual.includes('totals: effIdx.map((i) => data.totals?.[i] ?? null)'),
     'payload totals aligned (canonical names, round 21)')
 })

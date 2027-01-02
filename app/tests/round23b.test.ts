@@ -89,7 +89,7 @@ test('donut centre and map list count the grand total, not grouped sum', () => {
   const groupB = src('../src/bklit/bklit-group-b.tsx')
   assert.ok(groupB.includes('totalValue={realRows ? grand ??'))
   const visual = src('../src/components/AnimatedVisual.svelte')
-  assert.ok(visual.includes('data.totals = alignTotals(data.series.map((sr) => sr.name), r.value.totals)'),
+  assert.ok(visual.includes('raw.totals = alignTotals(raw.series.map((sr) => sr.name), r.value.totals)'),
     'SVG fallback carries grand totals too')
 })
 

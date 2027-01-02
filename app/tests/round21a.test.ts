@@ -47,7 +47,7 @@ test('map grand total aligns across aggregation-prefix names', () => {
     [640, 120])
   assert.deepEqual(alignTotals(['Sum of QTY'], []), [null])
   const visual = src('../src/components/AnimatedVisual.svelte')
-  assert.ok(visual.includes('totals: alignTotals(seriesNames, r.value.totals)'),
+  assert.ok(visual.includes('totals: effIdx.map((i) => data.totals?.[i] ?? null)'),
     'island payload uses canonical total alignment')
 })
 

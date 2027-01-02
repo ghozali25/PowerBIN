@@ -30,7 +30,7 @@ test('gauge category data: a11y, SVG and island reading are the total', () => {
   // The island delegates to the same reading (lib/gauge).
   const island = src('../src/bklit/bklit-group-b.tsx')
   assert.match(island, /import \{ gaugeReading \} from "\.\.\/lib\/gauge"/)
-  assert.match(island, /gaugeReading\(series, d\.rows\.length, d\.totals\)/)
+  assert.match(island, /gaugeReading\(series, d\.rows\.length, d\.totals, \{ roles: d\.seriesRoles, nonAdditive: d\.nonAdditive \}\)/)
 })
 
 test('gauge wells matched by name, Goal is a target, engine total wins', () => {

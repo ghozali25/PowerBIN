@@ -26,8 +26,8 @@ const app = src('../src/App.svelte')
 test('Get data always reaches the dialog from its triggers', () => {
   const open = app.slice(app.indexOf('async function openGetData'), app.indexOf('async function spreadsheetImported'))
   // View mode and a missing/remote model are resolved, not dead ends.
-  assert.match(open, /if \(viewMode\) setViewMode\(false\)/)
-  assert.match(open, /if \(!doc \|\| !localModel\) await newBlankDocument\(\)/)
+  assert.match(open, /else if \(viewMode\) setViewMode\(false\)/)
+  assert.match(open, /if \(isSample \|\| !doc \|\| !localModel\) \{[\s\S]*?if \(!\(await newBlankDocument\(\)\)\) return/)
   assert.match(open, /getDataDialog = \{ initial \}/)
   // The backstage sits above the dialog: it closes first.
   assert.match(open, /backstage = null/)

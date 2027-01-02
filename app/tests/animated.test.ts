@@ -276,8 +276,11 @@ test('matrix: heat-cell values use a high-contrast inline ink, not .l grey', () 
 })
 
 test('KPI Card: all 12 PowerBA designs render distinctly', () => {
+  // A real target series: the shared fixture's Qty is not a goal,
+  // and the bullet/progress/donut layers must not invent one.
+  const kpiData = chartData('Month,Sales,Target\nJan,100,150\nFeb,160,150\nMar,90,150\nApr,220,250\n')
   const svgs = ANIMATED_DESIGNS.kpi.map((design) =>
-    renderAnimated('kpi', data, { width: 430, height: 240, design }))
+    renderAnimated('kpi', kpiData, { width: 430, height: 240, design }))
   assert.equal(new Set(svgs).size, 12)
   for (const [i, design] of ANIMATED_DESIGNS.kpi.entries()) {
     assert.ok(KPI_THEMES[design], design)

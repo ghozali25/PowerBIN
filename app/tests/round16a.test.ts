@@ -166,7 +166,7 @@ test('view mode wiring: reading tabs, doc-keyed dashboard, no autosave', () => {
   assert.match(app, /reading=\{viewMode\}/)
   // DashboardView is remounted per document, so slicer/filter state
   // cannot carry into another document with the same page ids.
-  assert.match(app, /\{#key doc\.summary\.docId\}[\s\S]{0,200}<DashboardView docId=\{doc\.summary\.docId\}/)
+  assert.match(app, /\{#key `\${documentGeneration}:\${doc\.summary\.docId}`\}[\s\S]{0,200}<DashboardView docId=\{doc\.summary\.docId\}/)
   // Filter changes in view mode never auto-save into the file/draft.
   assert.match(app, /function scheduleAutosave\(\) \{\s+if \(!isWeb \|\| viewMode/)
   // The page-filters read is document-keyed in both modes (one effect).

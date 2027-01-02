@@ -142,7 +142,7 @@ test('choropleth wiring: decluttered labels, named map group', () => {
   // Focusable markers must not sit inside aria-hidden.
   assert.match(chart, /aria-label=\{ariaLabel\}[\s\S]*?role="group"/)
   const marker = src('../src/bklit/bklit-src/charts/choropleth/choropleth-marker.tsx')
-  assert.match(marker, /mapLabelPlacements\(candidates, width, height, \{ zoomScale \}\)/)
+  assert.match(marker, /mapLabelPlacements\(candidates, width, height, \{\s*viewport:/)
   assert.match(marker, /data-choropleth-label=\{e\.key\}/)
 })
 

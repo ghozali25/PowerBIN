@@ -82,11 +82,12 @@ test('globe SVG: bucket legend labels never overlap the next swatch', () => {
     width: 360, height: 260, formats: { Sales: '$#,##0.00' },
   })
   const legend = [...svg.matchAll(
-    /<rect x="([\d.]+)" y="242" width="10" height="10"[^>]*\/><text x="([\d.]+)" y="251" class="l" style="font-size:([\d.]+)px">([^<]+)<\/text>/g)]
+    /<rect x="([\d.]+)" y="([\d.]+)" width="10" height="10"[^>]*\/><text x="([\d.]+)" y="[\d.]+" class="l" style="font-size:([\d.]+)px">([^<]+)<\/text>/g)]
   assert.equal(legend.length, 5, 'five buckets')
   for (let i = 0; i < legend.length; i++) {
-    const textEnd = Number(legend[i][2]) + legend[i][4].length * Number(legend[i][3]) * 0.58
-    const nextX: number = i + 1 < legend.length ? Number(legend[i + 1][1]) : 360
+    const textEnd = Number(legend[i][3]) + legend[i][5].length * Number(legend[i][4]) * 0.58
+    const sameRow = legend.filter((m) => m[2] === legend[i][2] && Number(m[1]) > Number(legend[i][1]))
+    const nextX: number = sameRow.length ? Math.min(...sameRow.map((m) => Number(m[1]))) : 360
     assert.ok(textEnd <= nextX, `bucket ${i} text ends ${textEnd} before ${nextX}`)
   }
 })

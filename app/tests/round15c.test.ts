@@ -42,7 +42,7 @@ test('filter state does not leak across documents with the same names/ids', () =
   assert.match(app, /canvasRenderIsCurrent\(dto, doc\?\.summary\.docId/)
   assert.match(app, /canvasStateKey\(report\?\.name \?\? null, page\?\.name \?\? null, doc\?\.summary\.docId/)
   // Filters pane remounts per document (search/open/drafts are local).
-  assert.match(app, /\{#key doc\?\.summary\.docId\}\s*\n\s*<FiltersPane/)
+  assert.match(app, /\{#key `\$\{documentGeneration\}:\$\{doc\?\.summary\.docId \?\? ''\}`\}\s*\n\s*<FiltersPane/)
   const dash = src('../src/components/views/DashboardView.svelte')
   assert.match(dash, /slicerStateKey\(docId, report\.id, page\.id\)/)
   // Every name-keyed map resets, not just some of them.

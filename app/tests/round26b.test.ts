@@ -117,7 +117,7 @@ test('stale KPI/donut carry an Updating overlay while refetching', () => {
   // Badge over the drawn chart only while a data/style refetch is in
   // flight; a pure resize is not stale data and shows no badge.
   assert.match(av, /updating = !resizeOnly/)
-  assert.match(av, /\{#if updating && \(loading \|\| islandPending\) && \(svg \|\| reactMode\)\}/)
+  assert.match(av, /\{#if \(updating \|\| pointsStale\) && \(loading \|\| islandPending \|\| pointsStale\) && \(svg \|\| reactMode\)\}/)
   assert.match(av, /class="updating-badge" role="status"/)
   assert.match(av, />Updating…<\/span>/)
   // Dimming stays underneath the badge.
