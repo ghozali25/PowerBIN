@@ -15,7 +15,7 @@
 //!   of the workspace when its report allows it (`settings.
 //!   useCrossReportDrillthrough`); fields match by table and column name.
 //!
-//! # What DashCraft does
+//! # What PowerBIN does
 //!
 //! - A page is offered for a data point when the point has a value for
 //!   every drillthrough field (the fields must be in the source visual).
