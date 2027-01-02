@@ -39,6 +39,6 @@ Carlito is based on Lato by Łukasz Dziedzic.
 This Font Software is licensed under the SIL Open Font License, Version 1.1
 (see `OFL.txt` in this folder, also at <https://openfontlicense.org>).
 
-Carlito is metric-compatible with Calibri (a Microsoft font that DashCraft
+Carlito is metric-compatible with Calibri (a Microsoft font that PowerBIN
 cannot redistribute); it is not Calibri and its glyph shapes differ. The fonts
 are bundled unmodified and are not sold by themselves, as the OFL requires.
