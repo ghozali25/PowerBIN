@@ -2128,31 +2128,34 @@
     cursor: move;
   }
 
+  /* Inset capped at a share of the box: on a tiny or zoomed-out
+     visual (<12px rendered) fixed 6px insets met in the middle
+     and the move strip collapsed to nothing. */
   .move-edge.top {
     top: -4px;
-    right: 6px;
-    left: 6px;
+    right: min(6px, 30%);
+    left: min(6px, 30%);
     height: 8px;
   }
 
   .move-edge.bottom {
-    right: 6px;
+    right: min(6px, 30%);
     bottom: -4px;
-    left: 6px;
+    left: min(6px, 30%);
     height: 8px;
   }
 
   .move-edge.left {
-    top: 6px;
-    bottom: 6px;
+    top: min(6px, 30%);
+    bottom: min(6px, 30%);
     left: -4px;
     width: 8px;
   }
 
   .move-edge.right {
-    top: 6px;
+    top: min(6px, 30%);
     right: -4px;
-    bottom: 6px;
+    bottom: min(6px, 30%);
     width: 8px;
   }
 
@@ -2573,7 +2576,19 @@
   }
 
   .wire.selected {
-    border-color: #666;
+    border-color: var(--color-brand);
+    box-shadow: inset 0 0 0 1px var(--color-brand);
+  }
+
+  .wire :global(svg) {
+    flex: none;
+  }
+
+  .wire span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .visually-hidden {
