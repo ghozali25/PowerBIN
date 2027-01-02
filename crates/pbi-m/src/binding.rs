@@ -17,7 +17,7 @@ use crate::refs::FreeNames;
 use crate::service::{catalog, catalog_entry};
 use crate::span::{Span, line_col};
 
-/// Whether `name` is in Desktop's standard library or implemented by DashCraft.
+/// Whether `name` is in Desktop's standard library or implemented by PowerBIN.
 pub(crate) fn in_library(name: &str) -> bool {
     catalog_entry(name).is_some() || crate::stdlib::library().get(name).is_some()
 }
@@ -35,7 +35,7 @@ fn namespaces() -> &'static HashSet<&'static str> {
 }
 
 /// A dotted name outside the library's namespaces, e.g. a custom connector's
-/// `MyConnector.Contents`. DashCraft cannot evaluate those and reports them as unsupported where
+/// `MyConnector.Contents`. PowerBIN cannot evaluate those and reports them as unsupported where
 /// they are evaluated, with a hint to load the data manually, rather than as unknown names. A
 /// misspelled library member (`Table.RowCnt`) is in a library namespace and stays unknown.
 pub(crate) fn is_extension_name(name: &str) -> bool {
@@ -98,7 +98,7 @@ mod tests {
     #[test]
     fn library_names_and_namespaces() {
         assert!(in_library("Table.RowCount"));
-        // In Desktop's catalog, not evaluated by DashCraft.
+        // In Desktop's catalog, not evaluated by PowerBIN.
         assert!(in_library("Web.Contents"));
         assert!(!in_library("Table.RowCnt"));
         assert!(!in_library("text.upper"));

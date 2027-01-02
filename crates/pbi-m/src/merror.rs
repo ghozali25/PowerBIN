@@ -136,7 +136,7 @@ pub enum MError {
         /// `error Error.Record(...)`); `None` for errors raised by the engine or `error "text"`.
         fields: Option<Box<ErrorFields>>,
     },
-    /// The query uses a function or feature DashCraft does not evaluate.
+    /// The query uses a function or feature PowerBIN does not evaluate.
     #[error("{}", unsupported_message(function, location.as_deref(), hint))]
     Unsupported {
         /// The M identifier, e.g. `Web.Contents`.
