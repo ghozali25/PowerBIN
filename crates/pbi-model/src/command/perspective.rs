@@ -1,4 +1,4 @@
-//! Perspective edits (a DashCraft addition: Power BI Desktop has no
+//! Perspective edits (a PowerBIN addition: Power BI Desktop has no
 //! perspective editor): create, change (name, description, membership) and
 //! delete a perspective. Membership stays in the perspective's `extra` bag,
 //! read and edited through [`Perspective`]'s accessors; unknown properties

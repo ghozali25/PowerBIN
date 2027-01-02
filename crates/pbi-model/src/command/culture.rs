@@ -1,4 +1,4 @@
-//! Culture edits (M11.7; a DashCraft addition: Power BI Desktop has no
+//! Culture edits (M11.7; a PowerBIN addition: Power BI Desktop has no
 //! translation editor): add and delete a culture, and change one (its
 //! translations). Translations stay in the culture's `extra` bag, read and
 //! edited through [`Culture`]'s accessors; unknown properties, annotations

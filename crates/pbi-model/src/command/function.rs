@@ -1,5 +1,5 @@
 //! User-defined function edits (Power BI Desktop's DAX query view and TMDL
-//! view create them; DashCraft also edits them from the Model explorer):
+//! view create them; PowerBIN also edits them from the Model explorer):
 //! create, change (name, definition, description) and delete a model
 //! function. Properties the model does not type stay in the function's
 //! `extra` bag and are carried along unchanged.
