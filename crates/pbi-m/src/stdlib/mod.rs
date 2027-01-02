@@ -4,7 +4,7 @@
 //! enumeration constants (`QuoteStyle.Csv`) are numbers and type constants (`Int64.Type`) are
 //! type values, as in Power Query. [`library_names`] lists everything that is available.
 //! Unknown dotted names evaluate to [`MError::Unsupported`]; data-access functions get a hint
-//! explaining that DashCraft never reads files, databases or the network from M.
+//! explaining that PowerBIN never reads files, databases or the network from M.
 
 pub(crate) mod args;
 mod binary;
@@ -137,7 +137,7 @@ pub(crate) fn library() -> &'static Library {
     })
 }
 
-/// Names of all library functions and constants DashCraft implements, in registration order.
+/// Names of all library functions and constants PowerBIN implements, in registration order.
 pub fn library_names() -> Vec<&'static str> {
     library()
         .entries()
@@ -146,7 +146,7 @@ pub fn library_names() -> Vec<&'static str> {
         .collect()
 }
 
-/// Prefixes of data-access / external functions that DashCraft deliberately does not evaluate.
+/// Prefixes of data-access / external functions that PowerBIN deliberately does not evaluate.
 const DATA_ACCESS_PREFIXES: &[&str] = &[
     "File.",
     "Folder.",
