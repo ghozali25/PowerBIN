@@ -1,5 +1,6 @@
 <script module lang="ts">
   import type { HierarchyDto, LevelDto, TableDto } from '../../lib/bindings'
+  import { paneIndentPx } from '../../lib/shell'
   import type { TreeField } from '../../lib/model'
 
   /** What a Data pane context menu is about. */
@@ -204,8 +205,10 @@
     return captionTooltip(name, captionOf(translations, kind, table, name, hierarchy))
   }
 
-  const indent = (depth: number) => `${24 + depth * 16}px`
-  const branchIndent = (depth: number) => `${2 + depth * 16}px`
+  // Capped like the Selection pane: deep display folders indented
+  // the field name (and its checkbox) out of a shrunk pane.
+  const indent = (depth: number) => `${paneIndentPx(depth, 24, 16, 7)}px`
+  const branchIndent = (depth: number) => `${paneIndentPx(depth, 2, 16, 7)}px`
 
   function tableIcon(table: TableDto): IconName {
     if (table.kind === 'calculatedTable') return 'calcTable'
