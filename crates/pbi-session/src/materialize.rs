@@ -415,6 +415,7 @@ fn query_external_reason(
         env: &pbi_m::service::Environment,
         blob_map: bool,
         seen: &mut HashSet<String>,
+        stack: &mut Vec<(String, bool)>,
     ) -> Option<String> {
         // Every diagnostic code means the query cannot refresh here.
         if let Some(diagnostic) = pbi_m::service::diagnostics(expression, env)
@@ -424,23 +425,66 @@ fn query_external_reason(
             return Some(diagnostic.message);
         }
         let parsed = pbi_m::parse_expression(expression).ok()?;
-        for name in pbi_m::free_names(&parsed).free {
+        let found = pbi_m::free_names(&parsed);
+        // A section access names a member of a section document; a
+        // partition query has no sections, so it can only fail. The
+        // diagnostics above never report it (it is not a free name).
+        if let Some((section, member)) = found.section_members.first() {
+            return Some(format!(
+                "the query reads '{}!{}', and no section '{}' is defined in this model",
+                section.text, member.text, section.text
+            ));
+        }
+        for name in found.free {
             if name.text == "AzureStorage.Blobs" && !blob_map {
                 return Some(
                     "the query reads AzureStorage.Blobs, which a reloaded project has no blob map for"
                         .to_owned(),
                 );
             }
-            if let Some((key, query)) = shared.iter().find(|(key, _)| names_eq(key, &name.text))
-                && seen.insert(name_key(key))
-                && let Some(why) = visit(query, shared, env, blob_map, seen)
-            {
-                return Some(why);
+            let Some((key, query)) = shared.iter().find(|(key, _)| names_eq(key, &name.text))
+            else {
+                continue;
+            };
+            // A reference back to a query already being followed is a
+            // cycle (`A = B`, `B = A`, a table reading itself): the
+            // refresh fails on it, so it is unrunnable, not silently
+            // runnable as the old visited-set made it. A cycle through
+            // a function query is recursion, which can terminate.
+            if let Some(at) = stack.iter().position(|(k, _)| names_eq(k, key)) {
+                if stack[at..].iter().any(|(_, is_function)| *is_function) {
+                    continue;
+                }
+                return Some(format!(
+                    "the query references '{key}' in a cycle, which cannot be evaluated"
+                ));
+            }
+            if !seen.insert(name_key(key)) {
+                continue;
+            }
+            let is_function = pbi_m::parse_expression(query).is_ok_and(|e| {
+                matches!(
+                    e.unparenthesized().kind,
+                    pbi_m::ast::ExprKind::Function { .. } | pbi_m::ast::ExprKind::Each(_)
+                )
+            });
+            stack.push((key.clone(), is_function));
+            let why = visit(query, shared, env, blob_map, seen, stack);
+            stack.pop();
+            if why.is_some() {
+                return why;
             }
         }
         None
     }
-    visit(expression, shared, env, blob_map, &mut HashSet::new())
+    visit(
+        expression,
+        shared,
+        env,
+        blob_map,
+        &mut HashSet::new(),
+        &mut Vec::new(),
+    )
 }
 
 /// The Enter-data type a model column materialises as, or `None` for a
@@ -590,4 +634,92 @@ fn enter_data_from_batch(table: &Table, batch: &RecordBatch) -> Result<EnterData
     let content = EnterData { columns, rows };
     content.validate().map_err(|e| e.to_string())?;
     Ok(content)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reason(expression: &str, shared: &[(&str, &str)], blob_map: bool) -> Option<String> {
+        let shared: IndexMap<String, String> = shared
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect();
+        let env = pbi_m::service::Environment::with_names(shared.keys().cloned());
+        query_external_reason(expression, &shared, &env, blob_map)
+    }
+
+    #[test]
+    fn runnable_queries_are_not_accused() {
+        // Stored rows / inline M reload as they are.
+        assert_eq!(reason(r#"#table({"a"}, {{1}})"#, &[], false), None);
+        // A runnable shared helper, referenced twice.
+        assert_eq!(
+            reason(
+                "Table.Combine({Helper, Helper})",
+                &[("Helper", r#"#table({"a"}, {{1}})"#)],
+                false
+            ),
+            None
+        );
+        // AzureStorage.Blobs through a configured blob map.
+        assert_eq!(
+            reason(
+                r#"AzureStorage.Blobs("https://example.invalid")"#,
+                &[],
+                true
+            ),
+            None
+        );
+        // A recursive function query can terminate: not a cycle.
+        assert_eq!(
+            reason(
+                "Fx(3)",
+                &[("Fx", "(n) => if n <= 0 then 0 else Fx(n - 1)")],
+                false
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn unrunnable_queries_are_named() {
+        assert!(
+            reason(r#"Csv.Document(File.Contents("C:\data.csv"))"#, &[], false)
+                .is_some_and(|why| why.contains("File.Contents"))
+        );
+        assert!(
+            reason(
+                r#"AzureStorage.Blobs("https://example.invalid")"#,
+                &[],
+                false
+            )
+            .is_some_and(|why| why.contains("AzureStorage.Blobs"))
+        );
+        // Through a shared helper.
+        assert!(
+            reason(
+                "Helper",
+                &[("Helper", r#"File.Contents("C:\data.csv")"#)],
+                false
+            )
+            .is_some_and(|why| why.contains("File.Contents"))
+        );
+        // A section access has no section in a model partition.
+        assert!(
+            reason("Section1!Sales", &[], false).is_some_and(|why| why.contains("Section1!Sales"))
+        );
+    }
+
+    #[test]
+    fn cyclic_queries_are_unrunnable() {
+        // A table reading itself (its own query is a shared entry).
+        assert!(
+            reason("Sales", &[("Sales", "Sales")], false).is_some_and(|why| why.contains("cycle"))
+        );
+        // Mutually cyclic helpers.
+        assert!(
+            reason("A", &[("A", "B"), ("B", "A")], false).is_some_and(|why| why.contains("cycle"))
+        );
+    }
 }
