@@ -15,7 +15,7 @@ use crate::secrets::{REDACTED, Redactor, Secret};
 /// Largest answer body read (4 MiB).
 pub const MAX_RESPONSE_BYTES: u64 = 4 << 20;
 /// `User-Agent` of every request (no machine or user details).
-pub const USER_AGENT: &str = concat!("dashcraft/", env!("CARGO_PKG_VERSION"));
+pub const USER_AGENT: &str = concat!("powerbin/", env!("CARGO_PKG_VERSION"));
 /// Longest HTTP error body kept in an error.
 const MAX_ERROR_BODY_CHARS: usize = 2000;
 /// Upper bound of the connection phase.
@@ -187,7 +187,7 @@ pub(crate) async fn send_json(
     let origin = req.origin();
     let (tx, rx) = tokio::sync::oneshot::channel();
     std::thread::Builder::new()
-        .name("dashcraft-ai-http".into())
+        .name("powerbin-ai-http".into())
         .spawn(move || {
             let _ = tx.send(send_blocking(&req, timeout, local));
         })
