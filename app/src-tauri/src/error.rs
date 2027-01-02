@@ -22,7 +22,7 @@ pub enum AppError {
     /// The OS refused access to the path.
     #[error("permission denied: {0}")]
     PermissionDenied(String),
-    /// The path exists but is not something DashCraft can open (unknown format, socket, ...).
+    /// The path exists but is not something PowerBIN can open (unknown format, socket, ...).
     #[error("unsupported: {0}")]
     Unsupported(String),
     /// The folder or archive was refused: unsafe entry names, size limits, corrupt ZIP.

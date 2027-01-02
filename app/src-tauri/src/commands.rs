@@ -7,7 +7,7 @@
 //! - UI projections of an open registry document (by `docId`): the Data pane tree with object
 //!   ids, the report outline, diagnostics and detection, the Properties pane, the TMDL view,
 //!   the Model view layout and the Format pane;
-//! - app settings: the blob map (`DASHCRAFT_BLOB_MAP`, Data source settings), File → Recent
+//! - app settings: the blob map (`POWERBIN_BLOB_MAP`, Data source settings), File → Recent
 //!   and Auto recovery.
 
 use std::path::{Path, PathBuf};
@@ -37,7 +37,7 @@ pub fn app_version() -> String {
     env!("CARGO_PKG_VERSION").to_owned()
 }
 
-/// AI requests are answered by the debug-only demo provider (`DASHCRAFT_AI_MOCK=1` in a debug
+/// AI requests are answered by the debug-only demo provider (`POWERBIN_AI_MOCK=1` in a debug
 /// build): previews show the real request, answers are canned and nothing is sent. Always
 /// `false` in release builds.
 #[tauri::command]
@@ -216,7 +216,7 @@ fn blob_map_dto(setting: BlobMapSetting) -> BlobMapDto {
     }
 }
 
-/// The blob map used by `AzureStorage.Blobs` sources (`DASHCRAFT_BLOB_MAP` at startup, then
+/// The blob map used by `AzureStorage.Blobs` sources (`POWERBIN_BLOB_MAP` at startup, then
 /// whatever `set_blob_map` chose). Applies to every document of the workspace.
 #[tauri::command]
 #[specta::specta]

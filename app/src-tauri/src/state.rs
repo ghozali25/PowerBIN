@@ -63,7 +63,7 @@ pub struct AppState {
     /// Open documents. Unrestricted path policy, as in the CLI: the user picks files through
     /// the OS dialog, drag and drop, the command line or Finder.
     pub workspace: Arc<Workspace>,
-    /// Blob map shared by every document (set with `set_blob_map` or `DASHCRAFT_BLOB_MAP`).
+    /// Blob map shared by every document (set with `set_blob_map` or `POWERBIN_BLOB_MAP`).
     pub blob_map: BlobMap,
     /// File → Recent (persisted once `run()` names the store).
     pub recent: RecentFiles,
@@ -80,7 +80,7 @@ impl Default for AppState {
 }
 
 impl AppState {
-    /// State whose blob map comes from `DASHCRAFT_BLOB_MAP`, if set.
+    /// State whose blob map comes from `POWERBIN_BLOB_MAP`, if set.
     pub fn from_env() -> Self {
         Self::new(BlobMap::from_env())
     }
