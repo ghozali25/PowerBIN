@@ -1,4 +1,4 @@
-# AGENTS.md: working on DashCraft
+# AGENTS.md: working on PowerBIN
 
 Read this file first in every session, then the docs it points to. It is the canonical guide for
 people and for AI coding agents (Copilot CLI, Claude, Codex, …). `CLAUDE.md`-style files and
@@ -6,7 +6,7 @@ people and for AI coding agents (Copilot CLI, Claude, Codex, …). `CLAUDE.md`-s
 
 ## 1. What this is
 
-DashCraft is a clean-room, offline, cross-platform (macOS, Windows, Linux) Rust app and CLI that
+PowerBIN is a clean-room, offline, cross-platform (macOS, Windows, Linux) Rust app and CLI that
 opens Power BI files (PBIP, PBIX, PBIT and related formats): readers, model tree, M and DAX
 engines, data grid, exports, linter, report renderer (SVG/PNG) and an interactive canvas in a
 Power BI Desktop-style shell. v1 is read-only; the architecture is built to grow into a Rust
@@ -15,7 +15,7 @@ reimplementation of Power BI Desktop ([ADR-0004](docs/adr/0004-desktop-ready-arc
 - Status: Phase 1 (Data Explorer) released as `v0.1.0`; Phase 2 (Report Renderer), M5 formats,
   docs and packaging released as `v0.2.0` (installers unsigned until certificates exist).
   `v0.3.0` adds the command registry, `run`/`serve`/`mcp`/`lsp`, the opt-in AI layer, the app on
-  the registry, perf budgets, the DashCraft name, more visuals, conditional formatting,
+  the registry, perf budgets, the PowerBIN name, more visuals, conditional formatting,
   calculation groups, many-to-many relationships, RLS "View as", 299 DAX functions, and
   milestones M6 (editing and save), M7 (language services, formula bar), M8 (recovery, external
   changes, diff) and M9 (reading-view parity). `v0.4.0` adds XLSX ingestion and the Applied Steps
@@ -29,10 +29,10 @@ reimplementation of Power BI Desktop ([ADR-0004](docs/adr/0004-desktop-ready-arc
   Model and Table view editing, dependency-aware delete; 149 registry commands).
   Later work is under `[Unreleased]`. Details:
   [docs/ROADMAP.md](docs/ROADMAP.md), [CHANGELOG.md](CHANGELOG.md), [docs/GAPS.md](docs/GAPS.md).
-- Product name: **DashCraft** (§10, [ADR-0009](docs/adr/0009-naming-dashcraft.md),
-  [ADR-0010](docs/adr/0010-dashcraft-everywhere.md)). The CLI binary is `dashcraft`, the app
-  binary `powerbin-app` (identifier `io.github.jxck-s.dashcraft`), environment variables
-  `DASHCRAFT_*` (including the developer and test ones: `DASHCRAFT_REFERENCE`, `DASHCRAFT_BLESS`,
+- Product name: **PowerBIN** (§10, [ADR-0009](docs/adr/0009-naming-dashcraft.md),
+  [ADR-0010](docs/adr/0010-dashcraft-everywhere.md)). The CLI binary is `powerbin`, the app
+  binary `powerbin-app` (identifier `io.github.ghozali25.powerbin`), environment variables
+  `POWERBIN_*` (including the developer and test ones: `DASHCRAFT_REFERENCE`, `DASHCRAFT_BLESS`,
   `DASHCRAFT_TEST_RECORD`). Front-end crates are `powerbin-cli` and `powerbin-app`; library
   crates are `pbi-*`.
 
@@ -40,7 +40,7 @@ reimplementation of Power BI Desktop ([ADR-0004](docs/adr/0004-desktop-ready-arc
 
 | Read | For |
 |---|---|
-| [README.md](README.md) | Front door: what DashCraft is, screenshots, quick start; details in [docs/FEATURES.md](docs/FEATURES.md) |
+| [README.md](README.md) | Front door: what PowerBIN is, screenshots, quick start; details in [docs/FEATURES.md](docs/FEATURES.md) |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Pipeline, crate graph, responsibilities, extension points |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Milestones M0–M5, the "Next" list, open human decisions |
 | [docs/GAPS.md](docs/GAPS.md) | Gaps scorecard: what is missing, scored 0–5 per area |
@@ -58,7 +58,7 @@ and the crates that depend on it (`powerbin-cli`, `powerbin-app`).
 
 | Layer | Crates | Owns |
 |---|---|---|
-| L6 front ends | `powerbin-cli` (binary `dashcraft`: `inspect`, `detect`, `open`, `convert`, `lint`, `refresh`, `measures`, `export`, `render`, `commands`, `run`, `serve`, `mcp`, `lsp`, `ai`), `powerbin-app` (`app/src-tauri`, binary `powerbin-app`; workspace member, not a default member) | Adapters only: argument parsing, IPC (`ops_execute` → the registry, app-only views), UI |
+| L6 front ends | `powerbin-cli` (binary `powerbin`: `inspect`, `detect`, `open`, `convert`, `lint`, `refresh`, `measures`, `export`, `render`, `commands`, `run`, `serve`, `mcp`, `lsp`, `ai`), `powerbin-app` (`app/src-tauri`, binary `powerbin-app`; workspace member, not a default member) | Adapters only: argument parsing, IPC (`ops_execute` → the registry, app-only views), UI |
 | L5 operations | `pbi-ops` (command registry, MCP server; ADR-0007), `pbi-ai` (opt-in AI layer, `ai.*` commands; ADR-0008) | Every capability as a typed command; workspace of open documents; path policy; JSON-lines RPC; MCP |
 | L4 render | `pbi-render` | Theme, layout, text, semantic query → DataView, visuals → scene graph → SVG/PNG, golden-image comparison |
 | L3 session | `pbi-session` | Open → refresh (M / VertiPaq / `.pbi/cache.abf` → calculated columns → calculated tables → derived columns), CSV loading, query façade, exports. Breaks the dax ↔ engine cycle |
@@ -98,7 +98,7 @@ intended, change `xtask/src/layers.rs` and the graph in `docs/ARCHITECTURE.md` t
    comments, snapshots and commit messages use only the synthetic Acme Outfitters example and
    licensed public samples (§7). No names, numbers, screenshots, storage URLs or observations
    taken from a real organisation's report, model or data, and no statement about who uses
-   DashCraft or for what.
+   PowerBIN or for what.
 3. **Never commit private data.** Gitignored: `reference/golden/`, `reference/private/`,
    `reference/samples/downloads/`; also renders, heatmaps, exports and perf reports made from
    them (keep them under `target/`). Tests that need an optional file print
@@ -117,8 +117,8 @@ intended, change `xtask/src/layers.rs` and the graph in `docs/ARCHITECTURE.md` t
    (zip-slip). No `unsafe` (the workspace denies it); no `unwrap`/`expect`/`panic!`/`todo!`/`dbg!`
    outside tests (clippy warns; CI denies warnings). A new parser gets a fuzz target.
 8. **Every new capability is a registry command first** (`pbi-ops`,
-   [ADR-0007](docs/adr/0007-command-registry.md)). The CLI subcommands, `dashcraft run`/`serve`, MCP
-   (`dashcraft mcp`, [docs/MCP.md](docs/MCP.md)) and the app are thin adapters over
+   [ADR-0007](docs/adr/0007-command-registry.md)). The CLI subcommands, `powerbin run`/`serve`, MCP
+   (`powerbin mcp`, [docs/MCP.md](docs/MCP.md)) and the app are thin adapters over
    `Registry::execute`.
 9. **Respect the layers** (§2). UI-toolkit crates only in `powerbin-app`; network and keychain crates
    (`ureq`, `keyring`) only in `pbi-ai` and the front ends that depend on it (`cargo xtask layers`
@@ -172,9 +172,9 @@ intended, change `xtask/src/layers.rs` and the graph in `docs/ARCHITECTURE.md` t
   with generated JSON Schemas, `CommandMeta` (`agent_safe`, `mutates_document`, …), `Workspace`,
   `PathPolicy`, `OpError` codes. Ids, parameter names and result fields are a public contract.
 - **AI layer** (ADR-0008): opt-in `ai.*` registry commands in `pbi-ai`, off by default; per
-  provider, capability and data-class consent; keys only in the OS keychain (service `dashcraft`)
-  or `DASHCRAFT_AI_API_KEY`; `ai.preview` shows the exact request.
-- **Name** (ADR-0009): DashCraft (§10); reversible, the ADR lists what a rename touches.
+  provider, capability and data-class consent; keys only in the OS keychain (service `powerbin`)
+  or `POWERBIN_AI_API_KEY`; `ai.preview` shows the exact request.
+- **Name** (ADR-0009): PowerBIN (§10); reversible, the ADR lists what a rename touches.
 - **Ground truth** (ADR-0011): Power BI Desktop's local engine is the oracle, used black-box over
   ADOMD.NET; corpora and recordings are committed, compared value by value in `cargo test`, with a
   deviation ledger that only shrinks.
@@ -200,7 +200,7 @@ intended, change `xtask/src/layers.rs` and the graph in `docs/ARCHITECTURE.md` t
   keyword catalog. Numbers 0016 to 0028 are reserved for the proposals in `docs/DESKTOP-PLAN.md`.
 - **Blob access**: offline only, through the `BlobResolver` trait and `blob-map.json`; real Azure
   access (SAS or az token from the OS keychain) may come later behind the same trait.
-- **Save formats**: PBIP via `save_as_pbip`, PBIT via `export_pbit` (`dashcraft convert`). Writing
+- **Save formats**: PBIP via `save_as_pbip`, PBIT via `export_pbit` (`powerbin convert`). Writing
   PBIX is out of scope.
 - **Toolchain**: Rust 1.99.1 pinned (`rust-toolchain.toml`), MSRV 1.94 (DataFusion), edition 2024.
 
@@ -281,7 +281,7 @@ cargo test -p powerbin-cli --test cli       # a mismatch writes *.snap.new (giti
 cargo insta review                         # accept after reading the diff (cargo install cargo-insta)
 
 # Command catalog (pbi-ops test `commands_md_is_up_to_date` fails when stale)
-cargo run -q -p powerbin-cli --bin dashcraft -- commands --markdown > docs/COMMANDS.md
+cargo run -q -p powerbin-cli --bin powerbin -- commands --markdown > docs/COMMANDS.md
 
 # Power BI Desktop ground truth (ADR-0011; recording is Windows-only, reference/groundtruth/README.md)
 cargo test -p pbi-session --test groundtruth -- --nocapture   # compare with the recordings (any OS)
@@ -320,12 +320,12 @@ CI runs the same default-member tests with `cargo nextest run --locked --no-fail
 ### Fixtures and expected values
 
 Fixture root: `$DASHCRAFT_REFERENCE`, else `<workspace>/reference`; [reference/README.md](reference/README.md)
-lists which tests use which files. The app reads a blob map from `DASHCRAFT_BLOB_MAP` at startup;
+lists which tests use which files. The app reads a blob map from `POWERBIN_BLOB_MAP` at startup;
 the CLI takes `--blob-map`.
 
 | Path | Committed | What |
 |---|---|---|
-| `reference/examples/acme-outfitters/` | yes | Synthetic "Acme Outfitters" retail example generated by `scripts/examples/gen_acme.py` (`scripts/examples/check_acme.py` checks DashCraft against it): `AcmeOutfitters.pbip` (TMDL model, three PBIR reports), CSV data, `blob-map.json`. The acceptance values (row counts, card values per page, calculation-group, RLS and filter cases) are in [EXPECTED.md](reference/examples/acme-outfitters/EXPECTED.md) and `expected.json` |
+| `reference/examples/acme-outfitters/` | yes | Synthetic "Acme Outfitters" retail example generated by `scripts/examples/gen_acme.py` (`scripts/examples/check_acme.py` checks PowerBIN against it): `AcmeOutfitters.pbip` (TMDL model, three PBIR reports), CSV data, `blob-map.json`. The acceptance values (row counts, card values per page, calculation-group, RLS and filter cases) are in [EXPECTED.md](reference/examples/acme-outfitters/EXPECTED.md) and `expected.json` |
 | `reference/samples/microsoft/` | yes | Small MIT-licensed Microsoft sample PBIX/PBIT reports; source, hashes and what each exercises in [its README](reference/samples/microsoft/README.md) |
 | `reference/samples/downloads/` | no (gitignored) | Larger MIT Microsoft samples, fetched with `scripts/fetch-samples.sh` (SHA-256 verified) |
 | `reference/groundtruth/` | yes | Power BI Desktop ground truth ([README](reference/groundtruth/README.md), ADR-0011): DAX query corpora, Desktop's recorded results, the deviation ledger, the `dax-lab` fixture. Never commit screenshots or anything naming the recording machine |
@@ -384,19 +384,21 @@ hash once known and anything left open. Keep entries short; details go in the co
 
 ## 10. Naming and trademark policy
 
-- Product name: **DashCraft**. Describe it as a tool that "opens Power BI files"; never use
+- Product name: **PowerBIN**. Describe it as a tool that "opens Power BI files"; never use
   "Power BI" in the product name, app name or icon.
 - "Power BI" and "Microsoft" are trademarks of Microsoft, used nominatively only, to say which
   files we read. No Microsoft or Power BI logos, icons, images or CSS, except the MIT-licensed
   Fluent UI System Icons already vendored under `app/src/assets/icons/`. Fonts: Selawik and Carlito
   are bundled unmodified (OFL Reserved Font Names).
-- DashCraft is not affiliated with or endorsed by Microsoft, storytold/ArtCraft or any other
-  product named "DashCraft"; the root [`NOTICE`](NOTICE) says so (linked from the README, shown
+- PowerBIN is not affiliated with or endorsed by Microsoft, storytold/ArtCraft or any other
+  product named "PowerBIN"; the root [`NOTICE`](NOTICE) says so (linked from the README, shown
   in the app's About page and installed with it). Don't style the project like ArtCraft.
 - Names ([ADR-0009](docs/adr/0009-naming-dashcraft.md), [ADR-0010](docs/adr/0010-dashcraft-everywhere.md)):
-  binary `dashcraft`, app `powerbin-app`, front-end crates `powerbin-cli` / `powerbin-app`,
-  library crates `pbi-*`, environment variables `DASHCRAFT_*`, export metadata keys and model
-  annotations `dashcraft.*`, MCP server `dashcraft`. No aliases under a former name. The name is
+  binary `powerbin`, app `powerbin-app`, front-end crates `powerbin-cli` / `powerbin-app`,
+  library crates `pbi-*`, environment variables `POWERBIN_*`, export metadata keys and model
+  annotations `powerbin.*`, MCP server `powerbin`. Pre-rename names are read-only
+  compatibility aliases (env vars, keychain service, recovery journals, derived-column
+  annotations, parquet keys); new writes use PowerBIN names. The name is
   reversible: ADR-0009 lists what a rename touches.
 
 ## 11. Commits

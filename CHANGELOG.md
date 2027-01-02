@@ -1,8 +1,11 @@
 # Changelog
 
-All notable changes to DashCraft (named pbiview before [ADR-0009](docs/adr/0009-naming-dashcraft.md); older entries keep that name). The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+All notable changes to PowerBIN (based on DashCraft; see [NOTICE](NOTICE); older entries keep the name in use at the time). The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
+
+### Changed
+- Branding: user-visible DashCraft text is now PowerBIN everywhere — the bundled Acme sample (visual text, model/expression descriptions), UI and error messages, CLI/MCP/LSP names, docs, packaging (mime types `application/x-powerbin-*`, `powerbin-mime.xml`), the built-in theme name, derived-column annotations (`powerbin.derived`) and environment variables (`POWERBIN_BLOB_MAP`, `POWERBIN_AI_API_KEY`, `POWERBIN_CONFIG_DIR`, `POWERBIN_DATA_DIR`, `POWERBIN_APP`, `POWERBIN_AI_MOCK`). Pre-rename env vars, the legacy keychain service, `dashcraft.recovery` journals, `dashcraft.derived` annotations and parquet `dashcraft.*` keys are still read; new writes use PowerBIN names. License and attribution notices are unchanged.
 
 ### Fixed
 - Round 31 (detach rollback, gauge roles, map flat/zoom/narrow, banner dismiss): a failed open/new/Get data from a published editor rolls the detach back (slug, URL, title, view mode, read-only sample restored) instead of leaving the sample editable; document identity includes workspace generation so a same-id document never inherits canvas/slicer/filter state. Gauge/KPI read field-well roles and aggregation (non-additive measures are never summed across categories; no fabricated total), card prefixes print once, and stale data points are marked Updating and unclickable from the first frame of a page/filter/rebind change. Flat maps fit inside chrome insets, choropleth label declutter follows pan/zoom viewport, pin heads stay on-card, narrow cards keep controls/legends clear, and country names print in full. The PBIP recovery banner dismisses per document and exact note (a changed remedy reappears), quotes each unrunnable table's own reason, and cyclic/section-access queries are named unrunnable instead of auto-refreshing into failure.
