@@ -373,7 +373,7 @@ impl Server {
                 self.show_message(
                     MESSAGE_WARNING,
                     format!(
-                        "DashCraft cannot open the model {}: {e}. DAX and M names are not checked.",
+                        "PowerBIN cannot open the model {}: {e}. DAX and M names are not checked.",
                         path.display()
                     ),
                 );
@@ -509,7 +509,7 @@ impl Server {
             Err(e) => self.show_message(
                 MESSAGE_WARNING,
                 format!(
-                    "DashCraft cannot open the model {} again: {e}",
+                    "PowerBIN cannot open the model {} again: {e}",
                     model_path.display()
                 ),
             ),

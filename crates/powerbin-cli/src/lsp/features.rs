@@ -624,7 +624,7 @@ impl Server {
                     let mut documentation = format!("{}\n\n*{}*", s.description, s.category);
                     if !s.supported {
                         documentation
-                            .push_str("\n\n\u{26a0} DashCraft cannot evaluate this function yet.");
+                            .push_str("\n\n\u{26a0} PowerBIN cannot evaluate this function yet.");
                     }
                     let parameters: Vec<Value> = s
                         .parameters
@@ -642,7 +642,7 @@ impl Server {
                 )?;
                 out.signature.map(|s| {
                     let documentation = (!s.supported).then(|| {
-                        "\u{26a0} DashCraft cannot evaluate this function yet.".to_owned()
+                        "\u{26a0} PowerBIN cannot evaluate this function yet.".to_owned()
                     });
                     let parameters: Vec<Value> = s
                         .parameters
