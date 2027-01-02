@@ -356,7 +356,7 @@ impl Server {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
-            .expect("spawn dashcraft serve");
+            .expect("spawn powerbin serve");
         let out = BufReader::new(child.stdout.take().unwrap());
         Self { child, out }
     }
@@ -455,7 +455,7 @@ fn serve_cancels_a_long_refresh() {
 fn ai_commands_are_wired_and_offline_by_default() {
     let cfg = tempfile::tempdir().unwrap();
     let status = dashcraft_cmd(&["run", "ai.status"])
-        .env("DASHCRAFT_CONFIG_DIR", cfg.path())
+        .env("POWERBIN_CONFIG_DIR", cfg.path())
         .output()
         .unwrap();
     assert_exit(&status, 0);
@@ -480,7 +480,7 @@ fn ai_commands_are_wired_and_offline_by_default() {
         "-p",
         "measure=Total Sales",
     ])
-    .env("DASHCRAFT_CONFIG_DIR", cfg.path())
+    .env("POWERBIN_CONFIG_DIR", cfg.path())
     .output()
     .unwrap();
     assert_exit(&preview, 0);
