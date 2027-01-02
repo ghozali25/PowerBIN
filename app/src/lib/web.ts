@@ -36,6 +36,17 @@ export function detachDashboardSlug(): void {
   editMode = false
 }
 
+/**
+ * Undo a detach whose open/new failed: the caller restores the
+ * /d/<slug> address and edit mode, and requests carry the slug
+ * again, so the published document still on screen (the read-only
+ * sample included) keeps its workspace and read-only state instead
+ * of being stranded detached at /app.
+ */
+export function reattachDashboardSlug(): void {
+  detachedFromDashboard = false
+}
+
 export function setEditMode(on: boolean): void {
   editMode = on
 }

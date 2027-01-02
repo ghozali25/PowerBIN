@@ -183,6 +183,8 @@ const NO_DOCUMENT: Outcome<never> = { ok: false, error: 'No document is open.', 
 
 interface Current {
   docId: string
+  /** Workspace the docId belongs to (published slug, '' for the default). */
+  context: string
   tree: ModelTreeDto
   reports: ReportDto[]
 }
@@ -191,15 +193,23 @@ let current: Current | null = null
 /** Session derived columns of the current document (from the last `tableStatus`). */
 let derived: DerivedColumnOut[] = []
 
-/** Makes `doc` the document the functions below work on (`null`: none). */
-export function setCurrent(doc: LoadedDocument | null) {
-  const same = current !== null && current.docId === doc?.summary.docId
+/**
+ * Makes `doc` the document the functions below work on (`null`: none).
+ * `context` is the workspace its docId belongs to (the published
+ * slug, '' for the default workspace): docIds are per-workspace
+ * counters, so the sample's `d1` and the first file opened after
+ * detaching can share an id, and id alone kept the sample's derived
+ * columns (and pending evaluations) for the user's document.
+ */
+export function setCurrent(doc: LoadedDocument | null, context = '') {
+  const same =
+    current !== null && current.docId === doc?.summary.docId && current.context === context
   if (current && !same) {
     // Evaluations of the previous document are obsolete.
     void cancelLatest('measures')
     void cancelLatest('dax')
   }
-  current = doc ? { docId: doc.summary.docId, tree: doc.tree, reports: doc.reports } : null
+  current = doc ? { docId: doc.summary.docId, context, tree: doc.tree, reports: doc.reports } : null
   // The same document reloaded after an edit keeps its session derived columns.
   if (!same) derived = []
 }
@@ -375,11 +385,17 @@ export function diffWithPath(path: string): Promise<Outcome<DocumentDiff>> {
 /**
  * Closes document `docId` (default: the current one), cancelling its refresh and renders. A
  * document with unsaved edits closes only with `discard` (the caller asked first); else it fails
- * with `unsupported`.
+ * with `unsupported`. `context` (the workspace the docId belongs to) keeps closing a
+ * superseded document in another workspace from clearing the current one when both
+ * workspaces happen to use the same docId.
  */
-export async function closeDocument(docId: string | null = current?.docId ?? null, discard = false): Promise<Outcome<null>> {
+export async function closeDocument(
+  docId: string | null = current?.docId ?? null,
+  discard = false,
+  context?: string,
+): Promise<Outcome<null>> {
   if (!docId) return { ok: true, value: null }
-  if (docId === current?.docId) setCurrent(null)
+  if (docId === current?.docId && (context === undefined || context === current.context)) setCurrent(null)
   // `doc.close` waits for the document's running mutating command: end a refresh first.
   if (refreshRequest && refreshDoc === docId) await cancel(refreshRequest)
   return map(await ops.docClose({ docId, discardChanges: discard }), () => null)
