@@ -6,6 +6,8 @@
     alignTotals,
     animatedFor,
     animatedRenderKey,
+    dataPointsKey,
+    pointsAreStale,
     baseDatumFilter,
     bklitFits,
     bklitHasTooltip,
@@ -206,6 +208,26 @@
   let points = $state<HoverPoint[]>([])
   let pointsChart = $state('')
   let pointsDesign = $state<string | null>(null)
+  /** Identity of the data `points` describe (dataPointsKey), set
+   * only when the matching chart actually draws. */
+  let pointsKey = $state('')
+  /** Field identity including aggregation/display name: changing a
+   * field's aggregation (Sum -> Average) is new data even when
+   * role/field/kind — visualFieldsKey's whole key — are unchanged,
+   * and the cached payload must not answer for it. */
+  const fieldsKeyNow = $derived(
+    `${visualFieldsKey(fields)}|${fields.map((f) => `${f.aggregation ?? ''}:${f.displayName}`).join(',')}`,
+  )
+  const currentPointsKey = $derived(dataPointsKey({
+    identity: `${reportId}|${pageId}`, visualName, generation,
+    fieldsKey: fieldsKeyNow, chart: chartId, preserveOrder: sortChanged,
+  }))
+  /** Old points over new context (page switch, filter generation,
+   * rebind, chart change): derived from props, so they read as
+   * Updating and stay unclickable from the first frame — an
+   * effect flipping `loading` lands a frame later, and a pure
+   * resize keeps the key, so its points stay current. */
+  const pointsStale = $derived(pointsAreStale(pointsKey, currentPointsKey, points.length > 0))
   let loadError = $state<string | null>(null)
   let retrySeq = $state(0)
   let viewportSeq = $state(0)
@@ -261,7 +283,7 @@
   const layout = $derived(hoverLayout(pointsChart || chartId, pointsDesign))
   const islandOwnsTip = $derived(reactMode && bklitHasTooltip(pointsChart))
   const restoredSelection = $derived(
-    crossValues?.length && !selectedPoints?.length && selectedPoint === null
+    !pointsStale && crossValues?.length && !selectedPoints?.length && selectedPoint === null
       ? crossSelectionForPoints(crossValues, points)
       : { indices: [] as number[], labels: [] as string[] },
   )
@@ -741,7 +763,7 @@
     // Progressive refresh: the drawn values are the previous filter
     // context. A hover tooltip naming them as current is stale
     // data; the Updating badge + dimming carry the state instead.
-    if ((loading || islandPending) && (svg || reactMode)) { clearHover(); return }
+    if (pointsStale && (svg || reactMode)) { clearHover(); return }
     const r0 = host.getBoundingClientRect()
     if (r0.width && r0.height) fxPointer = { x: e.clientX - r0.left, y: e.clientY - r0.top }
     if (!points.length) return
@@ -821,6 +843,7 @@
       brushRange = null
       brushDrag = null
       points = []
+      pointsKey = ''
       pointsChart = ''
       pointsDesign = null
       lastData = null
@@ -921,6 +944,7 @@
       loading = false
       loadError = null
       points = []
+      pointsKey = ''
       pointsChart = ''
       lastRenderedChart = ''
       clearHover()
@@ -942,6 +966,7 @@
       // the new one is ready, then swap atomically (drawSvg / island
       // render replaces it). Only the hover model is stale.
       points = []
+      pointsKey = ''
       pointsChart = ''
       clearHover()
     }
@@ -954,7 +979,7 @@
     const fmtMap = formats
     // A pure resize (dragging a visual, rotating the phone) debounces the
     // refetch instead of firing one per pixel; data changes fetch at once.
-    const fieldsKey = visualFieldsKey(fields)
+    const fieldsKey = fieldsKeyNow
     const fetchKey = animatedRenderKey({ generation, styleVersion, retrySeq, viewportSeq, chart, effect, gaugeVariant: variant, design, theme, utilities: utils, visualName, identity: `${reportId}|${pageId}`, fieldsKey, preserveOrder: sortChanged })
     const resizeOnly = fetchKey === lastFetchKey
     lastFetchKey = fetchKey
@@ -985,7 +1010,9 @@
       // Labels without the bound measure are not ready: hold the skeleton
       // (or the previous true chart) and refetch, never draw Count=1.
       if (r.ok && r.value.csv.trim()) {
-        const probe = orderValueSeries(splitTooltipSeries(chartData(r.value.csv), fields, chart, explicitPick), fields, chart)
+        const rawProbe = chartData(r.value.csv)
+        rawProbe.totals = alignTotals(rawProbe.series.map((sr) => sr.name), r.value.totals)
+        const probe = orderValueSeries(splitTooltipSeries(rawProbe, fields, chart, explicitPick), fields, chart)
         if ((probe.labels.length || probe.series.length) && !visualDataReady(chart, fields, probe)) {
           const retryIn = retryDelay(attempt)
           if (retryIn !== null) { timer = setTimeout(() => { if (mine === seq) start(attempt + 1) }, retryIn); return }
@@ -998,6 +1025,7 @@
           unmountIsland()
           clearFx()
           points = []
+          pointsKey = ''
           pointsChart = ''
           lastRenderedChart = ''
           svg = forceAnimated
@@ -1024,15 +1052,20 @@
         svg = shownAfterFetch(null, { kind: 'error' })
         loadError = forceAnimated ? r.error : null
         points = []
+        pointsKey = ''
         return
       }
       // Tooltips-well fields ride along for hover rows only; they
       // must never draw as a series (Margin bars beside Revenue).
-      const data: ChartData | null = r.value.csv.trim() ? orderValueSeries(splitTooltipSeries(chartData(r.value.csv), fields, chart, explicitPick), fields, chart) : null
-      // Engine grand totals ride the SVG path too (donut centre, map
-      // header/share): only the island payload carried them, so the
-      // fallback counted the grouped distinct-count sum.
-      if (data) data.totals = alignTotals(data.series.map((sr) => sr.name), r.value.totals)
+      // Engine grand totals align in export order, before the
+      // tooltip split / well reorder carry them with their series:
+      // aligning after the reorder handed a measure bound to both
+      // Value and Target the other well's total. They ride the SVG
+      // path too (donut centre, map header/share), not only the
+      // island payload.
+      const raw = r.value.csv.trim() ? chartData(r.value.csv) : null
+      if (raw) raw.totals = alignTotals(raw.series.map((sr) => sr.name), r.value.totals)
+      const data: ChartData | null = raw ? orderValueSeries(splitTooltipSeries(raw, fields, chart, explicitPick), fields, chart) : null
       if (!data || (!data.labels.length && !data.series.length)) {
         // No summarized data (textbox/image/button, or query failed):
         // in the editor leave the fidelity visual visible instead of
@@ -1050,6 +1083,7 @@
         unmountIsland()
         clearFx()
         points = []
+        pointsKey = ''
         svg = forceAnimated
           ? renderAnimated('card', { labels: [title ?? 'No data'], series: [], headers: [title ?? 'No data'], rows: [[title ?? 'No data']] }, { width, height, title: null, effect: null, gaugeVariant: null, design, theme })
           : shownAfterFetch(null, { kind: 'empty' })
@@ -1057,12 +1091,30 @@
         return
       }
       const pal = (ANIMATED_THEMES[theme ?? 'Default'] ?? ANIMATED_THEMES.Default).pal
-      lastData = data
       dataCache = { key: dataKey, csv: r.value.csv, totals: r.value.totals, totalsVisibility: r.value.totalsVisibility }
-      points = hoverPoints(chart, data, { design, height, width, title, formats: fmtMap, palette: pal, preserveOrder: sortChanged, totals: r.value.totals, totalsVisibility: r.value.totalsVisibility })
-      clearHover()
-      pointsChart = chart
-      pointsDesign = design
+      // Points publish when the matching chart draws (drawSvg /
+      // island render), not when data lands: publishing here named
+      // the new values — labelled "previous value" — over the old
+      // island/SVG for the whole island import, and over the
+      // skeleton on first load. Until then the old points stay,
+      // stale-keyed and badged Updating.
+      const nextPoints = hoverPoints(chart, data, { design, height, width, title, formats: fmtMap, palette: pal, preserveOrder: sortChanged, totals: r.value.totals, totalsVisibility: r.value.totalsVisibility })
+      const nextPointsKey = dataPointsKey({
+        identity: `${reportId}|${pageId}`, visualName, generation,
+        fieldsKey, chart, preserveOrder: sortChanged,
+      })
+      const publishPoints = () => {
+        if (mine !== seq) return
+        // lastData (brush totals, utility overlay) swaps with the
+        // points, for the same reason: new totals over the old
+        // island read as the old chart's current values.
+        lastData = data
+        points = nextPoints
+        pointsKey = nextPointsKey
+        pointsChart = chart
+        pointsDesign = design
+        clearHover()
+      }
       const prevBoxes = captureBoxes()
       const sameChart = lastRenderedChart === chart
       let svgStr: string
@@ -1074,6 +1126,7 @@
         // The failure card replaces the chart: its a11y points must
         // not keep naming the previous visual's values.
         points = []
+        pointsKey = ''
         pointsChart = ''
         clearHover()
         svg = forceAnimated
@@ -1089,6 +1142,7 @@
       // truncated/fabricated catalog compositions stay in SVG.
       const fxChart = (FX_IDS as readonly string[]).includes(chart)
       const drawSvg = () => {
+        publishPoints()
         islandPending = false
         unmountIsland()
         clearFx()
@@ -1239,6 +1293,7 @@
             // charts that still read the legacy shape. selectedIndices
             // are rows positions: the island highlights the datum in
             // its own shape (slice/bar/point), no overlay box here.
+            const effIdx = eff.map((sr) => (sr ? data.series.indexOf(sr) : -1))
             const payload: Record<string, unknown> = {
               months, cats, dests: cats, series: seriesNames, formatValue,
               rows: catalogRows(islandLabels, islandSeries.filter((sr): sr is { name: string; values: number[] } => !!sr), cellFirst ?? order),
@@ -1257,11 +1312,18 @@
               legendSeries,
               // Ratio/average measure: island centre/share must not
               // sum slices into a total (YoY donut centre +25%).
-              nonAdditive: isNonAdditiveSeries(seriesNames[0], fmtMap[seriesNames[0] ?? '']),
-              shareOmitted: isShareOmittedSeries(seriesNames[0], fmtMap[seriesNames[0] ?? '']),
-              // Grand totals aligned with `series`: the geo header
-              // counts the KPI reading, not the grouped-row sum.
-              totals: alignTotals(seriesNames, r.value.totals),
+              // Additivity from the bound field's aggregation
+              // (a distinct count exports as `Count of …`), name
+              // only as fallback. The gauge value series is first
+              // after ordering; other island centres read series 0.
+              nonAdditive: data.seriesNonAdditive?.[effIdx[0]] || isNonAdditiveSeries(seriesNames[0], fmtMap[seriesNames[0] ?? '']),
+              shareOmitted: data.seriesShareOmitted?.[effIdx[0]] || isShareOmittedSeries(seriesNames[0], fmtMap[seriesNames[0] ?? '']),
+              seriesRoles: effIdx.map((i) => data.seriesRoles?.[i] ?? null),
+              // Grand totals carried with their series (export-order
+              // alignment): the geo header counts the KPI reading,
+              // not the grouped-row sum, and duplicate measure names
+              // keep their own well's total.
+              totals: effIdx.map((i) => data.totals?.[i] ?? null),
               realData: true,
               selectedIndices: islandSel ?? islandSelected(order),
             }
@@ -1269,6 +1331,7 @@
             lastCatalog = { chart, data: payload, design: design ?? 'Default', replayToken, opts: catalogOpts, labels, sourceIndices: cellFirst ?? order }
             if (api?.renderCatalog(reactHost, chart, payload, design ?? 'Default', replayToken, catalogOpts)) {
               if (islandWatch) { clearTimeout(islandWatch); islandWatch = null }
+              publishPoints()
               islandPending = false
               if (overlayEffect && fxCanvas)
                 stopFx = startEffect(fxCanvas, 'fx-glow', data, { width, height, title, pal, pointer: () => fxPointer })
@@ -1337,7 +1400,7 @@
     class="animated-visual"
     class:hovering={hoverPoint !== null}
     class:interactive={!!onpointclick}
-    class:refreshing={(loading || islandPending) && (!!svg || reactMode)}
+    class:refreshing={(loading || islandPending || pointsStale) && (!!svg || reactMode)}
     bind:this={host}
     style:background={themeDef.bg}
     style:--chart-1={themeDef.pal[0]}
@@ -1345,7 +1408,7 @@
     style:--chart-3={themeDef.pal[2]}
     style:--chart-4={themeDef.pal[3]}
     style:--chart-5={themeDef.pal[4]}
-    aria-busy={loading || islandPending}
+    aria-busy={loading || islandPending || pointsStale}
     onpointermove={updateHover}
     onpointerdown={updateHover}
     onpointerleave={clearHover}
@@ -1354,7 +1417,7 @@
       // Stale datum click: cross-filtering by the previous context's
       // index filters the wrong category. Let the click bubble to
       // the editor canvas (select) instead of consuming it here.
-      if ((loading || islandPending) && (svg || reactMode)) return
+      if (pointsStale && (svg || reactMode)) return
       // Island chrome (Globe/Map toggle, zoom, facing panel rows)
       // handles its own click; it must not also cross-filter.
       const legendEl = (e.target as Element).closest('[data-legend-index]')
@@ -1397,7 +1460,7 @@
     {/if}
     <canvas class="fx-layer" bind:this={fxCanvas}></canvas>
 
-    {#if updating && (loading || islandPending) && (svg || reactMode)}
+    {#if (updating || pointsStale) && (loading || islandPending || pointsStale) && (svg || reactMode)}
       <!-- Progressive refresh: this visual's old values are stale
            until its refetch lands (neighbours may already show new
            data). Dimming alone read as current on KPI/donut cards. -->
@@ -1426,8 +1489,8 @@
         aria-valuemin="0"
         aria-valuemax={Math.max(0, lastData.labels.length - 1)}
         aria-valuenow={brushInfo?.end ?? 0}
-        aria-disabled={loading || islandPending}
-        tabindex={loading || islandPending ? -1 : 0}
+        aria-disabled={pointsStale}
+        tabindex={pointsStale ? -1 : 0}
         onpointerdown={(e) => {
           e.stopPropagation()
           ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
@@ -1459,7 +1522,7 @@
       ></div>
       {#if brushInfo}
         <div class="brush-summary" role="status">
-          <span>{loading || islandPending ? 'Updating · ' : ''}Brush {brushInfo.label} · {brushInfo.totals.map((t) => `${t.name} ${t.value === null ? '—' : formatSeriesValue(t.name, t.value, formats[t.name], title)}`).join(' · ')}</span>
+          <span>{pointsStale ? 'Updating · ' : ''}Brush {brushInfo.label} · {brushInfo.totals.map((t) => `${t.name} ${t.value === null ? '—' : formatSeriesValue(t.name, t.value, formats[t.name], title)}`).join(' · ')}</span>
           <button type="button" aria-label="Clear brush" onclick={(e) => { e.stopPropagation(); brushRange = null }}>×</button>
         </div>
       {/if}
@@ -1487,13 +1550,13 @@
           <button
             type="button"
             class="point-hit"
-            tabindex={loading || islandPending ? -1 : 0}
-            aria-disabled={pt.index === null || loading || islandPending}
-            aria-label={`${loading || islandPending ? 'Updating, previous value: ' : ''}${pt.index === null || !onpointclick ? `${pt.label}: ${pt.detail}` : `Filter by ${pt.label}: ${pt.detail}`}`}
+            tabindex={pointsStale ? -1 : 0}
+            aria-disabled={pt.index === null || pointsStale}
+            aria-label={`${pointsStale ? 'Updating, previous value: ' : ''}${pt.index === null || !onpointclick ? `${pt.label}: ${pt.detail}` : `Filter by ${pt.label}: ${pt.detail}`}`}
             aria-pressed={onpointclick && pt.index !== null ? selectedSet.has(pt.index) : undefined}
-            onclick={(e) => { e.stopPropagation(); if (pt.index !== null && !loading && !islandPending) onpointclick?.(pt.index, { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey }, pt.label) }}
+            onclick={(e) => { e.stopPropagation(); if (pt.index !== null && !pointsStale) onpointclick?.(pt.index, { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey }, pt.label) }}
             onfocus={() => {
-              if (loading || islandPending) return
+              if (pointsStale) return
               hoverPoint = i
               if (host) {
                 const r = host.getBoundingClientRect()
@@ -1556,7 +1619,7 @@
           <div class="sk-bar" style="width:68%"></div>
         </div>
       {/if}
-    {:else if hoverPoint !== null && points[hoverPoint] && tipPos && !islandOwnsTip}
+    {:else if !pointsStale && hoverPoint !== null && points[hoverPoint] && tipPos && !islandOwnsTip}
       <div
         class="point-tip"
         role="tooltip"
