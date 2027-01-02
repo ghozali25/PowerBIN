@@ -147,7 +147,7 @@ impl SynonymEntity {
     }
 }
 
-/// The parts of a culture's linguistic schema DashCraft reads.
+/// The parts of a culture's linguistic schema PowerBIN reads.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct LinguisticSchema {
