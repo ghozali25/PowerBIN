@@ -1,6 +1,6 @@
 [package]
 name = "powerbin-app"
-description = "DashCraft desktop app (`powerbin-app`): Tauri 2 shell around the pbi-* crates"
+description = "PowerBIN desktop app (`powerbin-app`): Tauri 2 shell around the pbi-* crates"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
