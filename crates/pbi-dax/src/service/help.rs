@@ -132,9 +132,9 @@ pub struct Hover {
     pub signature: Option<String>,
     /// A function's return type.
     pub returns: Option<&'static str>,
-    /// A function's or keyword's description (DashCraft's words).
+    /// A function's or keyword's description (PowerBIN's words).
     pub description: Option<String>,
-    /// For a function: whether DashCraft can evaluate it.
+    /// For a function: whether PowerBIN can evaluate it.
     pub supported: bool,
     /// Model details of a table, column or measure; a variable's
     /// expression.
@@ -210,7 +210,7 @@ impl Hover {
             out.push_str(&format!("\n\n{d}"));
         }
         if !self.supported {
-            out.push_str("\n\nDashCraft cannot evaluate this function yet.");
+            out.push_str("\n\nPowerBIN cannot evaluate this function yet.");
         }
         if let Some(e) = self.details.expression.as_deref() {
             out.push_str(&format!("\n\n```dax\n{}\n```", e.trim()));

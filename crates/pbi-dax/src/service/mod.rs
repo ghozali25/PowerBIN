@@ -3,11 +3,11 @@
 //! - [`Schema`]: the tables, columns, measures and user-defined functions an
 //!   expression can refer to, usually [`Schema::from_model`].
 //! - [`diagnostics`]: syntax errors, unknown tables, columns, measures and
-//!   variables, wrong argument counts, and functions DashCraft cannot
+//!   variables, wrong argument counts, and functions PowerBIN cannot
 //!   evaluate, with byte spans ([`line_col`] turns an offset into a line and
 //!   column).
 //! - [`catalog`]: signature, parameters, argument count, return type and a
-//!   one-line description (DashCraft's words) of every supported function.
+//!   one-line description (PowerBIN's words) of every supported function.
 //! - [`signature_help`], [`hover`] and [`complete`] at a cursor offset; they
 //!   work on tokens, so text that does not parse yet still gets answers.
 //! - [`semantic_tokens`]: what every token is (keyword, function, table,

@@ -1,13 +1,13 @@
 //! Diagnostics: syntax errors, unknown tables, columns, measures and
 //! variables, calls with the wrong number of arguments, and functions
-//! DashCraft cannot evaluate.
+//! PowerBIN cannot evaluate.
 //!
 //! The reference checks never report a name that may be valid: a bare
 //! `[Name]` is accepted when it is a measure, a column of any table, a column
 //! an expression adds by name (`ADDCOLUMNS(…, "Name", …)`), or an implicit
 //! column (`[Value]` of a table constructor or `GENERATESERIES`, `[Date]` of
 //! `CALENDAR`), and any name once the text calls a function whose result
-//! columns DashCraft cannot know (`INFO.VIEW.COLUMNS()`, a user-defined
+//! columns PowerBIN cannot know (`INFO.VIEW.COLUMNS()`, a user-defined
 //! function).
 
 use std::collections::HashSet;
@@ -38,7 +38,7 @@ pub enum DiagnosticCode {
     UnknownMeasure,
     /// Too few or too many arguments for a function of the catalog.
     ArgumentCount,
-    /// A function DashCraft does not know or cannot evaluate yet. A warning:
+    /// A function PowerBIN does not know or cannot evaluate yet. A warning:
     /// the expression may still be valid DAX.
     UnsupportedFunction,
 }
@@ -408,7 +408,7 @@ fn check(root: &Expr, src: &str, schema: &Schema, names: &Names, out: &mut Vec<D
                     code: DiagnosticCode::UnsupportedFunction,
                     severity: Severity::Warning,
                     message: format!(
-                        "DashCraft cannot evaluate `{raw_name}`: an unknown function, or one not supported yet"
+                        "PowerBIN cannot evaluate `{raw_name}`: an unknown function, or one not supported yet"
                     ),
                     span,
                     suggestion,
