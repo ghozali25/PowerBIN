@@ -396,7 +396,7 @@ impl AiSettings {
         if let Some(field) = secret_field(&value) {
             return Err(AiError::InvalidSettings(format!(
                 "the AI settings may not contain secrets (found a '{field}' field): API keys go \
-                 in the OS keychain (`powerbin ai login`, the app) or DASHCRAFT_AI_API_KEY"
+                 in the OS keychain (`powerbin ai login`, the app) or POWERBIN_AI_API_KEY"
             )));
         }
         let settings: AiSettings = serde_json::from_value(value)
@@ -644,7 +644,7 @@ fn restrict_permissions(_: &fs::File) -> std::io::Result<()> {
     Ok(())
 }
 
-/// The default settings file: `$DASHCRAFT_CONFIG_DIR/ai.json`, else `dashcraft/ai.json` under the
+/// The default settings file: `$POWERBIN_CONFIG_DIR/ai.json`, else `powerbin/ai.json` under the
 /// platform configuration folder (`$XDG_CONFIG_HOME` or `~/.config` on
 /// Linux, `~/Library/Application Support` on macOS, `%APPDATA%` on Windows).
 /// `None` when no folder can be found.
@@ -657,7 +657,7 @@ pub fn default_settings_path() -> Option<PathBuf> {
 #[must_use]
 pub fn settings_path_from(env: impl Fn(&str) -> Option<OsString>, os: &str) -> Option<PathBuf> {
     let var = |name: &str| env(name).filter(|v| !v.is_empty()).map(PathBuf::from);
-    if let Some(dir) = var("DASHCRAFT_CONFIG_DIR") {
+    if let Some(dir) = var("POWERBIN_CONFIG_DIR").or_else(|| var("DASHCRAFT_CONFIG_DIR")) {
         return Some(dir.join("ai.json"));
     }
     let base = match os {
@@ -665,7 +665,13 @@ pub fn settings_path_from(env: impl Fn(&str) -> Option<OsString>, os: &str) -> O
         "macos" => var("HOME").map(|h| h.join("Library").join("Application Support")),
         _ => var("XDG_CONFIG_HOME").or_else(|| var("HOME").map(|h| h.join(".config"))),
     }?;
-    Some(base.join("dashcraft").join("ai.json"))
+    let current = base.join("powerbin").join("ai.json");
+    let legacy = base.join("dashcraft").join("ai.json");
+    Some(if !current.exists() && legacy.exists() {
+        legacy
+    } else {
+        current
+    })
 }
 
 #[cfg(test)]
@@ -859,28 +865,28 @@ mod tests {
         };
         let p = |pairs, os| settings_path_from(env(pairs), os);
         assert_eq!(
-            p(&[("DASHCRAFT_CONFIG_DIR", "/cfg"), ("HOME", "/h")], "linux"),
+            p(&[("POWERBIN_CONFIG_DIR", "/cfg"), ("HOME", "/h")], "linux"),
             Some(PathBuf::from("/cfg/ai.json"))
         );
         assert_eq!(
             p(&[("HOME", "/h")], "macos"),
             Some(PathBuf::from(
-                "/h/Library/Application Support/dashcraft/ai.json"
+                "/h/Library/Application Support/powerbin/ai.json"
             ))
         );
         assert_eq!(
             p(&[("HOME", "/h"), ("XDG_CONFIG_HOME", "/x")], "linux"),
-            Some(PathBuf::from("/x/dashcraft/ai.json"))
+            Some(PathBuf::from("/x/powerbin/ai.json"))
         );
         assert_eq!(
             p(&[("HOME", "/h")], "linux"),
-            Some(PathBuf::from("/h/.config/dashcraft/ai.json"))
+            Some(PathBuf::from("/h/.config/powerbin/ai.json"))
         );
         assert_eq!(
             p(&[("APPDATA", "C:\\Users\\u\\AppData\\Roaming")], "windows"),
             Some(
                 PathBuf::from("C:\\Users\\u\\AppData\\Roaming")
-                    .join("dashcraft")
+                    .join("powerbin")
                     .join("ai.json")
             )
         );

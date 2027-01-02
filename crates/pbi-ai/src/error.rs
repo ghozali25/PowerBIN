@@ -33,7 +33,7 @@ pub enum AiError {
     )]
     Disabled,
     /// No settings location could be determined.
-    #[error("no location for the AI settings: set DASHCRAFT_CONFIG_DIR (or HOME/APPDATA)")]
+    #[error("no location for the AI settings: set POWERBIN_CONFIG_DIR (or HOME/APPDATA)")]
     NoSettingsPath,
     /// Settings (or a settings update) are invalid.
     #[error("{0}")]
@@ -53,7 +53,7 @@ pub enum AiError {
     /// The provider needs an API key and none is available.
     #[error(
         "no API key for AI provider '{provider}': store one in the OS keychain (`powerbin ai \
-         login`, the app, or pbi_ai::store_api_key) or set DASHCRAFT_AI_API_KEY{}",
+         login`, the app, or pbi_ai::store_api_key) or set POWERBIN_AI_API_KEY{}",
         detail.as_deref().map(|d| format!(" ({d})")).unwrap_or_default()
     )]
     MissingApiKey {

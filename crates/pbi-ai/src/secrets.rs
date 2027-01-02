@@ -16,9 +16,12 @@ use serde::{Deserialize, Serialize};
 use crate::error::AiError;
 
 /// Keychain service name.
-pub const KEYRING_SERVICE: &str = "dashcraft";
+pub const KEYRING_SERVICE: &str = "powerbin";
 /// Environment variable with an API key (CI, headless).
-pub const API_KEY_ENV: &str = "DASHCRAFT_AI_API_KEY";
+pub const API_KEY_ENV: &str = "POWERBIN_AI_API_KEY";
+/// Pre-rename names, still accepted for reading.
+const LEGACY_API_KEY_ENV: &str = "DASHCRAFT_AI_API_KEY";
+const LEGACY_KEYRING_SERVICE: &str = "dashcraft";
 /// What replaces a secret in text.
 pub const REDACTED: &str = "[redacted]";
 
@@ -87,7 +90,7 @@ pub enum KeySource {
     NotRequired,
     /// The OS keychain (or the host's secret store).
     Keychain,
-    /// `DASHCRAFT_AI_API_KEY`.
+    /// `POWERBIN_AI_API_KEY`.
     Environment,
     /// No key found.
     Missing,
@@ -128,8 +131,11 @@ fn keychain_error(e: &keyring::Error) -> AiError {
 
 impl KeychainStore {
     fn entry(provider_id: &str) -> Result<keyring::Entry, AiError> {
-        keyring::Entry::new(KEYRING_SERVICE, &keyring_account(provider_id))
-            .map_err(|e| keychain_error(&e))
+        Self::entry_in(KEYRING_SERVICE, provider_id)
+    }
+
+    fn entry_in(service: &str, provider_id: &str) -> Result<keyring::Entry, AiError> {
+        keyring::Entry::new(service, &keyring_account(provider_id)).map_err(|e| keychain_error(&e))
     }
 }
 
@@ -139,11 +145,18 @@ impl SecretStore for KeychainStore {
     }
 
     fn get(&self, provider_id: &str) -> Result<Option<Secret>, AiError> {
-        match Self::entry(provider_id)?.get_password() {
-            Ok(key) => Ok(Some(Secret::new(key)).filter(|k| !k.is_empty())),
-            Err(keyring::Error::NoEntry) => Ok(None),
-            Err(e) => Err(keychain_error(&e)),
+        for service in [KEYRING_SERVICE, LEGACY_KEYRING_SERVICE] {
+            match Self::entry_in(service, provider_id)?.get_password() {
+                Ok(key) => {
+                    if let Some(key) = Some(Secret::new(key)).filter(|k| !k.is_empty()) {
+                        return Ok(Some(key));
+                    }
+                }
+                Err(keyring::Error::NoEntry) => {}
+                Err(e) => return Err(keychain_error(&e)),
+            }
         }
+        Ok(None)
     }
 
     fn set(&self, provider_id: &str, key: &Secret) -> Result<(), AiError> {
@@ -153,11 +166,15 @@ impl SecretStore for KeychainStore {
     }
 
     fn delete(&self, provider_id: &str) -> Result<bool, AiError> {
-        match Self::entry(provider_id)?.delete_credential() {
-            Ok(()) => Ok(true),
-            Err(keyring::Error::NoEntry) => Ok(false),
-            Err(e) => Err(keychain_error(&e)),
+        let mut deleted = false;
+        for service in [KEYRING_SERVICE, LEGACY_KEYRING_SERVICE] {
+            match Self::entry_in(service, provider_id)?.delete_credential() {
+                Ok(()) => deleted = true,
+                Err(keyring::Error::NoEntry) => {}
+                Err(e) => return Err(keychain_error(&e)),
+            }
         }
+        Ok(deleted)
     }
 }
 
@@ -236,7 +253,11 @@ pub(crate) fn resolve_key(
             detail = Some(e.to_string());
         }
     }
-    if let Some(key) = env(API_KEY_ENV).map(Secret::new).filter(|k| !k.is_empty()) {
+    if let Some(key) = env(API_KEY_ENV)
+        .or_else(|| env(LEGACY_API_KEY_ENV))
+        .map(Secret::new)
+        .filter(|k| !k.is_empty())
+    {
         return (Some(key), KeySource::Environment, None);
     }
     (None, KeySource::Missing, detail)
