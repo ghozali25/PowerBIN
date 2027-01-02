@@ -851,6 +851,63 @@ export function pointsAreStale(
   return hasPoints && publishedKey !== currentKey
 }
 
+/** A visual-data fetch someone cancelled on purpose (filter
+ * mutation clearing the serial queue, a newer fetch taking the
+ * lane) — not a data failure. The backend already retries a
+ * lane-loser that is still latest; a cancellation that reaches
+ * the visual is deliberate. */
+export function isVisualFetchCancelled(error: string): boolean {
+  return /cancel/i.test(error)
+}
+
+/**
+ * What a failed visual-data fetch does next:
+ * - `settle-cancelled`: cancelled with a chart already drawn.
+ *   Keep that chart and its points (stale-keyed if the context
+ *   moved) and clear every busy flag. Retrying re-queued the
+ *   pre-mutation query ahead of the mutation that cancelled it,
+ *   and treating it as a failure swapped a true chart for a
+ *   "Cancelled" card; the generation bump that follows a
+ *   mutation refetches anyway.
+ * - `retry`: transient failure over a drawn chart, or
+ *   cancelled before anything drew (initial-load lane race),
+ *   with retry budget left: hold the current surface. A plain
+ *   first-load failure stays terminal at once, as before.
+ * - `terminal`: budget spent: swap to fidelity / failure card.
+ * Every non-retry outcome must settle loading/updating/
+ * island-pending — a terminal path that left one set sat on
+ * the skeleton / Updating badge / aria-busy forever, because
+ * no later effect run was guaranteed to clear it.
+ */
+export function visualFetchFailureAction(parts: {
+  error: string
+  hasChart: boolean
+  retryDelay: number | null
+}): 'settle-cancelled' | 'retry' | 'terminal' {
+  if (parts.hasChart && isVisualFetchCancelled(parts.error)) return 'settle-cancelled'
+  const retryable = parts.hasChart || isVisualFetchCancelled(parts.error)
+  return retryable && parts.retryDelay !== null ? 'retry' : 'terminal'
+}
+
+/**
+ * The keyboard/a11y point layer exists only over a drawn chart
+ * surface. Published points outlive the surface in several
+ * windows (identity/chart switch before effects clear them,
+ * terminal failure, skeleton): rendering the buttons then
+ * announced the previous visual's values over a skeleton or
+ * error card, before the new data had settled — and a KPI
+ * point could be tabbed to while no card was on screen at all.
+ * Stale points over a drawn chart stay (labelled previous,
+ * unclickable); points with no chart under them do not.
+ */
+export function pointsLayerVisible(parts: {
+  hasPoints: boolean
+  hasSurface: boolean
+  loadError: string | null
+}): boolean {
+  return parts.hasPoints && parts.hasSurface && !parts.loadError
+}
+
 // ---------------------------------------------------------------------------
 // Data: summarized visual CSV -> labels + numeric series.
 

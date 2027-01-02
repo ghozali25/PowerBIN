@@ -6,6 +6,67 @@ import type { ReportThemeDto } from './bindings.js'
 
 export { paneResetKey, resetPaneScroll, type PaneScope, type ScrollableLike } from './paneScroll.ts'
 
+/**
+ * Which ribbon groups collapse into a dropdown button at this body
+ * width, from the right. A group no wider than its compact button
+ * is never compacted: collapsing it would widen the ribbon (a
+ * one-button group at 50px became the 74px compact button, pushing
+ * the groups after it further past the clipped right edge), and
+ * `keep` groups stay directly clickable however narrow it gets.
+ */
+export function ribbonCompactGroups(
+  groups: readonly { id: string; natural: number }[],
+  bodyWidth: number,
+  opts: { compactWidth?: number; reserved?: number; keep?: readonly string[] } = {},
+): Set<string> {
+  const compactWidth = opts.compactWidth ?? 74
+  const reserved = opts.reserved ?? 44
+  const keep = new Set(opts.keep ?? [])
+  const set = new Set<string>()
+  if (bodyWidth <= 0) return set
+  let total = groups.reduce((sum, g) => sum + g.natural, 0)
+  for (let i = groups.length - 1; i >= 0 && total > bodyWidth - reserved; i--) {
+    const g = groups[i]
+    if (keep.has(g.id) || !(g.natural > compactWidth)) continue
+    total += compactWidth - g.natural
+    set.add(g.id)
+  }
+  return set
+}
+
+/**
+ * Minimal ribbon tab-strip scroll that reveals the selected tab.
+ * Contextual tabs pushed the selected one past the right edge at
+ * narrow widths, where the strip clipped it with no way to see
+ * which tab was active. A tab wider than the strip left-aligns.
+ */
+export function ribbonTabScrollLeft(opts: {
+  scrollLeft: number
+  clientWidth: number
+  tabLeft: number
+  tabWidth: number
+}): number {
+  const margin = 8
+  const left = Math.max(0, opts.tabLeft - margin)
+  if (opts.tabLeft - margin < opts.scrollLeft) return left
+  const right = opts.tabLeft + opts.tabWidth + margin
+  if (right > opts.scrollLeft + opts.clientWidth)
+    return opts.tabWidth + 2 * margin > opts.clientWidth ? left : Math.max(0, right - opts.clientWidth)
+  return opts.scrollLeft
+}
+
+/**
+ * Indent for a nested pane row, capped: uncapped, a visual nested
+ * 16 groups deep indented 264px into a 252px (shrunk: 120px) pane,
+ * so its name ellipsised to nothing and the visibility eye was
+ * clipped off the right edge. Depth past the cap still reads from
+ * row order; the row itself stays usable.
+ */
+export function paneIndentPx(depth: number, base = 8, step = 16, maxDepth = 6): number {
+  const d = Number.isFinite(depth) ? Math.min(Math.max(depth, 0), maxDepth) : 0
+  return base + d * step
+}
+
 /** The five Desktop views of the left rail, in Desktop order. */
 export type ViewId = 'report' | 'table' | 'model' | 'dax' | 'tmdl'
 

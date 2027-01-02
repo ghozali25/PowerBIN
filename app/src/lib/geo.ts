@@ -672,7 +672,14 @@ export function pinHeadPoint(
   return [hx, hy]
 }
 
-export interface PlacedGlobeLabel { x: number; y: number; anchor: 'start' | 'end'; box: LabelBox }
+export interface PlacedGlobeLabel {
+  x: number; y: number; anchor: 'start' | 'end'; box: LabelBox
+  /** Text to render: the candidate text, ellipsised when the
+   * caller opted into truncation and the full name is wider
+   * than the tile (a long country name on a tiny card used to
+   * fail every anchor and vanish instead of truncating). */
+  text: string
+}
 
 /** How many globe labels a tile can carry: small cards get few,
  * catalog-size tiles more. Never a fixed top-5 on every surface. */
@@ -703,6 +710,11 @@ export function globeScreenLabels(
     /** Chrome the labels must not cover (Globe/Map toggle, zoom,
      * facing chip/panel, legend): boxes in tile coordinates. */
     reserved?: LabelBox[]
+    /** Ellipsise a label wider than the tile so it can place.
+     * Only for renderers that draw `PlacedGlobeLabel.text`;
+     * off by default so a renderer drawing the full candidate
+     * text never gets a box narrower than its glyphs. */
+    truncate?: boolean
   } = {},
 ): Map<string, PlacedGlobeLabel> {
   const fontSize = opts.fontSize ?? 11
@@ -723,49 +735,71 @@ export function globeScreenLabels(
     // Halo stroke (3px, paint-order) extends past the glyph box:
     // estimate wide and keep a 4px card margin, or edge labels
     // clip their halo (and descenders) at the tile border.
-    const w = c.text.length * fontSize * 0.62 + 8
+    let text = c.text
+    if (opts.truncate) {
+      const maxChars = Math.floor((width - 16) / (fontSize * 0.62))
+      if (maxChars < 4) continue
+      if (text.length > maxChars)
+        text = `${text.slice(0, maxChars - 1).trimEnd()}…`
+    }
     const h = fontSize + 4
-    const tries: { x: number; y: number; anchor: 'start' | 'end' }[] = [
-      { x: c.x + 8, y: c.y - h / 2, anchor: 'start' },
-      { x: c.x - 8 - w, y: c.y - h / 2, anchor: 'end' },
-      { x: c.x + 8, y: c.y - h - 5, anchor: 'start' },
-      { x: c.x - 8 - w, y: c.y - h - 5, anchor: 'end' },
-      { x: c.x + 8, y: c.y + 5, anchor: 'start' },
-      { x: c.x - 8 - w, y: c.y + 5, anchor: 'end' },
-      // Centred N/S escapes dense clusters (Indonesia's centroid
-      // sits between the Malaysia/Singapore/Brunei pins; every
-      // side anchor box contained a pin and the largest label
-      // vanished while smaller neighbours were labelled).
-      { x: c.x - w / 2, y: c.y - h - 7, anchor: 'start' },
-      { x: c.x - w / 2, y: c.y + 7, anchor: 'start' },
-    ]
-    let best: { box: LabelBox; anchor: 'start' | 'end'; pins: number } | null = null
-    for (const t of tries) {
-      const box = { x: t.x, y: t.y, w, h }
-      if (box.x < 4 || box.y < 4 || box.x + w > width - 4 || box.y + h > height - 4) continue
-      // 2px breathing room: touching boxes read as one stacked label.
-      if (placed.some((p) => box.x < p.x + p.w + 2 && box.x + w + 2 > p.x
-        && box.y < p.y + p.h + 2 && box.y + h + 2 > p.y)) continue
-      if (reserved.some((p) => box.x < p.x + p.w && box.x + w > p.x
-        && box.y < p.y + p.h && box.y + h > p.y)) continue
-      // A pin on the letters reads as overlap, so prefer anchors
-      // with none — but as a soft score, not a hard reject: the
-      // hard reject dropped Iraq/Indonesia (largest) entirely in
-      // dense clusters. The text halo keeps a stray pin readable.
-      const pins = sorted.filter((o) => {
-        if (o.key === c.key) return false
-        const px = o.pinX ?? o.x, py = o.pinY ?? o.y
-        return px > box.x + 1 && px < box.x + w - 1
-          && py > box.y + 1 && py < box.y + h - 1
-      }).length
-      if (!best || pins < best.pins) best = { box, anchor: t.anchor, pins }
-      if (pins === 0) break
+    // One placement attempt at a given text width. In truncate
+    // mode a label that fits the tile but not the free zone
+    // (panel + controls reserve most of a tiny card) retries
+    // shorter instead of vanishing: "United States of America"
+    // -> "United States…" -> "United…" beside its pin.
+    const attempt = (label: string) => {
+      const w = label.length * fontSize * 0.62 + 8
+      const tries: { x: number; y: number; anchor: 'start' | 'end' }[] = [
+        { x: c.x + 8, y: c.y - h / 2, anchor: 'start' },
+        { x: c.x - 8 - w, y: c.y - h / 2, anchor: 'end' },
+        { x: c.x + 8, y: c.y - h - 5, anchor: 'start' },
+        { x: c.x - 8 - w, y: c.y - h - 5, anchor: 'end' },
+        { x: c.x + 8, y: c.y + 5, anchor: 'start' },
+        { x: c.x - 8 - w, y: c.y + 5, anchor: 'end' },
+        // Centred N/S escapes dense clusters (Indonesia's centroid
+        // sits between the Malaysia/Singapore/Brunei pins; every
+        // side anchor box contained a pin and the largest label
+        // vanished while smaller neighbours were labelled).
+        { x: c.x - w / 2, y: c.y - h - 7, anchor: 'start' },
+        { x: c.x - w / 2, y: c.y + 7, anchor: 'start' },
+      ]
+      let best: { box: LabelBox; anchor: 'start' | 'end'; pins: number } | null = null
+      for (const t of tries) {
+        const box = { x: t.x, y: t.y, w, h }
+        if (box.x < 4 || box.y < 4 || box.x + w > width - 4 || box.y + h > height - 4) continue
+        // 2px breathing room: touching boxes read as one stacked label.
+        if (placed.some((p) => box.x < p.x + p.w + 2 && box.x + w + 2 > p.x
+          && box.y < p.y + p.h + 2 && box.y + h + 2 > p.y)) continue
+        if (reserved.some((p) => box.x < p.x + p.w && box.x + w > p.x
+          && box.y < p.y + p.h && box.y + h > p.y)) continue
+        // A pin on the letters reads as overlap, so prefer anchors
+        // with none — but as a soft score, not a hard reject: the
+        // hard reject dropped Iraq/Indonesia (largest) entirely in
+        // dense clusters. The text halo keeps a stray pin readable.
+        const pins = sorted.filter((o) => {
+          if (o.key === c.key) return false
+          const px = o.pinX ?? o.x, py = o.pinY ?? o.y
+          return px > box.x + 1 && px < box.x + w - 1
+            && py > box.y + 1 && py < box.y + h - 1
+        }).length
+        if (!best || pins < best.pins) best = { box, anchor: t.anchor, pins }
+        if (pins === 0) break
+      }
+      return best
+    }
+    let best = attempt(text)
+    while (!best && opts.truncate && text.replace(/…$/, '').length > 4) {
+      const core = text.replace(/…$/, '')
+      const shorter = Math.max(4, Math.floor(core.length * 0.75))
+      text = `${core.slice(0, shorter).trimEnd()}…`
+      best = attempt(text)
     }
     if (best) {
       placed.push(best.box)
       out.set(c.key, {
-        x: best.anchor === 'start' ? best.box.x : best.box.x + w,
-        y: best.box.y + h - 3, anchor: best.anchor, box: best.box,
+        x: best.anchor === 'start' ? best.box.x : best.box.x + best.box.w,
+        y: best.box.y + h - 3, anchor: best.anchor, box: best.box, text,
       })
     }
   }
@@ -841,7 +875,7 @@ export function mapLabelPlacements(
   const out = new Map<string, PlacedGlobeLabel>()
   for (const [key, p] of placed) {
     out.set(key, {
-      x: (p.x - tx) / zoom, y: (p.y - ty) / zoom, anchor: p.anchor,
+      x: (p.x - tx) / zoom, y: (p.y - ty) / zoom, anchor: p.anchor, text: p.text,
       box: {
         x: (p.box.x - tx) / zoom, y: (p.box.y - ty) / zoom,
         w: p.box.w / zoom, h: p.box.h / zoom,
@@ -1001,9 +1035,14 @@ export function globeChromeLayout(
   const heightCap = h > 0
     ? Math.min(Math.max(h * 0.52, Math.min(150, h - 52)), Math.max(72, h - 52))
     : 240;
+  // The 72px floor used to win on a short tile: a 70px-tall globe
+  // box got a 72px panel whose top sat above the card, under the
+  // toggle/zoom row. Cap by the room below the controls instead
+  // (bottom-anchored, 8px margin + ~28px control row); the panel
+  // shows title + top rows and clips the rest, never the chrome.
   const panelMaxHeight = Math.round(Math.max(
-    72,
-    Math.min(rowsH, heightCap),
+    0,
+    Math.min(rowsH, heightCap, h > 0 ? Math.max(28, h - 36) : rowsH),
   ));
   // Reserve the panel PLUS pin clearance: the disc fit only kept
   // the sphere out of the panel zone, but PowerBA pin stems reach
@@ -1014,9 +1053,15 @@ export function globeChromeLayout(
   const reserveRight = Math.round(Math.min(
     panelWidth + 44,
     Math.max(panelWidth + 16, w - 80),
+    // Never reserve the whole tile: on a very narrow card the
+    // panel + 16 left under 24px for the disc, and globeFit's
+    // old 80px floor then drew the disc under the panel.
+    Math.max(panelWidth + 8, w - 24),
   ));
+  // No 96px floor: on a 160px card it put the overlay legend
+  // under the facing panel, and on a 90px card past the edge.
   const legendMaxWidth = Math.round(Math.max(
-    96,
+    0,
     Math.min(280, w - reserveRight - 20, w - 20),
   ));
   return { mode, panelWidth, panelMaxHeight, legendMaxWidth, reserveRight };
@@ -1038,18 +1083,22 @@ export interface GlobeFlatInsets { top: number; right: number; bottom: number; l
 export function globeFlatInsets(
   width: number, height: number, chrome: GlobeChromeLayout, small: boolean,
 ): GlobeFlatInsets {
-  const left = 8
+  const left = Math.min(8, Math.max(0, width / 4))
   const top = small ? 34 : 48
   const bottom = small ? 8 : 56
+  // Keep at least a 24px map box, not 40: the 40px floor pushed
+  // the flat box under the facing panel on cards under ~140px
+  // (120px card: box right edge 48, panel starts at 45), and
+  // flatBox's own floor then widened it further.
   const right = Math.round(Math.max(
-    8,
-    Math.min(chrome.reserveRight, Math.max(8, width - left - 40)),
+    0,
+    Math.min(chrome.reserveRight, Math.max(0, width - left - 24)),
   ))
   return {
     left,
-    top: Math.min(top, Math.max(8, height - bottom - 40)),
+    top: Math.min(top, Math.max(0, height - bottom - 24)),
     right,
-    bottom: Math.min(bottom, Math.max(8, height - top - 40)),
+    bottom: Math.min(bottom, Math.max(0, height - top - 24)),
   }
 }
 
@@ -1065,16 +1114,53 @@ export function globeFlatInsets(
  * cards 560-597 tall had an overlay legend labels ignored), and
  * a wrapped quantile legend runs taller than the old 54px.
  */
+/**
+ * Scale the island applies to the toggle/zoom controls at this
+ * globe-box size (bklit-group-c mirrors these tiers in its
+ * class names, and hides the zoom reset button under 170px).
+ * The tiers keep toggle + zoom from overlapping on tiny cards:
+ * at the old single .62 tier they collided under ~135px (sooner
+ * with coarse pointers, whose buttons are 36px), and the zoom
+ * fieldset covered the Map button, so the toggle looked dead.
+ */
+export function globeControlScale(width: number, height: number): number {
+  if (width < 95) return 0.4
+  if (width < 115) return 0.48
+  if (width < 135) return 0.56
+  if (width < 190) return 0.62
+  if (width < 760 || height < 522) return 0.78
+  return 1
+}
+
 export function globeLabelReservedBoxes(
   width: number, height: number, chrome: GlobeChromeLayout,
 ): LabelBox[] {
+  const scale = globeControlScale(width, height)
+  // Roomy geometry as before; scaled tiers reserve only what
+  // the shrunken controls actually cover (coarse-pointer
+  // buttons: toggle ~101px wide, zoom ~114px with reset /
+  // ~78px without, both ~38px tall). Reserving the roomy
+  // 124x48 + 104x48 on a 120px card covered the whole top of
+  // the tile (zoom box started at x=16) and every label was
+  // dropped. Boxes are clamped inside the tile.
+  const toggle = scale >= 1
+    ? { x: 0, y: 0, w: 124, h: 48 }
+    : { x: 0, y: 0, w: Math.ceil(6 + 101 * scale), h: Math.ceil(6 + 38 * scale) }
+  const zoomW = scale >= 1 ? 104
+    : Math.ceil(6 + (width < 170 ? 78 : 114) * scale)
+  const zoom = {
+    x: Math.max(0, width - zoomW), y: 0,
+    w: Math.min(zoomW, width), h: toggle.h,
+  }
+  const panelX = Math.max(0, width - chrome.panelWidth - 8)
+  const panelY = Math.max(0, height - chrome.panelMaxHeight - 8)
   return [
-    { x: 0, y: 0, w: 124, h: 48 },
-    { x: width - 104, y: 0, w: 104, h: 48 },
+    toggle,
+    zoom,
     {
-      x: width - chrome.panelWidth - 8,
-      y: height - chrome.panelMaxHeight - 8,
-      w: chrome.panelWidth + 8, h: chrome.panelMaxHeight + 8,
+      x: panelX, y: panelY,
+      w: Math.min(chrome.panelWidth + 8, width - panelX),
+      h: Math.min(chrome.panelMaxHeight + 8, height - panelY),
     },
     ...(width >= 760 && height >= 522
       ? [{ x: 0, y: height - 72, w: chrome.legendMaxWidth + 20, h: 72 }]
@@ -1114,8 +1200,12 @@ export function globeFit(
 ): GlobeFit {
   if (!(width > 0) || !(height > 0))
     return { size: 0.86, offset: [-0.12, 0], radius: 0, cx: 0, cy: 0 };
-  const availW = Math.max(80, width - (opts.reserveRight ?? 0));
-  const availH = Math.max(80, height - (opts.reserveBottom ?? 0));
+  // No 80px floor: when the panel reserve left under 80px
+  // (cards under ~200px wide) the floored box drew a 76px disc
+  // centred at x=40, straight under the facing panel. A tiny
+  // card gets a tiny disc in the room it actually has.
+  const availW = Math.max(0, width - (opts.reserveRight ?? 0));
+  const availH = Math.max(0, height - (opts.reserveBottom ?? 0));
   const radius = Math.min(availW, availH) * 0.475;
   const cx = availW / 2;
   const cy = availH / 2;
