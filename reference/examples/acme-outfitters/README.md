@@ -1,11 +1,11 @@
 # Acme Outfitters (synthetic example)
 
-A fictional outdoor-gear retailer, built to exercise DashCraft end to end: a PBIP project with a
+A fictional outdoor-gear retailer, built to exercise PowerBIN end to end: a PBIP project with a
 TMDL semantic model, three PBIR (enhanced format) reports, the source CSVs, an offline blob map
 and expected values. **Everything here is synthetic**: the company, people, stores, products,
 e-mail addresses (`.example` domains) and the blob container URL are made up. The container
 `https://acmeoutfittersdemo.blob.core.windows.net/sample-data` is a placeholder that is never
-contacted; DashCraft resolves it offline through `blob-map.json`.
+contacted; PowerBIN resolves it offline through `blob-map.json`.
 
 All files except this README are written by
 [`scripts/examples/gen_acme.py`](../../../scripts/examples/gen_acme.py) (Python 3 standard library,
@@ -14,8 +14,8 @@ generator and run it again.
 
 ```sh
 python3 scripts/examples/gen_acme.py              # regenerate everything below (keeps README.md)
-python3 scripts/examples/check_acme.py            # run DashCraft on it and compare with expected.json
-python3 scripts/examples/check_acme.py --bin target/debug/dashcraft   # skip `cargo run`
+python3 scripts/examples/check_acme.py            # run PowerBIN on it and compare with expected.json
+python3 scripts/examples/check_acme.py --bin target/debug/powerbin   # skip `cargo run`
 ```
 
 ## Layout
@@ -30,18 +30,18 @@ python3 scripts/examples/check_acme.py --bin target/debug/dashcraft   # skip `ca
 | `*.Report/StaticResources/RegisteredResources/AcmeOutfitters.json` | The custom theme (original) |
 | `data/*.csv` | Source data: orders (3,919 rows), customers, products, stores, targets, returns, web_sessions |
 | `blob-map.json` | Blob paths of the placeholder container → `data/*.csv` |
-| `expected.json`, `EXPECTED.md` | Expected values computed by the generator in plain Python, independently of DashCraft |
+| `expected.json`, `EXPECTED.md` | Expected values computed by the generator in plain Python, independently of PowerBIN |
 | `.gitignore` | Power BI Desktop's local files (`.pbi/localSettings.json`, `.pbi/cache.abf`) |
 
 Use it with the CLI:
 
 ```sh
 E=reference/examples/acme-outfitters
-cargo run -q -p powerbin-cli --bin dashcraft -- refresh $E/AcmeOutfitters.pbip --blob-map $E/blob-map.json
-cargo run -q -p powerbin-cli --bin dashcraft -- measures $E/AcmeOutfitters.pbip --blob-map $E/blob-map.json --report Stores
-cargo run -q -p powerbin-cli --bin dashcraft -- render $E/AcmeOutfitters.pbip --blob-map $E/blob-map.json \
+cargo run -q -p powerbin-cli --bin powerbin -- refresh $E/AcmeOutfitters.pbip --blob-map $E/blob-map.json
+cargo run -q -p powerbin-cli --bin powerbin -- measures $E/AcmeOutfitters.pbip --blob-map $E/blob-map.json --report Stores
+cargo run -q -p powerbin-cli --bin powerbin -- render $E/AcmeOutfitters.pbip --blob-map $E/blob-map.json \
   --report Overview --all-pages --out-dir target/tmp/acme
-cargo run -q -p powerbin-cli --bin dashcraft -- run security.viewAs --doc $E/AcmeOutfitters.pbip \
+cargo run -q -p powerbin-cli --bin powerbin -- run security.viewAs --doc $E/AcmeOutfitters.pbip \
   --blob-map $E/blob-map.json -p roles='["Store Manager"]' -p userName=riley.chen@acmeoutfitters.example
 ```
 
@@ -106,7 +106,7 @@ the values rely on (as Power BI behaves):
 - A store row shows its region's target (many-to-many), so the table total is not the sum of rows.
 - Relative date filters ("last 10 years") keep every row: the data ends on 2025-12-31.
 
-Expectations DashCraft does not meet yet carry `"knownEngineGap"` with the reason (listed at the end
+Expectations PowerBIN does not meet yet carry `"knownEngineGap"` with the reason (listed at the end
 of `EXPECTED.md`); `check_acme.py` reports them without failing.
 
 ## Licence
