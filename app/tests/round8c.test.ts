@@ -45,7 +45,7 @@ test('autosave errors: friendly and actionable, never raw internals', () => {
   assert.match(autosaveErrorMessage('legacy layout: visuals cannot be saved yet'), /Save as project/)
   assert.match(autosaveErrorMessage('the bundled sample is read-only'), /read-only/)
   const generic = autosaveErrorMessage(
-    'Internal error: cannot save: /srv/data/uploads/1735689600000-FMCG.pbix .autosave-123-456.tmp DashCraft panic',
+    'Internal error: cannot save: /srv/data/uploads/1735689600000-FMCG.pbix .autosave-123-456.tmp PowerBIN panic',
   )
   assert.equal(generic, "Auto-save couldn't write the file. Your edits are still here; try Save again.")
 })
