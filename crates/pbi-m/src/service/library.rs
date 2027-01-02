@@ -53,7 +53,7 @@ pub struct LibraryEntry {
 }
 
 impl LibraryEntry {
-    /// Whether DashCraft evaluates this name (the rest of the library is known but unsupported).
+    /// Whether PowerBIN evaluates this name (the rest of the library is known but unsupported).
     pub fn implemented(&self) -> bool {
         crate::stdlib::library().get(self.name).is_some()
     }

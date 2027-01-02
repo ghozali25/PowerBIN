@@ -8,10 +8,10 @@
 //!   compiles it, wherever the name is (an unused step, inside `try`), with the message used here;
 //! * [`DiagnosticCode::ArgumentCount`]: a library function called with too few or too many
 //!   arguments, with Desktop's message (the call fails whenever it is evaluated);
-//! * [`DiagnosticCode::Unsupported`] (warning): a library name DashCraft does not evaluate
-//!   (data access such as `Sql.Database`), so the query will not refresh in DashCraft;
+//! * [`DiagnosticCode::Unsupported`] (warning): a library name PowerBIN does not evaluate
+//!   (data access such as `Sql.Database`), so the query will not refresh in PowerBIN;
 //! * [`DiagnosticCode::ExtensionName`] (warning): a dotted name outside the library's namespaces,
-//!   such as a custom connector's function, which DashCraft cannot evaluate.
+//!   such as a custom connector's function, which PowerBIN cannot evaluate.
 //!
 //! The messages and the binding rules were checked against Desktop (`reference/groundtruth`,
 //! suites `m-functions` and `m-arity`).

@@ -1,6 +1,6 @@
 //! What the editor services say about names: kinds, keywords, primitive types, the `#date`-style
 //! constructors, signatures and how a typed prefix matches a name. The descriptions are
-//! DashCraft's own words.
+//! PowerBIN's own words.
 
 use super::environment::{FunctionShape, ParamShape};
 use super::library::{LibraryEntry, LibraryKind, identifier};

@@ -46,7 +46,7 @@ pub struct SignatureHelp {
     pub argument: usize,
     /// [`Self::argument`] when the function has such a parameter.
     pub active_parameter: Option<usize>,
-    /// Whether DashCraft evaluates the function (always for functions of the text and model).
+    /// Whether PowerBIN evaluates the function (always for functions of the text and model).
     pub supported: bool,
 }
 
@@ -164,9 +164,9 @@ pub struct Hover {
     pub expression: Option<String>,
     /// What a keyword or primitive type is, or the model's description of a query.
     pub description: Option<String>,
-    /// Whether DashCraft evaluates a library name; `false` with [`Self::unsupported`] set.
+    /// Whether PowerBIN evaluates a library name; `false` with [`Self::unsupported`] set.
     pub supported: bool,
-    /// Why DashCraft cannot evaluate the name.
+    /// Why PowerBIN cannot evaluate the name.
     pub unsupported: Option<String>,
 }
 
