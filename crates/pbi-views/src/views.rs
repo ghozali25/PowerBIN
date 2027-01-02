@@ -44,7 +44,7 @@ fn cap_bytes(text: String, max: usize) -> String {
         cut -= 1;
     }
     format!(
-        "{}\n// … truncated by DashCraft ({} bytes total)\n",
+        "{}\n// … truncated by PowerBIN ({} bytes total)\n",
         text.get(..cut).unwrap_or_default(),
         text.len()
     )
