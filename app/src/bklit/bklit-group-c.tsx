@@ -5,7 +5,7 @@
    Each renderer fills its parent; labels stay inside via chart margins. */
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { compactValue } from "../lib/displayValue";
-import { countryName, detectGeo, facingEntries, geoCoverage, geoFallbackRows, geocodePlace, globeChromeLayout, globeFit, normalizePlace, parsePlaceLabel, quantileBuckets, resolveCountry, sphericalCentre, type GlobeChromeLayout, type PlaceCandidate, type QuantileBucket } from "../lib/geo";
+import { countryName, detectGeo, facingEntries, geoCoverage, geoFallbackRows, geocodePlace, globeChromeLayout, globeFit, globeFlatInsets, normalizePlace, parsePlaceLabel, quantileBuckets, resolveCountry, sphericalCentre, type GlobeChromeLayout, type PlaceCandidate, type QuantileBucket } from "../lib/geo";
 import { clearVisualProblems, reportVisualProblems, visualFallbackProblems, type VisualFallback } from "../lib/problems";
 import { BarChart } from "./bklit-src/charts/bar-chart";
 import { Bar } from "./bklit-src/charts/bar";
@@ -1479,9 +1479,12 @@ function featureCode(f: any): string {
 }
 function featureName(d: Data, f: any): string {
   const code = featureCode(f);
-  const raw = d.destNames?.[code]
+  // Plain name from the shared country table first: destNames /
+  // geojson labels carry abbreviations ("Marshall Is.", "S.
+  // Sudan") that must never print as a marker/panel label.
+  const raw = countryName(code)
+    || d.destNames?.[code]
     || (code === "ARE" ? d.destNames?.UAE : undefined)
-    || countryName(code)
     || f?.properties?.label
     || code;
   // Plain name only, never "OMN · Oman" if a source supplies a prefix.
@@ -2287,14 +2290,20 @@ function GlobeReal({ d, design, variant = "bklit" }: {
   // country names, not the source codes (IRQ) — the old static
   // top-5 place-only selection left FMCG countries unlabelled and
   // stacked labels as the globe auto-rotated.
+  const markerStem = (v: number, max: number) =>
+    powerba ? 10 + 20 * Math.pow(Math.abs(v) / Math.max(max, 1), 0.4) : 0;
   const labelEntries = [
     ...placeRows.map((r) => ({
       key: `place-${r.index}`, label: r.label, value: r.value,
       coordinates: r.place.coordinates as [number, number],
+      stem: markerStem(r.value,
+        Math.max(...placeRows.map((x) => Math.abs(x.value)), 1)),
     })),
     ...markers.map((m) => ({
       key: m.code, label: matched.agg.get(m.code)?.name ?? m.label,
       value: m.value, coordinates: m.coordinates as [number, number],
+      stem: markerStem(m.value,
+        Math.max(...markers.map((x) => Math.abs(x.value)), 1)),
     })),
   ];
   const facingPanelEntries: FacingEntry[] = placeRows.length
@@ -2343,6 +2352,7 @@ function GlobeReal({ d, design, variant = "bklit" }: {
           autoRotate={glow ? 4 : 3}
           globeSize={fit.size}
           globeOffset={fit.offset}
+          flatInsets={globeFlatInsets(globeW, globeH, chrome, small)}
           clickToZoom
           zoomEnabled
           focusMaxZoom={6}
@@ -2432,9 +2442,9 @@ function GlobeReal({ d, design, variant = "bklit" }: {
             formatValue={(v: number) => fmtFull(d, 0, v)}
           />
           <GlobeViewToggle position="top-left"
-            className={small ? "top-1 left-1 origin-top-left scale-[.78]" : undefined} />
+            className={globeW < 190 ? "top-1 left-1 origin-top-left scale-[.62]" : small ? "top-1 left-1 origin-top-left scale-[.78]" : undefined} />
           <GlobeZoomControls position="top-right"
-            className={small ? "top-1 right-1 origin-top-right scale-[.78]" : undefined} />
+            className={globeW < 190 ? "top-1 right-1 origin-top-right scale-[.62]" : small ? "top-1 right-1 origin-top-right scale-[.78]" : undefined} />
           <GlobeFacingPanel
             compact={small}
             layout={chrome}
@@ -2461,7 +2471,7 @@ function GlobeReal({ d, design, variant = "bklit" }: {
               {[...placeRows]
                 .sort((a, b) => Math.abs(b.value) - Math.abs(a.value) || a.index - b.index)
                 .map((r) => (
-                  <span key={r.index} data-legend-index={r.sourceIndex ?? r.index} data-legend-label={r.label} title={`Filter by ${r.label}`} style={{ display: "flex", alignItems: "center", gap: 6, whiteSpace: "nowrap", cursor: "pointer" }}>
+                  <span key={r.index} data-legend-index={r.sourceIndex ?? r.index} data-legend-label={r.label} title={`Filter by ${r.label}`} style={{ display: "flex", alignItems: "center", gap: 6, whiteSpace: "nowrap", cursor: "pointer", maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis" }}>
                     <i style={{ width: 10, height: 10, borderRadius: "50%", background: powerba ? "#f97316" : INK, display: "inline-block", flex: "none" }} />
                     {r.label} {fmtShort(d, 0, r.value)}
                   </span>
@@ -2502,6 +2512,7 @@ function GlobeReal({ d, design, variant = "bklit" }: {
             <span key={r.index} data-legend-index={r.sourceIndex ?? r.index} data-legend-label={r.label} title={`Filter by ${r.label}`} style={{
               display: "inline-flex", alignItems: "center", gap: 4,
               whiteSpace: "nowrap", marginRight: 10, cursor: "pointer",
+              maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis",
             }}>
               <i style={{ width: 8, height: 8, borderRadius: "50%", background: powerba ? "#f97316" : INK, display: "inline-block", flex: "none" }} />
               {r.label} {fmtShort(d, 0, r.value)}
@@ -2580,6 +2591,7 @@ function GlobeView({ d, design, variant = "bklit" }: {
         autoRotate={glow ? 4 : 3}
         globeSize={fit.size}
         globeOffset={fit.offset}
+        flatInsets={globeFlatInsets(globeW, globeH, chrome, small)}
         clickToZoom
         zoomEnabled
         focusMaxZoom={6}
@@ -2629,6 +2641,9 @@ function GlobeView({ d, design, variant = "bklit" }: {
         <GlobeLabels entries={markers.map((m) => ({
           key: m.code, label: m.label, value: m.value,
           coordinates: m.coordinates as [number, number],
+          stem: powerba
+            ? 6 + 22 * Math.pow(Math.abs(m.value) / Math.max(...markers.map((x) => Math.abs(x.value)), 1), 0.4)
+            : 0,
         }))} />
         <GlobeTooltip
           valueLabel="Revenue"
@@ -2638,9 +2653,9 @@ function GlobeView({ d, design, variant = "bklit" }: {
           getFeatureValue={(f: any) => vals[featureCode(f)]}
         />
         <GlobeViewToggle position="top-left"
-          className={small ? "top-1 left-1 origin-top-left scale-[.78]" : undefined} />
+          className={globeW < 190 ? "top-1 left-1 origin-top-left scale-[.62]" : small ? "top-1 left-1 origin-top-left scale-[.78]" : undefined} />
         <GlobeZoomControls position="top-right"
-          className={small ? "top-1 right-1 origin-top-right scale-[.78]" : undefined} />
+          className={globeW < 190 ? "top-1 right-1 origin-top-right scale-[.62]" : small ? "top-1 right-1 origin-top-right scale-[.78]" : undefined} />
         <GlobeFacingPanel
           compact={small}
           layout={chrome}

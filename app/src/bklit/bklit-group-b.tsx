@@ -51,6 +51,9 @@ export interface Data {
   destNames?: Record<string, string>;
   /** Real measure names behind the values (PowerBIN visual data). */
   series?: string[];
+  /** Bound field role per series, aligned with `series`: the gauge
+   * wells read roles, never series order or measure names. */
+  seriesRoles?: (string | null)[];
   /** Series are legend-field values: legend items cross-filter. */
   legendSeries?: boolean;
   formatValue?: (series: number, value: number) => string;
@@ -762,7 +765,7 @@ function gaugeReal(d: Data): GaugeReal | null {
     name,
     values: d.rows!.map((r) => r.values[si] ?? 0),
   }));
-  const g = gaugeReading(series, d.rows.length, d.totals);
+  const g = gaugeReading(series, d.rows.length, d.totals, { roles: d.seriesRoles, nonAdditive: d.nonAdditive });
   if (!g) return null;
   let info = "";
   if (g.wells) {
@@ -772,7 +775,7 @@ function gaugeReal(d: Data): GaugeReal | null {
     if (g.target !== null) parts.push(`Target ${fmtReal(d, g.targetSi, g.target)}`);
     info = parts.join(" \u00b7 ");
   } else if (d.rows.length > 1) {
-    const share = g.value !== 0 ? ` (${((g.topValue / g.value) * 100).toFixed(1)}%)` : "";
+    const share = Number.isFinite(g.value) && g.value !== 0 ? ` (${((g.topValue / g.value) * 100).toFixed(1)}%)` : "";
     info = `Largest ${d.rows[g.topIndex].label} ${fmtReal(d, 0, g.topValue)}${share} \u00b7 ${d.rows.length} categories`;
   }
   return { value: g.value, min: g.min, max: g.max, target: g.target, valueSi: g.valueSi, targetSi: g.targetSi, label: g.label, info };
@@ -782,7 +785,10 @@ function GaugeRealView({ d, design }: { d: Data; design: string }) {
   const uid = useId().replace(/[^a-zA-Z0-9]/g, "");
   const [hover, setHover] = useState(false);
   const g = gaugeReal(d)!;
-  const pct = Math.min(100, Math.max(0, ((g.value - g.min) / (g.max - g.min || 1)) * 100));
+  // No reading (non-additive, no engine total): empty arc, — centre.
+  const pct = Number.isFinite(g.value)
+    ? Math.min(100, Math.max(0, ((g.value - g.min) / (g.max - g.min || 1)) * 100))
+    : 0;
   const targetPct = g.target === null ? null
     : Math.min(100, Math.max(0, ((g.target - g.min) / (g.max - g.min || 1)) * 100));
   /* Hover counts the centre to the target, or to the scale percentage
@@ -791,7 +797,9 @@ function GaugeRealView({ d, design }: { d: Data; design: string }) {
   const showPct = hover && !showTarget;
   const centre = showPct
     ? { value: pct, prefix: undefined, suffix: "%", formatOptions: { maximumFractionDigits: 1 } as any }
-    : centreDisplay(d, showTarget ? g.targetSi : g.valueSi, showTarget ? g.target! : g.value);
+    : Number.isFinite(showTarget ? g.target! : g.value)
+      ? centreDisplay(d, showTarget ? g.targetSi : g.valueSi, showTarget ? g.target! : g.value)
+      : { value: undefined, prefix: undefined, suffix: undefined, formatOptions: undefined };
   const { props: designProps, children } = gaugeDesign(design, uid, targetPct);
   const props: any = {
     ...designProps,
@@ -799,7 +807,7 @@ function GaugeRealView({ d, design }: { d: Data; design: string }) {
     centerValue: centre.value,
     prefix: centre.prefix,
     suffix: centre.suffix,
-    defaultLabel: trunc(showTarget ? (d.series?.[g.targetSi] || "Target") : showPct ? `${g.label} · of max` : g.label, 24),
+    defaultLabel: trunc(showTarget ? (d.series?.[g.targetSi] || "Target") : showPct ? `${g.label} · of max` : Number.isFinite(g.value) ? g.label : `${g.label} · —`, 24),
     formatOptions: centre.formatOptions,
     inactiveFillOpacity: 0.35,
     minWidth: 0,

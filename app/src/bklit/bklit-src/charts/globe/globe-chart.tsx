@@ -49,7 +49,9 @@ import {
   angleDelta,
   buildProjection,
   easeCamera,
+  flatBox,
   frameCentre,
+  frameCentrePx,
   frameClipAngle,
   frameScale,
   type GlobeCamera,
@@ -112,6 +114,9 @@ export interface GlobeChartProps {
    * or flatten to the map. Default: [0, 0]
    */
   globeOffset?: [number, number];
+  /** Frame insets the flat map fits inside, so its pins stay clear
+   * of overlaid chrome (toggle, zoom, panel, legend). */
+  flatInsets?: { top: number; right: number; bottom: number; left: number };
   /** CSS aspect ratio of the chart. Default: "16 / 9" */
   aspectRatio?: string;
   /** Click a region or marker to fly to it; click again, the background or press Escape to fly back. Default: false */
@@ -325,6 +330,7 @@ export function GlobeChart({
   autoRotate = false,
   globeSize: globeSizeProp = 0.9,
   globeOffset = NO_OFFSET,
+  flatInsets,
   aspectRatio = "16 / 9",
   clickToZoom = false,
   focusMaxZoom = 6,
@@ -369,6 +375,7 @@ export function GlobeChart({
     autoRotate: reducedMotion ? 0 : autoRotate || 0,
     globeSize,
     globeOffset,
+    flatInsets,
     clickToZoom,
     focusMaxZoom,
     markerZoom,
@@ -497,6 +504,7 @@ export function GlobeChart({
         height: h,
         globeSize: cfg.globeSize,
         offset: cfg.globeOffset,
+        flatInsets: cfg.flatInsets,
         padding: Math.min(16, Math.min(w, h) * 0.04),
       };
     },
@@ -524,6 +532,7 @@ export function GlobeChart({
       moving,
       clipAngle: frameClipAngle(frame),
       centre: frameCentre(frame),
+      centrePx: projection(frameCentre(frame)) ?? frameCentrePx(frame),
     };
     for (const drawer of drawersRef.current) {
       drawer(state);
@@ -725,9 +734,16 @@ export function GlobeChart({
         })
       );
       const [[x0, y0], [x1, y1]] = geoPath(projection).bounds(item.focusShape);
+      // Flat focus fits the inset box, not the whole frame: a
+      // country fitted to the frame slid under the facing panel.
+      const box = atProgress >= 1
+        ? flatBox(frameFor(atProgress, {
+            lon: item.centroid[0], lat: item.centroid[1], zoom: 1, weight: 1,
+          }))
+        : { width: w, height: h };
       const k = Math.min(
-        (w * (1 - 2 * cfg.focusPadding)) / Math.max(1, x1 - x0),
-        (h * (1 - 2 * cfg.focusPadding)) / Math.max(1, y1 - y0)
+        (box.width * (1 - 2 * cfg.focusPadding)) / Math.max(1, x1 - x0),
+        (box.height * (1 - 2 * cfg.focusPadding)) / Math.max(1, y1 - y0)
       );
       return clamp(k, 1, cfg.focusMaxZoom);
     },

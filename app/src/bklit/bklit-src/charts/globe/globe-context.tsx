@@ -48,6 +48,8 @@ export interface GlobeDrawState {
   clipAngle: number | null;
   /** [lon, lat] at the centre of the frame. */
   centre: [number, number];
+  /** Disc/map centre in frame pixels (stem pins point away from it). */
+  centrePx: [number, number];
 }
 
 export type GlobeDrawer = (state: GlobeDrawState) => void;

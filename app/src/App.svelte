@@ -51,8 +51,8 @@
   import { appendPqSteps, clearPqSteps, migratePqSteps, removePqSteps, renamePqSteps } from './lib/powerQuery'
   import { editModeUrl, isEditModeSearch, publishedSlugFor, type PublishedLink } from './lib/publish'
   import { viewExportOptions } from './lib/exportOptions'
-  import { dashboardSlug, detachDashboardSlug, exportServerFile, isWeb, newDraftDir, publishDashboard, renameDashboard, setEditMode } from './lib/web'
-  import { detachedAppUrl, shouldDetachPublished } from './lib/publishedContext'
+  import { dashboardSlug, detachDashboardSlug, exportServerFile, isWeb, newDraftDir, publishDashboard, reattachDashboardSlug, renameDashboard, setEditMode } from './lib/web'
+  import { detachSnapshot, detachedAppUrl, isSameShownDocument, restoredPublishedUrl, shouldDetachPublished, type PublishedDetachSnapshot } from './lib/publishedContext'
   import { swalInfo, swalPrompt, swalToast } from './lib/swal'
   import type {
     BlobMapDto,
@@ -77,7 +77,7 @@
     TmdlViewDto,
     ViewAsResult,
   } from './lib/backend'
-  import { applyProgress, applyReport, newRun, openLoadAction, openLoadSource, projectDirOf, runProgress, sourceRecoveryNote, stopRun, type RefreshRun } from './lib/data'
+  import { applyProgress, applyReport, dismissRecoveryNote, newRun, openLoadAction, openLoadSource, projectDirOf, runProgress, stopRun, visibleRecoveryNote, type RefreshRun } from './lib/data'
   import * as editing from './lib/editing'
   import * as modeling from './lib/modeling'
   import * as enterData from './lib/enterData'
@@ -207,10 +207,26 @@
   setEditMode(initialSlug !== null && isEditModeSearch(location.search))
   /** The bundled sample is truly read-only in Edit: no edits, save, publish or rename. */
   const isSample = $derived(publishedSlug === 'acme-outfitters')
+  /** A detach plus the title/link state it cleared, for rollback. */
+  type DetachRollback = PublishedDetachSnapshot & {
+    pendingTitle: string | null
+    publishedLink: PublishedLink | null
+  }
   /** Leave the published context: own files run in the default
-   * workspace under their own title, at /app. */
-  function detachPublished() {
-    if (!publishedSlug) return
+   * workspace under their own title, at /app. Returns the snapshot
+   * the caller rolls back with when the open/new it detached for
+   * fails, so the published document still on screen keeps its
+   * slug, title, mode and (for the sample) read-only state. */
+  function detachPublished(): DetachRollback | null {
+    const snapshot = detachSnapshot({
+      slug: publishedSlug,
+      path: publishedPath,
+      title: publishedTitle,
+      viewMode,
+      href: location.href,
+    })
+    if (!snapshot) return null
+    const rollback: DetachRollback = { ...snapshot, pendingTitle, publishedLink }
     publishedSlug = null
     publishedPath = null
     publishedTitle = null
@@ -219,10 +235,24 @@
     viewMode = false
     detachDashboardSlug()
     window.history.replaceState(null, '', detachedAppUrl(location.href))
+    return rollback
+  }
+  /** Undo a detach whose open/new failed (a newer context wins). */
+  function rollbackPublished(rollback: DetachRollback | null) {
+    if (!rollback || publishedSlug !== null) return
+    publishedSlug = rollback.slug
+    publishedPath = rollback.path
+    publishedTitle = rollback.title
+    pendingTitle = rollback.pendingTitle
+    publishedLink = rollback.publishedLink
+    viewMode = rollback.viewMode
+    window.history.replaceState(null, '', restoredPublishedUrl(rollback))
+    reattachDashboardSlug()
+    setEditMode(!rollback.viewMode)
   }
   /** Detach before opening anything but the published document itself. */
-  async function detachForOpen(path: string) {
-    if (!publishedSlug) return
+  async function detachForOpen(path: string): Promise<DetachRollback | null> {
+    if (!publishedSlug) return null
     if (!publishedPath) {
       try {
         const info = (await (await fetch(`/api/dashboards/${publishedSlug}`)).json()) as {
@@ -234,7 +264,9 @@
         // Unknown published path: detach, the safe side.
       }
     }
-    if (shouldDetachPublished({ publishedSlug, publishedPath, openingPath: path })) detachPublished()
+    return shouldDetachPublished({ publishedSlug, publishedPath, openingPath: path })
+      ? detachPublished()
+      : null
   }
   if (initialSlug) {
     busy = true
@@ -299,11 +331,11 @@
   let cacheNote = $state<{ asOf: string | null } | null>(null)
   // Old PBIP recovery: tables whose source cannot run here, with rows
   // only in the local cache (migrate) or nowhere (missing). Dismissed
-  // per document path; a different document shows its own note.
-  let recoveryDismissedFor = $state<string | null>(null)
-  const recoveryNote = $derived(
-    doc && recoveryDismissedFor !== doc.summary.path ? sourceRecoveryNote(doc.summary) : null,
-  )
+  // per document and exact note (see recoveryDismissKey): another
+  // document shows its own note, and a changed note (cache lost, a
+  // table newly unrunnable) shows again instead of staying hidden.
+  let recoveryDismissed = $state.raw<ReadonlySet<string>>(new Set())
+  const recoveryNote = $derived(doc ? visibleRecoveryNote(doc.summary, recoveryDismissed) : null)
   // A template (PBIT) with parameters was refreshed on open with the values saved in it.
   let templateNote = $state(false)
 
@@ -1255,18 +1287,33 @@
   const viewRestoreKey = (summary: { path: string; docId: string }) =>
     viewRestoreStorageKey({ publishedSlug, path: summary.path, docId: summary.docId, sessionToken: draftSessionToken })
 
+  /** Workspace slug the shown document was opened under (its docId's
+   * namespace), and a generation bumped for every different document
+   * shown: docIds repeat across workspaces, so keying the canvas by
+   * docId alone kept the sample's canvas state (slicer dropdown
+   * intent, search edit, animated selection) for the first file
+   * opened after detaching when both were `d1`. */
+  let shownSlug: string | null = null
+  let documentGeneration = $state(0)
+
   /** Shows an opened document; the previously shown one is closed in the backend. */
   function showDocument(views: LoadedDocument) {
     const summary = views.summary
     const previous = doc?.summary.docId
-    const sameDoc = previous === summary.docId
+    const previousSlug = shownSlug
+    const sameDoc = isSameShownDocument(
+      previous ? { slug: previousSlug, docId: previous } : null,
+      { slug: publishedSlug, docId: summary.docId },
+    )
+    if (!sameDoc) documentGeneration++
+    shownSlug = publishedSlug
     // Where the user was (report/page/visual by name), kept across a
     // page reload so the reopened document lands on the same visual
     // with its saved selections, not the start page.
     const wasOn = sameDoc && report && page
       ? { report: report.name, page: page.name, visual: selectedVisual?.name ?? null }
       : parseViewRestore(sessionStorage.getItem(viewRestoreKey(summary)))
-    backend.setCurrent(views)
+    backend.setCurrent(views, publishedSlug ?? '')
     // Styles are scoped to this document (slug, else cleaned path):
     // another file with the same report/page/visual names must not
     // inherit this document's per-visual styles, or vice versa.
@@ -1318,7 +1365,11 @@
       }
     }
     // The user already chose to save or discard the previous document's edits (`confirmDiscard`).
-    if (previous && previous !== summary.docId) void backend.closeDocument(previous, true)
+    // Only in the same workspace: after a detach the previous document
+    // lives under its slug, and closing its docId here would close the
+    // new document when both workspaces use the same id.
+    if (previous && previousSlug === publishedSlug && previous !== summary.docId)
+      void backend.closeDocument(previous, true, publishedSlug ?? '')
     const keptCanvas = sameDoc ? { info: canvasInfo, filters: canvasFilters } : null
     resetViews()
     if (keptCanvas) {
@@ -1416,7 +1467,8 @@
   /** Opens `path`; asks first about unsaved edits unless the caller did (`confirmed`). */
   async function openPath(path: string, confirmed = false) {
     if (!confirmed && !(await confirmDiscard())) return
-    await detachForOpen(path)
+    const detached = await detachForOpen(path)
+    const openContext = publishedSlug ?? ''
     const seq = ++openSeq
     busy = true
     busyLabel = `Opening ${cleanFileName(path)}…`
@@ -1424,30 +1476,45 @@
     try {
       const opened = await backend.openDocument(path)
       if (seq !== openSeq) {
-        // A newer open (or a close) superseded this one: drop its document.
-        if (opened.ok) void backend.closeDocument(opened.value.summary.docId)
+        // A newer open (or a close) superseded this one and owns the
+        // context now: drop this document, never roll back over it.
+        if (opened.ok) void backend.closeDocument(opened.value.summary.docId, false, openContext)
         return
       }
       if (!opened.ok) {
+        // The published document is still on screen: give it its
+        // slug, title, mode and read-only state back instead of
+        // stranding it detached at /app.
+        rollbackPublished(detached)
         fail(opened.error)
         return
       }
       showDocument(opened.value)
+    } catch (e) {
+      if (seq === openSeq) {
+        rollbackPublished(detached)
+        fail(`Open failed: ${e instanceof Error ? e.message : String(e)}`)
+      }
     } finally {
       if (seq === openSeq) busy = false
     }
   }
 
-  async function newBlankDocument() {
-    if (!(await confirmDiscard())) return
-    detachPublished()
+  /** Blank report, detaching from a published context first.
+   * `false` when cancelled or creation failed (the detach is then
+   * rolled back, so callers must not fall through to the document
+   * still on screen — Get data imported into the sample that way). */
+  async function newBlankDocument(): Promise<boolean> {
+    if (!(await confirmDiscard())) return false
+    const detached = detachPublished()
     busy = true
     busyLabel = 'Creating blank report…'
     try {
       const opened = await backend.newDocument()
       if (!opened.ok) {
+        rollbackPublished(detached)
         fail(opened.error)
-        return
+        return false
       }
       showDocument(opened.value)
       activeView = 'report'
@@ -1456,6 +1523,11 @@
         saveError = ''
         partialSave = false
       }
+      return true
+    } catch (e) {
+      rollbackPublished(detached)
+      fail(`New blank report failed: ${e instanceof Error ? e.message : String(e)}`)
+      return false
     } finally {
       busy = false
     }
@@ -1476,15 +1548,15 @@
     }
     // The backstage (z-index above the dialog) must not cover it.
     backstage = null
-    if (isSample) {
-      // Importing your own data leaves the sample: a blank report in
+    if (isSample || !doc || !localModel) {
+      // Importing your own data leaves the sample (and any document
+      // with nothing editable to import into): a blank report in
       // the default workspace, editable and auto-saved as a draft.
-      detachPublished()
-      await newBlankDocument()
-      if (!doc) return
-    }
-    if (viewMode) setViewMode(false)
-    if (!doc || !localModel) await newBlankDocument()
+      // `newBlankDocument` detaches itself and rolls the detach
+      // back when creation fails or is cancelled; falling through
+      // then would open the dialog over the sample, editable.
+      if (!(await newBlankDocument())) return
+    } else if (viewMode) setViewMode(false)
     if (!doc) return
     if (!canEdit) {
       fail('Get data needs a document with a local model: keep the current document or discard it to import into a blank report.')
@@ -1535,6 +1607,7 @@
     await backend.closeDocument(undefined, true)
     setStyleScope(null)
     doc = null
+    shownSlug = null
     clearStyleHistory()
     styleHist = styleHistoryState()
     undoTimeline.clear()
@@ -1806,7 +1879,7 @@
       scheduleAutosave()
       return
     }
-    backend.setCurrent(views.value)
+    backend.setCurrent(views.value, publishedSlug ?? '')
     // Save as / draft materialisation moved the document: its styles
     // follow it to the new path instead of resetting on reload.
     // adoptStyleScope migrates BEFORE switching; the old order set
@@ -5180,7 +5253,7 @@
         onfunctionschanged={(_, message) => void functionsChanged(message)}
       />
     {:else}
-    {#key doc?.summary.docId}
+    {#key `${documentGeneration}:${doc?.summary.docId ?? ''}`}
       <DataPane
         {tree}
         {translations}
@@ -5302,7 +5375,7 @@
           Get data
         </button>
       {/if}
-      <button class="bar-close" onclick={() => (recoveryDismissedFor = doc?.summary.path ?? null)} title="Hide this note" aria-label="Hide this note">
+      <button class="bar-close" onclick={() => { const note = recoveryNote; if (doc && note) recoveryDismissed = dismissRecoveryNote(recoveryDismissed, doc.summary.path, note) }} title="Hide this note" aria-label="Hide this note">
         <Icon name="close" size={12} />
       </button>
     </div>
@@ -5386,7 +5459,7 @@
           </div>
         </div>
       {:else}
-        {#key doc.summary.docId}
+        {#key `${documentGeneration}:${doc.summary.docId}`}
           {#if activeView === 'report' && (viewMode || mobileLayout) && report && page}
             <DashboardView docId={doc.summary.docId} {report} {page} title={displayTitle ?? displayDocName(doc.summary.fileName)} generation={dataVersion} oninteract={() => { dataVersion += 1; selectionDirty = true; if (readingTracker.markDirty('', String(++dashboardInteractSeq)) && doc) { autosaveGate.edited(doc.summary.docId); scheduleAutosave() } }} {zoomMode} {zoomPercent} onzoom={(p) => (effectiveZoom = p)} mobile={mobileLayout} {defaultFidelity} />
           {:else if activeView === 'report'}
@@ -5575,7 +5648,7 @@
         {/if}
         {#if panes.filters}
           <Pane resetKey={paneResetKey('page', doc?.summary.docId ?? null, report?.name ?? null, page?.name ?? null)} title="Filters" icon="filter" collapsed={collapsed.filters} ontogglecollapse={() => (collapsed = { ...collapsed, filters: !collapsed.filters })} width={232}>
-            {#key doc?.summary.docId}
+            {#key `${documentGeneration}:${doc?.summary.docId ?? ''}`}
             <FiltersPane
               {report}
               {page}
@@ -5598,7 +5671,7 @@
           </Pane>
         {/if}
         <Pane resetKey={paneResetKey('document', doc?.summary.docId ?? null, report?.name ?? null, page?.name ?? null)} title="Visualizations" icon="report" collapsed={collapsed.viz} ontogglecollapse={() => (collapsed = { ...collapsed, viz: !collapsed.viz })} width={248}>
-          {#key doc?.summary.docId}
+          {#key `${documentGeneration}:${doc?.summary.docId ?? ''}`}
           <VisualizationsPane
             visual={selectedVisual}
             {page}

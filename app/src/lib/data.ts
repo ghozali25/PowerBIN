@@ -6,7 +6,7 @@ import { daxColumnRef } from './model.ts'
 import type { DiagnosticOut } from './ops.ts'
 import { redactLocalPathsForDisplay } from './errors.ts'
 
-export { openLoadAction, openLoadSource, projectDirOf, sourceRecoveryNote, type OpenLoadSummary, type SourceRecoveryNote } from './openLoad.ts'
+export { dismissRecoveryNote, openLoadAction, openLoadSource, projectDirOf, recoveryDismissKey, sourceRecoveryNote, visibleRecoveryNote, type OpenLoadSummary, type SourceRecoveryNote } from './openLoad.ts'
 
 /** Data state of a table, for chips and icons. */
 export type TableState = 'notLoaded' | 'ok' | 'partial' | 'error' | 'skipped'

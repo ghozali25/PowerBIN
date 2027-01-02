@@ -316,7 +316,7 @@ const COUNTRIES: [string, string, string][] = [
   ['IDN', 'ID', 'Indonesia'],
   ['IMN', 'IM', 'Isle of Man'],
   ['IND', 'IN', 'India'],
-  ['IOA', '', 'Indian Ocean Ter.'],
+  ['IOA', '', 'Indian Ocean Territories'],
   ['IOT', 'IO', 'British Indian Ocean Territory'],
   ['IRL', 'IE', 'Ireland'],
   ['IRN', 'IR', 'Iran'],
@@ -386,7 +386,7 @@ const COUNTRIES: [string, string, string][] = [
   ['OMN', 'OM', 'Oman'],
   ['PAK', 'PK', 'Pakistan'],
   ['PAN', 'PA', 'Panama'],
-  ['PCN', 'PN', 'Pitcairn Is.'],
+  ['PCN', 'PN', 'Pitcairn Islands'],
   ['PER', 'PE', 'Peru'],
   ['PHL', 'PH', 'Philippines'],
   ['PLW', 'PW', 'Palau'],
@@ -453,7 +453,7 @@ const COUNTRIES: [string, string, string][] = [
   ['VIR', 'VI', 'United States Virgin Islands'],
   ['VNM', 'VN', 'Vietnam'],
   ['VUT', 'VU', 'Vanuatu'],
-  ['WLF', 'WF', 'Wallis and Futuna Is.'],
+  ['WLF', 'WF', 'Wallis and Futuna Islands'],
   ['WSM', 'WS', 'Samoa'],
   ['YEM', 'YE', 'Yemen'],
   ['ZAF', 'ZA', 'South Africa'],
@@ -489,7 +489,8 @@ const COUNTRY_ALIASES: Record<string, string> = {
   'n cyprus': 'CYN', 'n mariana is': 'MNP', 's geo and the is': 'SGS',
   's sudan': 'SDS', 'solomon is': 'SLB', 'turks and caicos is': 'TCA',
   'us virgin is': 'VIR', 'w sahara': 'SAH', 'eswatini': 'SWZ',
-  'singapura': 'SGP', 'filipina': 'PHL', 'kamboja': 'KHM',
+  'indian ocean ter': 'IOA', 'pitcairn is': 'PCN',
+  'wallis and futuna is': 'WLF', 'singapura': 'SGP', 'filipina': 'PHL', 'kamboja': 'KHM',
   'tiongkok': 'CHN', 'jepang': 'JPN', 'amerika serikat': 'USA',
   'kanada': 'CAN', 'meksiko': 'MEX', 'brasil': 'BRA', 'prancis': 'FRA',
   'jerman': 'DEU', 'spanyol': 'ESP', 'italia': 'ITA', 'belanda': 'NLD',
@@ -633,8 +634,42 @@ export interface GlobeLabelCandidate {
   /** Screen position of the marker this frame (projection output). */
   x: number
   y: number
+  /** Screen position of the pin head when a stem offsets it from
+   * the anchor (PowerBA pins): label boxes avoid the head, not
+   * just the anchor dot under it. Defaults to x/y. */
+  pinX?: number
+  pinY?: number
   /** False on the back hemisphere / past the label horizon. */
   visible: boolean
+}
+
+/**
+ * Where a stem pin's bullet head lands: outward from the disc
+ * centre (straight up in flat view), shortened so the head stays
+ * inside the frame when its anchor is inside — a pin at the top
+ * or left limb otherwise pushed its head off the card / under
+ * the toggle and zoom controls. Anchors already outside the
+ * frame (zoomed past) keep their full stem: clamping those
+ * would drag a detached head back into view.
+ */
+export function pinHeadPoint(
+  x: number, y: number, stem: number,
+  centrePx: [number, number], width: number, height: number,
+  flat: boolean,
+): [number, number] {
+  if (!(stem > 0)) return [x, y]
+  let dx = flat ? 0 : x - centrePx[0]
+  let dy = flat ? -1 : y - centrePx[1]
+  const dist = Math.hypot(dx, dy) || 1
+  dx /= dist; dy /= dist
+  let hx = x + dx * stem
+  let hy = y + dy * stem
+  const margin = 9
+  if (x >= margin && x <= width - margin && y >= margin && y <= height - margin) {
+    hx = Math.max(margin, Math.min(width - margin, hx))
+    hy = Math.max(margin, Math.min(height - margin, hy))
+  }
+  return [hx, hy]
 }
 
 export interface PlacedGlobeLabel { x: number; y: number; anchor: 'start' | 'end'; box: LabelBox }
@@ -717,9 +752,12 @@ export function globeScreenLabels(
       // with none — but as a soft score, not a hard reject: the
       // hard reject dropped Iraq/Indonesia (largest) entirely in
       // dense clusters. The text halo keeps a stray pin readable.
-      const pins = sorted.filter((o) => o.key !== c.key
-        && o.x > box.x + 1 && o.x < box.x + w - 1
-        && o.y > box.y + 1 && o.y < box.y + h - 1).length
+      const pins = sorted.filter((o) => {
+        if (o.key === c.key) return false
+        const px = o.pinX ?? o.x, py = o.pinY ?? o.y
+        return px > box.x + 1 && px < box.x + w - 1
+          && py > box.y + 1 && py < box.y + h - 1
+      }).length
       if (!best || pins < best.pins) best = { box, anchor: t.anchor, pins }
       if (pins === 0) break
     }
@@ -764,29 +802,50 @@ export function mapLabelPlacements(
   candidates: MapLabelCandidate[],
   width: number,
   height: number,
-  opts: { zoomScale?: number; fontSize?: number; reserved?: LabelBox[] } = {},
+  opts: {
+    zoomScale?: number; fontSize?: number; reserved?: LabelBox[]
+    /** Live drag-zoom transform (screen = scale * map + translate).
+     * Declutter then runs against the actual viewport window:
+     * scale-only placement kept the unpanned map bounds, so after
+     * zooming/panning to an edge country its label was dropped or
+     * flipped for a window that was no longer on screen, and
+     * zooming out kept labels out of screen room the shrunken map
+     * had freed. `reserved` boxes are screen boxes in this mode
+     * (map boxes when only zoomScale is given). Placements still
+     * return in map coordinates. */
+    viewport?: { scale: number; tx: number; ty: number }
+  } = {},
 ): Map<string, PlacedGlobeLabel> {
-  const zoom = opts.zoomScale && Number.isFinite(opts.zoomScale) && opts.zoomScale > 0
-    ? opts.zoomScale : 1
+  const vp = opts.viewport && Number.isFinite(opts.viewport.scale)
+    && opts.viewport.scale > 0 ? opts.viewport : null
+  const zoom = vp ? vp.scale
+    : opts.zoomScale && Number.isFinite(opts.zoomScale) && opts.zoomScale > 0
+      ? opts.zoomScale : 1
+  const tx = vp ? vp.tx : 0
+  const ty = vp ? vp.ty : 0
   const placed = globeScreenLabels(
     candidates.map((c) => ({
       key: c.key, text: c.text, value: c.value,
-      x: c.x * zoom, y: c.y * zoom, visible: true,
+      x: c.x * zoom + tx, y: c.y * zoom + ty, visible: true,
     })),
-    width * zoom,
-    height * zoom,
+    vp ? width : width * zoom,
+    vp ? height : height * zoom,
     {
       max: candidates.length, fontSize: opts.fontSize ?? 11,
-      reserved: (opts.reserved ?? []).map((b) => ({
-        x: b.x * zoom, y: b.y * zoom, w: b.w * zoom, h: b.h * zoom,
-      })),
+      reserved: vp ? (opts.reserved ?? [])
+        : (opts.reserved ?? []).map((b) => ({
+          x: b.x * zoom, y: b.y * zoom, w: b.w * zoom, h: b.h * zoom,
+        })),
     },
   )
   const out = new Map<string, PlacedGlobeLabel>()
   for (const [key, p] of placed) {
     out.set(key, {
-      x: p.x / zoom, y: p.y / zoom, anchor: p.anchor,
-      box: { x: p.box.x / zoom, y: p.box.y / zoom, w: p.box.w / zoom, h: p.box.h / zoom },
+      x: (p.x - tx) / zoom, y: (p.y - ty) / zoom, anchor: p.anchor,
+      box: {
+        x: (p.box.x - tx) / zoom, y: (p.box.y - ty) / zoom,
+        w: p.box.w / zoom, h: p.box.h / zoom,
+      },
     })
   }
   return out
@@ -961,6 +1020,66 @@ export function globeChromeLayout(
     Math.min(280, w - reserveRight - 20, w - 20),
   ));
   return { mode, panelWidth, panelMaxHeight, legendMaxWidth, reserveRight };
+}
+
+export interface GlobeFlatInsets { top: number; right: number; bottom: number; left: number }
+
+/**
+ * Frame insets the flat (Map) view must fit inside. The flat map
+ * used to fit the whole frame, so pins/labels in the corners sat
+ * under the Globe/Map toggle (top-left), zoom controls
+ * (top-right), facing panel (bottom-right) and overlay legend
+ * (bottom-left) even though the globe disc was fitted clear of
+ * them. Right reserves the panel zone; top reserves the control
+ * row; bottom reserves the overlay legend on roomy cards (small
+ * cards put the legend in a strip below the chart). Insets are
+ * capped so a narrow card still leaves a readable map box.
+ */
+export function globeFlatInsets(
+  width: number, height: number, chrome: GlobeChromeLayout, small: boolean,
+): GlobeFlatInsets {
+  const left = 8
+  const top = small ? 34 : 48
+  const bottom = small ? 8 : 56
+  const right = Math.round(Math.max(
+    8,
+    Math.min(chrome.reserveRight, Math.max(8, width - left - 40)),
+  ))
+  return {
+    left,
+    top: Math.min(top, Math.max(8, height - bottom - 40)),
+    right,
+    bottom: Math.min(bottom, Math.max(8, height - top - 40)),
+  }
+}
+
+/**
+ * Chrome boxes globe/flat labels must not cover, in chart
+ * coordinates: toggle top-left, zoom top-right, facing panel
+ * bottom-right, overlay legend bottom-left. Control boxes cover
+ * the roomy geometry (top 12 + 32px tall, zoom ending 12px from
+ * the right edge) — the old 122x42 / 98x42 boxes let a label
+ * slide 2px under both. The legend only overlays on roomy cards
+ * (island `small` = card under 760x560; the globe box loses the
+ * counting header, so its height threshold is 522, not 560 —
+ * cards 560-597 tall had an overlay legend labels ignored), and
+ * a wrapped quantile legend runs taller than the old 54px.
+ */
+export function globeLabelReservedBoxes(
+  width: number, height: number, chrome: GlobeChromeLayout,
+): LabelBox[] {
+  return [
+    { x: 0, y: 0, w: 124, h: 48 },
+    { x: width - 104, y: 0, w: 104, h: 48 },
+    {
+      x: width - chrome.panelWidth - 8,
+      y: height - chrome.panelMaxHeight - 8,
+      w: chrome.panelWidth + 8, h: chrome.panelMaxHeight + 8,
+    },
+    ...(width >= 760 && height >= 522
+      ? [{ x: 0, y: height - 72, w: chrome.legendMaxWidth + 20, h: 72 }]
+      : []),
+  ]
 }
 
 export interface GlobeFit {

@@ -84,24 +84,74 @@ export function sourceRecoveryNote(summary: {
   cache?: unknown
   unrunnableTables?: UnrunnableTable[] | null
 }): SourceRecoveryNote | null {
-  const tables = summary.unrunnableTables ?? []
+  // One entry per table (model names are unique case-insensitively):
+  // a duplicated name would be named twice and dismissed as a
+  // different note than the same table listed once.
+  const seen = new Set<string>()
+  const tables = (summary.unrunnableTables ?? []).filter((t) => {
+    const key = t.name.toLowerCase()
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
   if (tables.length === 0 || !PROJECT_FORMATS.has(summary.format)) return null
   const names = tables.map((t) => `'${t.name}'`).join(', ')
-  const first = tables[0]
+  // Every table's own reason: quoting only the first table's reason
+  // for all of them hides why the others cannot run (a File.Contents
+  // table next to a DirectQuery one needs a different remedy).
+  const reasons =
+    tables.length === 1
+      ? `The source query cannot run here: ${tables[0].reason}`
+      : `The source queries cannot run here: ${tables.map((t) => `'${t.name}': ${t.reason}`).join(' ')}`
   if (summary.cache) {
     return {
       kind: 'migrate',
       tables,
       title: `Rows for ${names} come only from the local data cache.`,
-      body: `The source query cannot run here: ${first.reason} A copy of this project without .pbi/cache.abf opens with 0 rows. Store the loaded rows in the project to keep them; that replaces the source query with a static table.`,
+      body: `${reasons} A copy of this project without .pbi/cache.abf opens with 0 rows. Store the loaded rows in the project to keep them; that replaces the source query with a static table.`,
     }
   }
   return {
     kind: 'missing',
     tables,
     title: `No saved rows for ${names}: this project opens with 0 rows.`,
-    body: `The source query cannot run here: ${first.reason} The project has no local data cache (.pbi/cache.abf), so Refresh cannot load it. Open the original PBIX and use Save as project, or import the source file with Get data.`,
+    body: `${reasons} The project has no local data cache (.pbi/cache.abf), so Refresh cannot load it. Open the original PBIX and use Save as project, or import the source file with Get data.`,
   }
+}
+
+/**
+ * What a dismissal covers: this document (by path, so reopening it
+ * stays dismissed) showing this exact note. Keying on the path alone
+ * hid a changed remedy for good — dismiss the "rows in the cache,
+ * store them" note, lose the cache, and the "no saved rows" note for
+ * the same path never appeared; a newly unrunnable table was hidden
+ * the same way. A different document, or the same document with a
+ * different kind/table/reason, is a different key and shows again.
+ */
+export function recoveryDismissKey(path: string, note: SourceRecoveryNote): string {
+  return JSON.stringify([path, note.kind, note.tables.map((t) => [t.name, t.reason])])
+}
+
+/** The recovery note to show, unless this exact note was dismissed. */
+export function visibleRecoveryNote(
+  summary: { path: string; format: string; cache?: unknown; unrunnableTables?: UnrunnableTable[] | null },
+  dismissed: ReadonlySet<string>,
+): SourceRecoveryNote | null {
+  const note = sourceRecoveryNote(summary)
+  return note && !dismissed.has(recoveryDismissKey(summary.path, note)) ? note : null
+}
+
+/**
+ * Dismiss one document's note, keeping every other document's
+ * dismissal: the single-slot version forgot document A as soon as
+ * document B was dismissed, so A's banner came back on return.
+ */
+export function dismissRecoveryNote(
+  dismissed: ReadonlySet<string>,
+  path: string,
+  note: SourceRecoveryNote,
+): Set<string> {
+  return new Set(dismissed).add(recoveryDismissKey(path, note))
 }
 
 /**

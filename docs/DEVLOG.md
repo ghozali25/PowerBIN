@@ -5,6 +5,11 @@ every wave or merged change ([AGENTS.md §9](../AGENTS.md#9-dev-log)); details l
 the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by short hash
 (`git show <hash>`) once it is known; the entries below predate the current history and carry none.
 
+## 2027-01-02
+
+### Round 31 integrator: slices A-D merged
+- Detach rollback/restore + Get data + slicer sample identity; gauge role/non-additive + pointsStale/prefix/aria; map flat/zoom/narrow/label; banner dismiss/unrunnable. App tests 977/977, `npm run check` clean. See CHANGELOG round 31 entry.
+
 ## 2027-01-01
 
 ### Round 30 CI fix: switchable resolver is not a blob map

@@ -9,7 +9,7 @@ import {
 } from "d3-geo";
 import { useEffect, useId, useMemo, useRef } from "react";
 import { cn } from "@/lib/utils";
-import { globeChromeLayout, globeLabelOpacity, globeScreenLabels } from "../../../../lib/geo";
+import { globeChromeLayout, globeLabelOpacity, globeLabelReservedBoxes, globeScreenLabels, pinHeadPoint } from "../../../../lib/geo";
 import { CHART_SCALE_VARS } from "../chart-scale";
 import {
   type GlobeDrawer,
@@ -409,7 +409,7 @@ export function GlobeMarker({
   }
   const changes = changesRef.current.count;
 
-  useGlobeDrawer(({ projection, clipAngle, centre }) => {
+  useGlobeDrawer(({ projection, clipAngle, centre, centrePx }) => {
     const el = ref.current;
     if (!el) {
       return;
@@ -434,16 +434,18 @@ export function GlobeMarker({
       `translate(${point[0].toFixed(1)},${point[1].toFixed(1)})`
     );
     if (stem > 0) {
-      // Outward from the frame centre in globe view, straight up
-      // in flat view (clipAngle null), like the catalog pin. The
-      // bullet sits at the outer stem end (PowerBA reference), the
-      // place itself keeps only a small anchor dot.
-      let dx = point[0] - width / 2;
-      let dy = point[1] - height / 2;
-      if (clipAngle === null) { dx = 0; dy = -1; }
-      const dist = Math.hypot(dx, dy) || 1;
-      const ex = ((dx / dist) * stem).toFixed(1);
-      const ey = ((dy / dist) * stem).toFixed(1);
+      // Outward from the disc centre in globe view (the disc sits
+      // left of the facing panel, so the frame centre skewed
+      // every stem), straight up in flat view (clipAngle null),
+      // like the catalog pin. The bullet sits at the outer stem
+      // end (PowerBA reference), shortened at the frame edge so
+      // a limb pin's head stays on the card.
+      const [hx, hy] = pinHeadPoint(
+        point[0], point[1], stem, centrePx, width, height,
+        clipAngle === null,
+      );
+      const ex = (hx - point[0]).toFixed(1);
+      const ey = (hy - point[1]).toFixed(1);
       stemRef.current?.setAttribute("x2", ex);
       stemRef.current?.setAttribute("y2", ey);
       headRef.current?.setAttribute("transform", `translate(${ex},${ey})`);
@@ -531,6 +533,9 @@ export interface GlobeLabelEntry {
   label: string;
   value: number;
   coordinates: [number, number];
+  /** Pin stem length when the marker draws one: declutter avoids
+   * the bullet head, not just the anchor dot. */
+  stem?: number;
 }
 
 /**
@@ -548,14 +553,20 @@ export function GlobeLabels({ entries }: { entries: GlobeLabelEntry[] }) {
   const refs = useRef(new Map<string, SVGTextElement>());
   const shownRef = useRef<ReadonlySet<string>>(new Set());
   const fontSize = width > 0 && width < 480 ? 10 : 11;
-  useGlobeDrawer(({ projection, clipAngle, centre }) => {
+  useGlobeDrawer(({ projection, clipAngle, centre, centrePx }) => {
     const candidates = entries.map((e) => {
       const point = projection(e.coordinates);
       const distance = (geoDistance(e.coordinates, centre) * 180) / Math.PI;
       const opacity = globeLabelOpacity(distance, clipAngle);
+      const head = point && e.stem
+        ? pinHeadPoint(point[0], point[1], e.stem, centrePx, width, height,
+            clipAngle === null)
+        : point;
       return {
         key: e.key, text: e.label, value: e.value,
         x: point ? point[0] : Number.NaN, y: point ? point[1] : Number.NaN,
+        pinX: head ? head[0] : Number.NaN,
+        pinY: head ? head[1] : Number.NaN,
         visible: !!point && opacity > 0, opacity,
       };
     });
@@ -568,17 +579,7 @@ export function GlobeLabels({ entries }: { entries: GlobeLabelEntry[] }) {
     // cap (~52% of the tile), reserving far more than the actual
     // four-row panel and dropping labels that would have fit.
     const chrome = globeChromeLayout(width, height, { rowCount: 4 });
-    const facingBox = { x: width - chrome.panelWidth - 8,
-      y: height - chrome.panelMaxHeight - 8,
-      w: chrome.panelWidth + 8, h: chrome.panelMaxHeight + 8 };
-    const reserved = [
-      { x: 0, y: 0, w: 122, h: 42 },
-      { x: width - 98, y: 0, w: 98, h: 42 },
-      facingBox,
-      ...(width >= 760 && height >= 560
-        ? [{ x: 0, y: height - 54, w: chrome.legendMaxWidth + 20, h: 54 }]
-        : []),
-    ];
+    const reserved = globeLabelReservedBoxes(width, height, chrome);
     const placed = globeScreenLabels(candidates, width, height, {
       fontSize, previous: shownRef.current, reserved,
     });

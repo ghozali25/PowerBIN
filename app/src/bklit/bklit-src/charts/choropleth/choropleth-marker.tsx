@@ -311,7 +311,16 @@ export function ChoroplethLabels({ entries }: { entries: ChoroplethLabelEntry[] 
       ? [{ key: e.key, text: e.label, value: e.value, x: point[0], y: point[1] }]
       : [];
   });
-  const placed = mapLabelPlacements(candidates, width, height, { zoomScale });
+  // Declutter against the live viewport (zoom scale + pan
+  // translate), not the unpanned map bounds.
+  const tm = zoom?.transformMatrix;
+  const placed = mapLabelPlacements(candidates, width, height, {
+    viewport: {
+      scale: tm?.scaleX ?? 1,
+      tx: tm?.translateX ?? 0,
+      ty: tm?.translateY ?? 0,
+    },
+  });
   return (
     <g pointerEvents="none">
       {entries.map((e) => {

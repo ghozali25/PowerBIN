@@ -210,24 +210,46 @@ export function linearTrend(values: number[]): { slope: number; intercept: numbe
  * brush total, share denominator — invents a total that is not the
  * measure's total (YoY slices +10/+20/-5 read a +25% centre). */
 export function isPercentSeries(name: string | undefined, fmt?: string | null): boolean {
-  return !!fmt?.includes('%') || /%|yoy|growth|margin|\brate\b|\bratio\b/i.test(name ?? '')
+  return !!fmt?.includes('%')
+    || /%|yoy|growth|margin|\brate\b|\bratio\b|\bpercent(?:age)?\b|\bpct\b|\bproportion\b/i.test(name ?? '')
 }
 
 /** A series whose grouped values must not be summed into a total:
  * percents, averages, medians and distinct counts total only by
  * re-evaluating the measure with grouping dropped (the engine grand
- * total). Without that total the honest reading is none, not a sum. */
+ * total). Without that total the honest reading is none, not a sum.
+ * Name-only detection is the fallback for a bare CSV: a distinct
+ * count exports as `Count of Invoice`, indistinguishable from a
+ * plain count by name, so annotateSeries also reads the bound
+ * field's aggregation (the authoritative signal). */
 export function isNonAdditiveSeries(name: string | undefined, fmt?: string | null): boolean {
   return isPercentSeries(name, fmt)
-    || /^\s*(average|avg|median|distinct count)\b/i.test(name ?? '')
+    || /^\s*(average|avg|mean|median|unique)\b/i.test(name ?? '')
+    || /\bdistinct\b|\bper\b|\bshare\b/i.test(name ?? '')
 }
 
 /** A share-of-total is meaningless for a ratio/average series (an
  * average margin of +20% beside a +15% total read a 133% share).
  * Distinct counts keep their share of the engine total. */
 export function isShareOmittedSeries(name: string | undefined, fmt?: string | null): boolean {
-  return isPercentSeries(name, fmt) || /^\s*(average|avg|median)\b/i.test(name ?? '')
+  return isPercentSeries(name, fmt)
+    || /^\s*(average|avg|mean|median)\b/i.test(name ?? '')
+    || /\bper\b|\bshare\b/i.test(name ?? '')
 }
+
+/** Implicit aggregations whose grouped values do not sum to the
+ * grand total. `min`/`max`/`first`/`last` total by re-evaluating,
+ * never by adding the per-category extremes. */
+const NON_ADDITIVE_AGGREGATIONS = new Set([
+  'average', 'avg', 'median', 'distinctCount', 'min', 'max',
+  'stdDev', 'variance', 'var', 'first', 'last',
+])
+/** Of those, the ones with no share-of-total either (a distinct
+ * count keeps its share of the engine total). */
+const SHARE_OMITTED_AGGREGATIONS = new Set([
+  'average', 'avg', 'median', 'min', 'max',
+  'stdDev', 'variance', 'var', 'first', 'last',
+])
 
 /** Brush selection over datum indices: labels spanned and series totals.
  * A non-additive series has no brush total (null, read as —): summing
@@ -241,9 +263,9 @@ export function brushSummary(
   return {
     start: a, end: b,
     label: a === b ? String(data.labels[a] ?? '') : `${data.labels[a]} – ${data.labels[b]}`,
-    totals: data.series.map((sr) => ({
+    totals: data.series.map((sr, si) => ({
       name: sr.name,
-      value: isNonAdditiveSeries(sr.name)
+      value: data.seriesNonAdditive?.[si] || isNonAdditiveSeries(sr.name)
         ? null
         : sr.values.slice(a, b + 1).reduce((s, v) => s + (Number.isFinite(v) ? v : 0), 0),
     })),
@@ -798,6 +820,37 @@ export function tooltipPlacement(
   return { left, top, flipped, flippedY }
 }
 
+/**
+ * Identity of the data a set of hover/a11y points describes.
+ * AnimatedVisual publishes points under this key and derives
+ * `pointsStale` synchronously from the current props: a page
+ * switch, filter generation, field rebind or chart change makes
+ * the old points stale in the same render that shows the new
+ * page/filter, before any effect flips a loading flag — the old
+ * values sat one frame (or, on a same-name visual, a whole fetch)
+ * labelled and clickable as current. A pure resize or design
+ * restyle keeps the key: those points still describe the data.
+ */
+export function dataPointsKey(parts: {
+  identity: string
+  visualName: string
+  generation: number
+  fieldsKey: string
+  chart: string
+  preserveOrder?: boolean
+}): string {
+  return [parts.identity, parts.visualName, parts.generation,
+    parts.fieldsKey, parts.chart, parts.preserveOrder ? 'sorted' : ''].join('|')
+}
+
+/** Published points are stale when they describe other data than
+ * the visual now shows. No points is never stale (skeleton). */
+export function pointsAreStale(
+  publishedKey: string, currentKey: string, hasPoints: boolean,
+): boolean {
+  return hasPoints && publishedKey !== currentKey
+}
+
 // ---------------------------------------------------------------------------
 // Data: summarized visual CSV -> labels + numeric series.
 
@@ -824,6 +877,16 @@ export interface ChartData {
    * average measures do not total by summing grouped rows, so the
    * donut centre and map header count this, not the slice sum. */
   totals?: (number | null)[]
+  /** Bound field role per drawn series, aligned with `series`
+   * (annotateSeries / orderValueSeries). The gauge wells and the
+   * KPI goal read this, never the series order or the measure
+   * name — a Value measure called "Target Sales" is not a target. */
+  seriesRoles?: (string | null)[]
+  /** Per-series: grouped values must not sum into a total
+   * (average / ratio / distinct count by aggregation or name). */
+  seriesNonAdditive?: boolean[]
+  /** Per-series: no share-of-total for this measure. */
+  seriesShareOmitted?: boolean[]
 }
 
 export function parseCsv(csv: string): string[][] {
@@ -921,6 +984,117 @@ export function chartData(csv: string): ChartData {
 export interface VisualFieldLike {
   role?: string; kind?: string; aggregation?: string | null
   displayName?: string; field?: string | null
+  formatString?: string | null
+}
+
+/** Series/field name with the implicit-aggregation prefix removed:
+ * the CSV header reads `Average of Margin`, the field DTO `Margin`. */
+const normSeriesName = (s: string | null | undefined): string =>
+  (s ?? '').trim().toLowerCase()
+    .replace(/^(?:sum|average|avg|count|distinct count|min|minimum|max|maximum|first|last|median|standard deviation|variance) of /, '')
+
+/**
+ * Annotate each drawn series with its bound field's role and
+ * additivity. Matching consumes fields by occurrence: the same
+ * measure bound to Value and TargetValue arrives as two series
+ * with one name, and a name-only find handed both the first
+ * field's role — the target well vanished and its value was read
+ * as the gauge minimum. Exact display/field names match first,
+ * then aggregation-stripped names; a Tooltips-well field never
+ * claims a drawn series ahead of a value-role field of the same
+ * name. Aggregation decides additivity (`Count of Invoice` is a
+ * distinct count only the field knows), name/format are the
+ * fallback for measures.
+ */
+export function annotateSeries(data: ChartData, fields: VisualFieldLike[]): ChartData {
+  if (!data.series.length || !fields.length) return data
+  const exact = (s: string | null | undefined) => (s ?? '').trim().toLowerCase()
+  const assigned: (VisualFieldLike | null)[] = data.series.map(() => null)
+  const used = new Set<number>()
+  const passes: Array<(srName: string, f: VisualFieldLike) => boolean> = [
+    (n, f) => [exact(f.displayName), exact(f.field)].includes(exact(n)),
+    (n, f) => [normSeriesName(f.displayName), normSeriesName(f.field)].includes(normSeriesName(n)),
+  ]
+  // A value-well field claims its series ahead of a same-named
+  // category/no-role field, and a Tooltips field last of all.
+  const rank = (f: VisualFieldLike): number =>
+    /^tooltips?$/i.test(f.role ?? '') ? 3
+      : !f.role ? 2
+        : ['Y', 'Y2', 'Values', 'Value', 'Indicator', 'Goal', 'TargetValue',
+          'MinValue', 'MaxValue', 'TrendLine', 'Size', 'X'].includes(f.role) ? 0
+          : 1
+  for (const match of passes) {
+    data.series.forEach((sr, si) => {
+      if (assigned[si]) return
+      let best = -1
+      fields.forEach((f, k) => {
+        if (used.has(k) || !match(sr.name, f)) return
+        if (best < 0 || rank(f) < rank(fields[best])) best = k
+      })
+      if (best >= 0) { used.add(best); assigned[si] = fields[best] }
+    })
+  }
+  return {
+    ...data,
+    seriesRoles: assigned.map((f) => f?.role ?? null),
+    seriesNonAdditive: data.series.map((sr, si) => {
+      const f = assigned[si]
+      return NON_ADDITIVE_AGGREGATIONS.has(f?.aggregation ?? '')
+        || isNonAdditiveSeries(sr.name, f?.formatString)
+        || isNonAdditiveSeries(f?.displayName, f?.formatString)
+    }),
+    seriesShareOmitted: data.series.map((sr, si) => {
+      const f = assigned[si]
+      return SHARE_OMITTED_AGGREGATIONS.has(f?.aggregation ?? '')
+        || isShareOmittedSeries(sr.name, f?.formatString)
+        || isShareOmittedSeries(f?.displayName, f?.formatString)
+    }),
+  }
+}
+
+/** Subset/reorder the drawn series, carrying every per-series
+ * parallel array (totals, roles, additivity) with its series.
+ * An object slot inserts a derived default series (gauge bound
+ * defaults) with a null total and its named role. */
+function pickSeries(
+  data: ChartData,
+  slots: Array<number | { name: string; values: number[]; role?: string }>,
+): ChartData {
+  const at = <T,>(arr: readonly T[] | undefined, slot: (typeof slots)[number], fallback: T): T =>
+    typeof slot === 'number' ? arr?.[slot] ?? fallback : fallback
+  return {
+    ...data,
+    series: slots.map((slot) => typeof slot === 'number'
+      ? data.series[slot]
+      : { name: slot.name, values: slot.values }),
+    totals: data.totals ? slots.map((slot) => at(data.totals, slot, null)) : data.totals,
+    seriesRoles: slots.map((slot) => typeof slot === 'number'
+      ? data.seriesRoles?.[slot] ?? null
+      : slot.role ?? null),
+    seriesNonAdditive: slots.map((slot) => at(data.seriesNonAdditive, slot, false)),
+    seriesShareOmitted: slots.map((slot) => at(data.seriesShareOmitted, slot, false)),
+  }
+}
+
+/**
+ * KPI/card value + goal series indices. The Goal/TargetValue role
+ * decides; a bare conversion falls back to a series actually named
+ * Target/Goal (…Target), never "Target Sales" (a value measure)
+ * and never the TrendLine series — a KPI with Indicator + Trend
+ * and no goal read its trend as a target with a "% of target".
+ * Name fallback is KPI-only: a card strip measure called Goal is
+ * its own card, not another card's target.
+ */
+export function kpiValueGoal(chart: string, data: ChartData): { value: number; goal: number } {
+  const roles = data.seriesRoles ?? []
+  let goal = data.series.findIndex((_, i) => ['Goal', 'TargetValue'].includes(roles[i] ?? ''))
+  if (goal < 0 && (chart === 'kpi' || data.labels.length > 2))
+    goal = data.series.findIndex((sr) => /\b(?:target|goal)$/i.test(sr.name.trim()))
+  let value = data.series.findIndex((_, i) =>
+    ['Indicator', 'Y', 'Values', 'Value'].includes(roles[i] ?? ''))
+  if (value < 0 || value === goal)
+    value = data.series.findIndex((_, i) => i !== goal)
+  return { value: value >= 0 ? value : 0, goal }
 }
 
 /**
@@ -952,17 +1126,17 @@ export function splitTooltipSeries(data: ChartData, fields: VisualFieldLike[], c
     else if (f.role) names.forEach((n) => valueNames.add(n))
   }
   if (!tooltipNames.size) return data
-  const drawn: ChartData['series'] = []
+  const drawnIdx: number[] = []
   const tooltip: NonNullable<ChartData['tooltipSeries']> = [...(data.tooltipSeries ?? [])]
-  for (const sr of data.series) {
+  data.series.forEach((sr, si) => {
     const key = norm(sr.name)
     if (tooltipNames.has(key) && !valueNames.has(key))
       // Hover row under the field's own name, so its format string
       // (keyed by display name) applies: Margin reads +12.3%.
       tooltip.push({ name: tooltipNames.get(key)!, values: sr.values })
-    else drawn.push(sr)
-  }
-  if (drawn.length === data.series.length) return data
+    else drawnIdx.push(si)
+  })
+  if (drawnIdx.length === data.series.length) return data
   // A visual whose only measures sit in the Tooltips well (FMCG's
   // filled map: Category + Series text, Invoice/Customer counts in
   // Tooltips) has no other magnitude to draw: stripping every series
@@ -978,15 +1152,18 @@ export function splitTooltipSeries(data: ChartData, fields: VisualFieldLike[], c
   // has nothing to shade, a sankey flow has no width, and a chart
   // the user explicitly picked from the catalog (Sankey on the
   // filled map) must convert instead of blanking back to fidelity.
-  if (!drawn.length && tooltip.length
+  if (!drawnIdx.length && tooltip.length
     && (explicitPick || chart === 'choropleth' || chart === 'globe' || chart === 'globebklit' || chart === 'sankey')) {
-    const first = data.series.find((sr) => tooltipNames.has(norm(sr.name)) && !valueNames.has(norm(sr.name)))
-    if (first) {
-      drawn.push(first)
+    const first = data.series.findIndex((sr) => tooltipNames.has(norm(sr.name)) && !valueNames.has(norm(sr.name)))
+    if (first >= 0) {
+      drawnIdx.push(first)
       tooltip.splice(0, 1)
     }
   }
-  return { ...data, series: drawn, tooltipSeries: tooltip }
+  // Totals/roles/additivity subset with their series: leaving them
+  // in export order handed the first drawn series the tooltip
+  // measure's grand total.
+  return { ...pickSeries(data, drawnIdx), tooltipSeries: tooltip }
 }
 
 /**
@@ -1001,41 +1178,39 @@ export function splitTooltipSeries(data: ChartData, fields: VisualFieldLike[], c
  * series, so hover names them Minimum/Maximum, never a measure name.
  */
 export function orderValueSeries(data: ChartData, fields: VisualFieldLike[], chart: string): ChartData {
-  if (!['gauge', 'kpi', 'card'].includes(chart) || data.series.length < 2) return data
-  const norm = (x: string | null | undefined) =>
-    (x ?? '').trim().toLowerCase()
-      .replace(/^(?:sum|average|avg|count|distinct count|min|minimum|max|maximum|first|last|median|standard deviation|variance) of /, '')
-  const roleOf = (name: string): string => {
-    const key = norm(name)
-    const f = fields.find((x) => x.role && [norm(x.displayName), norm(x.field)].includes(key))
-    return f?.role ?? ''
-  }
-  const byRole = (...roles: string[]) =>
-    data.series.find((sr) => roles.includes(roleOf(sr.name)))
+  // Annotation runs for every chart: donut/brush/geo read the same
+  // role + additivity facts, and the ordering below reads roles
+  // from it (occurrence-matched, so a measure bound twice keeps
+  // both wells).
+  const annotated = annotateSeries(data, fields)
+  if (!['gauge', 'kpi', 'card'].includes(chart) || annotated.series.length < 2) return annotated
+  const roles = annotated.seriesRoles ?? []
+  const byRole = (...want: string[]) =>
+    annotated.series.findIndex((_, i) => want.includes(roles[i] ?? ''))
   if (chart === 'gauge') {
-    const value = byRole('Y', 'Values', 'Value') ?? data.series[0]
+    const value = byRole('Y', 'Values', 'Value', 'Indicator')
+    const valueIdx = value >= 0 ? value : 0
     const min = byRole('MinValue')
     const max = byRole('MaxValue')
     const target = byRole('TargetValue', 'Goal')
-    if (!min && !max && !target) return data
-    const v = value.values[0] ?? 0
-    const rest = data.series.filter((sr) => ![value, min, max, target].includes(sr))
-    return {
-      ...data,
-      series: [
-        value,
-        min ?? { name: '', values: [v < 0 ? 2 * v : 0] },
-        max ?? { name: '', values: [v > 0 ? 2 * v : 0] },
-        ...(target ? [target] : []),
-        ...rest,
-      ],
-    }
+    if (min < 0 && max < 0 && target < 0) return annotated
+    const v = annotated.series[valueIdx]?.values[0] ?? 0
+    const rest = annotated.series.map((_, i) => i)
+      .filter((i) => ![valueIdx, min, max, target].includes(i))
+    return pickSeries(annotated, [
+      valueIdx,
+      min >= 0 ? min : { name: '', values: [v < 0 ? 2 * v : 0], role: 'MinValue' },
+      max >= 0 ? max : { name: '', values: [v > 0 ? 2 * v : 0], role: 'MaxValue' },
+      ...(target >= 0 ? [target] : []),
+      ...rest,
+    ])
   }
-  const value = byRole('Indicator', 'Y', 'Values', 'Value') ?? data.series[0]
+  const value = byRole('Indicator', 'Y', 'Values', 'Value')
+  const valueIdx = value >= 0 ? value : 0
   const goal = byRole('Goal', 'TargetValue')
-  if (!goal || goal === value) return data
-  const rest = data.series.filter((sr) => sr !== value && sr !== goal)
-  return { ...data, series: [value, goal, ...rest] }
+  if (goal < 0 || goal === valueIdx) return annotated
+  const rest = annotated.series.map((_, i) => i).filter((i) => i !== valueIdx && i !== goal)
+  return pickSeries(annotated, [valueIdx, goal, ...rest])
 }
 
 /**
@@ -2958,7 +3133,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         // label on slices wide enough to carry one.
         const explode = DESIGN === 'Exploded' ? ` transform="translate(${(Math.cos(mid) * 7).toFixed(1)} ${(Math.sin(mid) * 7).toFixed(1)})"` : ''
         const fill = DESIGN === 'Pattern' ? `url(#${GRAD}pie-pat-${i})` : colorFor(i)
-        const shareTxt = isShareOmittedSeries(d.series[0]?.name, FORMATS[d.series[0]?.name ?? ''])
+        const shareTxt = (d.seriesShareOmitted?.[0] || isShareOmittedSeries(d.series[0]?.name, FORMATS[d.series[0]?.name ?? '']))
           ? '' : donutShareText(v, vals, d.totals?.[0])
         const sliceLabel = DESIGN === 'Labels' && sweep > 0.35
           ? `<text x="${(cx + (inner ? (R + inner) / 2 : R * 0.62) * Math.cos(mid)).toFixed(1)}" y="${(cy + (inner ? (R + inner) / 2 : R * 0.62) * Math.sin(mid) + 3.5).toFixed(1)}" text-anchor="middle" fill="#fff" font-size="10" font-weight="700" style="paint-order:stroke;stroke:rgba(0,0,0,.35);stroke-width:2.5px"><title>${esc(labels[i] ?? '')}: ${fmtSeries(d.series[0]?.name, v)}${shareTxt ? ` · ${shareTxt}` : ''}</title>${esc(shareTxt)}</text>`
@@ -2977,7 +3152,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         // total to count: summing YoY % slices read +25% for a
         // +12.5% measure. The centre reads — until a total lands.
         const centreTotal = d.totals?.[0]
-          ?? (isNonAdditiveSeries(d.series[0]?.name, FORMATS[d.series[0]?.name ?? '']) ? null : total)
+          ?? ((d.seriesNonAdditive?.[0] || isNonAdditiveSeries(d.series[0]?.name, FORMATS[d.series[0]?.name ?? ''])) ? null : total)
         const centerText = centreTotal === null ? '—' : fmtSeries(d.series[0]?.name, centreTotal)
         const hole = inner || R * 0.62
         // Font sized for the widest centre reading (total, any slice,
@@ -3001,7 +3176,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         const shown = legendFit.shown
         const legendRh = Math.min(16, legendFit.rowHeight)
         const sideTexts = labels.slice(0, shown).map((lab, i) => {
-          const share = isShareOmittedSeries(d.series[0]?.name, FORMATS[d.series[0]?.name ?? ''])
+          const share = (d.seriesShareOmitted?.[0] || isShareOmittedSeries(d.series[0]?.name, FORMATS[d.series[0]?.name ?? '']))
             ? '' : donutShareText(vals[i], vals, d.totals?.[0])
           const pct = share ? ` · ${share}` : ''
           return `${String(lab)} ${fmtSeries(d.series[0]?.name, vals[i])}${pct}`
@@ -3045,12 +3220,12 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
           const sweep = (weights[i] / wTotal) * Math.PI * 2
           const path = arc(R * 0.42, R, a0, a0 + sweep)
           a0 += sweep
-          const share = isShareOmittedSeries(d.series[0]?.name, FORMATS[d.series[0]?.name ?? ''])
+          const share = (d.seriesShareOmitted?.[0] || isShareOmittedSeries(d.series[0]?.name, FORMATS[d.series[0]?.name ?? '']))
             ? '' : ` · ${((weights[i] / wTotal) * 100).toFixed(1)}%`
           return `<path class="pop datum" data-index="${pos}" data-pos="${pos}" data-src-index="${src(i)}" data-value="${vals[i]}" style="animation-delay:${pos * 60}ms" d="${path}" fill="url(#${GRAD}${pos % 10})" stroke="#fff" stroke-width="2"><title>${esc(String(labels[i] ?? ''))}: ${fmtSeries(d.series[0]?.name, vals[i])}${share}</title></path>`
         }).join('')
         const centreTotal = d.totals?.[0]
-          ?? (isNonAdditiveSeries(d.series[0]?.name, FORMATS[d.series[0]?.name ?? '']) ? null : total)
+          ?? ((d.seriesNonAdditive?.[0] || isNonAdditiveSeries(d.series[0]?.name, FORMATS[d.series[0]?.name ?? ''])) ? null : total)
         return s
           + `<text x="${cx}" y="${cy - 2}" text-anchor="middle" class="pie-center" data-value="${centreTotal ?? ''}" data-format="${esc(fmtStringFor(d.series[0]?.name, centreTotal ?? 0))}" data-label="${esc(d.series[0]?.name ?? 'Total')}" font-size="15">${centreTotal === null ? '—' : fmtSeries(d.series[0]?.name, centreTotal)}</text><text x="${cx}" y="${cy + 14}" text-anchor="middle" class="pie-center-label">${esc(fitText(d.series[0]?.name ?? 'Total', R * 0.72, 10))}</text>`
           + legend(order.map((i) => labels[i]), order.map((i) => vals[i]), w, h, d.series[0]?.name, true, undefined, { indices: order.map((i) => src(i)) })
@@ -3089,7 +3264,11 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       // reads Value/Min/Max/Target by name, category shape reads the
       // total. The SVG used to draw the first category row while the
       // island centre showed the total.
-      const g = gaugeReading(d.series, labels.length, d.totals)
+      const g = gaugeReading(d.series, labels.length, d.totals, {
+        roles: d.seriesRoles,
+        nonAdditive: d.seriesNonAdditive
+          ?? isNonAdditiveSeries(d.series[0]?.name, FORMATS[d.series[0]?.name ?? '']),
+      })
       if (!g) return ''
       return gauge(g.value, g.max, cx, cy, R, variant ?? DESIGN ?? 'Needle', g.label, g.min, top, h)
     }
@@ -3272,8 +3451,16 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         // Plain name, never the raw code: an IRQ/AZE tile read as a
         // broken first render before the map arrived.
         const lab = countryName(String(labels[i] ?? '')) ?? String(labels[i] ?? '')
-        const lines = wrapGeoNote(lab, cw - 8, 10).slice(0, 2)
-        const fs = Math.min(...lines.map((line) => shrinkFs(line, cw - 8, 10)))
+        // Narrow tiles: one line, font shrunk below the usual 8px
+        // floor and truncated to the tile — a fixed 8px floor let
+        // "Indonesia" print across the neighbouring tiles, and two
+        // lines in a short tile overlapped the row below.
+        const maxLines = ch < 30 ? 1 : 2
+        const lines = wrapGeoNote(lab, cw - 8, 10).slice(0, maxLines)
+          .map((line) => fitText(line, Math.max(10, cw - 8),
+            Math.max(5, Math.min(10, (cw - 8) / Math.max(line.length * 0.58, 1)))))
+        const fs = Math.max(5, Math.min(10, ch * 0.42,
+          ...lines.map((line) => (cw - 8) / Math.max(line.length * 0.58, 1))))
         const hatchRect = DESIGN === 'Hatch'
           ? `<rect data-hatch="1" x="${x + 2}" y="${y + 2}" width="${Math.max(1, cw - 4)}" height="${Math.max(1, ch - 4)}" rx="6" fill="url(#${GRAD}geo-hatch)" pointer-events="none"/>` : ''
         return `<rect class="fade datum" data-index="${i}" data-pos="${i}" data-src-index="${src(i)}" data-value="${v}" style="animation-delay:${i * 30}ms" x="${x + 2}" y="${y + 2}" width="${Math.max(1, cw - 4)}" height="${Math.max(1, ch - 4)}" rx="6" fill="${tileFill}" opacity="${0.15 + t * 0.85}"><title>${esc(labels[i] ?? '')}: ${fmtSeries(d.series[0]?.name, v)}</title></rect>${hatchRect}<text x="${x + cw / 2}" y="${y + ch / 2 + 3 - (lines.length - 1) * fs * 0.6}" text-anchor="middle" font-size="${fs}" font-weight="700" fill="${t > 0.55 ? '#fff' : '#173f5f'}" style="paint-order:stroke;stroke:${t > 0.55 ? 'rgba(23,63,95,.45)' : '#fff'};stroke-width:2.5px"><title>${esc(lab)}</title>${lines.map((line, li) => `<tspan x="${x + cw / 2}" dy="${li ? fs * 1.2 : 0}">${esc(line)}</tspan>`).join('')}</text>`
@@ -3541,8 +3728,8 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       const legendSvg = powerba
         ? `<defs><linearGradient id="${GRAD}globe-grad" x1="0" x2="1"><stop offset="0" stop-color="rgba(17,141,255,.25)"/><stop offset="1" stop-color="rgba(17,141,255,1)"/></linearGradient></defs>`
           + `<text x="10" y="${h - 10}" class="l" style="font-size:9.5px">0</text>`
-          + `<rect x="24" y="${h - 17}" width="44" height="7" rx="2" fill="url(#${GRAD}globe-grad)"/>`
-          + (avail >= 120 ? `<text x="74" y="${h - 10}" class="l" style="font-size:9.5px">${esc(fitText(`${fmtSeries(d.series[0]?.name, max)} ${d.series[0]?.name ?? ''} · darker = more`, w - 86, 9.5))}</text>` : '')
+          + `<rect x="24" y="${h - 17}" width="${Math.max(12, Math.min(44, w - 40))}" height="7" rx="2" fill="url(#${GRAD}globe-grad)"/>`
+          + (avail >= 120 ? `<text x="${30 + Math.max(12, Math.min(44, w - 40))}" y="${h - 10}" class="l" style="font-size:9.5px">${esc(fitText(`${fmtSeries(d.series[0]?.name, max)} ${d.series[0]?.name ?? ''} · darker = more`, w - 42 - Math.max(12, Math.min(44, w - 40)), 9.5))}</text>` : '')
         : (() => {
           // Fixed 52px slots overlapped as soon as a threshold
           // formatted wide (currency): measure, then shrink.
@@ -3554,17 +3741,29 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
               : lo === null && hi !== null ? `≤ ${fmt(hi)}`
               : hi !== null && lo !== null ? `${fmt(lo)} – ${fmt(hi)}`
               : lo !== null ? `${fmt(lo)}+` : '')
-          const textNeed = texts.reduce((sum, t) => sum + textW(t, 8.5), 0)
-          const textBudget = Math.max(40, w - 20 - 19 * texts.length)
-          const fs = Math.max(5.5, Math.min(8.5, 8.5 * textBudget / Math.max(textNeed, 1)))
+          // One row when it fits whole; narrow cards wrap to two
+          // rows inside the same 24px legend band instead of the
+          // old 24px slot floor marching slots off the card edge.
+          const overhead = 19
+          const needAt = (fs: number) =>
+            texts.reduce((sum, t) => sum + overhead + textW(t, fs), 0)
+          const rows = needAt(6.5) <= w - 20 || texts.length < 2 ? 1 : 2
+          const perRow = Math.ceil(texts.length / rows)
+          const rowNeed = (fs: number) => Math.max(...Array.from(
+            { length: rows }, (_, r) => texts.slice(r * perRow, (r + 1) * perRow)
+              .reduce((sum, t) => sum + overhead + textW(t, fs), 0)), 1)
+          const fs = Math.max(5, Math.min(8.5, 8.5 * (w - 20) / rowNeed(8.5)))
           let lx = 10
           return qscale.buckets.map(({ color: c }, i) => {
-            // Font floor reached: truncate the slot text to its
-            // budget instead of running past the card edge.
-            const slotBudget = Math.max(24, (w - 10 - lx) / Math.max(texts.length - i, 1) - 19)
+            const row = Math.floor(i / perRow)
+            if (i % perRow === 0) lx = 10
+            const inRow = Math.min(perRow, texts.length - row * perRow)
+            const slotBudget = Math.max(8,
+              (w - 10 - lx) / Math.max(inRow - (i % perRow), 1) - overhead)
             const shownText = fitText(texts[i], slotBudget, fs)
-            const slot = `<rect x="${lx.toFixed(1)}" y="${h - 18}" width="10" height="10" rx="2" fill="${c}"/><text x="${(lx + 13).toFixed(1)}" y="${h - 9}" class="l" style="font-size:${fs.toFixed(1)}px">${esc(shownText)}</text>`
-            lx += 19 + textW(shownText, fs)
+            const y = rows === 1 ? h - 18 : h - 23 + row * 11
+            const slot = `<rect x="${lx.toFixed(1)}" y="${y}" width="10" height="10" rx="2" fill="${c}"/><text x="${(lx + 13).toFixed(1)}" y="${y + 9}" class="l" style="font-size:${fs.toFixed(1)}px">${esc(shownText)}</text>`
+            lx += overhead + textW(shownText, fs)
             return slot
           }).join('')
         })()
@@ -3609,9 +3808,12 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
           : ''
         return `<path class="fade" d="${pathOf(sp)} L${x + cw - 16},${ly + lh} L${x + 16},${ly + lh} Z" fill="${kt.accent}" opacity=".2"/><path class="line" d="${pathOf(sp)}" fill="none" stroke="${kt.accent}" stroke-width="3" stroke-linejoin="round"/>${targetLine}`
       }
+      const { value: valueIdx, goal: goalIdx } = kpiValueGoal(id, d)
       // New card visual with several measures (FMCG KPI strip): a row of
-      // themed KPI cards, one per measure.
-      if (d.series.length > 1 && labels.length <= 2) {
+      // themed KPI cards, one per measure. A KPI with a Goal well is
+      // one reading against its target, not a strip whose second
+      // card is the goal itself.
+      if (d.series.length > 1 && labels.length <= 2 && goalIdx < 0) {
         const cols = (w - 24) / d.series.length < 92 && d.series.length > 2 && w <= h * 2.2 ? 2 : d.series.length
         const rows = Math.ceil(d.series.length / cols)
         const cw = (w - 24) / cols
@@ -3638,26 +3840,28 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
           return `${cardBg(x + 4, y, cw - 8, ch, i, v)}${labelSvg}<text x="${x + 16}" y="${valueY}" class="countup" font-family="${kt.font ?? 'system-ui'}" font-weight="800" fill="${kt.ink}" style="font-size:${valueFs}px" data-value="${v}" data-format="${esc(fmtStringFor(sr.name, v))}"><title>${esc(fmtSeries(sr.name, v))}</title>${esc(fitText(fmtSeries(sr.name, v), cw - 32, valueFs))}</text>${layer(x + 4, y, cw - 8, ch, sr.values, null, v, valueY + 8)}`
         }).join('')
       }
-      const v = vals[vals.length - 1] ?? vals[0]
-      const prev = vals.length > 1 ? vals[vals.length - 2] : null
+      const valueVals = d.series[valueIdx]?.values ?? []
+      const v = valueVals[valueVals.length - 1] ?? valueVals[0] ?? 0
+      const prev = valueVals.length > 1 ? valueVals[valueVals.length - 2] : null
       // A percent measure moves in percentage points: YoY +20% vs
       // +10% previous is +10.0 pp, not a relative +100% delta.
-      const pctSeries = isPercentSeries(d.series[0]?.name, FORMATS[d.series[0]?.name ?? ''])
+      const pctSeries = isPercentSeries(d.series[valueIdx]?.name, FORMATS[d.series[valueIdx]?.name ?? ''])
       const delta = prev === null || prev === undefined ? null
         : pctSeries ? (v - prev) * 100
         : prev ? ((v - prev) / Math.abs(prev)) * 100 : null
-      const target = vals2.length ? vals2[vals2.length - 1] : max
-      const pct = vals2.length && target ? (v / target) * 100 : null
+      const goalVals = goalIdx >= 0 ? d.series[goalIdx]?.values ?? [] : []
+      const target = goalVals.length ? goalVals[goalVals.length - 1] : Math.max(...valueVals.map(Math.abs), 1e-9)
+      const pct = goalVals.length && target ? (v / target) * 100 : null
       const ch = Math.max(10, h - top - 12)
-      const label = TITLE?.trim() || d.series[0]?.name || 'KPI'
+      const label = TITLE?.trim() || d.series[valueIdx]?.name || 'KPI'
       // Very short card (h=44 strip): label-over-value baselines ran
       // past the bottom edge and clipped. One line, value then label.
       if (h < 72) {
-        const valueText = fmtSeries(d.series[0]?.name, v)
+        const valueText = fmtSeries(d.series[valueIdx]?.name, v)
         const valueFs = Math.max(12, Math.min(20, h * 0.42))
         const baseY = top + (h - top) / 2 + valueFs * 0.36
         const labelX = 24 + valueText.length * valueFs * 0.62 + 12
-        return `${cardBg(8, top + 4, w - 16, ch, 0, v)}<text x="24" y="${baseY}" class="countup" font-family="${kt.font ?? 'system-ui'}" font-weight="800" fill="${kt.ink}" font-size="${valueFs}" data-value="${v}" data-format="${esc(fmtStringFor(d.series[0]?.name, v))}"><title>${esc(valueText)}</title>${esc(fitText(valueText, w - 48, valueFs))}</text><text x="${labelX}" y="${baseY}" font-size="10" letter-spacing=".06em" fill="${kt.ink}" opacity=".75"><title>${esc(label)}</title>${esc(fitText(label.toUpperCase(), w - labelX - 16, 10))}</text>`
+        return `${cardBg(8, top + 4, w - 16, ch, 0, v)}<text x="24" y="${baseY}" class="countup" font-family="${kt.font ?? 'system-ui'}" font-weight="800" fill="${kt.ink}" font-size="${valueFs}" data-value="${v}" data-format="${esc(fmtStringFor(d.series[valueIdx]?.name, v))}"><title>${esc(valueText)}</title>${esc(fitText(valueText, w - 48, valueFs))}</text><text x="${labelX}" y="${baseY}" font-size="10" letter-spacing=".06em" fill="${kt.ink}" opacity=".75"><title>${esc(label)}</title>${esc(fitText(label.toUpperCase(), w - labelX - 16, 10))}</text>`
       }
       const [labelFs, labelLines] = wrapLabel(label.toUpperCase(), w - 40, 11, 0.12)
       const labelTop = top + (labelLines.length > 1 ? 18 : 20)
@@ -3666,7 +3870,7 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
       const labelBottom = labelTop + (labelLines.length - 1) * (labelFs + 2)
       const valueFs = DESIGN === 'IBCS' ? 32
         : Math.max(15, Math.min(34, h * 0.26, labelLines.length > 1 && h < 100 ? 19 : 34,
-          (w - 48) / Math.max(1, fmtSeries(d.series[0]?.name, v).length * 0.62)))
+          (w - 48) / Math.max(1, fmtSeries(d.series[valueIdx]?.name, v).length * 0.62)))
       // Short cards (h=80, Time Intelligence strip): the old clamp put
       // the value baseline 16px under the label with a 21px font, so
       // the glyphs sat on the label. The baseline now always clears
@@ -3675,11 +3879,11 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         Math.max(labelBottom + valueFs * 0.95 + 6, Math.min(top + Math.min(62, Math.max(52, h * 0.42)), h - 12)))
       const deltaY = valueY + 20
       const targetY = deltaY + (delta !== null ? 16 : 0)
-      const targetName = d.series[1]?.name || 'Target'
+      const targetName = (goalIdx >= 0 ? d.series[goalIdx]?.name : '') || 'Target'
       // Legend row sized from the actual texts (the fixed 20% column
       // ellipsised "Total Sales" to "Total S…"): shrink the font
       // before truncating either side.
-      const actualName = d.series[0]?.name ?? 'Actual'
+      const actualName = d.series[valueIdx]?.name ?? 'Actual'
       const targetText = `${targetName} ${fmtSeries(targetName, target)} · ${pct !== null ? pct.toFixed(0) : 0}%`
       const legendFs = Math.max(9, Math.min(11, (w - 48 - 44) / Math.max(1, (actualName.length + targetText.length) * 0.58)))
       const actualW = actualName.length * legendFs * 0.58 + 6
@@ -3689,10 +3893,10 @@ function renderBody(id: string, d: ChartData, w: number, h: number, top: number,
         : ''
       return `${cardBg(8, top + 4, w - 16, ch, 0, v)}
 ${labelSvg}
-<text x="24" y="${valueY}" class="countup" font-family="${kt.font ?? 'system-ui'}" font-weight="800" fill="${kt.ink}" font-size="${valueFs}" data-value="${v}" data-format="${esc(fmtStringFor(d.series[0]?.name, v))}"><title>${esc(fmtSeries(d.series[0]?.name, v))}</title>${esc(fitText(fmtSeries(d.series[0]?.name, v), w - 48, valueFs))}</text>
-${delta !== null && deltaY < h - 6 ? `<text x="24" y="${deltaY}" font-size="13" font-weight="700" fill="${delta >= 0 ? '#16a34a' : '#e5484d'}">${delta >= 0 ? '▲' : '▼'} ${Math.abs(delta).toFixed(1)}${pctSeries ? ' pp' : '%'}</text>${w > 150 ? `<text x="92" y="${deltaY}" font-size="12" fill="${kt.ink}" opacity=".75">vs previous (${fmtSeries(d.series[0]?.name, prev ?? 0)})</text>` : ''}` : ''}
+<text x="24" y="${valueY}" class="countup" font-family="${kt.font ?? 'system-ui'}" font-weight="800" fill="${kt.ink}" font-size="${valueFs}" data-value="${v}" data-format="${esc(fmtStringFor(d.series[valueIdx]?.name, v))}"><title>${esc(fmtSeries(d.series[valueIdx]?.name, v))}</title>${esc(fitText(fmtSeries(d.series[valueIdx]?.name, v), w - 48, valueFs))}</text>
+${delta !== null && deltaY < h - 6 ? `<text x="24" y="${deltaY}" font-size="13" font-weight="700" fill="${delta >= 0 ? '#16a34a' : '#e5484d'}">${delta >= 0 ? '▲' : '▼'} ${Math.abs(delta).toFixed(1)}${pctSeries ? ' pp' : '%'}</text>${w > 150 ? `<text x="92" y="${deltaY}" font-size="12" fill="${kt.ink}" opacity=".75">vs previous (${fmtSeries(d.series[valueIdx]?.name, prev ?? 0)})</text>` : ''}` : ''}
 ${targetRow}
-${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : delta !== null ? deltaY : valueY) + 10)}`
+${layer(8, top + 4, w - 16, ch, valueVals, pct, target, (pct !== null ? targetY : delta !== null ? deltaY : valueY) + 10)}`
     }
     case 'multirow': {
       // Several measures, one row (multi-row card of measures): one cell
@@ -4409,12 +4613,14 @@ ${layer(8, top + 4, w - 16, ch, vals, pct, target, (pct !== null ? targetY : del
  * legendH (up to 70px) shrank the disc to ~120px in the 360x240
  * default visual. Panel capped at 40% of the card. */
 function globeSvgLayout(w: number, h: number, top: number) {
-  const pw = Math.min(172, Math.max(64, w * 0.56), Math.max(64, w - 16))
+  // No 64px panel / 40px disc floors: on a 90px card they summed
+  // past the card and the panel covered the disc's right half.
+  const pw = Math.min(172, w * 0.56, Math.max(24, w - 16))
   // Disc fits left of the panel; pin heads are clamped clear of
   // the panel at draw time (below), so no stem reserve is needed
   // here — reserving it shrank the small-card disc to a marble.
-  const avail = Math.max(40, w - pw - 16)
-  const R = Math.max(12, Math.min(avail, h - top - 24) / 2 - 4)
+  const avail = Math.max(16, w - pw - 16)
+  const R = Math.max(6, Math.min(avail, h - top - 24) / 2 - 4)
   return { pw, avail, gcx: avail / 2 + 4, R, cy: top + (h - top - 24) / 2 }
 }
 
@@ -4601,7 +4807,11 @@ function legend(labels: string[], vals: number[], w: number, h: number, seriesNa
     + (hidden > 0 ? `<rect x="${w - 62}" y="${bandY - 16}" width="56" height="13" rx="4" fill="${BG}" opacity=".92"/><text x="${w - 10}" y="${bandY - 6}" text-anchor="end" class="l">+${hidden} more</text>` : '')
 }
 function gauge(value: number, max: number, cx: number, cy0: number, R0: number, variant: string, name: string, min = 0, top = 10, cardH = 300): string {
-  const f = Math.max(0, Math.min(1, (value - min) / ((max - min) || 1)))
+  // No reading (non-additive measure, no engine total): empty arc
+  // and a — centre, never NaN path coordinates.
+  const f = Number.isFinite(value)
+    ? Math.max(0, Math.min(1, (value - min) / ((max - min) || 1)))
+    : 0
   // Short cards: shrink the arc and pull the value/label inside instead
   // of drawing them past the card bottom (cy + 58 clipped).
   const textBand = Math.min(64, Math.max(30, cardH - top - 40))
@@ -5045,24 +5255,45 @@ export function hoverPoints(
   const top = opts.title && !['kpi', 'card', 'multirow', 'slicerpanel', 'datepicker'].includes(chart) ? 30 : 10
   const fitRows = (rowH: number) => Math.max(1, Math.floor((height - top - 18) / rowH))
   const labelOf = (i: number) => String(data.labels[i] ?? '').trim() || '(Blank)'
-  const make = (label: string, rows: HoverRow[], index: number | null, share: number | null = null, pos?: number): HoverPoint => ({
-    label, rows, index, share, pos: pos ?? index ?? 0,
-    // A row named exactly like the point label drops its prefix: the
-    // aria label already reads "Total Sales: …", and the detail made
-    // it "Total Sales: Total Sales: $56.1K" on every card/KPI point.
-    detail: rows.map((r) => (r.name.trim().toLowerCase() === label.trim().toLowerCase()
-      ? r.value
-      : `${r.name}: ${r.value}`)).join(' · '),
-  })
+  const make = (label: string, rows: HoverRow[], index: number | null, share: number | null = null, pos?: number): HoverPoint => {
+    // A row naming the same measure as the point label drops its
+    // prefix: the aria label already reads "Total Sales: …", and
+    // the detail made it "Total Sales: Total Sales: $56.1K" on
+    // every card/KPI point. Canonical comparison, so the
+    // aggregation label (`Sum of Total Sales`) and a title that
+    // leads with the measure (`Total Sales - YoY %`) dedupe too.
+    const labelKey = normSeriesName(label)
+    const segments = rows.map((r) => {
+      const rowKey = normSeriesName(r.name)
+      const named = rowKey && (rowKey === labelKey
+        || labelKey.startsWith(`${rowKey} - `)
+        || labelKey.startsWith(`${rowKey} · `)
+        || labelKey.startsWith(`${rowKey}: `))
+      return named ? r.value : `${r.name}: ${r.value}`
+    })
+    return {
+      label, rows, index, share, pos: pos ?? index ?? 0,
+      // Identical segments once: a value and target row of the
+      // same measure at the same reading read "80 · Sales: 80".
+      detail: [...new Set(segments)].join(' · '),
+    }
+  }
 
   // Gauge: one reading with its scale, not one point per category.
   // Same reading the island/SVG draw (lib/gauge): category data reads
   // the total, never the first row the button used to name.
   if (chart === 'gauge') {
-    const aligned = opts.totals?.length
+    // Carried totals were aligned in export order before any
+    // reorder, so a measure bound to Value and Target keeps each
+    // well's total; re-aligning by name here swapped duplicates.
+    const aligned = data.totals ?? (opts.totals?.length
       ? alignTotals(data.series.map((sr) => sr.name), opts.totals)
-      : data.totals
-    const g = gaugeReading(data.series, data.labels.length, aligned)
+      : undefined)
+    const g = gaugeReading(data.series, data.labels.length, aligned, {
+      roles: data.seriesRoles,
+      nonAdditive: data.seriesNonAdditive
+        ?? isNonAdditiveSeries(data.series[0]?.name, formats[data.series[0]?.name ?? '']),
+    })
     if (!g) return []
     const row = (si: number, name: string, v: number, ci: number): HoverRow => ({
       name, value: fmtHover(data.series[si]?.name ?? name, v, formats, opts.title), color: pal[ci % pal.length],
@@ -5077,11 +5308,11 @@ export function hoverPoints(
             : []),
         ]
       : [
-          row(0, g.label, g.value, 0),
+          row(g.valueSi, g.label, g.value, 0),
           ...(data.labels.length > 1
             ? [{
                 name: `Largest (${String(data.labels[g.topIndex] ?? '').trim() || '(Blank)'})`,
-                value: fmtHover(data.series[0].name, g.topValue, formats, opts.title),
+                value: fmtHover(data.series[g.valueSi].name, g.topValue, formats, opts.title),
                 color: pal[1 % pal.length],
               }]
             : []),
@@ -5095,8 +5326,11 @@ export function hoverPoints(
       .map(([name, v], i) => ({ name: name as string, value: fmtHover(data.series[0].name, v as number, formats, opts.title), color: pal[i % pal.length] }))
     return [make(data.series[0].name, rows, 0)]
   }
-  // KPI/card strip of measures: one point per measure.
-  if ((chart === 'kpi' || chart === 'card' || chart === 'multirow') && data.series.length > 1 && data.labels.length <= 2) {
+  // KPI/card strip of measures: one point per measure. A KPI goal
+  // is not a strip card (see renderBody): it falls through to the
+  // single reading with its % of target.
+  if ((chart === 'kpi' || chart === 'card' || chart === 'multirow') && data.series.length > 1 && data.labels.length <= 2
+    && (chart === 'multirow' || kpiValueGoal(chart, data).goal < 0)) {
     if (chart === 'multirow') {
       const wide = data.series.length > 1 && data.series.length <= 6 && width > height * 2.2
       // Same row fit as the drawn multi-row card (tableRows).
@@ -5130,7 +5364,8 @@ export function hoverPoints(
   // KPI/card single reading: the drawn value is the LAST row, with its
   // delta vs previous and target — not the first category row.
   if ((chart === 'kpi' || chart === 'card') && data.series.length) {
-    const sr = data.series[0]
+    const { value: valueIdx, goal: goalIdx } = kpiValueGoal(chart, data)
+    const sr = data.series[valueIdx]
     const v = sr.values[sr.values.length - 1] ?? 0
     const prev = sr.values.length > 1 ? sr.values[sr.values.length - 2] : null
     const rows: HoverRow[] = [{ name: sr.name, value: fmtHover(sr.name, v, formats, opts.title), color: pal[0] }]
@@ -5143,11 +5378,19 @@ export function hoverPoints(
         : `${v - prev > 0 ? '+' : ''}${fmtHover(sr.name, v - prev, formats, opts.title)}${prev ? ` (${(((v - prev) / Math.abs(prev)) * 100).toFixed(1)}%)` : ''}`,
       color: v - prev >= 0 ? '#22a06b' : '#e5484d',
     })
-    const target = data.series[1]
-    if (target) {
-      const tv = target.values[target.values.length - 1] ?? 0
-      rows.push({ name: target.name, value: `${fmtHover(target.name, tv, formats, opts.title)}${tv ? ` · ${((v / tv) * 100).toFixed(1)}% of target` : ''}`, color: pal[2 % pal.length] })
-    }
+    // Only the goal well is a target: a TrendLine series beside
+    // the indicator is a trend reading, not a "% of target".
+    data.series.forEach((other, oi) => {
+      if (oi === valueIdx) return
+      const ov = other.values[other.values.length - 1] ?? 0
+      rows.push({
+        name: other.name || (oi === goalIdx ? 'Target' : 'Value'),
+        value: oi === goalIdx
+          ? `${fmtHover(other.name, ov, formats, opts.title)}${ov ? ` · ${((v / ov) * 100).toFixed(1)}% of target` : ''}`
+          : fmtHover(other.name, ov, formats, opts.title),
+        color: pal[(oi + 1) % pal.length],
+      })
+    })
     return [{ ...make(opts.title?.trim() || sr.name, rows, data.labels.length - 1), at: { x: 0.5, y: 0.5 } }]
   }
   // Table/matrix: the drawn rows, in drawn order (Top-N / chronological
@@ -5363,7 +5606,7 @@ export function hoverPoints(
         return {
           ...make(labelOf(i), [
             { name: data.series[0].name, value: fmtHover(data.series[0].name, data.series[0].values[i] ?? 0, formats, opts.title), color: pal[pos % pal.length] },
-            ...(isShareOmittedSeries(data.series[0].name, formats[data.series[0].name]) ? [] : [{ name: 'Share', value: `${(share * 100).toFixed(1)}%`, color: pal[pos % pal.length] }]),
+            ...((data.seriesShareOmitted?.[0] || isShareOmittedSeries(data.series[0].name, formats[data.series[0].name])) ? [] : [{ name: 'Share', value: `${(share * 100).toFixed(1)}%`, color: pal[pos % pal.length] }]),
           ], i, share, pos),
           level: 0,
         }
@@ -5594,9 +5837,9 @@ export function hoverPoints(
   // total when it is the share base (distinct count), never for a
   // ratio/average series whose share is omitted entirely. The a11y
   // label read 75% beside a legend reading 30% of the grand total.
-  const shareOmitted = isShareOmittedSeries(data.series[0]?.name, formats[data.series[0]?.name ?? ''])
-  const grandTotal = opts.totals?.length && data.series.length
-    ? alignTotals([data.series[0].name], opts.totals)[0] : null
+  const shareOmitted = data.seriesShareOmitted?.[0] || isShareOmittedSeries(data.series[0]?.name, formats[data.series[0]?.name ?? ''])
+  const grandTotal = data.totals?.[0] ?? (opts.totals?.length && data.series.length
+    ? alignTotals([data.series[0].name], opts.totals)[0] : null)
   const shareDenom = grandTotal !== null && grandTotal !== undefined && grandTotal > 0
     && !data.series[0]?.values.some((v) => v < 0) ? grandTotal : magTotal
   const shareOf = (i: number) => (!shareOmitted && shareDenom > 0 && data.series.length

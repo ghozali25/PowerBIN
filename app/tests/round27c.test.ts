@@ -155,11 +155,11 @@ test('retry budget caps skeleton/stale hold by elapsed time', () => {
 test('stale a11y: updating points are labelled, unfocusable, unclickable', () => {
   const svelte = src('../src/components/AnimatedVisual.svelte')
   assert.ok(svelte.includes('Updating, previous value: '))
-  assert.ok(svelte.includes('tabindex={loading || islandPending ? -1 : 0}'))
-  assert.ok(svelte.includes('pt.index !== null && !loading && !islandPending'))
+  assert.ok(svelte.includes('tabindex={pointsStale ? -1 : 0}'))
+  assert.ok(svelte.includes('pt.index !== null && !pointsStale'))
   // Hover/click on the previous context never names/filters stale data.
-  assert.ok(svelte.includes('if ((loading || islandPending) && (svg || reactMode)) { clearHover(); return }'))
-  assert.ok(svelte.includes('if ((loading || islandPending) && (svg || reactMode)) return'))
+  assert.ok(svelte.includes('if (pointsStale && (svg || reactMode)) { clearHover(); return }'))
+  assert.ok(svelte.includes('if (pointsStale && (svg || reactMode)) return'))
   // Render failure clears the previous points.
   assert.ok(/catch \{[\s\S]{0,400}points = \[\]/.test(svelte))
 })
@@ -167,7 +167,7 @@ test('stale a11y: updating points are labelled, unfocusable, unclickable', () =>
 test('loading progressive: island SVG fallback, board label, header retry', () => {
   const svelte = src('../src/components/AnimatedVisual.svelte')
   assert.ok(svelte.includes('islandWatch = setTimeout'))
-  assert.ok(svelte.includes('nonAdditive: isNonAdditiveSeries'))
+  assert.ok(svelte.includes('nonAdditive: data.seriesNonAdditive'))
   const board = src('../src/components/views/DashboardView.svelte')
   assert.ok(board.includes('const boardLoading = $derived(slicerOptionsPending)'))
   assert.ok(board.includes('const hydrateTimer = setTimeout'))
