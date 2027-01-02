@@ -373,7 +373,7 @@ export function GlobeChart({
     // and the Globe/Map toggle froze mid-flight forever.
     morphDuration: reducedMotion ? 0
       : Number.isFinite(transition?.duration)
-        ? Math.max(0, transition.duration as number) : 1400,
+        ? Math.max(0, transition?.duration ?? 1400) : 1400,
     morphEase: cubicBezier(...(transition?.ease ?? DEFAULT_EASE)),
     recentre,
     straightenFirst,
@@ -388,7 +388,7 @@ export function GlobeChart({
     focusPadding,
     zoomDuration: reducedMotion ? 0
       : Number.isFinite(zoomTransition?.duration)
-        ? Math.max(0, zoomTransition.duration as number) : 1100,
+        ? Math.max(0, zoomTransition?.duration ?? 1100) : 1100,
     zoomEase: cubicBezier(...(zoomTransition?.ease ?? DEFAULT_EASE)),
     flyArc,
     zoomEnabled,
