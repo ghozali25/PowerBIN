@@ -11,7 +11,7 @@
 //! ```
 //!
 //! The payload is raw DEFLATE (no zlib header) of compact JSON rows of text
-//! or `null` (`[["a","1"],["b",null]]`), base64-encoded. DashCraft's DEFLATE
+//! or `null` (`[["a","1"],["b",null]]`), base64-encoded. PowerBIN's DEFLATE
 //! output is not byte-identical to .NET's `DeflateStream`; the contract
 //! (ADR-0014) is that it decodes to the same rows and that everything else
 //! has Desktop's shape.
