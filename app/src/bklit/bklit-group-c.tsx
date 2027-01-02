@@ -184,12 +184,30 @@ const countPrefix = (d: Data, j: number) => {
   return m ? m[0] : undefined;
 };
 const trunc = (s: string, n: number) => (s.length > n ? s.slice(0, Math.max(1, n - 1)) + "…" : s);
+/** Header label chars that fit beside the compact value. */
+const headerLabelMax = (width: number) =>
+  width > 0 ? Math.max(8, Math.min(64, Math.floor((width - 72) / 5.8))) : 64;
+/** Choropleth marker label for the card width: the declutter
+ * drops a label wider than the tile, so on tiny cards the name
+ * ellipsises (and the value suffix goes first) instead of the
+ * largest country losing its label entirely. */
+const mapEntryLabel = (name: string, valueText: string, width: number) => {
+  if (!(width > 0) || width >= 300) return valueText ? `${name} · ${valueText}` : name;
+  const maxChars = Math.max(6, Math.floor((width - 24) / 6.2));
+  if (width < 200) return trunc(name, maxChars);
+  const full = valueText ? `${name} · ${valueText}` : name;
+  return full.length <= maxChars ? full : trunc(name, maxChars);
+};
 const selSet = (d: Data) => new Set(d.selectedIndices ?? []);
 
 /** Counting header: NumberFlow counts the total at rest and counts to the
  * hovered / selected datum (same centre behaviour as pie/ring/sparkline). */
-function CountHeader({ d, j = 0, value, label, compact }: {
+function CountHeader({ d, j = 0, value, label, compact, labelMax = 64 }: {
   d: Data; j?: number; value: number; label: string; compact?: boolean;
+  /** Compact row shares its line with the value: map callers cap
+   * the label to the card width so it ellipsises instead of
+   * clipping both sides under justify-center + overflow hidden. */
+  labelMax?: number;
 }) {
   return (
     <div style={{
@@ -200,7 +218,7 @@ function CountHeader({ d, j = 0, value, label, compact }: {
     }}>
       <ChartStatFlow
         value={Number.isFinite(value) ? value : 0}
-        label={trunc(label, 64)}
+        label={trunc(label, labelMax)}
         prefix={countPrefix(d, j)}
         formatOptions={{ notation: "compact", maximumFractionDigits: 1 } as any}
         valueClassName={compact ? "text-base font-bold leading-none" : "text-xl font-bold"}
@@ -1831,7 +1849,11 @@ function GlobeFacingPanel({ entries, format, compact, layout: layoutProp }: {
       fontSize: small ? 10 : 11, color: "var(--foreground, #173f5f)",
     }}>
       <div style={{
-        fontWeight: 700, fontSize: 10, letterSpacing: ".04em",
+        fontWeight: 700, fontSize: 10,
+        // Tiny panel (56% of a ~120px card): the title wrapped to
+        // two lines and pushed rows out of the capped height.
+        letterSpacing: layout.panelWidth < 90 ? 0 : ".04em",
+        whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
         textTransform: "uppercase", color: "#64748b", marginBottom: 4,
       }}>Facing viewer</div>
       {panel.rows.map((r, i) => (
@@ -1846,7 +1868,13 @@ function GlobeFacingPanel({ entries, format, compact, layout: layoutProp }: {
             whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
             lineHeight: 1.25, minWidth: 0, flex: 1,
           }}>{r.label} :</span>
-          <span style={{ marginLeft: "auto", fontWeight: 700, flex: "none" }}>{format(r.value)}</span>
+          <span title={format(r.value)} style={{
+            marginLeft: "auto", fontWeight: 700, flex: "none",
+            // A long formatted value clipped past the panel edge
+            // on tiny cards instead of ellipsising inside it.
+            maxWidth: "58%", whiteSpace: "nowrap",
+            overflow: "hidden", textOverflow: "ellipsis",
+          }}>{format(r.value)}</span>
         </div>
       ))}
     </div>
@@ -1883,6 +1911,11 @@ function useFallbackReport(d: Data, chart: string, fallbacks: VisualFallback[], 
 function ChoroplethReal({ d, design }: { d: Data; design: string }) {
   const { geo, error } = useWorld();
   const { ref, w, h } = useBox<HTMLDivElement>();
+  // Measured map area: the estimated height (header + 30px
+  // legend + 30px unmatched) was wrong whenever the legend or
+  // unmatched note wrapped on a narrow card, so the mercator
+  // centre/scale clipped the map at the bottom of its box.
+  const mapBox = useBox<HTMLDivElement>();
   const [hoverCode, setHoverCode] = useState<string | null>(null);
   const onHover = React.useCallback((c: string | null) => setHoverCode(c), []);
   const ramp = design === "Teal" ? CHORO_RAMPS.teal : design === "Mono" ? CHORO_RAMPS.mono : CHORO_RAMPS.blue;
@@ -1961,8 +1994,9 @@ function ChoroplethReal({ d, design }: { d: Data; design: string }) {
   const selAgg = selCodes.size ? agg.get([...selCodes][0]) : undefined;
   const headValue = hoverAgg ? hoverAgg.values[0] : selAgg ? selAgg.values[0] : total;
   const headLabel = hoverAgg ? hoverAgg.name : selAgg ? selAgg.name : seriesName(d, 0);
-  const width = w || 430;
-  const mapH = Math.max(80, (h || 250) - (((h || 999) < 340 || (w || 999) < 450) ? 29 : 38) - 30 - (unmatched.length ? 30 : 0));
+  const width = mapBox.w || w || 430;
+  const mapH = mapBox.h
+    || Math.max(40, (h || 250) - (((h || 999) < 340 || (w || 999) < 450) ? 29 : 38) - 30 - (unmatched.length ? 30 : 0));
   const scale = Math.max(width / (2 * Math.PI), mapH / 2.54) * 1.02;
   let lon = 15;
   if (markers.length) {
@@ -1975,8 +2009,8 @@ function ChoroplethReal({ d, design }: { d: Data; design: string }) {
   const hatchPatternId = `choropleth-hatch-${d.__uid ?? 0}`;
   return (
     <div ref={ref} style={{ ...fillBox, display: "flex", flexDirection: "column" }}>
-      <CountHeader d={d} value={headValue} label={headLabel} compact={(h || 999) < 340 || (w || 999) < 450} />
-      <div style={{ flex: 1, minHeight: 0, position: "relative" }}>
+      <CountHeader d={d} value={headValue} label={headLabel} compact={(h || 999) < 340 || (w || 999) < 450} labelMax={headerLabelMax(w)} />
+      <div ref={mapBox.ref} style={{ flex: 1, minHeight: 0, position: "relative" }}>
         <ChoroplethChart
           data={geo}
           aspectRatio=""
@@ -2052,7 +2086,7 @@ function ChoroplethReal({ d, design }: { d: Data; design: string }) {
           <ChoroplethLabels entries={[
             ...markers.map((m) => ({
               key: m.code,
-              label: `${agg.get(m.code)?.name ?? m.label} · ${fmtShort(d, 0, m.value)}`,
+              label: mapEntryLabel(agg.get(m.code)?.name ?? m.label, fmtShort(d, 0, m.value), width),
               value: m.value,
               coordinates: m.coordinates as [number, number],
             })),
@@ -2060,7 +2094,7 @@ function ChoroplethReal({ d, design }: { d: Data; design: string }) {
               .filter((m) => !markers.some((t) => t.code === m.code))
               .map((m) => ({
                 key: `sel-${m.code}`,
-                label: m.label,
+                label: mapEntryLabel(m.label, "", width),
                 value: agg.get(m.code)?.values[0] ?? 0,
                 coordinates: m.coordinates as [number, number],
               })),
@@ -2078,6 +2112,7 @@ function ChoroplethReal({ d, design }: { d: Data; design: string }) {
 function ChoroplethView({ d, design }: { d: Data; design: string }) {
   const { geo, error } = useWorld();
   const { ref, w, h } = useBox<HTMLDivElement>();
+  const mapBox = useBox<HTMLDivElement>();
   const vals = useMemo(() => destValues(d), [d]);
   const ramp = design === "Teal" ? CHORO_RAMPS.teal : design === "Mono" ? CHORO_RAMPS.mono : CHORO_RAMPS.blue;
   const hatch = design === "Hatch";
@@ -2090,8 +2125,10 @@ function ChoroplethView({ d, design }: { d: Data; design: string }) {
   // parks a small map at the bottom of a tall card. Size the mercator to
   // cover the card instead: scale to the larger of full-width (2π rad)
   // and the 72N..38S land span (2.54 rad), centred on the destinations.
-  const width = w || 430;
-  const mapH = Math.max(90, (h || 250) - 30); // legend strip below
+  const width = mapBox.w || w || 430;
+  // Measured map box (legend wraps on narrow cards); the old
+  // 90px floor centred the map below its box on short cards.
+  const mapH = mapBox.h || Math.max(40, (h || 250) - 30);
   const scale = Math.max(width / (2 * Math.PI), mapH / 2.54) * 1.02;
   let lon = 15;
   if (markers.length) {
@@ -2101,7 +2138,7 @@ function ChoroplethView({ d, design }: { d: Data; design: string }) {
   }
   return (
     <div ref={ref} style={{ ...fillBox, display: "flex", flexDirection: "column" }}>
-      <div style={{ flex: 1, minHeight: 0, position: "relative" }}>
+      <div ref={mapBox.ref} style={{ flex: 1, minHeight: 0, position: "relative" }}>
       <ChoroplethChart
         data={geo}
         aspectRatio=""
@@ -2145,7 +2182,7 @@ function ChoroplethView({ d, design }: { d: Data; design: string }) {
           />
         ))}
         <ChoroplethLabels entries={markers.map((m) => ({
-          key: m.code, label: m.label, value: m.value,
+          key: m.code, label: mapEntryLabel(m.label, "", width), value: m.value,
           coordinates: m.coordinates as [number, number],
         }))} />
         <ChoroplethTooltip
@@ -2336,7 +2373,7 @@ function GlobeReal({ d, design, variant = "bklit" }: {
   });
   return (
     <div ref={ref} style={{ ...fillBox, display: "flex", flexDirection: "column" }}>
-      <CountHeader d={d} value={headValue} label={headLabel} compact={small} />
+      <CountHeader d={d} value={headValue} label={headLabel} compact={small} labelMax={headerLabelMax(w)} />
       <div ref={globeBox.ref} style={{
         flex: 1, minHeight: 0, position: "relative",
         ...(glow ? { filter: "drop-shadow(0 0 10px rgba(56,189,248,0.35))" } : {}),
@@ -2441,10 +2478,13 @@ function GlobeReal({ d, design, variant = "bklit" }: {
             markerValueLabel={seriesName(d, 0)}
             formatValue={(v: number) => fmtFull(d, 0, v)}
           />
+          {/* Control scale tiers mirror globeControlScale in
+              geo.ts; reset hides under 170px so toggle + zoom
+              never overlap (zoom covered the Map button). */}
           <GlobeViewToggle position="top-left"
-            className={globeW < 190 ? "top-1 left-1 origin-top-left scale-[.62]" : small ? "top-1 left-1 origin-top-left scale-[.78]" : undefined} />
-          <GlobeZoomControls position="top-right"
-            className={globeW < 190 ? "top-1 right-1 origin-top-right scale-[.62]" : small ? "top-1 right-1 origin-top-right scale-[.78]" : undefined} />
+            className={globeW < 95 ? "top-1 left-1 origin-top-left scale-[.40]" : globeW < 115 ? "top-1 left-1 origin-top-left scale-[.48]" : globeW < 135 ? "top-1 left-1 origin-top-left scale-[.56]" : globeW < 190 ? "top-1 left-1 origin-top-left scale-[.62]" : small ? "top-1 left-1 origin-top-left scale-[.78]" : undefined} />
+          <GlobeZoomControls position="top-right" showReset={globeW >= 170}
+            className={globeW < 95 ? "top-1 right-1 origin-top-right scale-[.40]" : globeW < 115 ? "top-1 right-1 origin-top-right scale-[.48]" : globeW < 135 ? "top-1 right-1 origin-top-right scale-[.56]" : globeW < 190 ? "top-1 right-1 origin-top-right scale-[.62]" : small ? "top-1 right-1 origin-top-right scale-[.78]" : undefined} />
           <GlobeFacingPanel
             compact={small}
             layout={chrome}
@@ -2473,7 +2513,8 @@ function GlobeReal({ d, design, variant = "bklit" }: {
                 .map((r) => (
                   <span key={r.index} data-legend-index={r.sourceIndex ?? r.index} data-legend-label={r.label} title={`Filter by ${r.label}`} style={{ display: "flex", alignItems: "center", gap: 6, whiteSpace: "nowrap", cursor: "pointer", maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis" }}>
                     <i style={{ width: 10, height: 10, borderRadius: "50%", background: powerba ? "#f97316" : INK, display: "inline-block", flex: "none" }} />
-                    {r.label} {fmtShort(d, 0, r.value)}
+                    <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>{r.label}</span>
+                    <span style={{ flex: "none" }}>{fmtShort(d, 0, r.value)}</span>
                   </span>
                 ))}
             </div>
@@ -2515,7 +2556,8 @@ function GlobeReal({ d, design, variant = "bklit" }: {
               maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis",
             }}>
               <i style={{ width: 8, height: 8, borderRadius: "50%", background: powerba ? "#f97316" : INK, display: "inline-block", flex: "none" }} />
-              {r.label} {fmtShort(d, 0, r.value)}
+              <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>{r.label}</span>
+              <span style={{ flex: "none" }}>{fmtShort(d, 0, r.value)}</span>
             </span>
           ))}
         </div>
@@ -2653,9 +2695,9 @@ function GlobeView({ d, design, variant = "bklit" }: {
           getFeatureValue={(f: any) => vals[featureCode(f)]}
         />
         <GlobeViewToggle position="top-left"
-          className={globeW < 190 ? "top-1 left-1 origin-top-left scale-[.62]" : small ? "top-1 left-1 origin-top-left scale-[.78]" : undefined} />
-        <GlobeZoomControls position="top-right"
-          className={globeW < 190 ? "top-1 right-1 origin-top-right scale-[.62]" : small ? "top-1 right-1 origin-top-right scale-[.78]" : undefined} />
+          className={globeW < 95 ? "top-1 left-1 origin-top-left scale-[.40]" : globeW < 115 ? "top-1 left-1 origin-top-left scale-[.48]" : globeW < 135 ? "top-1 left-1 origin-top-left scale-[.56]" : globeW < 190 ? "top-1 left-1 origin-top-left scale-[.62]" : small ? "top-1 left-1 origin-top-left scale-[.78]" : undefined} />
+        <GlobeZoomControls position="top-right" showReset={globeW >= 170}
+          className={globeW < 95 ? "top-1 right-1 origin-top-right scale-[.40]" : globeW < 115 ? "top-1 right-1 origin-top-right scale-[.48]" : globeW < 135 ? "top-1 right-1 origin-top-right scale-[.56]" : globeW < 190 ? "top-1 right-1 origin-top-right scale-[.62]" : small ? "top-1 right-1 origin-top-right scale-[.78]" : undefined} />
         <GlobeFacingPanel
           compact={small}
           layout={chrome}
