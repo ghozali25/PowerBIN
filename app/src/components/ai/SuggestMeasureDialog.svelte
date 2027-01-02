@@ -38,7 +38,7 @@
 
   const LATEST = 'ai-generate'
   const EVAL = 'ai-evaluate'
-  const SUGGESTION = '__DashCraftSuggestion'
+  const SUGGESTION = '__PowerBINSuggestion'
 
   let prompt = $state('')
   let table = $state(untrack(() => initialTable ?? ''))
