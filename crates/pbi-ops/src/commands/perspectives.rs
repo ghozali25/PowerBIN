@@ -6,7 +6,7 @@
 //! `Perspective`). A table is in it with all its objects (`includeAll`, also
 //! those added later) or with selected columns, measures and hierarchies.
 //! Power BI Desktop has no perspective editor (perspectives are edited with
-//! external tools such as Tabular Editor); this one is a DashCraft addition.
+//! external tools such as Tabular Editor); this one is a PowerBIN addition.
 //! Membership is kept in the file's shape (TMDL `perspectiveTable` children
 //! or the TMSL `tables` array), and unknown properties stay untouched.
 //!
@@ -356,7 +356,7 @@ impl Command for ModelPerspectiveCreate {
         CommandMeta {
             id: "model.perspective.create",
             title: "Create a perspective",
-            summary: "Adds a perspective: tables with all or selected columns, measures and hierarchies (a DashCraft addition; Desktop has no perspective editor).",
+            summary: "Adds a perspective: tables with all or selected columns, measures and hierarchies (a PowerBIN addition; Desktop has no perspective editor).",
             category: Category::Edit,
             mutates_document: true,
             examples: &[

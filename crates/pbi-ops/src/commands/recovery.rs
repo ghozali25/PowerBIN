@@ -44,7 +44,7 @@ fn not_open(ws: &Workspace, id: &str) -> Result<(), OpError> {
 pub struct RecoveryList;
 
 /// A recovery journal: the unsaved edits of a document that was not saved,
-/// reloaded or closed (DashCraft stopped unexpectedly).
+/// reloaded or closed (PowerBIN stopped unexpectedly).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RecoveryJournalOut {
@@ -66,7 +66,7 @@ pub struct RecoveryJournalOut {
     /// What the last edit did (its undo label).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_edit: Option<String>,
-    /// Why it cannot be restored (unreadable, written by a newer DashCraft).
+    /// Why it cannot be restored (unreadable, written by a newer PowerBIN).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,
 }
